@@ -1,4 +1,11 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Config, Data, Layout, PlotRelayoutEvent } from "plotly.js";
 import { numeric, plotTime, text, type Row } from "./api";
 import Graph from "./PlotlyGraph";
@@ -47,6 +54,7 @@ export default function Plot({
   timeRegions?: { from: number; to: number; label: string; color: string }[];
 }) {
   const from = observation?.from;
+  const [toolsOpen, setToolsOpen] = useState(false);
   const to = observation?.to;
   const hasObservation = !!observation;
   const hasValues = useMemo(
@@ -149,8 +157,6 @@ export default function Plot({
       !comparison && height <= 200
         ? {
             ...CHART_THEME.legend,
-            entrywidthmode: "fraction" as const,
-            entrywidth: 0.5,
             maxheight: 48,
           }
         : CHART_THEME.legend;
@@ -161,7 +167,6 @@ export default function Plot({
       uirevision: identity,
       margin: { l: 60, r: 20, t: hasObservation ? 66 : 38, b: 50 },
       legend: timeRegions ? { ...legend, y: 1.16 } : legend,
-      colorway: ["#72e996", "#a178ff", "#ee4f79", "#efd44d"],
       xaxis: comparison
         ? CHART_THEME.xaxis
         : {
@@ -237,6 +242,7 @@ export default function Plot({
     () => ({
       responsive: true,
       displaylogo: false,
+      displayModeBar: toolsOpen,
       modeBarButtons: [
         ["toImage"],
         ["zoom2d", "pan2d", "select2d", "lasso2d"],
@@ -247,7 +253,7 @@ export default function Plot({
         format: "png",
       },
     }),
-    [title, identity],
+    [title, identity, toolsOpen],
   );
   const rangeCallback = useRef(onRange);
   useLayoutEffect(() => {
@@ -294,11 +300,18 @@ export default function Plot({
         <p className="plot-context">仅有一个采样时刻，暂时无法观察趋势。</p>
       )}
       <div className="plot-figure">
+        <button
+          className="chart-tools-toggle"
+          type="button"
+          aria-pressed={toolsOpen}
+          onClick={() => setToolsOpen(!toolsOpen)}
+        >
+          图表工具
+        </button>
         <StableGraph
           data={traces}
           layout={layout}
           config={config}
-          useResizeHandler
           style={GRAPH_STYLE}
           onRelayout={relayout}
         />

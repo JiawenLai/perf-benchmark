@@ -20,10 +20,10 @@ SCENARIOS = {"full", "empty", "error", "gaps"}
 
 
 def monitor_document(run, query, gaps=False):
-    from datetime import datetime
+    from datetime import datetime, timezone
 
     start = int(datetime.fromisoformat(run["started_at"]).timestamp() * 1000)
-    end = int(datetime.fromisoformat(run["finished_at"]).timestamp() * 1000)
+    end = int((datetime.fromisoformat(run["finished_at"]) if run["finished_at"] else datetime.now(timezone.utc)).timestamp() * 1000)
     # Honor the same explicit time range used by all Workbench scenes.
     start, end = int(query.get("from", start)), int(query.get("to", end))
     if end <= start:
@@ -126,6 +126,8 @@ async def create_demo_app(root, port):
                     run = next((trial for trial in trials if trial["trial_id"] == request.query["trial"]), None)
                     if run is None:
                         raise web.HTTPBadRequest(text="Unknown demo trial")
+                    if run["status"] == "pending":
+                        return web.json_response({"items": [], "state": "pending", "synthetic": True})
                 try:
                     return web.json_response(monitor_document(run, request.query, scenario == "gaps"))
                 except ValueError:
@@ -157,8 +159,10 @@ async def create_demo_app(root, port):
         await response.write(("data: " + json.dumps(final) + "\n\ndata: [DONE]\n\n").encode())
         return response
 
+    monitor_html = Path(__file__).with_name("workbench_demo_monitor.html").read_text(encoding="utf-8")
+
     async def monitor(request):
-        return web.Response(text='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>body{color:#ededf0;background:#101512;font:16px system-ui;margin:32px}h1{font-size:24px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:16px;border-bottom:1px solid #313b35}strong{color:#72e996}</style><h1>模拟监控</h1><p>用于检查诊断面板布局和跳转。此处没有连接 Grafana、Loki 或真实 GPU。</p><table><tr><th>来源</th><th>状态</th><th>说明</th></tr><tr><td>推理服务</td><td><strong>模拟</strong></td><td>CPU、内存与 GPU 曲线见工作台概览</td></tr><tr><td>日志</td><td>模拟记录</td><td>12:00:01 model loaded<br>12:00:02 request accepted<br>12:00:03 response completed</td></tr><tr><td>Profiler / Nsight</td><td>未执行采集</td><td>不会生成虚构的分析报告</td></tr></table></html>', content_type="text/html")
+        return web.Response(text=monitor_html, content_type="text/html")
 
     app.router.add_post("/mock/{mode}/v1/chat/completions", completion)
     app.router.add_get("/mock/monitor/{tail:.*}", monitor)

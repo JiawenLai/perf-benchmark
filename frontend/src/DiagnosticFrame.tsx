@@ -64,9 +64,9 @@ export default function DiagnosticFrame({
     );
   const embedded = new URL(url, window.location.href);
   embedded.searchParams.set("kiosk", "1");
-  embedded.searchParams.set("theme", "dark");
+  embedded.searchParams.set("theme", "light");
   return (
-    <div className="diagnostic-view">
+    <div className="diagnostic-view" data-demo={isDemo()}>
       <div className="diagnostic-toolbar toolbar">
         <span className="diagnostic-login-note muted">
           {isDemo()

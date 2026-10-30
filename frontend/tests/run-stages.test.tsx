@@ -116,12 +116,12 @@ describe("run stage narrative", () => {
       screen.getByRole("region", { name: "执行测试阶段详情" }),
     ).toHaveTextContent("失败");
   });
-  it("keeps Metrics/Saver lifetimes visible without starting finalization early", () => {
+  it("keeps active stages collapsed and exposes Metrics/Saver lifetimes on demand", () => {
     setup();
     expect(group("准备数据")).toHaveAttribute("data-status", "completed");
     expect(group("执行测试")).toHaveAttribute("data-current", "true");
     expect(group("收尾结果")).toHaveAttribute("data-current", "false");
-    expect(trigger("执行测试")).toHaveAttribute("aria-expanded", "true");
+    expect(trigger("执行测试")).toHaveAttribute("aria-expanded", "false");
     expect(trigger("收尾结果")).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(trigger("收尾结果"));
     const finish = screen.getByRole("region", { name: "收尾结果阶段详情" });
@@ -145,6 +145,8 @@ describe("run stage narrative", () => {
     expect(group("准备数据")).toHaveAttribute("data-current", "true");
     expect(group("执行测试")).toHaveAttribute("data-current", "false");
     expect(group("收尾结果")).toHaveAttribute("data-current", "false");
+    expect(trigger("准备数据")).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(trigger("准备数据"));
     expect(
       screen.getByRole("region", { name: "准备数据阶段详情" }),
     ).toBeInTheDocument();
@@ -166,7 +168,7 @@ describe("run stage narrative", () => {
     expect(group("执行测试")).toHaveAttribute("data-status", "completed");
     expect(trigger("执行测试")).toHaveAttribute("aria-expanded", "false");
     expect(group("收尾结果")).toHaveAttribute("data-current", "true");
-    expect(trigger("收尾结果")).toHaveAttribute("aria-expanded", "true");
+    expect(trigger("收尾结果")).toHaveAttribute("aria-expanded", "false");
   });
 
   it("collapses completed groups and displays only recorded terminal duration, including zero", () => {
@@ -256,6 +258,9 @@ describe("run stage narrative", () => {
     button.focus();
     expect(button).toHaveFocus();
     expect(button.tagName).toBe("BUTTON");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(button);
     expect(button).toHaveAttribute("aria-expanded", "false");
     await view.update(activeRecords());
@@ -307,7 +312,7 @@ describe("run stage narrative", () => {
       "true",
     );
     expect(group("准备数据")).toHaveAttribute("data-status", "completed");
-    expect(trigger("执行测试")).toHaveAttribute("aria-expanded", "true");
+    expect(trigger("执行测试")).toHaveAttribute("aria-expanded", "false");
   });
 
   it("freezes presentation for paused or stale parent queries without altering recorded stages", async () => {
@@ -349,6 +354,7 @@ describe("run stage narrative", () => {
         },
       ],
     });
+    fireEvent.click(trigger("执行测试"));
     expect(screen.getByText("当前轮次：轮次 2")).toBeInTheDocument();
     expect(screen.getByText("计划位置：目标保持")).toBeInTheDocument();
     expect(screen.queryByText(/\d+%/)).not.toBeInTheDocument();

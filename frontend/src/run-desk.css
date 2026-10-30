@@ -1,3 +1,5 @@
+/* Hallmark · theme: Cobalt (by request) · scope: app · redesign: compact Run context */
+/* Critique: the repeated desk label and display-sized chrome competed with the test itself. */
 .run-desk {
   display: grid;
   gap: 8px;
@@ -89,11 +91,6 @@
   color: var(--wb-muted);
   gap: 8px;
 }
-.desk-header .run-breadcrumb > span:last-of-type {
-  color: var(--wb-danger);
-  font-weight: 700;
-  letter-spacing: 1px;
-}
 .desk-header .run-switcher-trigger {
   min-height: 40px;
   max-width: 280px;
@@ -127,7 +124,7 @@
 .desk-section-head h2 {
   font-size: 12px;
   line-height: 16px;
-  letter-spacing: 1.2px;
+  letter-spacing: 0;
   margin: 0;
 }
 .desk-section-index {
@@ -190,7 +187,7 @@
   line-height: 16px;
 }
 .desk-activity {
-  height: 230px;
+  min-height: 230px;
   min-width: 0;
   border: 1px solid var(--wb-line);
   background: var(--wb-surface);
@@ -203,7 +200,7 @@
 .desk-activity > .desk-panel-heading h2 {
   font-size: 12px;
   line-height: 16px;
-  letter-spacing: 1px;
+  letter-spacing: 0;
 }
 .desk-activity > .desk-panel-heading span {
   font-size: 12px;
@@ -250,105 +247,4 @@
 }
 .run-desk .notice {
   margin: 0;
-}
-@media (max-width: 900px) {
-  .desk-header {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px 16px;
-  }
-  .desk-header-actions {
-    grid-column: 1 / -1;
-    justify-content: flex-end;
-  }
-  .desk-run-totals {
-    gap: 16px;
-  }
-  .desk-run-totals strong {
-    font-size: 20px;
-    line-height: 28px;
-  }
-}
-@media (max-width: 600px) {
-  .desk-header {
-    padding: 8px;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px 8px;
-  }
-  .desk-identity {
-    grid-column: 1 / -1;
-  }
-  .desk-title h1 {
-    font-size: 14px;
-    line-height: 20px;
-  }
-  .desk-header .run-breadcrumb:has(.run-switcher) {
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
-  }
-  .run-workbench .desk-header .run-breadcrumb:has(.run-switcher) > a,
-  .run-workbench .desk-header .run-breadcrumb:has(.run-switcher) > span {
-    display: none;
-  }
-  .desk-header .run-switcher-trigger {
-    min-height: 40px;
-    max-width: 100%;
-  }
-  .desk-run-totals {
-    gap: 12px;
-    grid-row: 2;
-  }
-  .desk-header-actions {
-    grid-row: 2;
-    grid-column: 2;
-    justify-self: end;
-    flex-wrap: wrap;
-    max-width: 140px;
-    gap: 4px;
-  }
-  .desk-header-actions button {
-    min-height: 40px;
-    padding: 8px;
-  }
-  .desk-header-actions .run-task-actions > summary {
-    min-height: 40px;
-    padding-block: 12px;
-  }
-  .desk-section-head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 8px;
-    padding: 4px 8px;
-  }
-  .desk-section-head > div:first-child {
-    display: none;
-  }
-  .desk-stage-tabs button {
-    min-height: 40px;
-    padding: 8px 8px;
-  }
-  .desk-more {
-    display: flex;
-    align-items: center;
-    min-height: 40px;
-    grid-column: 2;
-    grid-row: 1;
-    text-align: right;
-  }
-  .desk-head-scope {
-    width: 100%;
-    grid-column: 1 / -1;
-    margin-left: 0;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-  }
-  .desk-head-scope .run-metric-controls {
-    flex: 1;
-  }
-  .desk-head-scope select {
-    min-height: 40px;
-  }
-  .desk-head-scope .updated {
-    margin-left: auto;
-  }
 }

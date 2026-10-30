@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>模拟监控</title>
+  <style>
+    /* Hallmark · theme: Cobalt (by request) · scope: app · demo diagnostics */
+    /* Critique: the embedded demo must share the host palette and avoid empty dashboard-sized space. */
+    :root { color-scheme: light; --bg: #ffffff; --ink: #141d2c; --muted: #5d6a7f; --line: #d7dfe9; --blue: #155ddb; --wash: #eef2f7; --font: "IBM Plex Sans", "PingFang SC", system-ui, sans-serif; font-family: var(--font); color: var(--ink); background: var(--bg); }
+    * { box-sizing: border-box; }
+    html, body { overflow-x: clip; }
+    body { margin: 0; padding: 24px; font-size: 14px; line-height: 1.6; }
+    main { max-width: 1200px; margin: auto; }
+    h1 { font-size: 20px; margin: 0 0 8px; overflow-wrap: break-word; min-width: 0; }
+    p { color: var(--muted); margin: 0 0 20px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    thead { background: var(--wash); }
+    strong { color: var(--blue); }
+    pre { margin: 0; font: inherit; white-space: pre-wrap; }
+  </style>
+</head>
+<body><main>
+  <h1>模拟监控</h1>
+  <p>用于检查诊断面板布局和跳转。未连接 Grafana、Loki 或真实 GPU。</p>
+  <table aria-label="模拟诊断来源">
+    <thead><tr><th>来源</th><th>状态</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>推理服务</td><td><strong>模拟</strong></td><td>CPU、内存与 GPU 曲线见工作台概览。</td></tr>
+      <tr><td>日志</td><td>模拟记录</td><td><pre>12:00:01 model loaded
+12:00:02 request accepted
+12:00:03 response completed</pre></td></tr>
+      <tr><td>Profiler / Nsight</td><td>未执行采集</td><td>不会生成虚构的分析报告。</td></tr>
+    </tbody>
+  </table>
+</main></body>
+</html>

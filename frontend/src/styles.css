@@ -1,45 +1,56 @@
-/* Hallmark · checked: 2026-10-28 · genre: modern-minimal (inferred) · built: the project · redesign: polish · v2.0.0 */
+/* Hallmark · theme: Cobalt (by request) · scope: app · redesign: shared theme · v2.0.0 */
+/* Critique: homepage-only tokens left operational pages dark; share paper, ink, controls and type at the root. */
+/* Hallmark · dismissed 74 · the paper colour preserves the user's approved Cobalt homepage. */
+/* Hallmark · answered F24 · the task menu is an overlay; its hairline and quiet shadow distinguish it from the underlying results. */
+/* Hallmark · dismissed 56 · table headings stick inside their overflow container, separately from the viewport navigation. */
 :root {
-  color-scheme: dark;
-  --wb-bg: #080b09;
+  color-scheme: light;
+  --wb-bg: #f8fafc;
   --wb-font-body:
-    "Geist Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --wb-font-mono: "Geist Mono", "SFMono-Regular", Consolas, monospace;
-  --wb-control-line: #7c8780;
-  --wb-disabled-bg: #242924;
-  --wb-disabled-ink: #9ca79e;
-  --wb-shadow: #080b091a;
-  --wb-overlay: #080b09d9;
-  --wb-chart-cyan: #73d7ef;
-  --wb-chart-violet: #a2b1ff;
-  --wb-chart-teal: #58c6ba;
-  --wb-chart-blue: #7eacd9;
-  --wb-chart-lilac: #c0a3df;
-  --wb-surface: #181818;
-  --wb-surface-muted: #1f1f1f;
-  --wb-hover: #272727;
-  --wb-ink: #ededf0;
-  --wb-muted: #a3a3ad;
-  --wb-line: #313131;
-  --wb-line-soft: #313131;
-  --wb-accent: #72e996;
-  --wb-accent-hover: #a0ffba;
-  --wb-accent-soft: #102017;
-  --wb-accent-line: #3b7150;
-  --wb-success: #72e996;
-  --wb-success-soft: #102017;
-  --wb-success-line: #3b7150;
-  --wb-warning: #efd44d;
-  --wb-warning-soft: #25210d;
-  --wb-warning-line: #776b27;
-  --wb-danger: #ee4f79;
-  --wb-danger-soft: #2c1019;
-  --wb-danger-line: #8a3048;
-  --wb-neutral: #909099;
-  --wb-radius: 16px;
-  --wb-control-radius: 8px;
+    "IBM Plex Sans Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --wb-font-display:
+    "Familjen Grotesk Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --wb-font-mono: "SFMono-Regular", Consolas, monospace;
+  --wb-control-line: #7b889c;
+  --wb-disabled-bg: #e7ecf3;
+  --wb-disabled-ink: #5d6a7f;
+  --wb-shadow: #1822320f;
+  --wb-overlay: #18223280;
+  --wb-chart-cyan: #087c9c;
+  --wb-chart-violet: #6655ae;
+  --wb-chart-teal: #28715b;
+  --wb-chart-blue: #155ddb;
+  --wb-chart-lilac: #7a568a;
+  --wb-surface: #ffffff;
+  --wb-surface-muted: #eef2f7;
+  --wb-hover: #e9eff7;
+  --wb-ink: #141d2c;
+  --wb-muted: #5d6a7f;
+  --wb-line: #d7dfe9;
+  --wb-line-soft: #d7dfe9;
+  --wb-accent: #155ddb;
+  --wb-accent-hover: #104aba;
+  --wb-accent-ink: #ffffff;
+  --wb-accent-soft: #eaf1ff;
+  --wb-accent-line: #b3caf2;
+  --wb-success: #28715b;
+  --wb-success-soft: #edf7f2;
+  --wb-success-line: #a7d0bd;
+  --wb-warning: #856000;
+  --wb-warning-soft: #fff8e6;
+  --wb-warning-line: #d8bf78;
+  --wb-danger: #be3455;
+  --wb-danger-soft: #fff0f3;
+  --wb-danger-line: #e5abb9;
+  --wb-neutral: #67758a;
+  --wb-radius: 8px;
+  --wb-control-radius: 6px;
+  --cobalt-key-edge: #0b3a92;
+  --cobalt-graphite: #1d293b;
+  --cobalt-display: var(--wb-font-display);
   --wb-space: 16px;
   --wb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --platform-ease: var(--wb-ease-out);
   font-family: var(--wb-font-body);
   color: var(--wb-ink);
   background: var(--wb-bg);
@@ -53,14 +64,16 @@
 }
 body {
   margin: 0;
+  min-width: 1200px;
 }
 html,
 body {
-  overflow-x: clip;
+  overflow-x: auto;
 }
 h1,
 h2,
 h3 {
+  font-family: var(--wb-font-display);
   min-width: 0;
   overflow-wrap: break-word;
   text-wrap: balance;
@@ -137,7 +150,7 @@ button:disabled {
   line-height: 24px;
   font-weight: 600;
   background: var(--wb-accent);
-  color: var(--wb-bg);
+  color: var(--wb-accent-ink);
   border-color: var(--wb-accent);
 }
 .primary:hover {
@@ -160,7 +173,7 @@ pre,
   z-index: 50;
   padding: 8px 12px;
   background: var(--wb-accent);
-  color: var(--wb-bg);
+  color: var(--wb-accent-ink);
   transform: translateY(-200%);
 }
 .skip-link:focus {
@@ -352,6 +365,9 @@ summary:focus-visible {
   border: 1px solid var(--wb-line);
   border-radius: var(--wb-control-radius);
   background: var(--wb-surface);
+}
+.diagnostic-view[data-demo="true"] .diagnostic-frame {
+  height: 460px;
 }
 .table-scroll {
   overflow: auto;
@@ -673,44 +689,6 @@ pre {
   border-bottom: 1px solid var(--wb-line-soft);
   padding-bottom: 16px;
 }
-@media (max-width: 1100px) {
-  main {
-    padding: 0 24px 40px;
-  }
-  .chart-grid {
-    grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 700px) {
-  nav {
-    display: flex;
-  }
-  nav a {
-    padding: 8px;
-    font-size: 12px;
-    line-height: 16px;
-  }
-  main {
-    padding: 0 16px 32px;
-  }
-  .page-head {
-    padding: 24px 0;
-  }
-  h1 {
-    font-size: 24px;
-    line-height: 32px;
-  }
-  .compare-sides {
-    grid-template-columns: 1fr;
-    gap: 12px;
-  }
-  .panel {
-    padding: 16px;
-  }
-  .pager {
-    flex-wrap: wrap;
-  }
-}
 
 @media (prefers-reduced-motion: reduce) {
   button,
@@ -752,7 +730,7 @@ pre {
 }
 .platform-demo-badge {
   margin-left: 8px;
-  padding: 2px 6px;
+  padding: 4px 8px;
   color: var(--wb-accent);
   border: 1px solid var(--wb-line);
   border-radius: var(--wb-control-radius);
@@ -797,7 +775,7 @@ pre {
   white-space: nowrap;
 }
 .demo-status select {
-  padding: 6px 12px;
+  padding: 8px 12px;
   min-height: 36px;
   font-size: 12px;
 }
@@ -830,12 +808,4 @@ pre {
 }
 .demo-status nav a {
   padding: 8px 0;
-}
-@media (max-width: 600px) {
-  .demo-status {
-    padding: 8px 20px;
-  }
-  .demo-status-row {
-    gap: 8px 16px;
-  }
 }

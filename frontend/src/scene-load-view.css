@@ -1,10 +1,12 @@
+/* Hallmark · theme: Cobalt (by request) · scope: app · redesign: compact Trial workspace */
+/* Critique: oversized numbers and stacked trial charts hid the active test context. */
 .scene-traffic {
   container-type: inline-size;
   font-family: var(--wb-font-body);
   --traffic-cyan: var(--wb-chart-cyan);
   --traffic-green: var(--wb-accent);
   --traffic-amber: var(--wb-warning);
-  padding: 24px;
+  padding: 16px;
   background: var(--wb-surface);
   color: var(--wb-ink);
 }
@@ -17,13 +19,13 @@
   gap: 16px;
 }
 .traffic-heading {
-  margin-bottom: 24px;
+  margin-bottom: 12px;
   align-items: flex-start;
 }
 .traffic-heading h2 {
   margin: 0;
-  font-size: 24px;
-  line-height: 32px;
+  font-size: 18px;
+  line-height: 24px;
   font-weight: 600;
   letter-spacing: -0.035em;
 }
@@ -53,7 +55,7 @@
   margin-top: 32px;
 }
 .traffic-frame-heading {
-  margin-bottom: 24px;
+  margin-bottom: 12px;
   font-size: 14px;
   line-height: 20px;
 }
@@ -73,7 +75,7 @@
   color: var(--wb-muted);
 }
 .traffic-stat strong {
-  font-size: 36px;
+  font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.045em;
   font-variant-numeric: tabular-nums;
@@ -188,6 +190,30 @@
   font-size: 12px;
   line-height: 16px;
 }
+.run-scene .traffic-frame {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  column-gap: 24px;
+}
+.run-scene .traffic-frame-heading,
+.run-scene .traffic-evidence,
+.run-scene .traffic-phase-details {
+  grid-column: 1 / -1;
+}
+.run-scene .traffic-measured {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 16px;
+}
+.run-scene .traffic-output {
+  text-align: left;
+}
+.run-scene .traffic-output .traffic-value {
+  justify-content: flex-start;
+}
+.run-scene .traffic-trend {
+  margin-top: 0;
+}
 .scene-load-details > summary {
   cursor: pointer;
   padding: 4px 0;
@@ -221,60 +247,6 @@
 @container (max-width: 640px) {
   .traffic-phase-values {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 768px) {
-  .scene-traffic {
-    padding: 24px;
-  }
-}
-@media (max-width: 500px) {
-  .scene-traffic {
-    padding: 16px 16px;
-  }
-  .traffic-heading {
-    gap: 12px;
-    flex-direction: column;
-    margin-bottom: 24px;
-  }
-  .traffic-heading h2 {
-    font-size: 24px;
-    line-height: 32px;
-  }
-  .traffic-heading p {
-    font-size: 12px;
-    line-height: 16px;
-  }
-  .traffic-mode {
-    display: flex;
-    flex-wrap: wrap;
-    text-align: left;
-    gap: 12px;
-    font-size: 12px;
-    line-height: 16px;
-  }
-  .traffic-frame-heading {
-    font-size: 12px;
-    line-height: 16px;
-  }
-  .traffic-measured {
-    gap: 16px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-  .traffic-stat strong {
-    font-size: 30px;
-    line-height: 36px;
-  }
-  .traffic-value {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .traffic-trend {
-    margin-left: -16px;
-    margin-right: -16px;
-  }
-  .scene-load-details {
-    padding: 16px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -232,7 +232,7 @@ function setup(url: string, rejectRun = "") {
         );
       }
       const match = url.pathname.match(
-        /\/runs\/(\w+)\/(trials|metrics|comparison-options)/,
+        /\/runs\/(\w+)(?:\/(trials|metrics|comparison-options))?$/,
       );
       if (!match) throw new Error("unexpected URL " + url);
       if (match[1] === rejectRun)
@@ -242,7 +242,12 @@ function setup(url: string, rejectRun = "") {
       const run = runs.find((r) => r.id === match[1]) || {
         ...runs[0],
         id: "c",
+        label: "模型 C",
       };
+      if (!match[2])
+        return new Response(
+          JSON.stringify({ items: [{ id: run.id, name: run.label }] }),
+        );
       if (match[2] === "comparison-options")
         return new Response(
           JSON.stringify({
@@ -277,6 +282,25 @@ function setup(url: string, rejectRun = "") {
 }
 
 describe("comparison workspace", () => {
+  it("loads official names on a direct link and requires a Trial when no Run aggregate exists", async () => {
+    const { calls, posts } = setup("/compare?runs=a,b");
+    await screen.findByText("模型 A", { selector: ".compare-run strong" });
+    expect(
+      screen.getByText("模型 B", { selector: ".compare-run strong" }),
+    ).toBeTruthy();
+    expect(calls).toContain("/api/runs/a");
+    expect(calls).toContain("/api/runs/b");
+    await screen.findByText(/此测试按轮次保存结果/);
+    expect(
+      (screen.getByLabelText("基准结果测试轮次") as HTMLSelectElement)
+        .selectedOptions[0].text,
+    ).toBe("请选择要比较的轮次");
+    expect(
+      (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(posts).toEqual([]);
+  });
   it("rejects a malformed URL threshold instead of submitting it as an unset limit", async () => {
     const rules = encodeURIComponent(
       JSON.stringify([
@@ -332,6 +356,19 @@ describe("comparison workspace", () => {
       expect(
         (screen.getByLabelText(retainedLabel) as HTMLSelectElement).value,
       ).toBe(retainedId);
+      await screen.findByText(/此测试按轮次保存结果/);
+      expect(
+        (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      fireEvent.change(
+        screen.getByLabelText(
+          changedRole === "baseline"
+            ? "基准结果测试轮次"
+            : "待比较结果测试轮次",
+        ),
+        { target: { value: "a2" } },
+      );
       await waitFor(() =>
         expect(
           (
@@ -351,7 +388,7 @@ describe("comparison workspace", () => {
       const specification = (
         posts[0] as { specification: Record<string, unknown> }
       ).specification;
-      expect(specification[changedRole + "_trial"]).toBeUndefined();
+      expect(specification[changedRole + "_trial"]).toBe("a2");
       expect(Object.values(specification)).not.toContain(oldTrial);
     },
   );
@@ -368,6 +405,8 @@ describe("comparison workspace", () => {
     );
     expect(calls.sort()).toEqual(
       [
+        "/api/runs/a",
+        "/api/runs/b",
         "/api/runs/a/metrics?window=overall",
         "/api/runs/a/trials",
         "/api/runs/b/metrics?window=overall",

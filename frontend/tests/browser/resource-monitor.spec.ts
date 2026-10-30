@@ -103,10 +103,7 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
     "cx",
     "117",
   );
-  for (const [name, width, height] of [
-    ["desktop", 1440, 1000],
-    ["mobile", 375, 812],
-  ] as const) {
+  for (const [name, width, height] of [["desktop", 1440, 1000]] as const) {
     await page.setViewportSize({ width, height });
     await gpu.scrollIntoViewIfNeeded();
     await expect

@@ -2,58 +2,6 @@
   min-width: 0;
   container-type: inline-size;
 }
-.result-dashboard-focus {
-  border: 1px solid var(--wb-line);
-  background: var(--wb-surface);
-}
-.result-focus-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  min-height: 42px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--wb-line);
-}
-.result-focus-controls label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 16px;
-  white-space: nowrap;
-}
-.result-focus-controls select {
-  max-width: 190px;
-  min-width: 0;
-  font: inherit;
-}
-.result-focus-state {
-  margin-left: auto;
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.result-dashboard-focus > .result-chart-card {
-  border: 0;
-}
-.result-dashboard-focus .result-chart-card > header {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 12px 12px 0;
-}
-.result-dashboard-focus .result-chart-card h3 {
-  margin: 0;
-  font-size: 12px;
-  line-height: 16px;
-}
-.result-dashboard-focus .result-chart-card header p {
-  min-height: 0;
-}
 .result-dashboard-support .result-chart-card > header {
   display: flex;
   align-items: baseline;
@@ -111,8 +59,8 @@
   line-height: 16px;
   color: var(--wb-ink);
   background: var(--wb-bg);
-  border: 1px solid var(--wb-line);
-  border-radius: 3px;
+  border: 1px solid var(--wb-control-line);
+  border-radius: var(--wb-control-radius);
 }
 .result-load-points {
   display: flex;
@@ -354,26 +302,6 @@
   }
 }
 @container (max-width: 540px) {
-  .result-focus-controls {
-    display: grid;
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1fr);
-    gap: 8px 8px;
-    padding: 8px 8px;
-  }
-  .result-focus-controls label {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-  }
-  .result-focus-controls select {
-    width: 100%;
-    min-height: 40px;
-    max-width: none;
-  }
-  .result-focus-state {
-    grid-column: 1 / -1;
-    margin-left: 0;
-  }
   .result-dashboard-controls {
     align-items: center;
     gap: 8px;

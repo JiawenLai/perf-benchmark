@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import content from "../../src/platform/homepage.config.json" with { type: "json" };
 
-for (const width of [1440, 768, 390]) {
+for (const width of [1440]) {
   test(`Platform dashboard ${width}px provides responsive demo controls and real navigation`, async ({
     page,
   }, testInfo) => {
@@ -80,14 +80,7 @@ for (const width of [1440, 768, 390]) {
       }),
     );
     for (let index = 1; index < nodes.length; index++) {
-      if (width < 700)
-        expect(nodes[index].y).toBeGreaterThan(nodes[index - 1].y);
-      else if (width < 1200 && index === 4) {
-        expect(nodes[index].y).toBeGreaterThan(nodes[index - 1].y);
-        expect(nodes[index].x).toBeCloseTo(nodes[index - 1].x, 0);
-      } else if (width < 1200 && index > 4)
-        expect(nodes[index].x).toBeLessThan(nodes[index - 1].x);
-      else expect(nodes[index].x).toBeGreaterThan(nodes[index - 1].x);
+      expect(nodes[index].x).toBeGreaterThan(nodes[index - 1].x);
     }
     const documentation = page.getByRole("link", {
       name: content.documentation.label,
@@ -126,15 +119,7 @@ for (const width of [1440, 768, 390]) {
       path: testInfo.outputPath(`platform-${width}.png`),
       fullPage: true,
     });
-    if (width < 768) {
-      await page.getByRole("button", { name: "打开导航" }).click();
-      await expect(page.getByRole("dialog")).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog")).not.toBeVisible();
-      await expect(
-        page.getByRole("button", { name: "打开导航" }),
-      ).toBeFocused();
-    }
+
     await page.getByRole("link", { name: "开始性能测试" }).first().click();
     await expect(page).toHaveURL(/#\/control$/);
     await expect(

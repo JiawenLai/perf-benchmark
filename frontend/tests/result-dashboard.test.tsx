@@ -81,7 +81,7 @@ afterEach(() => {
 });
 
 describe("final result load and metric semantics", () => {
-  it("shows one focus chart at a time, switches six formal views and retains all twelve full results", () => {
+  it("retains all twelve detailed result charts", () => {
     const rows = [
       row("a", "workload_rps", 12, "value", "req/s"),
       row("a", "workload_prompt", 120, "value", "tokens/s"),
@@ -102,67 +102,7 @@ describe("final result load and metric semantics", () => {
       rows,
       scopeLabels: { a: "轮次 A" },
     };
-    const onTrial = vi.fn();
-    const view = render(
-      <ResultDashboard {...props} presentation="focus" onTrial={onTrial} />,
-    );
-    expect(view.container.querySelectorAll(".result-chart-card")).toHaveLength(
-      1,
-    );
-    expect(screen.getByRole("region", { name: "吞吐与延迟" })).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Token 缓存" })).toBeNull();
-    const selector = screen.getByRole("combobox", { name: "主图" });
-    expect(within(selector).getAllByRole("option")).toHaveLength(6);
-    expect(screen.queryByRole("combobox", { name: "负载横轴" })).toBeNull();
-    const first = JSON.parse(
-      screen.getByTestId("dashboard-chart").getAttribute("data-figure")!,
-    );
-    expect(first.layout.height).toBe(350);
-    expect(first.data[0]).toMatchObject({
-      type: "scatter",
-      mode: "markers",
-      x: [12],
-      y: [600],
-    });
-    fireEvent.change(screen.getByRole("combobox", { name: "当前轮次" }), {
-      target: { value: "a" },
-    });
-    expect(onTrial).toHaveBeenCalledWith("a");
-    const figures = [];
-    for (const [value, title] of [
-      ["tradeoff", "吞吐与延迟"],
-      ["requests", "请求吞吐"],
-      ["tokens", "Token 吞吐"],
-      ["ttft", "TTFT"],
-      ["outcomes", "请求结果"],
-      ["occupancy", "并发与等待队列"],
-    ]) {
-      fireEvent.change(selector, { target: { value } });
-      expect(
-        view.container.querySelectorAll(".result-chart-card"),
-      ).toHaveLength(1);
-      expect(screen.getByRole("region", { name: title })).toBeTruthy();
-      expect(screen.getAllByTestId("dashboard-chart")).toHaveLength(1);
-      figures.push(
-        JSON.parse(
-          screen.getByTestId("dashboard-chart").getAttribute("data-figure")!,
-        ),
-      );
-    }
-    expect(figures.every((figure) => figure.layout.xaxis.type !== "date")).toBe(
-      true,
-    );
-    expect(
-      figures.some((figure) =>
-        figure.data.some((trace: { type: string }) => trace.type === "bar"),
-      ),
-    ).toBe(true);
-    expect(
-      figures.some((figure) =>
-        figure.data.some((trace: { type: string }) => trace.type === "scatter"),
-      ),
-    ).toBe(true);
-    view.rerender(<ResultDashboard {...props} />);
+    const view = render(<ResultDashboard {...props} />);
     expect(view.container.querySelectorAll(".result-chart-card")).toHaveLength(
       12,
     );
@@ -203,18 +143,18 @@ describe("final result load and metric semantics", () => {
     });
   });
 
-  it("keeps unavailable focus data empty without manufacturing a throughput and latency pair", () => {
+  it("keeps unavailable tradeoff data empty without manufacturing a throughput and latency pair", () => {
     render(
       <ResultDashboard
         id="run"
-        presentation="focus"
         trials={[trial("a", 2)]}
         rows={[row("a", "e2e", 0.6, "p99", "s")]}
         scopeLabels={{ a: "轮次 A" }}
       />,
     );
-    expect(screen.queryByTestId("dashboard-chart")).toBeNull();
-    expect(screen.getByRole("status").textContent).toContain(
+    const chart = within(screen.getByRole("region", { name: "吞吐与延迟" }));
+    expect(chart.queryByTestId("dashboard-chart")).toBeNull();
+    expect(chart.getByRole("status").textContent).toContain(
       "暂无可绘制的正式数值",
     );
     expect(

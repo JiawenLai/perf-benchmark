@@ -61,15 +61,3 @@
   font-size: 18px;
   line-height: 28px;
 }
-@media (max-width: 600px) {
-  .run-breadcrumb:has(.run-switcher) {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .run-switcher-popover {
-    width: 100%;
-    min-width: 240px;
-    max-width: calc(100vi - 48px);
-  }
-}

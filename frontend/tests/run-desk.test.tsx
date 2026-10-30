@@ -21,42 +21,16 @@ vi.mock("../src/Plot", () => ({
     />
   ),
 }));
+vi.mock("../src/MetricExplorer", () => ({
+  default: () => <div data-testid="result-overview" />,
+}));
 vi.mock("../src/ResultDashboard", () => ({
-  default: ({
-    presentation,
-    trials,
-    selectedTrial,
-    onTrial,
-  }: {
-    presentation?: "focus" | "support";
-    trials: { trial_id: string; name: string }[];
-    selectedTrial?: string;
-    onTrial?: (trial: string) => void;
-  }) => (
+  default: ({ presentation }: { presentation?: "support" }) => (
     <div
       data-testid={
-        presentation === "focus"
-          ? "result-overview"
-          : presentation === "support"
-            ? "result-support"
-            : "result-full"
+        presentation === "support" ? "result-support" : "result-full"
       }
-    >
-      {presentation === "focus" && (
-        <select
-          aria-label="高亮轮次"
-          value={selectedTrial || ""}
-          onChange={(event) => onTrial?.(event.target.value)}
-        >
-          <option value="">全部轮次</option>
-          {trials.map((trial) => (
-            <option key={trial.trial_id} value={trial.trial_id}>
-              {trial.name}
-            </option>
-          ))}
-        </select>
-      )}
-    </div>
+    />
   ),
 }));
 
@@ -302,14 +276,14 @@ describe("single-page benchmark desk", () => {
       expect(screen.queryByTestId("time-plot")).not.toBeInTheDocument();
       view.intersect(true);
       await waitFor(() =>
-        expect(screen.getAllByTestId("time-plot")).toHaveLength(7),
+        expect(screen.getAllByTestId("time-plot")).toHaveLength(4),
       );
       expect(screen.getByRole("tab", { name: "压测现场" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
       expect(screen.queryByTestId("result-overview")).not.toBeInTheDocument();
-      expect(view.urls("series")).toHaveLength(11);
+      expect(view.urls("series")).toHaveLength(8);
       expect(view.urls("stages")).toHaveLength(1);
       expect(
         new Set(
@@ -318,9 +292,6 @@ describe("single-page benchmark desk", () => {
       ).toEqual(
         new Set([
           "ttft",
-          "tpot",
-          "itl",
-          "e2e",
           "workload_completion",
           "actual_in_flight_concurrency",
           "input_tokens",
@@ -343,7 +314,7 @@ describe("single-page benchmark desk", () => {
       route: "/runs/run?panel=scene&trial=trial-2&from=100&to=200",
     });
     await waitFor(() =>
-      expect(screen.getAllByTestId("time-plot")).toHaveLength(7),
+      expect(screen.getAllByTestId("time-plot")).toHaveLength(4),
     );
     expect(screen.queryByTestId("result-overview")).not.toBeInTheDocument();
     expect(
@@ -353,6 +324,43 @@ describe("single-page benchmark desk", () => {
     ).toBe(true);
     expect(
       screen.queryByRole("button", { name: "暂停更新" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("restores scene metrics, statistics and disclosure from the URL after switching views", async () => {
+    desk({ route: "/runs/run?panel=scene&trial=trial-2" });
+    const first = await screen.findByRole("combobox", { name: "监控指标 1" });
+    fireEvent.change(first, { target: { value: "e2e" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "监控分布曲线" }), {
+      target: { value: "p90" },
+    });
+    fireEvent.click(screen.getByText("更多现场指标"));
+    const fourth = await screen.findByRole("combobox", { name: "监控指标 4" });
+    fireEvent.change(fourth, { target: { value: "input_tokens" } });
+    expect(screen.getByLabelText("页面地址").textContent).toContain(
+      "scene_statistics=p90",
+    );
+    expect(screen.getByLabelText("页面地址").textContent).toContain(
+      "scene_more=true",
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "测试结果" }));
+    await screen.findByTestId("result-overview");
+    fireEvent.click(screen.getByRole("tab", { name: "压测现场" }));
+    expect(
+      await screen.findByRole("combobox", { name: "监控指标 1" }),
+    ).toHaveValue("e2e");
+    expect(screen.getByRole("combobox", { name: "监控指标 4" })).toHaveValue(
+      "input_tokens",
+    );
+    expect(screen.getByRole("combobox", { name: "监控分布曲线" })).toHaveValue(
+      "p90",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "恢复默认指标" }));
+    expect(screen.getByRole("combobox", { name: "监控指标 1" })).toHaveValue(
+      "ttft",
+    );
+    expect(
+      screen.queryByRole("combobox", { name: "监控指标 4" }),
     ).not.toBeInTheDocument();
   });
 
@@ -389,7 +397,7 @@ describe("single-page benchmark desk", () => {
     }
     view.intersect(false);
     const before = view.fetch.mock.calls.length;
-    fireEvent.change(screen.getByRole("combobox", { name: "高亮轮次" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "测试轮次" }), {
       target: { value: "trial-2" },
     });
     await waitFor(() =>
@@ -412,7 +420,7 @@ describe("single-page benchmark desk", () => {
     await screen.findByRole("region", { name: "测试过程监控" });
     view.intersect(true);
     await waitFor(() =>
-      expect(screen.getAllByTestId("time-plot")).toHaveLength(7),
+      expect(screen.getAllByTestId("time-plot")).toHaveLength(4),
     );
     expect(screen.getByRole("region", { name: "请求与资源诊断摘要" })).toBe(
       summary,

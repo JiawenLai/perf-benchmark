@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Row } from "../src/api";
 import type { SceneObservation } from "../src/Plot";
 import TrafficFrameView from "../src/TrafficFrame";
@@ -125,6 +125,10 @@ it("retains the nominal ramp and hold after a two-second cancellation with only 
   expect(
     JSON.parse(screen.getByTestId("trend").getAttribute("data-observation")!),
   ).toMatchObject({ at: START + 2000 });
+  expect(
+    JSON.parse(screen.getByTestId("trend").getAttribute("data-observation")!),
+  ).toMatchObject({ from: START, to: START + 10000 });
+  fireEvent.click(screen.getByRole("button", { name: "查看完整计划" }));
   expect(
     JSON.parse(screen.getByTestId("trend").getAttribute("data-observation")!),
   ).toMatchObject({ from: START, to: START + 30000 });

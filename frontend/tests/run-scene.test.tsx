@@ -134,6 +134,15 @@ function app(
           stale={false}
           params={params}
           onTrial={onTrial}
+          onSettings={(values) =>
+            setParams((current) => {
+              const next = new URLSearchParams(current);
+              Object.entries(values).forEach(([key, value]) =>
+                next.set(key, value),
+              );
+              return next;
+            })
+          }
           onDiagnostic={onDiagnostic}
           onRange={range}
           metricControls={<button>切换统计范围</button>}
@@ -151,12 +160,28 @@ function urls(read: ReturnType<typeof vi.fn>) {
   return read.mock.calls.map(([url]) => url as URL);
 }
 async function ready() {
+  fireEvent.click(screen.getByText("更多现场指标"));
   await waitFor(() =>
     expect(screen.getAllByRole("button", { name: /^框选/ })).toHaveLength(6),
   );
 }
 
 describe("测试过程多指标监控", () => {
+  it("shows three primary charts and defers remaining reads until expanded", async () => {
+    const view = app();
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: /^框选/ })).toHaveLength(3),
+    );
+    expect(
+      urls(view.read)
+        .map((url) => url.searchParams.get("metric"))
+        .sort(),
+    ).toEqual(
+      ["ttft", "workload_completion", "actual_in_flight_concurrency"].sort(),
+    );
+    await ready();
+    expect(urls(view.read)).toHaveLength(6);
+  });
   it("mounts six distinct real series without querying removed stage data", async () => {
     const view = app();
     await ready();
@@ -280,13 +305,15 @@ describe("测试过程多指标监控", () => {
   it("keeps raw Trial identity and real diagnostic navigation available", async () => {
     const view = app();
     await ready();
-    const select = screen.getByRole("combobox", { name: "现场轮次" });
+    const select = screen.getByRole("navigation", { name: "现场轮次" });
     expect(
       within(select)
-        .getByRole("option", { name: "轮次 1 · 基准" })
-        .getAttribute("value"),
+        .getByRole("button", { name: /轮次 1 · 基准/ })
+        .getAttribute("title"),
     ).toBe("first");
-    fireEvent.change(select, { target: { value: "active" } });
+    fireEvent.click(
+      within(select).getByRole("button", { name: /轮次 2 · 高负载/ }),
+    );
     expect(view.onTrial).toHaveBeenCalledWith("active");
     expect(screen.getByRole("group", { name: "趋势时间范围" })).toBeTruthy();
     fireEvent.click(
@@ -357,6 +384,7 @@ describe("测试过程多指标监控", () => {
         );
       },
     });
+    fireEvent.click(screen.getByText("更多现场指标"));
     await waitFor(() => expect(signals).toHaveLength(4));
     expect(view.read).toHaveBeenCalledTimes(4);
     view.unmount();
@@ -366,6 +394,7 @@ describe("测试过程多指标监控", () => {
   });
   it("keeps the auxiliary metric distinct by default and preserves its statistics selector", async () => {
     const view = app({ preview: true });
+    fireEvent.click(screen.getByText("更多现场指标"));
     await waitFor(() =>
       expect(screen.getAllByRole("button", { name: /^框选/ })).toHaveLength(7),
     );

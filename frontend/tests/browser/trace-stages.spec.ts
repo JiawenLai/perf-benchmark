@@ -77,6 +77,7 @@ test("Trace stages committed lifecycle and waterfall keep keyboard expansion and
   await preparation.focus();
   await page.keyboard.press("Enter");
   await expect(preparation).toHaveAttribute("aria-expanded", "true");
+  await expect(preparation).toBeFocused();
   const preparationDetails = stages.getByRole("region", {
     name: "准备数据阶段详情",
   });
@@ -95,6 +96,7 @@ test("Trace stages committed lifecycle and waterfall keep keyboard expansion and
   await preparation.focus();
   await page.keyboard.press("Space");
   await expect(preparation).toHaveAttribute("aria-expanded", "false");
+  await expect(preparation).toBeFocused();
   await expect(page.locator(".scene-traffic")).toHaveAttribute(
     "data-state",
     "complete",
@@ -148,8 +150,20 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
   // Only the lifecycle state is injected over real committed fixture results.
   // This exercises display behavior, not a live serving/performance claim.
   const initialStages = await (await request.get(`${runPath}/stages`)).json();
+  const initialTrials = await (await request.get(`${runPath}/trials`)).json();
   let terminal = false;
   let stageError = false;
+  await page.route(
+    (url) => url.pathname === `${runPath}/trials`,
+    async (route) => {
+      const items = initialTrials.items.map((row: Row) => ({
+        ...row,
+        status: terminal ? "cancelled" : "running",
+        finished_at: terminal ? row.finished_at : null,
+      }));
+      await route.fulfill({ json: { ...initialTrials, items } });
+    },
+  );
   await page.route("**/api/runs/edges-64", async (route) => {
     const response = await route.fetch();
     const data = await response.json();
@@ -194,9 +208,19 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
   const stages = page.getByRole("region", { name: "运行阶段", exact: true });
   const current = stages.locator('[data-current="true"]');
   await expect(current).toHaveCount(1);
+  const execution = stages.getByRole("button", {
+    name: "执行测试",
+    exact: true,
+  });
+  await expect(execution).toBeVisible();
+  await expect(execution).toHaveAttribute("aria-expanded", "false");
   await expect(
-    current.getByRole("button", { name: "执行测试", exact: true }),
-  ).toBeVisible();
+    stages.getByRole("region", { name: "执行测试阶段详情", exact: true }),
+  ).toBeHidden();
+  await execution.focus();
+  await execution.press("Enter");
+  await expect(execution).toHaveAttribute("aria-expanded", "true");
+  await expect(execution).toBeFocused();
   // Running Run metadata may arrive before stage facts. Wait for the intended
   // stage snapshot rather than measuring that transient initial placeholder.
   await expect(
@@ -229,6 +253,7 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
   stageError = true;
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect(stages).toHaveAttribute("data-stale", "true");
+  await expect(execution).toHaveAttribute("aria-expanded", "true");
   expect(await animationName()).toBe("none");
   await expect(stages).toContainText("上次成功读取");
   stageError = false;
@@ -237,6 +262,7 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
   await expect(stages).toHaveAttribute("data-terminal", "true");
   await expect(stages).toHaveAttribute("data-stale", "false");
   await expect(current).toHaveCount(0);
+  await expect(execution).toHaveAttribute("aria-expanded", "true");
   await expect(stages).toContainText("已取消");
   await expect(page.locator(".scene-traffic")).toHaveAttribute(
     "data-state",
@@ -246,11 +272,11 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
   await noPlayback(page);
 });
 
-test("Trace stages mobile reduced motion preserves failed, cancelled and missing evidence", async ({
+test("Trace stages desktop reduced motion preserves failed, cancelled and missing evidence", async ({
   page,
   request,
 }, testInfo) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1440, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#/runs/edges-64?from=0&to=now");
   const stages = page.getByRole("region", { name: "运行阶段", exact: true });
@@ -264,7 +290,7 @@ test("Trace stages mobile reduced motion preserves failed, cancelled and missing
     );
   expect(stageAnimation.every((name) => name === "none")).toBe(true);
   await stages.screenshot({
-    path: testInfo.outputPath("run-stages-mobile-reduced-motion.png"),
+    path: testInfo.outputPath("run-stages-desktop-reduced-motion.png"),
   });
   for (const [status, label] of [
     ["failed", "失败"],
@@ -301,7 +327,7 @@ test("Trace stages mobile reduced motion preserves failed, cancelled and missing
     await noPlayback(page);
   }
   await page.locator(".trace-pane").screenshot({
-    path: testInfo.outputPath("trace-waterfall-mobile-reduced-motion.png"),
+    path: testInfo.outputPath("trace-waterfall-desktop-reduced-motion.png"),
   });
   await page.route(
     (url) => url.pathname === `${runPath}/stages`,

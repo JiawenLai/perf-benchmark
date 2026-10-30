@@ -60,16 +60,6 @@
 .load-stage[data-stage="ramp"] {
   color: var(--wb-warning);
 }
-@media (max-width: 600px) {
-  .load-summary {
-    grid-template-columns: 1fr;
-    gap: 16px;
-  }
-  .load-summary > div {
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--wb-border);
-  }
-}
 .result-load-schedule th,
 .result-load-schedule td {
   padding: 8px;
@@ -412,97 +402,4 @@
   padding: 48px 24px;
   color: var(--wb-muted);
   text-align: center;
-}
-@media (max-width: 1100px) {
-  .result-matrix-table th,
-  .result-matrix-table td {
-    padding-left: 12px;
-    padding-right: 12px;
-  }
-}
-@media (max-width: 760px) {
-  .results-workspace {
-    display: block;
-    margin-top: var(--wb-space);
-  }
-  .results-mode-nav {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 4px;
-    width: 100%;
-  }
-  .results-mode-nav button {
-    text-align: center;
-    padding: 12px 4px;
-  }
-  .results-kicker,
-  .results-context > div > p {
-    display: none;
-  }
-  .results-group-nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .results-group-nav button {
-    min-height: 40px;
-    padding: 8px 12px;
-    font-size: 12px;
-    line-height: 16px;
-  }
-  .results-group-nav button span {
-    display: none;
-  }
-  .results-group-nav button[aria-pressed="true"] {
-    box-shadow: none;
-    background: var(--wb-accent-soft);
-  }
-  .results-context {
-    gap: 12px;
-    padding: 0 0 12px;
-    margin-bottom: 16px;
-  }
-  .results-context h2 {
-    font-size: 18px;
-    line-height: 28px;
-    margin: 0;
-  }
-  .results-scope-controls {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-    width: 100%;
-    gap: 8px;
-  }
-  .results-toolbar > .results-scope-controls {
-    margin-left: 0;
-  }
-  .results-scope-controls > label,
-  .results-scope-controls .run-metric-controls label {
-    min-width: 0;
-    max-width: none;
-  }
-  .results-scope-controls select {
-    min-height: 40px;
-  }
-  .results-scope-controls .run-metric-controls {
-    display: grid;
-    gap: 4px;
-  }
-  .results-scope-controls .run-metric-controls > .state {
-    justify-self: start;
-    margin-bottom: 0;
-  }
-  .result-matrix-scope-heading {
-    margin-bottom: 12px;
-  }
-  .result-matrix-table {
-    min-width: 480px;
-  }
-  .result-matrix-table thead th:first-child {
-    width: 90px;
-  }
-  .result-matrix-evidence dl {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

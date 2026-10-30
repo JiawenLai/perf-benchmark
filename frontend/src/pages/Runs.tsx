@@ -124,9 +124,6 @@ export default function Runs() {
           >
             刷新
           </button>
-          <Link className="button primary" to="/control">
-            启动测试
-          </Link>
         </div>
       </header>
       <div className="run-center-summary" aria-label="测试数量">

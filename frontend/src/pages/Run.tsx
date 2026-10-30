@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -39,6 +40,7 @@ import { RunLoadView, SceneMetricPreview } from "../SceneCharts";
 import RunSwitcher from "../RunSwitcher";
 import RunStages from "../RunStages";
 import ResultSummary from "../ResultSummary";
+import MetricExplorer from "../MetricExplorer";
 import ResultMetrics, { RESULT_METRIC_GROUPS } from "../ResultMetrics";
 import "../results.css";
 import { windowLabel, trialLabel } from "../labels";
@@ -162,6 +164,24 @@ export default function Run({
     [id, trials.data?.items],
   );
   const query = Object.fromEntries(params);
+  useEffect(() => {
+    if (view !== "scene" || params.get("trial") || !trials.data?.items?.length)
+      return;
+    const items = trials.data.items;
+    const current =
+      items.find((item) =>
+        ["preparing", "starting", "started", "running"].includes(
+          text(item.status),
+        ),
+      ) ??
+      items.find((item) => item.status !== "pending") ??
+      items[0];
+    const next = new URLSearchParams(params);
+    next.set("trial", text(current.trial_id));
+    next.delete("selected_turn");
+    next.delete("timeline_page");
+    setParams(next, { replace: true });
+  }, [view, params, trials.data, setParams]);
   const requestedSection = params.get("result_view");
   const resultSection =
     requestedSection === "metrics" || requestedSection === "details"
@@ -192,6 +212,11 @@ export default function Run({
       next.delete("timeline_page");
     }
     setParams(next);
+  };
+  const changeAnalysis = (values: Record<string, string>) => {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(values)) next.set(key, value);
+    setParams(next, { replace: true });
   };
   const applyRange = (from: string, to: string) => {
     const next = new URLSearchParams(params);
@@ -312,6 +337,8 @@ export default function Run({
   const resultSummary = row && resultsReady && (
     <ResultSummary
       rows={values.data?.items ?? []}
+      columns={params.get("columns")?.split(",")}
+      onColumns={(columns) => changeAnalysis({ columns: columns.join(",") })}
       scope={query.trial ? "trial" : "run"}
       scopeId={query.trial || id}
       onTrial={(trial) => {
@@ -527,8 +554,6 @@ export default function Run({
         <div className="desk-identity">
           <div className="run-breadcrumb">
             <Link to="/runs">测试中心</Link>
-            <span>/</span>
-            <span>BENCH DESK</span>
             <RunSwitcher id={id} name={row ? text(row.name) : undefined} />
           </div>
           <div className="desk-title">
@@ -689,6 +714,7 @@ export default function Run({
                     paused={paused}
                     params={params}
                     onTrial={(trial) => change("trial", trial)}
+                    onSettings={changeAnalysis}
                     onRange={range}
                     onDiagnostic={openDiagnostic}
                     metricControls={metricControl}
@@ -723,27 +749,25 @@ export default function Run({
                     <Suspense
                       fallback={<div className="empty">加载结果图表…</div>}
                     >
-                      <ResultDashboard
-                        presentation="focus"
-                        id={id}
+                      <MetricExplorer
                         trials={trials.data?.items ?? []}
                         rows={values.data?.items ?? []}
-                        scopeLabels={scopeLabels}
-                        selectedTrial={query.trial}
-                        onTrial={(trial) => change("trial", trial)}
-                        window={query.window || "overall"}
-                        state={text(values.data?.state)}
+                        params={params}
+                        onChange={changeAnalysis}
                       />
                     </Suspense>
                   </ChartBoundary>
-                  <RunLoadView
-                    id={id}
-                    trials={trials.data?.items ?? []}
-                    params={params}
-                    scopeLabels={scopeLabels}
-                    active={!terminal(row.status)}
-                    paused={paused}
-                  />
+                  <details className="result-process-details">
+                    <summary>查看各轮次过程曲线</summary>
+                    <RunLoadView
+                      id={id}
+                      trials={trials.data?.items ?? []}
+                      params={params}
+                      scopeLabels={scopeLabels}
+                      active={!terminal(row.status)}
+                      paused={paused}
+                    />
+                  </details>
                 </>
               )}
             </div>
@@ -758,16 +782,12 @@ export default function Run({
                   className="desk-activity"
                   aria-label={view === "scene" ? "更多过程指标" : "吞吐摘要"}
                 >
-                  <header className="desk-panel-heading">
-                    <h2>
-                      {view === "scene"
-                        ? "PULSE / 更多过程指标"
-                        : "THROUGHPUT / 请求吞吐"}
-                    </h2>
-                    <span>
-                      {view === "scene" ? "所选轮次与时段" : "各轮次 · req/s"}
-                    </span>
-                  </header>
+                  {view === "scene" && (
+                    <header className="desk-panel-heading">
+                      <h2>更多过程指标</h2>
+                      <span>所选轮次与时段</span>
+                    </header>
+                  )}
                   <ChartBoundary>
                     {view === "scene" ? (
                       <SceneMetricPreview

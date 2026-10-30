@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 
-for (const width of [1440, 390]) {
+for (const width of [1440]) {
   test(`Design upgrade ${width}px puts lifecycle stages before scoped results and preserves keyboard access`, async ({
     page,
     request,
   }, testInfo) => {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.setViewportSize({ width, height: 1000 });
     const response = await request.get(
       "/api/runs/edges-64/metrics?trial=edges-64%3Atrial&window=overall",
     );
@@ -44,7 +44,12 @@ for (const width of [1440, 390]) {
       ) {
         const displayed = fact.value * (fact.unit === "s" ? 1000 : 1);
         await expect(card.locator("strong")).toHaveText(
-          displayed.toLocaleString("zh-CN", { maximumSignificantDigits: 6 }),
+          displayed.toLocaleString(
+            "zh-CN",
+            Math.abs(displayed) > 0 && Math.abs(displayed) < 0.01
+              ? { maximumSignificantDigits: 3 }
+              : { maximumFractionDigits: 2 },
+          ),
         );
       } else {
         await expect(card).toContainText("不可用");
@@ -172,6 +177,11 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
     }
     await page.goto(`/control-test/#/compare?runs=${runs.join(",")}`);
     const compare = page.getByRole("button", { name: "比较结果", exact: true });
+    for (const name of ["基准结果测试轮次", "待比较结果测试轮次"]) {
+      const selector = page.getByRole("combobox", { name, exact: true });
+      await expect(selector.locator("option")).toHaveCount(2);
+      await selector.selectOption({ index: 1 });
+    }
     await expect(compare).toBeEnabled();
     const rule = page.getByRole("group", { name: "比较指标 1" });
     await expect(
@@ -199,15 +209,15 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
     await page.screenshot({
       path: testInfo.outputPath("formal-comparison.png"),
     });
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 1440, height: 844 });
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBe(390);
+    ).toBe(1440);
     await page.screenshot({
-      path: testInfo.outputPath("comparison-mobile.png"),
+      path: testInfo.outputPath("comparison-desktop.png"),
     });
     await rule.screenshot({
-      path: testInfo.outputPath("comparison-rule-mobile.png"),
+      path: testInfo.outputPath("comparison-rule-desktop.png"),
     });
     await page.goto("/control-test/#/runs/" + runs[0]);
     await expect(page.locator(".notice.warning")).toContainText("测试已取消");

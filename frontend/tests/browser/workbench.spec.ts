@@ -29,11 +29,11 @@ const metricNames: Record<string, string> = {
 };
 const defaultSceneMetrics = [
   "ttft",
+  "workload_completion",
+  "actual_in_flight_concurrency",
   "tpot",
   "itl",
   "e2e",
-  "workload_completion",
-  "actual_in_flight_concurrency",
   "input_tokens",
 ];
 const loadSceneMetrics = [
@@ -55,6 +55,12 @@ const scalarMetrics = new Set([
 ]);
 
 async function assertSceneCharts(page: Page, mainMetric = "ttft", prefix = "") {
+  const more = page.getByText("更多现场指标", { exact: true });
+  if (
+    (await more.getAttribute("aria-expanded")) === "false" ||
+    !(await more.evaluate((el) => el.parentElement?.hasAttribute("open")))
+  )
+    await more.click();
   const panels = page.locator(".scene-monitor-card, .scene-metric-preview");
   await expect(page.locator(".scene-monitor-card")).toHaveCount(6);
   await expect(page.locator(".scene-metric-preview")).toHaveCount(1);
@@ -138,7 +144,7 @@ async function assertResultCharts(page: Page) {
     .split("?")[0]
     .endsWith("/results");
   const dashboard = page.locator(
-    fullResults ? ".result-dashboard" : ".result-dashboard-focus",
+    fullResults ? ".result-dashboard" : ".metric-explorer",
   );
   await expect(dashboard).toBeVisible();
   // The shared load panel precedes this lazy chart region; scroll it into view
@@ -146,14 +152,14 @@ async function assertResultCharts(page: Page) {
   await dashboard.scrollIntoViewIfNeeded();
   await expect(
     dashboard.getByRole("combobox", {
-      name: fullResults ? "负载横轴" : "主图",
+      name: fullResults ? "负载横轴" : "横轴负载",
       exact: true,
     }),
   ).toBeVisible();
   if (fullResults) {
     await expect(dashboard.locator(".result-chart-card")).toHaveCount(12);
   } else {
-    await expect(dashboard.locator(".result-chart-card")).toHaveCount(1);
+    await expect(dashboard.locator(".js-plotly-plot")).toHaveCount(1);
     await expect(
       page.locator(".result-dashboard-support .result-chart-card"),
     ).toHaveCount(1);
@@ -231,7 +237,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   request,
 }, testInfo) => {
   const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
   let active = 0,
     peak = 0,
     completed = 0;
@@ -261,10 +267,12 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   await expect(
     page.getByRole("tab", { name: "测试结果", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
+  await page.getByText("查看各轮次过程曲线", { exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "负载与响应", exact: true }),
   ).toBeVisible();
   const load = page.locator(".traffic-frame").first();
+  await load.scrollIntoViewIfNeeded();
   await expect(page.locator(".scene-traffic")).toHaveAttribute(
     "data-state",
     "complete",
@@ -318,12 +326,14 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   const trialResponse = await request.get("/api/runs/edges-64/trials");
   expect(trialResponse.ok()).toBe(true);
   const trial = (await trialResponse.json()).items[0];
-  const trialChoice = scene.getByRole("combobox", {
+  const trialChoice = scene.getByRole("navigation", {
     name: "现场轮次",
     exact: true,
   });
-  await trialChoice.selectOption(trial.trial_id);
-  await expect(trialChoice).toHaveValue(trial.trial_id);
+  await trialChoice.getByTitle(trial.trial_id, { exact: true }).click();
+  await expect(
+    trialChoice.getByTitle(trial.trial_id, { exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(
     new RegExp(`trial=${encodeURIComponent(trial.trial_id)}`),
   );
@@ -450,109 +460,15 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   await expect(scene).toHaveCount(0);
   await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
   await sceneTab.click();
-  await expect(trialChoice).toHaveValue(trial.trial_id);
+  await expect(
+    trialChoice.getByTitle(trial.trial_id, { exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("link", { name: "完整 Trace ↗", exact: true }).click();
   await expect(cards.first()).toHaveAttribute("aria-pressed", "true");
   expect(errors).toEqual([]);
 });
 
-test("mobile scene and selected request stay within the page width", async ({
-  page,
-}, testInfo) => {
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/tools/#/runs/edges-64?panel=scene&from=0&to=now");
-  await page.getByRole("button", { name: "打开导航" }).click();
-  const navigation = page.getByRole("navigation", {
-    name: "移动端平台导航",
-    exact: true,
-  });
-  for (const label of ["测试中心", "结果对比", "开始性能测试"]) {
-    await expect(
-      navigation.getByRole("link", { name: label, exact: true }),
-    ).toBeVisible();
-  }
-  await page.keyboard.press("Escape");
-  const scene = page.locator(".run-scene");
-  const cards = page.locator(".trace-request-card");
-  await expect(scene).toBeVisible();
-  const overflow = () =>
-    page.evaluate(
-      () => document.documentElement.scrollWidth - window.innerWidth,
-    );
-  await expect.poll(overflow).toBeLessThanOrEqual(1);
-  const trialChoice = scene.getByRole("combobox", {
-    name: "现场轮次",
-    exact: true,
-  });
-  const firstTrial = await trialChoice
-    .locator("option")
-    .nth(1)
-    .getAttribute("value");
-  expect(firstTrial).toBeTruthy();
-  await trialChoice.selectOption(firstTrial!);
-  await expect(trialChoice).toHaveValue(firstTrial!);
-  await page.getByRole("link", { name: "完整 Trace ↗", exact: true }).click();
-  await expect(cards.first()).toBeVisible();
-  await cards.first().click();
-  await expect(cards.first()).toHaveAttribute("aria-pressed", "true");
-  expect(
-    await cards.first().evaluate((element) => ({
-      transition: getComputedStyle(element).transitionDuration,
-      animation: getComputedStyle(element).animationName,
-    })),
-  ).toEqual({ transition: "0s", animation: "none" });
-  await expect(
-    page.locator(".trace-pane").getByText("正在展开执行证据…", { exact: true }),
-  ).toHaveCount(0);
-  await expect.poll(overflow).toBeLessThanOrEqual(1);
-  await page.screenshot({
-    path: testInfo.outputPath("scene-mobile.png"),
-    fullPage: true,
-  });
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
-  await page.getByRole("tab", { name: "测试结果", exact: true }).click();
-  await assertResultCharts(page);
-  await expect.poll(overflow).toBeLessThanOrEqual(1);
-  await page.screenshot({
-    path: testInfo.outputPath("results-dashboard-mobile.png"),
-    fullPage: false,
-  });
-  await page
-    .getByRole("link", { name: "全部图表与统计 ↗", exact: true })
-    .click();
-  await page.getByRole("tab", { name: "指标统计", exact: true }).click();
-  await expect(
-    page.getByRole("table", { name: "请求延迟 · 分布", exact: true }).first(),
-  ).toBeVisible();
-  await expect.poll(overflow).toBeLessThanOrEqual(1);
-  const meanHeader = page
-    .getByRole("table", { name: "请求延迟 · 分布", exact: true })
-    .first()
-    .getByRole("rowheader", { name: "Mean", exact: true });
-  await meanHeader.scrollIntoViewIfNeeded();
-  await meanHeader.evaluate((element) => {
-    const scroll = element.closest(".table-scroll");
-    if (scroll) scroll.scrollLeft = scroll.scrollWidth;
-  });
-  await expect(
-    page
-      .getByRole("table", { name: "请求延迟 · 分布", exact: true })
-      .first()
-      .getByRole("rowheader", { name: "Mean", exact: true }),
-  ).toBeInViewport({ ratio: 1 });
-  await page.screenshot({
-    path: testInfo.outputPath("results-matrix-mobile.png"),
-    fullPage: true,
-  });
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
-  await page.getByRole("tab", { name: "压测现场", exact: true }).click();
-  await page.getByRole("link", { name: "完整 Trace ↗", exact: true }).click();
-  await expect(cards.first()).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(overflow).toBeLessThanOrEqual(1);
-});
-
-test("scene controls stay with their data across desktop and mobile layouts", async ({
+test("scene controls stay with their data across desktop layouts", async ({
   page,
 }) => {
   await page.goto(
@@ -588,8 +504,10 @@ test("scene controls stay with their data across desktop and mobile layouts", as
   ).toBeVisible();
   await expect(scene.locator(".trace-pane")).toHaveCount(0);
   await expect(
-    overview.getByRole("combobox", { name: "现场轮次", exact: true }),
+    scene.getByRole("navigation", { name: "现场轮次", exact: true }),
   ).toBeVisible();
+  await expect(monitoring.locator(".scene-monitor-card")).toHaveCount(3);
+  await page.getByText("更多现场指标", { exact: true }).click();
   await expect(monitoring.locator(".scene-monitor-card")).toHaveCount(6);
   for (const [index, metric] of defaultSceneMetrics.slice(0, 6).entries()) {
     const select = monitoring.getByRole("combobox", {
@@ -606,7 +524,7 @@ test("scene controls stay with their data across desktop and mobile layouts", as
     trends.getByRole("combobox", { name: "现场指标", exact: true }),
   ).toHaveValue("input_tokens");
   await expect(trends).toBeVisible();
-  for (const width of [1440, 1280, 375]) {
+  for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const bounds = await Promise.all(
       [overview, monitoring, summary].map((element) => element.boundingBox()),
@@ -630,7 +548,7 @@ test("scene controls stay with their data across desktop and mobile layouts", as
   await expect(
     evidence.getByRole("combobox", { name: "请求状态", exact: true }),
   ).toBeVisible();
-  for (const width of [1440, 1280, 375]) {
+  for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(evidence.locator(".trace-request-card").first()).toBeVisible();
     await expect
@@ -1515,8 +1433,9 @@ test("subpath deployment, actual Plotly values and stable repeated navigation", 
         page.evaluate(
           () =>
             document.querySelectorAll(".js-plotly-plot").length -
-            document.querySelectorAll(".result-dashboard .js-plotly-plot")
-              .length -
+            document.querySelectorAll(
+              ".result-dashboard .js-plotly-plot, .metric-explorer .js-plotly-plot",
+            ).length -
             document.querySelectorAll(".traffic-trend .js-plotly-plot").length,
         ),
       )

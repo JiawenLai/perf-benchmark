@@ -7,8 +7,6 @@ import PlatformHeader from "./PlatformHeader";
 import InferenceField from "./InferenceField";
 import StagePipeline from "./StagePipeline";
 import content from "./homepage.config.json";
-import "@fontsource-variable/familjen-grotesk";
-import "@fontsource-variable/ibm-plex-sans";
 import "./cobalt-home.css";
 
 export default function PlatformPage() {

@@ -27,7 +27,7 @@ test("Mock demo: helpers stay collapsed until the demo menu is opened", async ({
   ).not.toBeVisible();
 });
 
-for (const width of [1440, 390]) {
+for (const width of [1440]) {
   test(`Result workflow: readable metrics and scoped request navigation at ${width}px`, async ({
     page,
   }) => {
@@ -179,12 +179,10 @@ test("Mock demo: populated results, metric search and both comparison scopes", a
     chart.getByRole("combobox", { name: "对照图统计值" }),
   ).toHaveValue("value");
   await page
-    .getByRole("combobox", { name: "测试轮次", exact: true })
-    .nth(0)
+    .getByRole("combobox", { name: "基准结果测试轮次", exact: true })
     .selectOption("demo-baseline:c8");
   await page
-    .getByRole("combobox", { name: "测试轮次", exact: true })
-    .nth(1)
+    .getByRole("combobox", { name: "待比较结果测试轮次", exact: true })
     .selectOption("demo-candidate:c8");
   const rules = page.getByRole("group", { name: "比较指标 1" });
   await expect(rules.getByRole("searchbox")).toBeVisible();
@@ -233,7 +231,7 @@ test("Mock demo: recover from empty, unavailable and resource gaps", async ({
   );
 });
 
-for (const width of [1440, 390]) {
+for (const width of [1440]) {
   test(`Mock demo: all populated pages at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const errors: string[] = [];

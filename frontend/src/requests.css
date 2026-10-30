@@ -65,10 +65,6 @@
   font-weight: 500;
 }
 
-.request-mobile-label {
-  display: none;
-}
-
 .request-unavailable {
   display: flex;
   flex-direction: column;
@@ -164,122 +160,6 @@
 
 .request-outside-page > .notice {
   margin-bottom: 0;
-}
-
-@media (max-width: 760px) {
-  .request-list,
-  .request-list > tbody {
-    display: block;
-    width: 100%;
-  }
-
-  .request-list > thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .request-list > tbody {
-    margin: 12px 0;
-    border: 1px solid var(--wb-line-soft);
-  }
-
-  .request-list .request-summary-row {
-    position: relative;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px 8px;
-    padding: 12px;
-  }
-
-  .request-list .request-summary-row > td {
-    display: block;
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-  }
-
-  .request-list .request-summary-row[data-selected="true"] {
-    background: var(--wb-accent-soft);
-    box-shadow: inset 2px 0 var(--wb-accent);
-  }
-
-  .request-summary-row[data-selected="true"] > td:first-child {
-    box-shadow: none;
-  }
-
-  .request-list .request-identity-cell {
-    grid-column: 1 / -1;
-    padding-right: 64px;
-  }
-
-  .request-state-cell {
-    grid-column: 1 / -1;
-  }
-
-  .request-mobile-label {
-    display: block;
-    color: var(--wb-muted);
-    font-size: 12px;
-    line-height: 16px;
-  }
-
-  .request-metric strong {
-    font-size: 12px;
-    line-height: 16px;
-  }
-
-  .request-action-cell {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-  }
-
-  .request-list .request-detail-row,
-  .request-list .request-detail-row > td {
-    display: block;
-    width: 100%;
-    min-width: 0;
-  }
-
-  .request-detail > .panel {
-    padding: 12px;
-  }
-
-  .request-detail .panel-head {
-    align-items: center;
-    gap: 8px;
-  }
-
-  .request-detail .panel-head > h2 {
-    font-size: 14px;
-    line-height: 20px;
-  }
-
-  .request-detail .panel-head > button {
-    flex-shrink: 0;
-  }
-
-  .request-detail-facts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .request-detail .table-scroll,
-  .request-detail pre {
-    max-width: 100%;
-  }
-
-  .requests-page > .toolbar > label {
-    min-width: 110px;
-  }
-
-  .request-detail .pager {
-    flex-wrap: wrap;
-  }
 }
 
 .request-list [hidden] {

@@ -103,10 +103,6 @@ it("keeps active tests above history with bounded reads and no fabricated progre
     "href",
     "/runs/run-active",
   );
-  expect(screen.getByRole("link", { name: "启动测试" })).toHaveAttribute(
-    "href",
-    "/control",
-  );
   expect(
     within(screen.getByLabelText("测试数量")).getByText("52"),
   ).toBeInTheDocument();

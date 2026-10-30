@@ -21,8 +21,7 @@ html:has(.platform-page, .workbench-page) {
   font-family: var(--wb-font-body);
   font-size: 16px;
   line-height: 1.5;
-  color-scheme: dark;
-  --platform-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  color-scheme: light;
 }
 .platform-header {
   background: var(--wb-bg);
@@ -37,8 +36,7 @@ html:has(.platform-page, .workbench-page) {
 .platform-header a {
   text-decoration: none;
 }
-.platform-header .platform-cta,
-.platform-menu .platform-cta {
+.platform-header .platform-cta {
   background: var(--wb-accent);
 }
 .platform-route {
@@ -52,63 +50,28 @@ html:has(.platform-page, .workbench-page) {
   color: var(--wb-accent);
   font-weight: 500;
 }
-.platform-menu .platform-route {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  min-height: 48px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  font-size: 14px;
-  line-height: 20px;
-  text-decoration: none;
-}
 .platform-route-label {
   color: inherit;
   font: inherit;
 }
-.platform-route-chevron {
-  margin-left: auto;
-  color: var(--wb-muted);
-}
-.platform-header :is(.platform-route-icon, .platform-route-chevron) {
-  display: none;
-}
-.platform-menu .platform-route.active {
-  color: var(--wb-accent);
-  background: var(--wb-accent-soft);
-  border-color: var(--wb-accent-line);
-}
-.platform-menu .platform-cta {
-  justify-content: space-between;
-  width: 100%;
-  min-height: 44px;
-  padding: 12px 16px;
-  font-size: 14px;
-}
-.platform-header button,
-.platform-menu button {
+.platform-header button {
   font: inherit;
 }
 .platform-header :is(a, button):focus-visible {
   outline: 2px solid var(--wb-accent);
   outline-offset: 4px;
 }
-.platform-page *,
-.platform-menu * {
+.platform-page * {
   box-sizing: border-box;
 }
 .platform-page a {
   text-decoration: none;
 }
-.platform-page button,
-.platform-menu button {
+.platform-page button {
   font: inherit;
   cursor: pointer;
 }
-.platform-page :is(button, a, select, summary):focus-visible,
-.platform-menu :is(button, a):focus-visible {
+.platform-page :is(button, a, select, summary):focus-visible {
   outline: 2px solid var(--wb-accent);
   outline-offset: 4px;
 }
@@ -144,13 +107,14 @@ html:has(.platform-page, .workbench-page) {
   justify-content: center;
   gap: 16px;
   min-height: 48px;
-  padding: 12px 24px;
+  padding: 10px 18px;
   background: var(--wb-accent);
-  border: 1px solid var(--wb-accent);
-  border-radius: 8px;
-  color: var(--wb-bg) !important;
+  border: 1px solid var(--wb-accent-hover);
+  border-radius: var(--wb-control-radius);
+  color: var(--wb-accent-ink) !important;
+  box-shadow: 0 3px 0 var(--cobalt-key-edge);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   transition:
     background 300ms var(--platform-ease),
     transform 500ms var(--platform-ease);
@@ -162,110 +126,6 @@ html:has(.platform-page, .workbench-page) {
   padding-block: 12px;
   color: var(--wb-ink);
   font-size: 14px;
-}
-.platform-icon-button {
-  padding: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 48px;
-  min-height: 48px;
-  background: transparent;
-  border: 1px solid var(--wb-line);
-  border-radius: 8px;
-  color: var(--wb-ink);
-}
-.platform-menu {
-  position: fixed;
-  inset: 0 0 0 auto;
-  width: min(320px, calc(100% - 24px));
-  max-width: 100%;
-  height: 100dvh;
-  max-height: 100dvh;
-  margin: 0 0 0 auto;
-  padding: 0;
-  border: 0;
-  border-left: 1px solid var(--wb-line);
-  border-radius: 16px 0 0 16px;
-  background: var(--wb-surface);
-  color: var(--wb-ink);
-  font-family: var(--wb-font-body);
-  overscroll-behavior: contain;
-}
-.platform-menu[open] {
-  display: flex;
-  flex-direction: column;
-}
-.platform-menu::backdrop {
-  background: var(--wb-overlay);
-}
-.platform-menu-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 80px;
-  padding: 16px 16px 16px 24px;
-  border-bottom: 1px solid var(--wb-line);
-}
-.platform-menu-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--wb-ink);
-  text-decoration: none;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-}
-.platform-menu-brand .platform-mark {
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
-  font-size: 16px;
-}
-.platform-menu-close {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  min-width: 40px;
-  height: 40px;
-  min-height: 40px;
-  padding: 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--wb-muted);
-}
-.platform-menu-links {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 24px 16px;
-}
-.platform-menu-navigation {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  gap: 0;
-}
-.platform-menu-footer {
-  margin-top: auto;
-  padding: 24px;
-  padding-bottom: max(24px, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--wb-line);
-}
-html:has(.platform-menu[open]) {
-  overflow-y: hidden;
-  scrollbar-gutter: stable;
-}
-@media (hover: hover) and (pointer: fine) {
-  .platform-menu .platform-route:not(.active):hover,
-  .platform-menu-close:hover {
-    background: var(--wb-hover);
-    color: var(--wb-ink);
-  }
 }
 .feature-panel {
   padding: 32px;
@@ -354,9 +214,9 @@ html:has(.platform-menu[open]) {
 }
 @media (hover: hover) and (pointer: fine) {
   .platform-cta:hover,
-  .platform-header .platform-cta:hover,
-  .platform-menu .platform-cta:hover {
+  .platform-header .platform-cta:hover {
     background: var(--wb-accent-hover);
+    transform: translateY(-1px);
   }
   .platform-route:hover,
   .platform-secondary:hover {
@@ -368,18 +228,8 @@ html:has(.platform-menu[open]) {
   }
 }
 .platform-cta:active {
-  transform: scale(0.98);
-}
-@media (max-width: 639px) {
-  .platform-container {
-    padding-inline: 24px;
-  }
-  .feature-panel {
-    padding: 24px;
-  }
-  .feature-panel h3 {
-    font-size: 20px;
-  }
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--cobalt-key-edge);
 }
 @media (prefers-reduced-motion: reduce) {
   .platform-page *,

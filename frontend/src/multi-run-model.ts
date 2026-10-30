@@ -1,5 +1,6 @@
 import type { Data } from "plotly.js";
 import type { Row } from "./api";
+import { CHART_INK } from "./chart-theme";
 import {
   displayUnit,
   displayValue,
@@ -145,7 +146,7 @@ export function multiRunChart(
             symbol: (["circle", "diamond", "square", "triangle-up"] as const)[
               index
             ],
-            line: { color: "#fffdf8", width: 1 },
+            line: { color: CHART_INK, width: 1 },
           },
           customdata: points.map((cell) => [
             cell.runLabel,

@@ -1,6 +1,7 @@
 import type { Data } from "plotly.js";
 import { numeric, type Row } from "./api";
 import { reasonLabel, stateLabel } from "./labels";
+import { CHART_COLORS, CHART_INK } from "./chart-theme";
 
 export type LoadAxis =
   "concurrency" | "request_rate" | "session_rate" | "trial";
@@ -10,14 +11,7 @@ export const LOAD_AXES: Record<LoadAxis, string> = {
   session_rate: "目标 Session rate（sessions/s）",
   trial: "独立轮次",
 };
-export const RESULT_COLORS = [
-  "#72e996",
-  "#a178ff",
-  "#efd44d",
-  "#ee4f79",
-  "#909099",
-  "#6bcfe1",
-];
+export const RESULT_COLORS = CHART_COLORS;
 export const objectRow = (value: unknown): Row =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Row)
@@ -103,7 +97,12 @@ export function displayValue(row?: Row): number | null {
     : value * (row.unit === "s" ? 1000 : row.unit === "ratio" ? 100 : 1);
 }
 export const formatResultNumber = (value: number) =>
-  value.toLocaleString("zh-CN", { maximumSignificantDigits: 6 });
+  value.toLocaleString(
+    "zh-CN",
+    Math.abs(value) > 0 && Math.abs(value) < 0.01
+      ? { maximumSignificantDigits: 3 }
+      : { maximumFractionDigits: 2 },
+  );
 export const missingReason = (row?: Row) =>
   row ? reasonLabel(row.reason ?? "metric_unavailable") : "未记录此统计值";
 
@@ -214,7 +213,7 @@ export function metricChart(
           !context.selected || context.selected === cell.trial ? 1 : 0.48,
         ),
         line: {
-          color: "#dfe7ec",
+          color: CHART_INK,
           width: points.map(({ cell }) =>
             context.selected === cell.trial ? 2 : 0,
           ),
@@ -295,7 +294,7 @@ export function latencyThroughputChart(
         color: RESULT_COLORS[index % RESULT_COLORS.length],
         size: context.selected === id ? 16 : 12,
         opacity: !context.selected || context.selected === id ? 0.95 : 0.4,
-        line: { color: "#dfe7ec", width: context.selected === id ? 2 : 0 },
+        line: { color: CHART_INK, width: context.selected === id ? 2 : 0 },
       },
       showlegend: false,
     };

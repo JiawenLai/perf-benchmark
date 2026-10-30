@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { numeric, type Row } from "./api";
 import { ChartBoundary } from "./components";
 import { loadMoment } from "./load-story";
@@ -43,6 +43,7 @@ export default function TrafficFrameView({
   range?: { from?: number; to?: number };
 }) {
   const moment = loadMoment(trial);
+  const [fullPlan, setFullPlan] = useState(false);
   const sessions = moment.unit === "sessions/s";
   const rate = moment.unit === "req/s" || sessions;
   const metric = sessions
@@ -108,13 +109,14 @@ export default function TrafficFrameView({
     };
   }, [series, metric, trial, from, to, rangeFrom, rangeTo, segmented]);
   // The observed interval does not shorten the nominal configured plan.
-  const chartObservation = observation
-    ? {
-        ...observation,
-        from: Math.min(observation.from, trend.start ?? observation.from),
-        to: Math.max(observation.to, trend.end ?? observation.to),
-      }
-    : undefined;
+  const chartObservation =
+    observation && fullPlan
+      ? {
+          ...observation,
+          from: Math.min(observation.from, trend.start ?? observation.from),
+          to: Math.max(observation.to, trend.end ?? observation.to),
+        }
+      : observation;
   const phases = [
     ["请求进入", frame.offered, "req/s"],
     ["首输出前", frame.before, "平均在途请求"],
@@ -168,13 +170,20 @@ export default function TrafficFrameView({
         </div>
       </div>
       <div className="traffic-trend">
+        <button
+          type="button"
+          aria-pressed={fullPlan}
+          onClick={() => setFullPlan(!fullPlan)}
+        >
+          {fullPlan ? "聚焦观测区间" : "查看完整计划"}
+        </button>
         <ChartBoundary>
           <Suspense fallback={<p className="muted">正在读取负载趋势…</p>}>
             <Plot
               rows={trend.rows}
               title="目标与实际负载"
               identity={`load:${frame.key}`}
-              height={250}
+              height={200}
               observation={chartObservation}
             />
           </Suspense>

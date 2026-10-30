@@ -122,3 +122,24 @@ it("names the ordinal and stored configuration without inventing load values", (
   expect(trialLabel({ ordinal: 0, name: "轮次 1" })).toBe("轮次 1");
   expect(trialLabel({ name: "自定义负载" })).toBe("自定义负载");
 });
+
+it("configures columns from recorded pairs and retains unavailable selections", () => {
+  const onColumns = vi.fn();
+  render(
+    <ResultSummary
+      rows={[metric("trial", "a", 1)]}
+      scope="run"
+      scopeId="r"
+      controls={null}
+      onTrial={vi.fn()}
+      columns={["e2e:p99", "ttft:p95"]}
+      onColumns={onColumns}
+    />,
+  );
+  const details = screen.getByText("显示指标（2）").closest("details")!;
+  details.open = true;
+  expect(within(details).getAllByRole("checkbox")).toHaveLength(2);
+  fireEvent.click(within(details).getByRole("checkbox", { name: /ttft:p95/ }));
+  expect(onColumns).toHaveBeenCalledWith(["e2e:p99"]);
+  expect(screen.getByRole("table")).toHaveTextContent("未记录此统计值");
+});

@@ -18,7 +18,8 @@ import { ErrorMessage } from "./components";
 import { MotionConfig } from "framer-motion";
 import WorkbenchShell from "./platform/WorkbenchShell";
 import "./styles.css";
-import "@fontsource-variable/geist";
+import "@fontsource-variable/familjen-grotesk";
+import "@fontsource-variable/ibm-plex-sans";
 import "./platform/platform.css";
 
 const PlatformPage = lazy(() => import("./platform/PlatformPage"));

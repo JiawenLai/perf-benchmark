@@ -1,13 +1,10 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Row } from "./api";
 import { CaretRightIcon } from "@phosphor-icons/react";
-import {
-  displayUnit,
-  displayValue,
-  formatResultNumber,
-  missingReason,
-} from "./result-dashboard-model";
+import { formatResultNumber, missingReason } from "./result-dashboard-model";
 import "./result-summary.css";
+import { metricOptions, metricDisplay } from "./metric-options";
+import "./metric-explorer.css";
 
 const METRICS = [
   ["workload_rps", "value", "请求吞吐"],
@@ -22,13 +19,30 @@ export default function ResultSummary({
   scope,
   controls,
   onTrial,
+  columns,
+  onColumns,
 }: {
   rows: Row[];
   scopeId: string;
   scope: "run" | "trial";
   controls: ReactNode;
   onTrial: (id: string) => void;
+  columns?: string[];
+  onColumns?: (columns: string[]) => void;
 }) {
+  const [search, setSearch] = useState("");
+  const options = metricOptions(rows);
+  const selected =
+    columns ?? METRICS.map(([metric, statistic]) => `${metric}:${statistic}`);
+  const metrics = selected.map((key) => {
+    const [metric, statistic] = key.split(":");
+    const preset = METRICS.find(([m, s]) => m === metric && s === statistic);
+    return [
+      metric,
+      statistic,
+      preset?.[2] ?? options.find((o) => o.key === key)?.label ?? key,
+    ];
+  });
   const trials = [
     ...new Map(
       rows
@@ -49,6 +63,51 @@ export default function ResultSummary({
         </div>
         <div className="result-summary-controls">{controls}</div>
       </header>
+      {onColumns && (
+        <details className="metric-column-editor">
+          <summary>显示指标（{selected.length}）</summary>
+          <label>
+            搜索指标
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="名称或指标 ID"
+            />
+          </label>
+          <div className="metric-column-options">
+            {[...new Set([...selected, ...options.map((o) => o.key)])]
+              .filter((key) =>
+                `${options.find((o) => o.key === key)?.label ?? ""} ${key}`
+                  .toLowerCase()
+                  .includes(search.toLowerCase()),
+              )
+              .map((key) => (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(key)}
+                    disabled={selected.includes(key) && selected.length === 1}
+                    onChange={(e) =>
+                      onColumns(
+                        e.target.checked
+                          ? [...selected, key]
+                          : selected.filter((k) => k !== key),
+                      )
+                    }
+                  />
+                  {options.find((o) => o.key === key)?.label ??
+                    `${key}（当前未记录）`}
+                </label>
+              ))}
+          </div>
+          <button
+            onClick={() => onColumns(METRICS.map(([m, s]) => `${m}:${s}`))}
+          >
+            恢复默认指标
+          </button>
+        </details>
+      )}
       {perTrial ? (
         <div className="table-scroll result-summary-trials">
           <table>
@@ -56,7 +115,7 @@ export default function ResultSummary({
             <thead>
               <tr>
                 <th scope="col">测试轮次</th>
-                {METRICS.map(([, , label]) => (
+                {metrics.map(([, , label]) => (
                   <th scope="col" key={label}>
                     {label}
                   </th>
@@ -77,7 +136,7 @@ export default function ResultSummary({
                       <CaretRightIcon size={14} aria-hidden="true" />
                     </button>
                   </th>
-                  {METRICS.map(([metric, statistic, label]) => {
+                  {metrics.map(([metric, statistic, label]) => {
                     const row = rows.find(
                       (row) =>
                         row.scope === "trial" &&
@@ -85,12 +144,16 @@ export default function ResultSummary({
                         row.metric === metric &&
                         row.statistic === statistic,
                     );
-                    const value = displayValue(row);
+                    const { value, unit } = metricDisplay(row);
                     return (
                       <td
-                        key={metric}
+                        key={`${metric}:${statistic}`}
                         data-label={label}
-                        title={value === null ? missingReason(row) : undefined}
+                        title={
+                          value === null
+                            ? missingReason(row)
+                            : `精确值：${row?.value_text ?? row?.value} ${row?.unit}`
+                        }
                       >
                         {value === null ? (
                           <span className="muted">
@@ -99,7 +162,7 @@ export default function ResultSummary({
                         ) : (
                           <>
                             <strong>{formatResultNumber(value)}</strong>{" "}
-                            <span className="muted">{displayUnit(row)}</span>
+                            <span className="muted">{unit}</span>
                           </>
                         )}
                       </td>
@@ -112,7 +175,7 @@ export default function ResultSummary({
         </div>
       ) : (
         <dl className="result-summary-values">
-          {METRICS.map(([metric, statistic, label]) => {
+          {metrics.map(([metric, statistic, label]) => {
             const row = rows.find(
               (row) =>
                 row.scope === scope &&
@@ -120,15 +183,15 @@ export default function ResultSummary({
                 row.metric === metric &&
                 row.statistic === statistic,
             );
-            const value = displayValue(row);
+            const { value, unit } = metricDisplay(row);
             return (
-              <div key={metric}>
+              <div key={`${metric}:${statistic}`}>
                 <dt>{label}</dt>
                 <dd>
                   <strong>
                     {value === null ? "不可用" : formatResultNumber(value)}
                   </strong>
-                  {value !== null && <span>{displayUnit(row)}</span>}
+                  {value !== null && <span>{unit}</span>}
                 </dd>
                 {value === null && <p>{missingReason(row)}</p>}
               </div>

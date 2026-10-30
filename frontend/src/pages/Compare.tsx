@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries } from "@tanstack/react-query";
 import { api, path, text, type Row, type Document } from "../api";
 import { ChartBoundary, ErrorMessage, Json, Panel, Table } from "../components";
 import RunPicker from "../RunPicker";
@@ -38,26 +38,17 @@ function unitGroups(rows: Row[]) {
 export default function Compare() {
   const [params, setParams] = useSearchParams();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [runNames, setRunNames] = useState<Record<string, string>>({});
-  const client = useQueryClient();
-  const catalogNames = Object.fromEntries(
-    client
-      .getQueriesData<Document>({
-        predicate: (query) =>
-          query.queryKey[0] === "run-picker" ||
-          (query.queryKey[0] === "api" &&
-            String(query.queryKey[1]).startsWith("/api/runs?")),
-      })
-      .flatMap(([, value]) =>
-        (value?.items || []).map((row) => [
-          String(row.id),
-          String(row.name ?? row.id),
-        ]),
-      ),
-  );
-  const runLabel = (id: string) => runNames[id] || catalogNames[id] || id;
   const identity = params.toString();
   const ids = selectedRuns(params);
+  const identities = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ["api", `/api/runs/${encodeURIComponent(id)}`],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api<Document>(`/api/runs/${encodeURIComponent(id)}`, signal),
+    })),
+  });
+  const runLabel = (id: string) =>
+    text(identities[ids.indexOf(id)]?.data?.items?.[0]?.name ?? id);
   const { baseline, candidate } = comparisonPair(params);
   let rules: Rule[] = [
     {
@@ -122,8 +113,9 @@ export default function Compare() {
   });
   const a = sources[ids.indexOf(baseline) * 2],
     b = sources[ids.indexOf(candidate) * 2];
-  const sourceError = sources.find((source) => source.error)?.error || null;
-  const sourcesPending = sources.some(
+  const sourceError =
+    [...identities, ...sources].find((source) => source.error)?.error || null;
+  const sourcesPending = [...identities, ...sources].some(
     (source) => source.isPending || source.isFetching,
   );
   const chartRuns = ids.map((id, index) => ({
@@ -132,6 +124,16 @@ export default function Compare() {
     trials: sources[index * 2]?.data?.items || [],
     metrics: sources[index * 2 + 1]?.data?.items || [],
   }));
+  const needsTrial = (id: string) => {
+    const metrics = sources[ids.indexOf(id) * 2 + 1]?.data?.items;
+    return (
+      !!metrics &&
+      !metrics.some((row) => row.scope === "run" && row.scope_id === id)
+    );
+  };
+  const missingTrial =
+    (needsTrial(baseline) && !params.get("baseline_trial")) ||
+    (needsTrial(candidate) && !params.get("candidate_trial"));
   const optionRequests =
     baseline && candidate && baseline !== candidate
       ? [baseline, candidate].flatMap((id, side) =>
@@ -289,10 +291,6 @@ export default function Compare() {
               onSelect={(row) => {
                 const id = String(row.id);
                 if (ids.includes(id) || ids.length >= 4) return;
-                setRunNames((names) => ({
-                  ...names,
-                  [id]: String(row.name ?? id),
-                }));
                 comparison.reset();
                 setParams(replaceRuns(params, [...ids, id]));
                 setPickerOpen(false);
@@ -306,7 +304,9 @@ export default function Compare() {
         <button
           type="button"
           onClick={() => {
-            void Promise.all(sources.map((source) => source.refetch()));
+            void Promise.all(
+              [...identities, ...sources].map((source) => source.refetch()),
+            );
           }}
         >
           重新加载对照数据
@@ -340,6 +340,7 @@ export default function Compare() {
                 rulesError ||
                 optionsError ||
                 optionsPending ||
+                missingTrial ||
                 !baseline ||
                 !candidate ||
                 baseline === candidate
@@ -436,10 +437,23 @@ export default function Compare() {
                     <label>
                       测试轮次
                       <select
+                        aria-label={`${label as string}测试轮次`}
+                        required={needsTrial(
+                          k === "baseline" ? baseline : candidate,
+                        )}
                         value={params.get(k + "_trial") || ""}
                         onChange={(e) => change(k + "_trial", e.target.value)}
                       >
-                        <option value="">整个测试任务的汇总</option>
+                        <option
+                          value=""
+                          disabled={needsTrial(
+                            k === "baseline" ? baseline : candidate,
+                          )}
+                        >
+                          {needsTrial(k === "baseline" ? baseline : candidate)
+                            ? "请选择要比较的轮次"
+                            : "整个测试任务的汇总"}
+                        </option>
                         {data?.items?.map((r) => (
                           <option
                             key={text(r.trial_id)}
@@ -455,6 +469,11 @@ export default function Compare() {
                 );
               })}
             </div>
+            {missingTrial && (
+              <p className="notice" role="status">
+                此测试按轮次保存结果。请分别选择基准和候选轮次；选择后再检查负载与测试条件是否可比。
+              </p>
+            )}
             <ComparisonRules
               rules={rules}
               catalogs={catalogs}
@@ -514,7 +533,8 @@ export default function Compare() {
                     !!sourceError ||
                     sourcesPending ||
                     !!optionsError ||
-                    optionsPending
+                    optionsPending ||
+                    missingTrial
                   }
                 >
                   比较结果

@@ -93,7 +93,7 @@ async function assertMetricUnits(page: Page, row: Row) {
   }
 }
 
-for (const width of [1440, 390]) {
+for (const width of [1440]) {
   test(`Requests inline ${width}px keeps detail nearby, units, keyboard focus and history`, async ({
     page,
     request,
@@ -120,7 +120,7 @@ for (const width of [1440, 390]) {
       e2e: 0.2,
       e2e_unit: "s",
     });
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -155,7 +155,7 @@ for (const width of [1440, 390]) {
 
     const firstButton = expandButton(page, firstId);
     // Move vertically only. Scrolling the button into view would silently
-    // scroll an old horizontal table and hide a mobile discoverability defect.
+    // scroll an old horizontal table and hide a desktop discoverability defect.
     const rowLayout = await summaryRow(page, firstId).evaluate((element) => {
       window.scrollBy({
         top: element.getBoundingClientRect().top - innerHeight / 3,
@@ -180,29 +180,14 @@ for (const width of [1440, 390]) {
         overflowingAncestors,
       };
     });
-    if (width === 390) {
-      // Begin with the trigger fully visible near the bottom. The product must
-      // reveal the opened detail; locator auto-scrolling must not mask this.
-      await firstButton.evaluate((element) => {
-        window.scrollBy({
-          top: element.getBoundingClientRect().bottom - (innerHeight - 12),
-          left: 0,
-          behavior: "instant",
-        });
-      });
-    }
+
     const buttonBounds = await firstButton.boundingBox();
     expect(buttonBounds).not.toBeNull();
     expect(buttonBounds!.x).toBeGreaterThanOrEqual(0);
     expect(buttonBounds!.x + buttonBounds!.width).toBeLessThanOrEqual(
       width + 1,
     );
-    if (width === 390) {
-      expect(buttonBounds!.y).toBeGreaterThan(844 * 0.6);
-      expect(buttonBounds!.y + buttonBounds!.height).toBeLessThanOrEqual(844);
-      expect(rowLayout.scrollWidth).toBeLessThanOrEqual(rowLayout.width + 1);
-      expect(rowLayout.overflowingAncestors).toEqual([]);
-    }
+
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth + 1,
@@ -212,47 +197,7 @@ for (const width of [1440, 390]) {
     await firstButton.focus();
     await page.keyboard.press("Enter");
     await assertInlineAndInViewport(page, firstId);
-    if (width === 390) {
-      const metricsTable = requestDetail(page, firstId).getByRole("table", {
-        name: "请求指标",
-        exact: true,
-      });
-      await expect(metricsTable).toBeVisible();
-      const metricsLayout = await metricsTable.evaluate((element) => {
-        const scroller = element.closest<HTMLElement>(".table-scroll");
-        if (!scroller)
-          throw new Error("Request metrics need a local table scroller");
-        const tableRect = element.getBoundingClientRect();
-        const scrollRect = scroller.getBoundingClientRect();
-        const previousLeft = scroller.scrollLeft;
-        scroller.scrollLeft = scroller.scrollWidth - scroller.clientWidth;
-        const reachableScrollLeft = scroller.scrollLeft;
-        scroller.scrollLeft = previousLeft;
-        return {
-          tableWidth: tableRect.width,
-          firstColumnWidth: element
-            .querySelector("tbody tr td")
-            ?.getBoundingClientRect().width,
-          scrollerWidth: scroller.clientWidth,
-          scrollWidth: scroller.scrollWidth,
-          overflowX: getComputedStyle(scroller).overflowX,
-          left: scrollRect.left,
-          right: scrollRect.right,
-          reachableScrollLeft,
-          pageWidth: document.documentElement.scrollWidth,
-        };
-      });
-      expect(metricsLayout.tableWidth).toBeGreaterThanOrEqual(600);
-      expect(metricsLayout.firstColumnWidth).toBeGreaterThanOrEqual(100);
-      expect(metricsLayout.scrollWidth).toBeGreaterThan(
-        metricsLayout.scrollerWidth,
-      );
-      expect(metricsLayout.overflowX).toMatch(/^(auto|scroll)$/);
-      expect(metricsLayout.reachableScrollLeft).toBeGreaterThan(0);
-      expect(metricsLayout.left).toBeGreaterThanOrEqual(0);
-      expect(metricsLayout.right).toBeLessThanOrEqual(width + 1);
-      expect(metricsLayout.pageWidth).toBeLessThanOrEqual(width + 1);
-    }
+
     expect(
       new URLSearchParams(page.url().split("?")[1]).get("selected_turn"),
     ).toBe(firstId);
@@ -373,7 +318,7 @@ test("Requests inline deep link shows an existing selected request outside the c
     page_size: "50",
   });
   const selected = String(secondPage.items[0].turn_id);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1440, height: 844 });
   await page.goto(requestsUrl({ selected_turn: selected }));
   const offPage = page.getByRole("region", {
     name: "当前页外的所选请求",
@@ -384,101 +329,9 @@ test("Requests inline deep link shows an existing selected request outside the c
   await expect(page.getByTestId("request-detail-row")).toHaveCount(0);
   await expect(page.getByRole("region", { name: /^请求详情 / })).toHaveCount(1);
   await page.screenshot({
-    path: testInfo.outputPath("requests-inline-off-page-mobile.png"),
+    path: testInfo.outputPath("requests-inline-off-page-desktop.png"),
     fullPage: true,
   });
-});
-
-test("Requests inline mobile embedded trace hides other row groups without empty gaps", async ({
-  page,
-  request,
-}, testInfo) => {
-  const fixture = await readDocument(request, "requests", {
-    ...defaultScope,
-    page_size: "50",
-  });
-  const selected = String(fixture.items[0].turn_id);
-  const detailDocument = await readDocument(request, "turn", {
-    turn_id: selected,
-  });
-  testInfo.annotations.push({
-    type: "synthetic-trace-link",
-    description:
-      "The real first Turn is given a synthetic valid Grafana route; its iframe is stubbed only to exercise the Requests embedded-trace layout.",
-  });
-  await page.route(
-    (url) =>
-      url.pathname === `${runPath}/turn` &&
-      url.searchParams.get("turn_id") === selected,
-    (route) =>
-      route.fulfill({
-        json: {
-          ...detailDocument,
-          items: detailDocument.items.map((row) => ({
-            ...row,
-            trace_url: "/d/perf-run?var-run=edges-64",
-          })),
-        },
-      }),
-  );
-  await page.route(
-    (url) => url.pathname === "/d/perf-run",
-    (route) =>
-      route.fulfill({
-        contentType: "text/html",
-        body: "<!doctype html><title>Synthetic trace layout fixture</title><p>Trace layout fixture</p>",
-      }),
-  );
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(requestsUrl());
-  await expandButton(page, selected).click();
-  await requestDetail(page, selected)
-    .getByRole("button", { name: "查看请求链路", exact: true })
-    .click();
-  const returnButton = requestDetail(page, selected).getByRole("button", {
-    name: "返回请求详情",
-    exact: true,
-  });
-  await expect(returnButton).toBeVisible();
-  const groups = page
-    .getByRole("table", { name: "请求", exact: true })
-    .locator(":scope > tbody");
-  await expect(groups).toHaveCount(fixture.items.length);
-  const groupLayout = await groups.evaluateAll((elements) =>
-    elements.map((element) => ({
-      turnId: element.querySelector<HTMLElement>(
-        '[data-testid="request-summary-row"]',
-      )?.dataset.turnId,
-      hidden: (element as HTMLElement).hidden,
-      height: element.getBoundingClientRect().height,
-    })),
-  );
-  expect(groupLayout.find((group) => group.turnId === selected)?.hidden).toBe(
-    false,
-  );
-  expect(
-    groupLayout
-      .filter((group) => group.turnId !== selected)
-      .every((group) => group.hidden && group.height === 0),
-  ).toBe(true);
-  await returnButton.click();
-  await expect(
-    page
-      .getByRole("table", { name: "请求", exact: true })
-      .locator(":scope > thead")
-      .getByRole("columnheader"),
-  ).toHaveCount(6);
-  await expect
-    .poll(() =>
-      groups.evaluateAll((elements) =>
-        elements.every(
-          (element) =>
-            !(element as HTMLElement).hidden &&
-            element.getBoundingClientRect().height > 0,
-        ),
-      ),
-    )
-    .toBe(true);
 });
 
 for (const [status, message] of [

@@ -30,15 +30,6 @@ const CONFIG: Partial<Config> = {
   ],
 };
 
-const FOCUS_CHARTS = [
-  ["tradeoff", "吞吐与延迟"],
-  ["requests", "请求吞吐"],
-  ["tokens", "Token 吞吐"],
-  ["ttft", "TTFT"],
-  ["outcomes", "请求结果"],
-  ["occupancy", "并发与等待队列"],
-] as const;
-
 const ResultFigure = memo(function ResultFigure({
   chart,
   identity,
@@ -54,6 +45,11 @@ const ResultFigure = memo(function ResultFigure({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const config = useMemo(
+    () => ({ ...CONFIG, displayModeBar: toolsOpen }),
+    [toolsOpen],
+  );
   useEffect(() => {
     if (!container.current) return;
     const observer = new IntersectionObserver(
@@ -77,7 +73,7 @@ const ResultFigure = memo(function ResultFigure({
       margin:
         height < 200
           ? { l: 48, r: 12, t: 22, b: 36 }
-          : { l: 57, r: 13, t: 38, b: 50 },
+          : { l: 57, r: 13, t: 38, b: 72 },
       xaxis: {
         ...CHART_THEME.xaxis,
         type: chart.category ? "category" : "linear",
@@ -115,6 +111,14 @@ const ResultFigure = memo(function ResultFigure({
       aria-label={title}
       style={{ minHeight: height }}
     >
+      <button
+        className="chart-tools-toggle"
+        type="button"
+        aria-pressed={toolsOpen}
+        onClick={() => setToolsOpen(!toolsOpen)}
+      >
+        图表工具
+      </button>
       {visible ? (
         <Suspense
           fallback={
@@ -129,9 +133,12 @@ const ResultFigure = memo(function ResultFigure({
           <Graph
             data={chart.traces}
             layout={layout}
-            config={CONFIG}
-            useResizeHandler
-            style={{ width: "100%", fontVariantNumeric: "tabular-nums" }}
+            config={config}
+            style={{
+              width: "100%",
+              height,
+              fontVariantNumeric: "tabular-nums",
+            }}
             onClick={click}
           />
         </Suspense>
@@ -286,12 +293,10 @@ export default function ResultDashboard({
   onTrial?: (trial: string) => void;
   window?: string;
   state?: string;
-  presentation?: "focus" | "support";
+  presentation?: "support";
 }) {
   const [requestedAxis, setRequestedAxis] = useState<LoadAxis | undefined>();
   const [statistic, setStatistic] = useState("p99");
-  const [focus, setFocus] =
-    useState<(typeof FOCUS_CHARTS)[number][0]>("tradeoff");
   const axes = useMemo(() => availableAxes(trials), [trials]);
   const axis =
     presentation === "support"
@@ -459,117 +464,6 @@ export default function ResultDashboard({
         />
       </div>
     );
-  if (presentation === "focus") {
-    const chart = {
-      tradeoff: {
-        title: "吞吐与延迟",
-        subtitle: "每个点为一个独立轮次 · 实测请求吞吐 × 请求总耗时",
-        chart: tradeoff,
-      },
-      requests: {
-        title: "请求吞吐",
-        subtitle: "目标负载 → 实测 req/s · 重复轮次独立保留",
-        chart: charts.requests,
-      },
-      tokens: {
-        title: "Token 吞吐",
-        subtitle: "输入与输出 · 同一正式统计窗口",
-        chart: charts.tokens,
-      },
-      ttft: {
-        title: "TTFT",
-        subtitle: "首个有效输出 · Mean / P90 / P99 · ms",
-        chart: charts.latency[0].chart,
-      },
-      outcomes: {
-        title: "请求结果",
-        subtitle: "成功 / 失败 / 取消 · 正式记录数",
-        chart: charts.outcomes,
-      },
-      occupancy: {
-        title: "并发与等待队列",
-        subtitle: "时间加权统计 · 目标负载对照",
-        chart: charts.occupancy,
-      },
-    }[focus];
-    return (
-      <div className="result-dashboard result-dashboard-focus">
-        <div className="result-focus-controls">
-          <label>
-            主图
-            <select
-              value={focus}
-              onChange={(event) => setFocus(event.target.value as typeof focus)}
-            >
-              {FOCUS_CHARTS.map(([value, title]) => (
-                <option key={value} value={value}>
-                  {title}
-                </option>
-              ))}
-            </select>
-          </label>
-          {focus === "tradeoff" ? (
-            <label>
-              延迟统计
-              <select
-                value={statistic}
-                onChange={(event) => setStatistic(event.target.value)}
-              >
-                <option value="am">Mean</option>
-                <option value="p90">P90</option>
-                <option value="p99">P99</option>
-              </select>
-            </label>
-          ) : (
-            <label>
-              负载横轴
-              <select
-                value={axis}
-                onChange={(event) =>
-                  setRequestedAxis(event.target.value as LoadAxis)
-                }
-              >
-                {axes.map((item) => (
-                  <option key={item} value={item}>
-                    {LOAD_AXES[item]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label title="联动关键结果与负载过程，图中保留全部轮次">
-            当前轮次
-            <select
-              value={selectedTrial || ""}
-              onChange={(event) => onTrial?.(event.target.value)}
-            >
-              <option value="">全部轮次</option>
-              {trials.map((trial) => (
-                <option
-                  key={String(trial.trial_id)}
-                  value={String(trial.trial_id)}
-                >
-                  {scopeLabels[String(trial.trial_id)] ??
-                    String(trial.name ?? trial.trial_id)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <span className="result-focus-state">
-            {trials.length} 个独立轮次 · {windowLabel(window)} ·{" "}
-            {stateLabel(state ?? rows[0]?.state ?? "尚无统计")}
-          </span>
-        </div>
-        <ChartCard
-          key={focus}
-          {...chart}
-          identity={`${identity}:${focus}:${statistic}`}
-          onTrial={onTrial}
-          height={350}
-        />
-      </div>
-    );
-  }
   return (
     <div className="result-dashboard">
       <div className="result-dashboard-controls">

@@ -64,9 +64,7 @@ export default function WorkbenchShell({
             <CaretRightIcon size={12} aria-hidden="true" />
             <span>{section}</span>
           </div>
-          <span className="lp:hidden lp:sm:inline">
-            汇总长期保留 · 请求明细保留七天
-          </span>
+          <span>汇总长期保留 · 请求明细保留七天</span>
         </div>
         {children}
       </motion.main>

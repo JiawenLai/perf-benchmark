@@ -62,7 +62,7 @@ test("Operation review clipboard denial gives feedback and can be retried", asyn
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1440, height: 844 });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -92,7 +92,7 @@ test("Operation review clipboard denial gives feedback and can be retried", asyn
   ).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    390,
+    1440,
   );
 });
 
@@ -121,7 +121,7 @@ test("Operation review task menu copies the selected task ID with success feedba
 test("Operation review request copy handles unavailable clipboard without leaking into another request", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1440, height: 844 });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -153,7 +153,7 @@ test("Operation review request copy handles unavailable clipboard without leakin
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    390,
+    1440,
   );
 });
 

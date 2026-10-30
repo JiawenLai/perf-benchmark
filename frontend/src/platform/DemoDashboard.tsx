@@ -84,7 +84,7 @@ export default function DemoDashboard() {
           演示数据
         </span>
       </div>
-      <div className="lp:grid lp:grid-cols-2 lp:gap-4 lp:p-6 lp:sm:grid-cols-4">
+      <div className="lp:grid lp:grid-cols-4 lp:gap-4 lp:p-6">
         {(["throughput", "ttft", "e2e"] as const).map((key) => (
           <div key={key}>
             <div className="lp:mb-2 lp:text-xs lp:text-muted">

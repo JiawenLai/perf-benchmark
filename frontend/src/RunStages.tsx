@@ -120,8 +120,7 @@ function StageGroup({
   const active = current && !STAGE_TERMINAL.has(status);
   const [manualOpen, setManualOpen] = useState<boolean>();
   const open =
-    manualOpen ??
-    (active || (!compact && (status === "failed" || status === "cancelled")));
+    manualOpen ?? (!compact && (status === "failed" || status === "cancelled"));
   const moment =
     group.id === "execute" && trial ? loadMoment(trial) : undefined;
   const ordinal = numeric(trial?.ordinal);
@@ -227,11 +226,14 @@ export default function RunStages({
     >
       <header className="run-stages-heading">
         <h2>运行阶段</h2>
+        <details className="run-stages-help">
+          <summary>口径说明</summary>
+          <p className="run-stages-note">
+            已提交的生命周期记录可重叠，分组不表示串行执行；阶段耗时不能相加。
+          </p>
+        </details>
         <Updated time={result.dataUpdatedAt} stale={outdated} />
       </header>
-      <p className="run-stages-note">
-        已提交的生命周期记录可重叠，分组不表示串行执行；阶段耗时不能相加。
-      </p>
       {result.isPending && !result.error && (
         <p className="run-stages-notice" role="status">
           正在读取阶段记录…

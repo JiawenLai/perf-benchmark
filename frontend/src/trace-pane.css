@@ -502,36 +502,6 @@
   }
 }
 
-@media (max-width: 480px) {
-  .trace-pane {
-    padding: 12px;
-    border-radius: var(--wb-radius);
-  }
-
-  .trace-coverage dl {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-  }
-
-  .trace-request-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .trace-request-tokens {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .trace-coverage dl > div {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .trace-coverage dd {
-    margin: 0;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .trace-pane *,
   .trace-pane *::before,

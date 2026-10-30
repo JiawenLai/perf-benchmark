@@ -436,11 +436,12 @@ function MetricPanel({
 }
 
 export function SceneMonitoring({
+  onSettings,
   active = false,
   trials = [],
   paused = false,
   ...props
-}: LoadViewProps) {
+}: LoadViewProps & { onSettings: (values: Record<string, string>) => void }) {
   const loadView = useSceneLoadView({
     id: props.id,
     params: props.params,
@@ -449,15 +450,44 @@ export function SceneMonitoring({
     trials,
     paused,
   });
-  const [metrics, setMetrics] = useState([
+  const defaults = [
     "ttft",
+    "workload_completion",
+    "actual_in_flight_concurrency",
     "tpot",
     "itl",
     "e2e",
-    "workload_completion",
-    "actual_in_flight_concurrency",
-  ]);
-  const [statistics, setStatistics] = useState("am,p99");
+  ];
+  const saved = props.params.get("scene_metrics")?.split(",");
+  const validMetrics = new Set(
+    chartGroups.flatMap((group) => [...group.metrics]),
+  );
+  const metrics = defaults.map((value, index) =>
+    saved?.[index] && validMetrics.has(saved[index] as never)
+      ? saved[index]
+      : value,
+  );
+  const statistics = props.params.get("scene_statistics") || "am,p99";
+  const setMetrics = (next: string[]) =>
+    onSettings({ scene_metrics: next.join(",") });
+  const setStatistics = (next: string) =>
+    onSettings({ scene_statistics: next });
+  const more = props.params.get("scene_more") === "true";
+  const metricPanel = (metric: string, index: number) => (
+    <MetricPanel
+      key={index}
+      {...props}
+      metric={metric}
+      statistics={statistics}
+      index={index}
+      observation={loadView.observation}
+      onMetric={(next) =>
+        setMetrics(
+          metrics.map((value, item) => (item === index ? next : value)),
+        )
+      }
+    />
+  );
   return (
     <section
       className="scene-monitoring"
@@ -483,24 +513,38 @@ export function SceneMonitoring({
           />
         </label>
         <span>10 秒桶 · 框选联动时段</span>
+        <button
+          onClick={() =>
+            onSettings({
+              scene_metrics: defaults.join(","),
+              scene_statistics: "am,p99",
+              scene_more: "",
+            })
+          }
+        >
+          恢复默认指标
+        </button>
       </div>
       <div className="scene-monitor-grid">
-        {metrics.map((metric, index) => (
-          <MetricPanel
-            key={index}
-            {...props}
-            metric={metric}
-            statistics={statistics}
-            index={index}
-            observation={loadView.observation}
-            onMetric={(next) =>
-              setMetrics((current) =>
-                current.map((value, item) => (item === index ? next : value)),
-              )
-            }
-          />
-        ))}
+        {metrics.slice(0, 3).map(metricPanel)}
       </div>
+      <details
+        className="scene-load-details"
+        open={more}
+        onToggle={(event) => {
+          if (event.currentTarget.open !== more)
+            onSettings({ scene_more: event.currentTarget.open ? "true" : "" });
+        }}
+      >
+        <summary>更多现场指标</summary>
+        {more && (
+          <div className="scene-monitor-grid">
+            {metrics
+              .slice(3)
+              .map((metric, index) => metricPanel(metric, index + 3))}
+          </div>
+        )}
+      </details>
     </section>
   );
 }

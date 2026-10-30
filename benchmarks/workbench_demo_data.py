@@ -1,5 +1,6 @@
 """Synthetic Workbench examples. These are UI fixtures, never serving evidence."""
 
+import asyncio
 from collections import Counter
 from contextlib import AsyncExitStack
 from dataclasses import asdict, fields, replace
@@ -23,6 +24,7 @@ from perf_benchmark.runtime.cancellation import CancellationToken
 
 NS = 1_000_000_000
 EXAMPLES = (
+    ("demo-lifecycle", "轮次切换 · 已完成 / 运行中 / 待运行", "running", 1.0, False, 0),
     ("demo-baseline", "基准 · 并发 4 / 8 / 16", "succeeded", 1.0, False, 0),
     ("demo-candidate", "候选 · 并发 4 / 8 / 16", "succeeded", 0.78, False, 0),
     ("demo-errors", "异常请求 · 失败、取消与重试", "failed", 1.15, True, 0),
@@ -123,15 +125,35 @@ async def build_demo(root):
             stack.push_async_callback(metrics.close)
             base_ns = NS
             for concurrency in ((4, 8, 16) if not edges else (8,)):
+                snapshot = identity == "demo-lifecycle"
+                trial_status = ("succeeded" if concurrency == 4 else "running" if concurrency == 8 else "pending") if snapshot else status
                 trial = Trial(id=f"{identity}:c{concurrency}", name=f"并发 {concurrency}", status="running",
                     ordinal=len(run.trial_ids),
                     started_at=(origin + timedelta(microseconds=(base_ns - NS) // 1000)).isoformat())
                 run.register_trial(trial)
+                if snapshot:
+                    trial.parameters["load_profile"] = {
+                        "mode": "closed_loop", "target_concurrency": concurrency,
+                        "load": {"ramp_up_s": 0, "hold_s": 3600},
+                    }
+                if trial_status == "pending":
+                    trial.status, trial.started_at = "pending", None
+                    await saver.write_trial(trial)
+                    run.observe_trial(trial)
+                    continue
                 trial.measurements.lifecycle.started_ns = base_ns
                 collector = await metrics.open_trial(trial)
+                if trial_status == "running":
+                    collector.record_load_started(base_ns)
                 await saver.write_trial(trial)
-                events = trial_events(trial.id, origin, base_ns, concurrency, speed, edges)
+                events = trial_events(trial.id, origin, base_ns, concurrency, speed, edges,
+                                      count=32 if trial_status == "running" else 96)
                 for offset in range(0, len(events), 100):
+                    if trial_status == "running" and offset + 100 >= len(events):
+                        # Exercise the ordinary one-second incremental publish path
+                        # instead of finalizing an unfinished Trial for its charts.
+                        await metrics.writer.flush()
+                        await asyncio.sleep(1.05)
                     await collector.wait_for_headroom()
                     batch = events[offset:offset + 100]
                     for event in batch:
@@ -142,44 +164,58 @@ async def build_demo(root):
                 attempts = [event for event in events if isinstance(event, AttemptFact)]
                 counts = Counter(event.status for event in turns)
                 last_ns = max(event.turn_completed_ns for event in turns)
-                trial.status = status
+                trial.status = trial_status
                 trial.error = "模拟异常请求" if edges else None
                 trial.session_count = trial.turn_count = len(turns)
                 trial.succeeded_turns = counts["succeeded"]
                 trial.failed_sessions = trial.failed_turns = counts["failed"]
                 trial.cancelled_sessions = trial.cancelled_turns = counts["cancelled"]
-                trial.finished_at = (origin + timedelta(microseconds=(last_ns - NS) // 1000)).isoformat()
-                trial.measurements.lifecycle.completed_ns = last_ns
-                fact = TrialFact(trial.id, status, LoadProfile("closed_loop", target_concurrency=concurrency),
+                trial.finished_at = None if trial_status == "running" else (origin + timedelta(microseconds=(last_ns - NS) // 1000)).isoformat()
+                trial.measurements.lifecycle.completed_ns = None if trial_status == "running" else last_ns
+                fact = None if trial_status == "running" else TrialFact(trial.id, trial_status, LoadProfile("closed_loop", target_concurrency=concurrency),
                     ResourceLimits(concurrency, concurrency, concurrency),
                     ComparisonPoint("mock-concurrency", "concurrency", concurrency), RepetitionPlan(),
                     TrialSchedulingFact(offered_sessions=len(turns), admitted_sessions=len(turns), completed_sessions=len(turns),
                         offered_attempts=len(attempts), admitted_attempts=len(attempts), completed_attempts=len(attempts),
                         offering_started_ns=base_ns, request_offering_finished_ns=max(t.request_ns for t in turns),
-                        session_offering_finished_ns=max(t.offered_ns for t in turns), demand_exhausted=True), execution_status=status)
+                        session_offering_finished_ns=max(t.offered_ns for t in turns), demand_exhausted=trial_status != "running"),
+                    execution_status=trial_status)
                 try:
-                    report = await collector.finalize(trial, fact)
-                    await saver.write_metric_points((*report.points, *report.groups))
-                    await saver.write_trial(trial, replace(fact, validity=report.validity))
+                    if trial_status == "running":
+                        # Commit observed requests and time buckets, but do not invent
+                        # the final distribution of an unfinished Trial.
+                        await saver.write_trial(trial)
+                    else:
+                        report = await collector.finalize(trial, fact)
+                        await saver.write_metric_points((*report.points, *report.groups))
+                        await saver.write_trial(trial, replace(fact, validity=report.validity))
                 finally:
                     await collector.close()
                 run.observe_trial(trial)
                 base_ns = last_ns + 2 * NS
             run.status, run.error = status, trial.error
             run.finished_at = trial.finished_at
-            run.measurements.lifecycle.completed_ns = last_ns
-            await saver.write_metric_points(await metrics.finalize(run))
+            run.measurements.lifecycle.completed_ns = None if status == "running" else last_ns
+            if status != "running":
+                await saver.write_metric_points(await metrics.finalize(run))
             settings = {"enabled": False, "trace_mode": "benchmark", "targets": {}}
             await saver.write_run_measurement("observation_mode", settings)
             await saver.write_run_measurement("observation", {"settings": settings, "clock": {
                 "monotonic_ns": NS, "unix_ns": int(origin.timestamp()) * NS, "uncertainty_ns": 0}})
             await saver.write_run_measurement("demo", {"synthetic": True, "seed": 42})
-            await saver.write_run_measurement("stages", {stage: {
+            stages = {stage: {
                 "plugin": plugin, "status": "failed" if edges and stage == "executor" else "completed",
                 "started_at": origin.isoformat(), "completed_at": run.finished_at,
                 "started_ns": NS, "completed_ns": last_ns, "duration_s": (last_ns - NS) / NS,
             } for stage, plugin in (("loader", "mock"), ("normalization", "openqa"), ("selector", "all"),
-                ("executor", "openai-chat"), ("scheduler", "turn-closed-loop"), ("metrics", "standard"), ("saver", "sqlite"), ("exporter", "html"))})
+                ("executor", "openai-chat"), ("scheduler", "turn-closed-loop"), ("metrics", "standard"), ("saver", "sqlite"), ("exporter", "html"))}
+            if status == "running":
+                for stage in ("executor", "scheduler", "metrics", "saver"):
+                    stages[stage].update(status="started", completed_at=None, completed_ns=None, duration_s=None)
+                stages.pop("exporter")
+                for stage in ("loader", "normalization", "selector"):
+                    stages[stage].update(completed_at=origin.isoformat(), completed_ns=NS, duration_s=0)
+            await saver.write_run_measurement("stages", stages)
             await saver.finalize(run)
         manifest.append({"id": identity, "name": name, "status": status, "started_at": run.started_at, "finished_at": run.finished_at})
     return manifest

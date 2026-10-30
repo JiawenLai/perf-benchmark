@@ -33,38 +33,16 @@ vi.mock("../src/Plot", () => ({
     <div data-testid={title === "目标与实际负载" ? "load-trend" : "plot"} />
   ),
 }));
+vi.mock("../src/MetricExplorer", () => ({
+  default: () => <div data-testid="result-dashboard" />,
+}));
 vi.mock("../src/ResultDashboard", () => ({
-  default: ({
-    presentation,
-    trials,
-    selectedTrial,
-    onTrial,
-  }: {
-    presentation?: "focus" | "support";
-    trials: { trial_id: string; name: string }[];
-    selectedTrial?: string;
-    onTrial?: (trial: string) => void;
-  }) => (
+  default: ({ presentation }: { presentation?: "support" }) => (
     <div
       data-testid={
         presentation === "support" ? "result-support" : "result-dashboard"
       }
-    >
-      {presentation === "focus" && (
-        <select
-          aria-label="高亮轮次"
-          value={selectedTrial || ""}
-          onChange={(event) => onTrial?.(event.target.value)}
-        >
-          <option value="">全部轮次</option>
-          {trials.map((trial) => (
-            <option key={trial.trial_id} value={trial.trial_id}>
-              {trial.name}
-            </option>
-          ))}
-        </select>
-      )}
-    </div>
+    />
   ),
 }));
 
@@ -323,7 +301,7 @@ describe("desk diagnostics and detail routes", () => {
       ),
     );
     expect(
-      (screen.getByRole("combobox", { name: "高亮轮次" }) as HTMLSelectElement)
+      (screen.getByRole("combobox", { name: "测试轮次" }) as HTMLSelectElement)
         .value,
     ).toBe("trial");
     expect(
@@ -449,7 +427,7 @@ describe("desk diagnostics and detail routes", () => {
     expect(screen.queryByTestId("plot")).toBeNull();
     expect(screen.getByTestId("load-trend")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "压测现场" }));
-    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(7));
+    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(4));
     expect(view.container.querySelector("iframe")).toBeNull();
     await openMonitor(view.container);
     await waitFor(() => expect(screen.queryByTestId("plot")).toBeNull());
@@ -462,7 +440,7 @@ describe("desk diagnostics and detail routes", () => {
       from: "100",
       to: "200",
       kiosk: "1",
-      theme: "dark",
+      theme: "light",
     });
     expect(url.searchParams.get("timezone")).toBe(
       Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -518,7 +496,7 @@ describe("desk diagnostics and detail routes", () => {
         ),
       ).toBe(true),
     );
-    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(7));
+    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(4));
     expect(
       new Set(
         view.fetch.mock.calls
@@ -528,9 +506,6 @@ describe("desk diagnostics and detail routes", () => {
     ).toEqual(
       new Set([
         "ttft",
-        "tpot",
-        "itl",
-        "e2e",
         "workload_completion",
         "actual_in_flight_concurrency",
         "input_tokens",
@@ -907,7 +882,7 @@ describe("desk diagnostics and detail routes", () => {
       to: "200",
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       kiosk: "1",
-      theme: "dark",
+      theme: "light",
     });
     expect(url.searchParams.has("var-session")).toBe(false);
     expect(screen.getByText(/Session 不是 Grafana 变量/)).toBeTruthy();
@@ -954,7 +929,7 @@ describe("desk diagnostics and detail routes", () => {
     expect(frame).not.toBeNull();
     expect(Object.fromEntries(new URL(frame.src).searchParams)).toMatchObject({
       "var-run": "run",
-      theme: "dark",
+      theme: "light",
       kiosk: "1",
     });
     expect(

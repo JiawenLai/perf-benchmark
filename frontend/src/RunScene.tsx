@@ -3,6 +3,7 @@ import { text, type Row } from "./api";
 import { Value } from "./components";
 import { metricHelp, windowLabel, trialLabel } from "./labels";
 import { SceneMonitoring } from "./SceneCharts";
+import TrialBar from "./TrialBar";
 import "./run-scene.css";
 
 interface RunSceneProps {
@@ -14,6 +15,7 @@ interface RunSceneProps {
   stale: boolean;
   params: URLSearchParams;
   onTrial: (id: string) => void;
+  onSettings: (values: Record<string, string>) => void;
   onRange?: (from: number, to: number) => void;
   onDiagnostic: (relative?: string) => void;
   metricControls: ReactNode;
@@ -30,6 +32,7 @@ export default function RunScene({
   stale,
   params,
   onTrial,
+  onSettings,
   onRange,
   onDiagnostic,
   metricControls,
@@ -58,6 +61,7 @@ export default function RunScene({
   );
   return (
     <section className="run-scene" aria-label="性能测试工作区">
+      <TrialBar trials={trials} selected={selected} onSelect={onTrial} />
       <section className="scene-overview" aria-label="当前范围性能指标">
         <div
           className="scene-totals"
@@ -108,25 +112,6 @@ export default function RunScene({
             role="group"
             aria-label="指标统计口径"
           >
-            <label className="scene-trial-select">
-              轮次
-              <select
-                aria-label="现场轮次"
-                value={selected}
-                onChange={(event) => onTrial(event.target.value)}
-              >
-                <option value="">全部测试轮次</option>
-                {trials.map((trial) => (
-                  <option
-                    key={text(trial.trial_id)}
-                    value={text(trial.trial_id)}
-                    title={text(trial.name) + " · " + text(trial.trial_id)}
-                  >
-                    {trialLabel(trial)}
-                  </option>
-                ))}
-              </select>
-            </label>
             {metricControls}
             <div
               className="scene-time-controls"
@@ -149,17 +134,24 @@ export default function RunScene({
           </div>
         </div>
       </section>
-      <SceneMonitoring
-        id={id}
-        params={params}
-        active={["preparing", "starting", "started", "running"].includes(
-          text(run?.status),
-        )}
-        onRange={onRange}
-        scopeLabels={scopeLabels}
-        trials={trials}
-        paused={paused}
-      />
+      {selectedTrial?.status === "pending" ? (
+        <p className="scene-pending" role="status">
+          此轮次尚未开始，开始后显示负载与响应数据。
+        </p>
+      ) : (
+        <SceneMonitoring
+          onSettings={onSettings}
+          id={id}
+          params={params}
+          active={["preparing", "starting", "started", "running"].includes(
+            text(run?.status),
+          )}
+          onRange={onRange}
+          scopeLabels={scopeLabels}
+          trials={trials}
+          paused={paused}
+        />
+      )}
     </section>
   );
 }

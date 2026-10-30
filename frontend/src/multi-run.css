@@ -111,30 +111,6 @@
   margin-top: 4px;
   color: var(--wb-muted);
 }
-@media (max-width: 1050px) {
-  .compare-roster {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 620px) {
-  .compare-roster {
-    grid-template-columns: 1fr;
-  }
-  .multi-run-window {
-    white-space: normal;
-  }
-  .multi-run-controls {
-    align-items: stretch;
-  }
-  .multi-run-controls label {
-    min-width: 0;
-    flex: 1 1 100%;
-  }
-  .multi-run-charts .panel-head {
-    flex-direction: column;
-    gap: 8px;
-  }
-}
 .comparison-conditions {
   margin-bottom: 16px;
 }

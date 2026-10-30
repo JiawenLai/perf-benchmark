@@ -45,9 +45,6 @@ function RequestMetricValue({ row, name }: { row: Row; name: RequestMetric }) {
   const available = numeric(row[name]) !== null;
   return (
     <span className="request-metric" data-metric={name}>
-      <span className="request-mobile-label" aria-hidden="true">
-        {name.toUpperCase()}
-      </span>
       {available ? (
         <strong>{metricText(row, name)}</strong>
       ) : (

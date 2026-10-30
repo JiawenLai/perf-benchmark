@@ -196,7 +196,6 @@ export default function MultiRunCharts({ runs }: { runs: ComparedRun[] }) {
                   scrollZoom: false,
                   modeBarButtonsToRemove: ["lasso2d", "select2d"],
                 }}
-                useResizeHandler
                 style={{ width: "100%", height: 340 }}
               />
             </div>

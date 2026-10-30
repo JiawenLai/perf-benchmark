@@ -2,6 +2,8 @@ import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { Component } from "react";
 import CopyButton from "./CopyButton";
+import { metricDisplay } from "./metric-options";
+import { formatResultNumber } from "./result-dashboard-model";
 import { ApiError, numeric, text, type Row } from "./api";
 import {
   conditionLabel,
@@ -49,7 +51,8 @@ export function State({ value }: { value: unknown }) {
 }
 export function Value({ row }: { row: Row }) {
   const available = row.availability === "available" && row.value != null;
-  const number = numeric(row.value);
+  const display = metricDisplay(row);
+  const number = display.value;
   return (
     <span
       title={`${text(row.value_text ?? row.value)} ${text(row.unit)} · ${text(row.source)} · ${text(row.formula_version)}`}
@@ -59,11 +62,9 @@ export function Value({ row }: { row: Row }) {
           <strong>
             {number == null
               ? text(row.value_text ?? row.value)
-              : number.toLocaleString(undefined, {
-                  maximumSignificantDigits: 6,
-                })}
+              : formatResultNumber(number)}
           </strong>{" "}
-          <small>{text(row.unit)}</small>
+          <small>{display.unit}</small>
         </>
       ) : (
         <span className="muted">暂无数值 · {reasonLabel(row.reason)}</span>

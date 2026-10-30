@@ -39,16 +39,12 @@ export default function InferenceField({
       length: number;
     }[] = [];
     const ramp = " .:-=+*#%@";
-    const font = () =>
-      `${width <= 700 ? 12 : 13}px "SFMono-Regular", Consolas, monospace`;
+    const font = () => '13px "SFMono-Regular", Consolas, monospace';
     const wave = (x: number, lane: number) => {
-      const mobile = width <= 700;
-      const top = mobile ? height - 350 : height * 0.14;
-      const span = mobile ? 260 : height * 0.68;
+      const top = height * 0.14;
+      const span = height * 0.68;
       return (
-        top +
-        (span * (lane + 0.5)) / 4 +
-        Math.sin(x / 170 + lane * 1.8) * (mobile ? 12 : 26)
+        top + (span * (lane + 0.5)) / 4 + Math.sin(x / 170 + lane * 1.8) * 26
       );
     };
     const paint = () => {

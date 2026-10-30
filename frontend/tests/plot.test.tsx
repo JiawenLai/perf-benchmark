@@ -339,6 +339,7 @@ describe("truthful empty chart presentation", () => {
     const scene = (items: Row[], updatedAt: number) => (
       <QueryClientProvider client={client}>
         <RunScene
+          onSettings={() => {}}
           id="run"
           run={{ status: "running", succeeded_turns: updatedAt }}
           trials={items}
@@ -359,7 +360,7 @@ describe("truthful empty chart presentation", () => {
     );
     fireEvent.load(document.head.querySelector("script[src]")!);
     await waitFor(() =>
-      expect(screen.getAllByTestId("plotly-graph")).toHaveLength(7),
+      expect(screen.getAllByTestId("plotly-graph")).toHaveLength(4),
     );
     const count = graphRenders.length;
     view.rerender(scene(trials, 2));

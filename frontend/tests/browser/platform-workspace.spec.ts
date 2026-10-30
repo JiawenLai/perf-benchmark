@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-for (const width of [1440, 390]) {
+for (const width of [1440]) {
   test(`Platform workspace ${width}px keeps the design and navigation across operational pages`, async ({
     page,
   }, testInfo) => {
@@ -20,6 +20,21 @@ for (const width of [1440, 390]) {
       await page.goto(`/#${path}`);
       await expect(page.locator("h1").first()).toBeVisible();
       await expect(page.locator(".workbench-main")).toHaveCSS("opacity", "1");
+      // Direct entry must load the same theme without visiting the homepage first.
+      await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+      await expect(page.locator(".workbench-page")).toHaveCSS(
+        "background-color",
+        "rgb(248, 250, 252)",
+      );
+      await expect(page.locator(".workbench-page")).toHaveCSS(
+        "color",
+        "rgb(20, 29, 44)",
+      );
+      expect(
+        await page
+          .locator(".workbench-page")
+          .evaluate((element) => getComputedStyle(element).fontFamily),
+      ).toContain("IBM Plex Sans Variable");
       await expect(
         page.getByRole("link", {
           name: "perf-benchmark 平台概览",
@@ -33,20 +48,7 @@ for (const width of [1440, 390]) {
           ),
         )
         .toBeLessThanOrEqual(1);
-      if (width === 390) {
-        await page.getByRole("button", { name: "打开导航" }).click();
-        const dialog = page.getByRole("dialog", {
-          name: "平台导航",
-          exact: true,
-        });
-        await expect(
-          dialog.getByRole("link", { name: "测试中心", exact: true }),
-        ).toBeVisible();
-        await page.keyboard.press("Escape");
-        await expect(
-          page.getByRole("button", { name: "打开导航" }),
-        ).toBeFocused();
-      }
+
       if (["runs", "control", "compare", "results", "requests"].includes(name))
         await page.screenshot({
           path: testInfo.outputPath(`${name}-${width}.png`),

@@ -5,6 +5,7 @@ import { metricLabel, reasonLabel } from "./labels";
 import { formatResultNumber, objectRow } from "./result-dashboard-model";
 import type { SceneObservation } from "./Plot";
 import { plannedLoadRows } from "./load-trend";
+import { CHART_REGIONS } from "./chart-theme";
 
 const Plot = lazy(() => import("./Plot"));
 const phases: Record<string, string> = {
@@ -136,7 +137,7 @@ export default function LoadSchedule({
                   from: start,
                   to: holdStart,
                   label: `爬坡 · ${ramp} 秒`,
-                  color: "rgba(239, 212, 77, 0.07)",
+                  color: CHART_REGIONS.ramp,
                 },
               ]
             : []),
@@ -144,7 +145,7 @@ export default function LoadSchedule({
             from: holdStart,
             to: end,
             label: `保持 · ${holding} 秒`,
-            color: "rgba(114, 233, 150, 0.07)",
+            color: CHART_REGIONS.hold,
           },
         ]
       : undefined;
