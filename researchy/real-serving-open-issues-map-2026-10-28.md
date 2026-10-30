@@ -1,6 +1,6 @@
-# Real-serving open-issues map — RS-1, RS-3, RS-9, RS-10, RS-11, and RS-12
+# Real-serving open-issues map — RS-1, RS-3, RS-9, RS-10, RS-11, and RS-12, plus LR-1
 
-The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. RS-11 is recorded against tip `26cfc87866c68aaf0d750c4b033c8b7178be7448`. RS-12 is recorded against tip `aa0f3921536e8834b426470cfd47f1604abaf594`. Sibling rows are not copied and are not work on these cards.
+The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. RS-11 is recorded against tip `26cfc87866c68aaf0d750c4b033c8b7178be7448`. RS-12 is recorded against tip `aa0f3921536e8834b426470cfd47f1604abaf594`. Sibling rows are not copied and are not work on these cards. LR-1 / W3-1 is recorded against tip `04b636e9ca760876d954e43559edc5a907bc995e`. That row points at live causal evidence. It does not reopen the Wave-2 rows above as undone.
 
 ## RS-1 — cross-tool TTFT
 
@@ -13,7 +13,7 @@ Published seven-tool means, especially some vLLM bench C4 groups, show a lower T
 | Lock | `researchy/ac-lock-2026-10-29-rs1-ttft-cross-tool.md` |
 | Notion | https://app.notion.com/p/40891aaf20ca8119a2d2defcf2010918 |
 
-CLEAR for this row is provenance: label the clocks and the first-output predicate, or mark the pair non-comparable. It is not a claim that every TTFT gap has been removed. RS-5 and RS-8 being done does not close RS-1.
+CLEAR for this row is provenance: label the clocks and the first-output predicate, or mark the pair non-comparable. It is not a claim that every TTFT gap has been removed. RS-5 and RS-8 being done does not close RS-1. Live same-request clock and send→first-output causal evidence is LR-1 / W3-1 (`ttft_live_causal`). This row stays RS-1 Soft-OK provenance and is not reopened.
 
 ## RS-3 — one AISBench wait
 
@@ -87,3 +87,18 @@ The published main comparison is all-success. A complete group in that compariso
 CLEAR for this row is fail/cancel population honesty plus per-interval ITL honesty (`fail_cancel_and_itl`). `clear_means` is `fail/cancel population honesty + per-interval ITL honesty`. `clear_does_not_mean` is `invent fail rate from all-success runs; invent ITL percentiles without persistence/rebuild; treat Event-ITL vs token-ITL mismatch as a product bug`. When the main comparison is all-success, Soft-OK is `success_only_not_fail_cancel` / `fail_cancel_contrast_pending` / `not_yet_accepted`, with no invented fail rate or cancel rate. When per-interval ITL was not persisted, Soft-OK is `itl_interval_not_persisted` / `itl_rebuild_pending`, with no invented p50, p99, or stddev. The event-versus-token denominator mismatch is Soft-OK `event_vs_token_itl_non_bug`. RS-1, RS-3, RS-9, RS-10, and RS-11 being done does not close RS-12.
 
 Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, embedding/rerank.
+
+## LR-1 / W3-1 — live same-request TTFT causal evidence
+
+RS-1 Soft-OK provenance stays closed. It labels published means as non-comparable. It does not record a live same-request clock or a send→first-output causal segment, so it does not close LR-1. The open row is still 「工具间 TTFT 差异」: vLLM bench is lower on some C4 groups while TPOT stays close, and the missing piece is still 同一请求时钟及发送/首输出语义的逐段对照. This card does not invent a TTFT and does not rewrite that table.
+
+| Item | Published source |
+| --- | --- |
+| Gap statement | `benchmarks/real_serving_validation_2026_10_28/comparison_tables_and_open_issues.md` (open row “工具间 TTFT 差异”) |
+| Run gather | `benchmarks/real_serving_validation_2026_10_28/RESULTS.md`, `vllm_seven_tool_results.md`, `sglang_seven_tool_results.md` |
+| Lock | `researchy/ac-lock-2026-10-30-lr1-ttft-causal.md` |
+| Notion | https://app.notion.com/p/40991aaf20ca81019f75d4ed5a3d1632 |
+| Tip | `04b636e9ca760876d954e43559edc5a907bc995e` |
+| Wave-3 | W3-1 only. dig HOLD. No LR-2, LR-3, or W3-4 through W3-7 |
+
+CLEAR for this row is the live causal evidence contract (`ttft_live_causal`). `clear_means` is `live same-request clock + send→first-output causal evidence`. `clear_does_not_mean` is `all cross-tool TTFT gaps gone; engine ranking; redo of RS-1 Soft-OK`. When the serving host is offline, Soft-OK is `offline` / `not_yet_accepted`, with a pointer at the required live check and no invented TTFT. An open port does not start a run. Wave-2 rows above stay recorded and are not reopened as undone.
