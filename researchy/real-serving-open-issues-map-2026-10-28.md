@@ -117,3 +117,19 @@ RS-9 Soft-OK stays closed and is not reopened. It labels DCP as unsupported on t
 | Wave-3 | W3-2 only. dig HOLD. No LR-3, or W3-4 through W3-7. No Cobalt, #114, or #115 |
 
 CLEAR for this row is the live on/off overhead contract (`obs_on_off_overhead`). `clear_means` is `same-condition Observation on/off overhead number or honest blocked_on_host`. `clear_does_not_mean` is `overhead is zero; DCP works on WSL; redo of RS-9 Soft-OK`. When this host cannot run the contrast, Soft-OK is `blocked_on_host` / `not_yet_accepted`, with a pointer at the required host and no invented overhead. An open port does not start a run. Wave-2 rows above stay recorded and are not reopened as undone. RS-9 Soft-OK stays closed and is not reopened.
+
+## LR-3 / W3-3 — live fail/cancel population and per-interval ITL
+
+RS-12 Soft-OK stays closed and is not reopened. It labels the published main comparison as all-success and labels per-interval ITL percentiles as not persisted. It does not record a live non-zero fail/cancel population or a rebuilt per-interval ITL, so it does not close LR-3. The open row is still 「真实失败/取消统计与 ITL 细分核验」. This card does not invent a fail rate, a cancel rate, or an ITL percentile, and it does not rewrite that table. Event-ITL versus token-ITL stays `event_vs_token_itl_non_bug`.
+
+| Item | Published source |
+| --- | --- |
+| Gap statement | `benchmarks/real_serving_validation_2026_10_28/comparison_tables_and_open_issues.md` (open row “真实失败/取消统计与 ITL 细分核验”) |
+| Run gather | `benchmarks/real_serving_validation_2026_10_28/RESULTS.md`, `sglang_seven_tool_results.md`, `vllm_seven_tool_results.md`, `natural_eos_control_results.md`, `failed_facts_audit.md` |
+| Lock | `researchy/ac-lock-2026-10-31-lr3-fail-cancel-itl.md` |
+| Notion | https://app.notion.com/p/40991aaf20ca81deb04ded8c493fcd10 |
+| Tip | `3e880173fd6b5fd6ed3ebafc3a288d85e5bfb068` |
+| Live host | `http://100.113.93.11:30000` |
+| Wave-3 | W3-3 only. dig HOLD. No W3-4 through W3-7. No Cobalt. Observation re-measure PARK |
+
+CLEAR for this row is the live residual contract (`fail_cancel_itl_live`). `clear_means` is `dedicated non-zero fail/cancel contrast evidence + per-interval ITL persistence/rebuild evidence a reviewer can run and inspect against the live host (new run id(s)), or an Eng-scoped Soft-OK path only when Eng explicitly allows`. `clear_does_not_mean` is `invent fail/cancel rates from all-success runs; invent ITL percentiles without persistence/rebuild; treat Event-ITL vs token-ITL mismatch as a product bug; redo of RS-12 Soft-OK; Soft-OK blocked_on_host alone closes Formal LR-3`. This kick does not allow Soft-OK `blocked_on_host` as Done. When the host is unreachable, rates and ITL stay empty and `required_live_contrast` stays `required_not_measured`. Wave-2 rows above stay recorded and are not reopened as undone. RS-12 Soft-OK stays closed and is not reopened.
