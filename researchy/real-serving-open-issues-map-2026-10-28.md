@@ -1,6 +1,6 @@
-# Real-serving open-issues map — RS-1, RS-3, RS-9, RS-10, RS-11, and RS-12, plus LR-1
+# Real-serving open-issues map — RS-1, RS-3, RS-9, RS-10, RS-11, and RS-12, plus LR-1 and LR-2
 
-The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. RS-11 is recorded against tip `26cfc87866c68aaf0d750c4b033c8b7178be7448`. RS-12 is recorded against tip `aa0f3921536e8834b426470cfd47f1604abaf594`. Sibling rows are not copied and are not work on these cards. LR-1 / W3-1 is recorded against tip `04b636e9ca760876d954e43559edc5a907bc995e`. That row points at live causal evidence. It does not reopen the Wave-2 rows above as undone.
+The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. RS-11 is recorded against tip `26cfc87866c68aaf0d750c4b033c8b7178be7448`. RS-12 is recorded against tip `aa0f3921536e8834b426470cfd47f1604abaf594`. Sibling rows are not copied and are not work on these cards. LR-1 / W3-1 is recorded against tip `04b636e9ca760876d954e43559edc5a907bc995e`. That row points at live causal evidence. It does not reopen the Wave-2 rows above as undone. LR-2 / W3-2 is recorded against tip `9c42871c99cf1050087ef9ed73ff84684ad323ae`. That row points at `obs_on_off_overhead`: a same-condition Observation on/off overhead number or honest blocked_on_host. It does not reopen RS-9 Soft-OK.
 
 ## RS-1 — cross-tool TTFT
 
@@ -102,3 +102,18 @@ RS-1 Soft-OK provenance stays closed. It labels published means as non-comparabl
 | Wave-3 | W3-1 only. dig HOLD. No LR-2, LR-3, or W3-4 through W3-7 |
 
 CLEAR for this row is the live causal evidence contract (`ttft_live_causal`). `clear_means` is `live same-request clock + send→first-output causal evidence`. `clear_does_not_mean` is `all cross-tool TTFT gaps gone; engine ranking; redo of RS-1 Soft-OK`. When the serving host is offline, Soft-OK is `offline` / `not_yet_accepted`, with a pointer at the required live check and no invented TTFT. An open port does not start a run. Wave-2 rows above stay recorded and are not reopened as undone.
+
+## LR-2 / W3-2 — live Observation on/off overhead
+
+RS-9 Soft-OK stays closed and is not reopened. It labels DCP as unsupported on the documented WSL host and labels the published on/off contrast as not yet accepted. It does not record a live same-condition Observation on/off overhead number, so it does not close LR-2. The open row is still 「Observation 深度与开销」: both engines had a 45-second monitoring link, WSL DCGM basic three fields passed, DCP profiling is unsupported, and 监控开/关同条件性能对照尚未验收. This card does not invent an overhead and does not rewrite that table.
+
+| Item | Published source |
+| --- | --- |
+| Gap statement | `benchmarks/real_serving_validation_2026_10_28/comparison_tables_and_open_issues.md` (open row “Observation 深度与开销”) |
+| Run gather | `benchmarks/real_serving_validation_2026_10_28/RESULTS.md`, `sglang_observation_cache_findings.md`, `observation.md` |
+| Lock | `researchy/ac-lock-2026-10-30-lr2-obs-overhead.md` |
+| Notion | https://app.notion.com/p/40991aaf20ca8155ad4ceccb17758ebc |
+| Tip | `9c42871c99cf1050087ef9ed73ff84684ad323ae` |
+| Wave-3 | W3-2 only. dig HOLD. No LR-3, or W3-4 through W3-7. No Cobalt, #114, or #115 |
+
+CLEAR for this row is the live on/off overhead contract (`obs_on_off_overhead`). `clear_means` is `same-condition Observation on/off overhead number or honest blocked_on_host`. `clear_does_not_mean` is `overhead is zero; DCP works on WSL; redo of RS-9 Soft-OK`. When this host cannot run the contrast, Soft-OK is `blocked_on_host` / `not_yet_accepted`, with a pointer at the required host and no invented overhead. An open port does not start a run. Wave-2 rows above stay recorded and are not reopened as undone. RS-9 Soft-OK stays closed and is not reopened.
