@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import CopyButton from "../CopyButton";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
+  ApiError,
   grafanaLink,
   numeric,
   path,
@@ -18,7 +19,6 @@ import {
   Json,
   Pager,
   Panel,
-  RunTitle,
   State,
   Table,
   Updated,
@@ -26,6 +26,7 @@ import {
 import DiagnosticFrame, { DiagnosticScopeNote } from "../DiagnosticFrame";
 import { fieldLabel, metricHelp, reasonLabel, stateLabel } from "../labels";
 import "../requests.css";
+import "../task-detail.css";
 
 type RequestMetric = "ttft" | "tpot" | "e2e";
 const requestNumber = new Intl.NumberFormat("zh-CN", {
@@ -333,6 +334,17 @@ export default function Requests({ settings }: { settings?: Settings }) {
   const trace =
     traceSelection?.scope === params.toString() ? traceSelection.trace : null;
   const query = Object.fromEntries(params);
+  const navigationScope = new URLSearchParams(params);
+  for (const key of [
+    "offset",
+    "page_size",
+    "attempt_offset",
+    "section",
+    "source",
+  ])
+    navigationScope.delete(key);
+  const sceneScope = new URLSearchParams(navigationScope);
+  sceneScope.set("panel", "scene");
   useEffect(() => {
     if (!query.selected_turn && returnFocus.current) {
       (
@@ -343,6 +355,9 @@ export default function Requests({ settings }: { settings?: Settings }) {
   }, [query.selected_turn]);
   const offset = Math.max(0, Number(query.offset) || 0);
   const size = Number(query.page_size) || 50;
+  const advancedFilterCount =
+    ["from", "to", "session_id", "turn_id"].filter((key) => query[key]).length +
+    (offset > 0 ? 1 : 0);
   const run = useRead(`/api/runs/${encodeURIComponent(id)}`);
   const trials = useRead(path(id, "trials"), !trace);
   const pagePath = path(id, "requests", {
@@ -356,6 +371,9 @@ export default function Requests({ settings }: { settings?: Settings }) {
     page_size: query.page_size ?? 50,
   });
   const page = useRead(pagePath, !trace);
+  const detailUnavailable =
+    page.error instanceof ApiError &&
+    [404, 409, 410].includes(page.error.status);
   useLayoutEffect(() => {
     if (!query.selected_turn) {
       lastRevealed.current = null;
@@ -397,7 +415,7 @@ export default function Requests({ settings }: { settings?: Settings }) {
     change("selected_turn", "");
   };
   const detail =
-    query.selected_turn && page.data ? (
+    !detailUnavailable && query.selected_turn && page.data ? (
       <section
         ref={detailRegion}
         id={`request-detail-${encodeURIComponent(query.selected_turn)}`}
@@ -423,102 +441,149 @@ export default function Requests({ settings }: { settings?: Settings }) {
     ) : null;
   return (
     <div className="requests-page">
-      <RunTitle id={id} title="请求与执行记录" />
-      <Link to={`/runs/${encodeURIComponent(id)}?${params}`}>
-        ← 返回工作台（保留筛选）
-      </Link>
-      <div className="notice">
-        查看在所选时间段内执行过的请求，点击“详情”可查看每次执行和重试。
-        列表与总数同时读取；测试运行中，翻页可能看到新写入的记录。
-        请求明细从测试结束起保留七天。
-      </div>
-      <div className="toolbar">
-        <label>
-          测试轮次
-          <select
-            value={query.trial || ""}
-            onChange={(e) => change("trial", e.target.value)}
+      <header className="request-page-heading">
+        <div>
+          <h1>请求与执行记录</h1>
+          <p className="request-task-name">
+            {run.data?.items?.[0] ? text(run.data.items[0].name) : id}
+          </p>
+        </div>
+        <details className="run-task-actions request-object-actions">
+          <summary>任务信息</summary>
+          <div className="run-task-menu">
+            <span className="identity">测试任务编号：{id}</span>
+            <CopyButton key={id} value={id} label="复制任务编号" />
+            <Link className="request-back-link" to="/runs">
+              返回测试列表
+            </Link>
+            <Link
+              className="request-back-link"
+              to={`/runs/${encodeURIComponent(id)}?${params}`}
+            >
+              ← 返回工作台（保留筛选）
+            </Link>
+          </div>
+        </details>
+      </header>
+      <nav className="task-page-nav" aria-label="任务页面">
+        {[
+          ["", "压测现场", sceneScope],
+          ["/results", "测试结果", navigationScope],
+          ["/requests", "请求明细", params],
+          ["/trace", "请求 Trace", navigationScope],
+          ["/diagnostics", "资源诊断", navigationScope],
+        ].map(([suffix, label, scope]) => (
+          <Link
+            key={String(suffix)}
+            to={`/runs/${encodeURIComponent(id)}${suffix}?${scope}`}
+            aria-current={suffix === "/requests" ? "page" : undefined}
           >
-            <option value="">全部</option>
-            {trials.data?.items?.map((r) => (
-              <option key={text(r.trial_id)} value={text(r.trial_id)}>
-                {text(r.name)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          状态
-          <select
-            value={query.status || ""}
-            onChange={(e) => change("status", e.target.value)}
-          >
-            <option value="">全部</option>
-            {["succeeded", "failed", "cancelled"].map((s) => (
-              <option key={s} value={s}>
-                {stateLabel(s)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {["from", "to"].map((key) => (
-          <label key={key}>
-            {key === "from" ? "开始时间" : "结束时间"}
-            <input
-              value={query[key] || ""}
-              onChange={(e) => change(key, e.target.value)}
-              placeholder={
-                key === "to" ? "留空使用测试结束时间" : "留空使用测试开始时间"
-              }
-            />
-          </label>
+            {String(label)}
+          </Link>
         ))}
-        <label>
-          每页请求数
-          <select
-            value={size}
-            onChange={(e) => change("page_size", e.target.value)}
-          >
-            {[10, 25, 50, 100, 250, 1000].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-        </label>
-        <button ref={refreshButton} onClick={() => void page.refetch()}>
-          刷新本页
-        </button>
-      </div>
-      <p className="muted">
-        留空查看整个测试过程。手动填写时间时使用毫秒时间戳；结束时间可填
-        now，表示当前时间。筛选时间不会截短请求本身的耗时。
-      </p>
-      <details>
-        <summary>按标识或列表位置筛选（高级）</summary>
-        <div className="toolbar">
-          {["session_id", "turn_id"].map((key) => (
-            <label key={key}>
-              {fieldLabel(key)}
-              <input
-                value={query[key] || ""}
-                onChange={(e) => change(key, e.target.value)}
-                placeholder="粘贴完整标识"
-              />
-            </label>
-          ))}
+      </nav>
+      <section className="request-filter-workspace" aria-label="请求筛选">
+        <div className="toolbar request-primary-filters">
+          <h2>筛选请求</h2>
           <label>
-            跳过前几条请求
-            <input
-              type="number"
-              min="0"
-              value={query.offset ?? "0"}
-              onChange={(e) => change("offset", e.target.value)}
-            />
+            测试轮次
+            <select
+              value={query.trial || ""}
+              onChange={(e) => change("trial", e.target.value)}
+            >
+              <option value="">全部</option>
+              {trials.data?.items?.map((r) => (
+                <option key={text(r.trial_id)} value={text(r.trial_id)}>
+                  {text(r.name)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            状态
+            <select
+              value={query.status || ""}
+              onChange={(e) => change("status", e.target.value)}
+            >
+              <option value="">全部</option>
+              {["succeeded", "failed", "cancelled"].map((s) => (
+                <option key={s} value={s}>
+                  {stateLabel(s)}
+                </option>
+              ))}
+            </select>
           </label>
         </div>
-      </details>
-      <p className="muted">
-        一个测试任务可以包含多个轮次。选择轮次后，可查看该组负载下的请求和重试记录。
-      </p>
+        <details>
+          <summary>
+            时间、标识与列表位置（高级）
+            {advancedFilterCount > 0 && ` · 已设置 ${advancedFilterCount} 项`}
+          </summary>
+          <div className="toolbar request-secondary-filters">
+            <label>
+              每页请求数
+              <select
+                value={size}
+                onChange={(e) => change("page_size", e.target.value)}
+              >
+                {[10, 25, 50, 100, 250, 1000].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            {["from", "to"].map((key) => (
+              <label key={key}>
+                {key === "from" ? "开始时间" : "结束时间"}
+                <input
+                  value={query[key] || ""}
+                  onChange={(e) => change(key, e.target.value)}
+                  title={
+                    key === "from"
+                      ? "毫秒时间戳，留空使用测试开始时间"
+                      : "毫秒时间戳或 now，留空使用测试结束时间"
+                  }
+                  placeholder={
+                    key === "to"
+                      ? "留空使用测试结束时间"
+                      : "留空使用测试开始时间"
+                  }
+                />
+              </label>
+            ))}
+
+            {["session_id", "turn_id"].map((key) => (
+              <label key={key}>
+                {fieldLabel(key)}
+                <input
+                  value={query[key] || ""}
+                  onChange={(e) => change(key, e.target.value)}
+                  placeholder="粘贴完整标识"
+                />
+              </label>
+            ))}
+            <label>
+              跳过前几条请求
+              <input
+                type="number"
+                min="0"
+                value={query.offset ?? "0"}
+                onChange={(e) => change("offset", e.target.value)}
+              />
+            </label>
+          </div>
+          <p className="muted">
+            留空查看整个测试过程。手动填写时间时使用毫秒时间戳；结束时间可填
+            now，表示当前时间。筛选时间不会截短请求本身的耗时。
+          </p>
+          <p className="muted">
+            一个测试任务可以包含多个轮次。选择轮次后，可查看该组负载下的请求和重试记录。
+          </p>
+          <p className="muted">
+            列表与总数同时读取；测试运行中，翻页可能看到新写入的记录。
+            请求明细从测试结束起保留七天，点击“详情”查看每次执行与重试。
+          </p>
+        </details>
+      </section>
       <ErrorMessage error={run.error} />
       <ErrorMessage error={trials.error} />
       <ErrorMessage error={page.error} />
@@ -533,10 +598,17 @@ export default function Requests({ settings }: { settings?: Settings }) {
           {detail}
         </section>
       )}
-      {(!trace || selectedOnPage) && (
+      {!detailUnavailable && (!trace || selectedOnPage) && (
         <Panel
           title="已记录的请求"
-          aside={<Updated time={page.dataUpdatedAt} stale={!!page.error} />}
+          aside={
+            <div className="request-list-tools">
+              <Updated time={page.dataUpdatedAt} stale={!!page.error} />
+              <button ref={refreshButton} onClick={() => void page.refetch()}>
+                刷新本页
+              </button>
+            </div>
+          }
         >
           <table className="request-list" aria-label="请求">
             <thead hidden={!!trace}>

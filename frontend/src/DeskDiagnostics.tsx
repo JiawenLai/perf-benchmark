@@ -258,9 +258,7 @@ export default function DeskDiagnostics({ id, params, activity }: Props) {
       aria-label="请求与资源诊断摘要"
     >
       <div className="desk-upper-row">
-        <div className="desk-activity-panel">
-          {activity ?? <p className="desk-empty">辅助图尚未提供</p>}
-        </div>
+        {activity && <div className="desk-activity-panel">{activity}</div>}
         <article className="desk-top-panel">
           <header className="desk-panel-heading">
             <h2>

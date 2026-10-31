@@ -1,8 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useInView, useReducedMotion } from "framer-motion";
 import { ChartLineUpIcon, PauseIcon, PlayIcon } from "@phosphor-icons/react";
-import type Plotly from "plotly.js";
-import Graph from "../PlotlyGraph";
+import D3Chart from "../D3Chart";
 import { ChartBoundary } from "../components";
 import {
   demoWindow,
@@ -20,32 +19,6 @@ export default function DemoDashboard() {
   const [running, setRunning] = useState(true);
   const panel = useRef<HTMLDivElement>(null);
   const plot = useRef<HTMLDivElement>(null);
-  const graph = useRef<HTMLElement | null>(null);
-  const fitGraph = (element: HTMLElement) => {
-    const host = plot.current;
-    if (!host?.clientWidth || !host.clientHeight) return;
-    const frame = element.querySelector(".main-svg");
-    if (
-      frame &&
-      Math.abs(Number(frame.getAttribute("width")) - host.clientWidth) <= 1 &&
-      Math.abs(Number(frame.getAttribute("height")) - host.clientHeight) <= 1
-    )
-      return;
-    const library = (window as Window & { Plotly: typeof Plotly }).Plotly;
-    void library.relayout(element, {
-      width: host.clientWidth,
-      height: host.clientHeight,
-    });
-  };
-  useEffect(() => {
-    const element = plot.current;
-    if (!element) return;
-    const observer = new ResizeObserver(() => {
-      if (graph.current) fitGraph(graph.current);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
   const visible = useInView(panel, { amount: 0.2 });
   const [tabVisible, setTabVisible] = useState(!document.hidden);
   useEffect(() => {
@@ -159,62 +132,23 @@ export default function DemoDashboard() {
                 </div>
               }
             >
-              <Graph
-                data={[
+              <D3Chart
+                title={metrics[metric].label}
+                identity={metric + scenario}
+                series={[
                   {
-                    x: samples.map((sample) => sample.second),
-                    y: samples.map((sample) => sample[metric]),
-                    type: "scatter",
-                    mode: "lines",
-                    line: { color: "#83b1ff", width: 2.5, shape: "linear" },
-                    fill: "tozeroy",
-                    fillcolor: "rgba(131,177,255,0.06)",
-                    hovertemplate: `%{x}s · %{y} ${metrics[metric].unit}<extra></extra>`,
+                    id: metric,
+                    label: metrics[metric].label,
+                    points: samples.map((sample) => ({
+                      x: sample.second,
+                      y: sample[metric],
+                    })),
                   },
                 ]}
-                layout={{
-                  autosize: true,
-                  margin: { l: 48, r: 24, t: 16, b: 40 },
-                  paper_bgcolor: "transparent",
-                  plot_bgcolor: "transparent",
-                  font: {
-                    family: "IBM Plex Sans Variable, PingFang SC, sans-serif",
-                    size: 12,
-                    color: "#adbbcf",
-                  },
-                  xaxis: {
-                    title: { text: "示例时间 / s", font: { size: 12 } },
-                    showgrid: false,
-                    zeroline: false,
-                    fixedrange: true,
-                    nticks: 5,
-                  },
-                  yaxis: {
-                    title: { text: metrics[metric].unit, font: { size: 12 } },
-                    gridcolor: "#344257",
-                    zeroline: false,
-                    fixedrange: true,
-                    rangemode: "tozero",
-                    nticks: 4,
-                  },
-                  showlegend: false,
-                  hovermode: "x",
-                  transition: { duration: 0 },
-                }}
-                config={{
-                  displayModeBar: false,
-                  scrollZoom: false,
-                }}
-                onInitialized={(_figure, element) => {
-                  graph.current = element;
-                  // The parent may resize while the lazy chart is initializing.
-                  fitGraph(element);
-                }}
-                onUpdate={(_figure, element) => fitGraph(element)}
-                onPurge={() => {
-                  graph.current = null;
-                }}
-                style={{ width: "100%", height: "100%" }}
+                xLabel="示例时间 / s"
+                yLabel={metrics[metric].unit}
+                height={210}
+                tools={false}
               />
             </Suspense>
           </ChartBoundary>

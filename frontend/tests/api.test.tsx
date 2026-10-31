@@ -14,7 +14,6 @@ import {
   ApiError,
   grafanaLink,
   path,
-  plotTime,
   terminal,
   useRead,
   useRefresh,
@@ -72,28 +71,32 @@ describe("bounded HTTP and exact presentation", () => {
     act(() => document.dispatchEvent(new Event("visibilitychange")));
     await waitFor(() => expect(result.current.data?.items?.[0].value).toBe(2));
   });
-  it("bounds simultaneous requests and discards aborted waiting work", async () => {
+  it("bounds requests through body reads and discards aborted waiting work", async () => {
     let running = 0,
       peak = 0;
     const releases: (() => void)[] = [];
-    const fetch = vi.fn(
-      () =>
-        new Promise<Response>((resolve) => {
-          running++;
-          peak = Math.max(peak, running);
-          releases.push(() => {
-            running--;
-            resolve(new Response("{}", { status: 200 }));
-          });
-        }),
-    );
+    const fetch = vi.fn(async () => {
+      running++;
+      peak = Math.max(peak, running);
+      return Object.assign(new Response("{}", { status: 200 }), {
+        json: () =>
+          new Promise((resolve) => {
+            releases.push(() => {
+              running--;
+              resolve({});
+            });
+          }),
+      });
+    });
     vi.stubGlobal("fetch", fetch);
     const requests = Array.from({ length: 8 }, (_, i) => api("/api/" + i));
     const controller = new AbortController();
     const aborted = api("/never-sent", controller.signal).catch((e) => e);
     controller.abort();
-    await Promise.resolve();
+    // All four responses have headers, but their bodies still hold the slots.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(fetch).toHaveBeenCalledTimes(4);
+    expect(releases).toHaveLength(4);
     for (let i = 0; i < 8; i++) {
       releases.shift()!();
       await new Promise((r) => setTimeout(r, 0));
@@ -334,16 +337,6 @@ describe("bounded HTTP and exact presentation", () => {
       queries: [{ query: "abc", turn_id: "turn-1", attempt: 2 }],
       range: { from: "100", to: "200" },
     });
-  });
-  it("maps Plotly date ranges to UTC independently of the browser timezone", () => {
-    expect(plotTime("2026-09-29 07:59:59.125")).toBe(
-      Date.parse("2026-09-29T07:59:59.125Z"),
-    );
-    expect(plotTime("2026-09-29")).toBe(Date.parse("2026-09-29T00:00:00Z"));
-    expect(plotTime("2026-09-29T15:59:59.125+08:00")).toBe(
-      plotTime("2026-09-29 07:59:59.125"),
-    );
-    expect(plotTime(1790668799125)).toBe(1790668799125);
   });
   it("reports exact empty/out-of-range pages without claiming rows", () => {
     const onPage = vi.fn();

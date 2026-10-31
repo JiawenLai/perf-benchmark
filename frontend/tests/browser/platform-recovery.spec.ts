@@ -1,33 +1,39 @@
 import { expect, test } from "@playwright/test";
 
-test("Platform recovery keeps the demo chart within a resized parent", async ({
+test("Platform recovery keeps result charts within a resized parent", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/#/dashboard");
-  await expect(page.locator(".demo-panel .main-svg").first()).toBeVisible();
-  await page.getByRole("button", { name: "暂停演示" }).click();
-  await page.locator("#preview").evaluate((element) => {
-    element.style.width = "280px";
-  });
+  await page.goto("/#/runs/edges-64/results");
+  await expect(
+    page.locator(".result-dashboard .d3-canvas svg").first(),
+  ).toBeVisible();
+  await page
+    .locator(".result-chart-card")
+    .first()
+    .evaluate((element) => {
+      element.style.width = "280px";
+    });
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const graph = document.querySelector(".demo-panel .js-plotly-plot")!;
-        const svg = graph.querySelector(".main-svg")!;
+        const graph = document.querySelector(".result-dashboard .d3-chart")!;
+        const svg = graph.querySelector(".d3-canvas svg")!;
         return Math.abs(Number(svg.getAttribute("width")) - graph.clientWidth);
       }),
     )
     .toBeLessThanOrEqual(1);
-  await page.getByRole("button", { name: "首字延迟", exact: true }).click();
-  await page.locator("#preview").evaluate((element) => {
-    element.style.width = "";
-  });
+  await page
+    .locator(".result-chart-card")
+    .first()
+    .evaluate((element) => {
+      element.style.width = "";
+    });
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const graph = document.querySelector(".demo-panel .js-plotly-plot")!;
-        const svg = graph.querySelector(".main-svg")!;
+        const graph = document.querySelector(".result-dashboard .d3-chart")!;
+        const svg = graph.querySelector(".d3-canvas svg")!;
         return Math.abs(Number(svg.getAttribute("width")) - graph.clientWidth);
       }),
     )

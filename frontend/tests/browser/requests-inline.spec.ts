@@ -302,6 +302,7 @@ test("Requests inline pagination and filters retain scope and explain an off-pag
   expect(
     new URLSearchParams(page.url().split("?")[1]).has("selected_turn"),
   ).toBe(false);
+  await page.getByText("任务信息", { exact: true }).click();
   const back = await page
     .getByRole("link", { name: "← 返回工作台（保留筛选）", exact: true })
     .getAttribute("href");

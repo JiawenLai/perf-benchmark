@@ -21,6 +21,7 @@ import TimeRangeForm from "../TimeRangeForm";
 import { trialLabel } from "../labels";
 import TracePane from "../TracePane";
 import "../run-desk.css";
+import "../task-detail.css";
 
 const SECTIONS = [
   ["service", "推理服务"],
@@ -80,6 +81,8 @@ export default function RunDetail({
   back.delete("section");
   back.delete("source");
   back.delete("timeline_page");
+  const sceneScope = new URLSearchParams(back);
+  sceneScope.set("panel", "scene");
   const section =
     SECTIONS.find(([key]) => key === query.section)?.[0] || "service";
   let relative = query.source || row?.run_url;
@@ -102,22 +105,41 @@ export default function RunDetail({
     <div className="run-desk desk-detail-page">
       <header className="desk-header">
         <div className="desk-identity">
-          <div className="run-breadcrumb">
-            <Link to={`/runs/${encodeURIComponent(id)}?${back}`}>
-              ← 返回工作台
-            </Link>
-            <RunSwitcher id={id} name={row ? text(row.name) : undefined} />
-          </div>
           <div className="desk-title">
             <h1>{kind === "trace" ? "请求与 Trace" : "监控与排查"}</h1>
             <State value={row?.status} />
           </div>
-          <small className="muted">{row ? text(row.name) : id}</small>
+          <div className="run-breadcrumb">
+            <Link to={`/runs/${encodeURIComponent(id)}?${back}`}>
+              ← 返回工作台
+            </Link>
+            <small className="muted">{row ? text(row.name) : id}</small>
+          </div>
         </div>
-        {kind === "trace" && (
-          <button onClick={() => void refresh()}>刷新</button>
-        )}
+        <div className="desk-header-actions">
+          <RunSwitcher id={id} name={row ? text(row.name) : undefined} />
+          {kind === "trace" && (
+            <button onClick={() => void refresh()}>刷新</button>
+          )}
+        </div>
       </header>
+      <nav className="task-page-nav" aria-label="任务页面">
+        {[
+          ["", "压测现场", sceneScope],
+          ["/results", "测试结果", back],
+          ["/requests", "请求明细", back],
+          ["/trace", "请求 Trace", back],
+          ["/diagnostics", "资源诊断", back],
+        ].map(([suffix, label, scope]) => (
+          <Link
+            key={String(suffix)}
+            to={`/runs/${encodeURIComponent(id)}${suffix}?${scope}`}
+            aria-current={suffix === `/${kind}` ? "page" : undefined}
+          >
+            {String(label)}
+          </Link>
+        ))}
+      </nav>
       <ErrorMessage error={run.error} />
       <ErrorMessage error={trials.error} />
       <details className="desk-detail-filter">

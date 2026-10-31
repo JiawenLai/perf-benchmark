@@ -167,18 +167,16 @@ async function ready() {
 }
 
 describe("测试过程多指标监控", () => {
-  it("shows three primary charts and defers remaining reads until expanded", async () => {
+  it("shows two primary metric charts and defers remaining reads until expanded", async () => {
     const view = app();
     await waitFor(() =>
-      expect(screen.getAllByRole("button", { name: /^框选/ })).toHaveLength(3),
+      expect(screen.getAllByRole("button", { name: /^框选/ })).toHaveLength(2),
     );
     expect(
       urls(view.read)
         .map((url) => url.searchParams.get("metric"))
         .sort(),
-    ).toEqual(
-      ["ttft", "workload_completion", "actual_in_flight_concurrency"].sort(),
-    );
+    ).toEqual(["ttft", "workload_completion"].sort());
     await ready();
     expect(urls(view.read)).toHaveLength(6);
   });

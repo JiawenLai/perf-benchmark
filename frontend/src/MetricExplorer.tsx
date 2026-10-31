@@ -1,27 +1,32 @@
-import { Suspense, useState } from "react";
-import type { Data, Layout, PlotMouseEvent } from "plotly.js";
+import { useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import type { Row } from "./api";
-import Graph from "./PlotlyGraph";
-import { CHART_THEME } from "./chart-theme";
-import { metricLabel, statisticLabel } from "./labels";
+import { State } from "./components";
+import D3Chart from "./D3Chart";
 import {
-  LOAD_AXES,
-  formatResultNumber,
-  RESULT_COLORS,
-} from "./result-dashboard-model";
+  statisticStyle,
+  type ChartRange,
+  type ChartSeries,
+} from "./chart-model";
+import { metricLabel, statisticLabel, windowLabel } from "./labels";
+import { LOAD_AXES, formatResultNumber } from "./result-dashboard-model";
 import { axisValue, metricOptions, trialLoadAxis } from "./metric-options";
-import "./metric-explorer.css";
+import "./workbench-analysis.css";
 
 export default function MetricExplorer({
   rows,
   trials,
   params,
   onChange,
+  id,
+  controls,
 }: {
   rows: Row[];
   trials: Row[];
   params: URLSearchParams;
   onChange: (values: Record<string, string>) => void;
+  id?: string;
+  controls?: ReactNode;
 }) {
   const options = metricOptions(rows.filter((r) => r.scope === "trial")).filter(
     (o) => !["n", "eligible_n"].includes(o.statistic),
@@ -29,159 +34,181 @@ export default function MetricExplorer({
   const metrics = [...new Set(options.map((o) => o.metric))];
   const metric =
     params.get("result_metric") ||
-    (metrics.includes("e2e") ? "e2e" : metrics[0] || "");
-  const choices = options
-    .filter((o) => o.metric === metric)
-    .sort((a, b) =>
-      a.statistic.localeCompare(b.statistic, "en", { numeric: true }),
-    );
+    (metrics.includes("ttft") ? "ttft" : metrics[0] || "");
+  const choices = options.filter((o) => o.metric === metric);
   const requested = params.get("result_stats");
-  const statistics = requested
+  const defaults = choices
+    .filter((o) => ["value", "am", "p50", "p95"].includes(o.statistic))
+    .map((o) => o.statistic);
+  const stats = requested
     ? [...new Set(requested.split(",").filter(Boolean))]
-    : choices
-        .filter((o) => ["value", "am", "p50", "p99"].includes(o.statistic))
-        .map((o) => o.statistic);
-  const selectedStats = statistics.length
-    ? statistics
-    : choices.slice(0, 1).map((o) => o.statistic);
-  const displayedChoices = [
-    ...choices,
-    ...selectedStats
-      .filter((s) => !choices.some((o) => o.statistic === s))
-      .map((statistic) => ({ key: `${metric}:${statistic}`, statistic })),
-  ];
+    : defaults.length
+      ? defaults
+      : choices.slice(0, 1).map((o) => o.statistic);
   const axes = [
     ...new Set(trials.map(trialLoadAxis).filter((a) => a !== null)),
   ];
   const axis = axes.find((a) => a === params.get("load_axis")) ?? axes[0];
-  const table = params.get("plot_view") === "table";
+  const tableOnly = params.get("plot_view") === "table";
   const [search, setSearch] = useState("");
-  const [toolsOpen, setToolsOpen] = useState(false);
+  const [columnSearch, setColumnSearch] = useState("");
   const [pinned, setPinned] = useState("");
   const [descending, setDescending] = useState(false);
-  const points = trials
-    .filter((t) => trialLoadAxis(t) === axis)
-    .map((t) => ({
-      id: String(t.trial_id),
-      name: String(t.name ?? t.trial_id),
-      x: axisValue(rows, t, "load:" + axis),
-      values: selectedStats.map((s) => axisValue(rows, t, metric + ":" + s)),
-    }))
-    .filter((p) =>
-      (p.name + " " + p.id).toLowerCase().includes(search.toLowerCase()),
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [chartView, setChartView] = useState<{
+    key: string;
+    range: ChartRange;
+  } | null>(null);
+  const viewKey = `${axis}:${params.get("window")}`;
+  const range = chartView?.key === viewKey ? chartView.range : undefined;
+  const changeRange = (from: number, to: number) =>
+    setChartView({ key: viewKey, range: [from, to] });
+  const drawer = useRef<HTMLDialogElement>(null);
+  const visible = trials
+    .filter((t) => trialLoadAxis(t) === axis || trialLoadAxis(t) === null)
+    .filter((t) =>
+      `${t.name} ${t.trial_id}`.toLowerCase().includes(search.toLowerCase()),
     )
-    .sort((a, b) => (a.x.value ?? Infinity) - (b.x.value ?? Infinity));
-  const units = new Set(
-    points.flatMap((p) =>
-      p.values.filter((v) => v.value !== null).map((v) => v.unit),
-    ),
-  );
-  const compatible = units.size <= 1;
-  const usable = points.filter(
-    (p) => p.x.value !== null && p.values.some((v) => v.value !== null),
-  );
-  const unit = [...units][0] || "";
-  const traces: Data[] = compatible
-    ? selectedStats.map((s, i) => ({
-        type: "scatter",
-        mode: "lines+markers",
-        connectgaps: false,
-        name: statisticLabel(s),
-        x: points.map((p) => p.x.value),
-        y: points.map((p) => p.values[i].value),
-        customdata: points.map((p) => p.id),
-        text: points.map((p) => p.name),
-        line: { color: RESULT_COLORS[i % RESULT_COLORS.length], width: 2 },
-        marker: { size: points.map((p) => (pinned === p.id ? 13 : 8)) },
-        hovertemplate:
-          "%{text}<br>" +
-          (axis ? LOAD_AXES[axis] : "目标负载") +
-          ": %{x}<br>%{fullData.name}: %{y:.5g} " +
-          unit +
-          "<extra></extra>",
-      }))
-    : [];
-  const layout: Partial<Layout> = {
-    ...CHART_THEME,
-    autosize: true,
-    height: 360,
-    margin: { l: 60, r: 20, t: 25, b: 70 },
-    uirevision: [
-      axis,
-      metric,
-      selectedStats.join(","),
-      params.get("window"),
-    ].join("/"),
-    xaxis: {
-      ...CHART_THEME.xaxis,
-      ...(points.length <= 12
-        ? {
-            tickmode: "array" as const,
-            tickvals: [
-              ...new Set(
-                points
-                  .map((p) => p.x.value)
-                  .filter((v): v is number => v !== null),
-              ),
-            ],
-          }
-        : {}),
-      title: { text: axis ? LOAD_AXES[axis] : "目标负载未记录" },
-      automargin: true,
-    },
-    yaxis: {
-      ...CHART_THEME.yaxis,
-      rangemode: "tozero",
-      title: { text: metricLabel(metric) + (unit ? " (" + unit + ")" : "") },
-      automargin: true,
-    },
-    legend: { orientation: "h", y: -0.3 },
-    hovermode: "closest",
+    .sort(
+      (a, b) =>
+        (axisValue(rows, a, "load:" + axis).value ?? Infinity) -
+        (axisValue(rows, b, "load:" + axis).value ?? Infinity),
+    );
+  const selected = visible.find((t) => t.trial_id === pinned);
+  const select = (trial: string) => {
+    setPinned(trial);
+    drawer.current?.showModal();
   };
-  const format = (v: ReturnType<typeof axisValue>) =>
-    v.value === null
-      ? "不可用：" + v.reason
-      : formatResultNumber(v.value) + " " + v.unit;
-  const selected = points.find((p) => p.id === pinned);
+  const columns = params.get("columns")?.split(",").filter(Boolean) ?? [
+    ...new Set(["workload_rps:value", ...stats.map((s) => `${metric}:${s}`)]),
+  ];
+  const renderValue = (t: Row, key: string) => {
+    const v = axisValue(rows, t, key);
+    return v.value === null ? (
+      <span className="muted" title={v.reason}>
+        不可用：{v.reason}
+      </span>
+    ) : (
+      <span title={`精确值：${v.value} ${v.unit}`}>
+        {formatResultNumber(v.value)} <small>{v.unit}</small>
+      </span>
+    );
+  };
+  const makeSeries = (m: string, statistics: string[]): ChartSeries[] =>
+    statistics.map((s) => ({
+      id: `${m}:${s}`,
+      label: statisticLabel(s),
+      ...statisticStyle(s),
+      kind: visible.some((t, i) =>
+        visible
+          .slice(0, i)
+          .some(
+            (other) =>
+              axisValue(rows, other, "load:" + axis).value ===
+              axisValue(rows, t, "load:" + axis).value,
+          ),
+      )
+        ? "scatter"
+        : "line",
+      points: visible.map((t) => {
+        const value = axisValue(rows, t, `${m}:${s}`);
+        return {
+          id: String(t.trial_id),
+          label: String(t.name ?? t.trial_id),
+          x: axisValue(rows, t, "load:" + axis).value,
+          y: value.value,
+          detail: value.value === null ? [value.reason] : [],
+        };
+      }),
+    }));
+  const unitSet = new Set(
+    visible
+      .flatMap((t) => stats.map((s) => axisValue(rows, t, `${metric}:${s}`)))
+      .filter((v) => v.value !== null)
+      .map((v) => v.unit),
+  );
+  const units = [...unitSet];
+  const chartTitle = axis ? LOAD_AXES[axis] : "目标负载未记录";
+  const selectedStats = [
+    ...new Set([...choices.map((o) => o.statistic), ...stats]),
+  ];
+  const exportTable = () => {
+    const keys = ["load:" + axis, ...columns];
+    const header = ["Trial", "状态", chartTitle, ...columns];
+    const records = visible.map((t) => [
+      String(t.name ?? t.trial_id),
+      String(t.status),
+      ...keys.map((key) => {
+        const v = axisValue(rows, t, key);
+        return v.value === null
+          ? "不可用：" + v.reason
+          : String(v.value) + " " + v.unit;
+      }),
+    ]);
+    const quote = (value: string) =>
+      '"' +
+      (/^[=+@-]/.test(value) ? "'" : "") +
+      value.replaceAll('"', '""') +
+      '"';
+    const csv = [header, ...records]
+      .map((row) => row.map(quote).join(","))
+      .join("\r\n");
+    const url = URL.createObjectURL(
+      new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "trial-results.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const toggle = (key: string, list: string[], name: string) =>
+    onChange({
+      [name]: (list.includes(key)
+        ? list.filter((k) => k !== key)
+        : [...list, key]
+      ).join(","),
+    });
   return (
-    <section className="metric-explorer" aria-label="自定义结果分析">
-      <header className="metric-explorer-heading">
+    <section
+      className="metric-explorer analysis-workbench"
+      aria-label="自定义结果分析"
+    >
+      <header className="analysis-heading">
         <div>
-          <h2>轮次汇总</h2>
-          <p>
-            汇总全部
-            Trial；每个点为该轮次已保存的统计值，每条线为一个统计值。不合并不同轮次的分位数。
-          </p>
+          <h2>
+            轮次汇总{" "}
+            <small>
+              {visible.length} 个独立 Trial ·{" "}
+              {windowLabel(params.get("window") || "overall")}
+            </small>
+          </h2>
         </div>
-        <div
-          className="metric-view-switch"
-          role="group"
-          aria-label="分析展示方式"
-        >
+        <div role="group" aria-label="分析展示方式">
           <button
-            aria-pressed={!table}
+            aria-pressed={!tableOnly}
             onClick={() => onChange({ plot_view: "chart" })}
           >
-            图表
+            图表与表格
           </button>
           <button
-            aria-pressed={table}
+            aria-pressed={tableOnly}
             onClick={() => onChange({ plot_view: "table" })}
           >
             表格
           </button>
         </div>
       </header>
-      <div className="trial-result-controls">
+      <div className="analysis-toolbar">
         <label>
-          横轴 · 目标负载
+          目标负载
           <select
             aria-label="横轴负载"
             value={axis ?? ""}
             disabled={axes.length < 2}
             onChange={(e) => onChange({ load_axis: e.target.value })}
           >
-            {!axes.length && <option value="">未记录目标负载</option>}
+            {!axes.length && <option value="">未记录</option>}
             {axes.map((a) => (
               <option key={a} value={a}>
                 {LOAD_AXES[a]}
@@ -190,7 +217,7 @@ export default function MetricExplorer({
           </select>
         </label>
         <label>
-          纵轴指标
+          分析指标
           <select
             aria-label="纵轴指标"
             value={metric}
@@ -208,36 +235,86 @@ export default function MetricExplorer({
             ))}
           </select>
         </label>
-        <fieldset className="result-statistics">
-          <legend>统计值（可多选）</legend>
-          {displayedChoices.map((o) => (
-            <label key={o.key}>
-              <input
-                type="checkbox"
-                aria-label={statisticLabel(o.statistic)}
-                checked={selectedStats.includes(o.statistic)}
-                disabled={
-                  selectedStats.length === 1 &&
-                  selectedStats.includes(o.statistic)
-                }
-                onChange={(e) =>
-                  onChange({
-                    result_stats: (e.target.checked
-                      ? [...selectedStats, o.statistic]
-                      : selectedStats.filter((s) => s !== o.statistic)
-                    ).join(","),
-                  })
-                }
-              />
-              {statisticLabel(o.statistic)}
-              {!choices.some((choice) => choice.statistic === o.statistic) &&
-                "（当前窗口未记录）"}
-            </label>
-          ))}
-        </fieldset>
+        <details className="analysis-popover">
+          <summary>统计值（{stats.length}）</summary>
+          <fieldset>
+            <legend>统计值（可多选）</legend>
+            {selectedStats.map((s) => (
+              <label key={s}>
+                <input
+                  type="checkbox"
+                  aria-label={statisticLabel(s)}
+                  checked={stats.includes(s)}
+                  disabled={stats.length === 1 && stats.includes(s)}
+                  onChange={() => toggle(s, stats, "result_stats")}
+                />
+                {statisticLabel(s)}
+                {!choices.some((o) => o.statistic === s) &&
+                  "（当前窗口未记录）"}
+              </label>
+            ))}
+          </fieldset>
+        </details>
+        {controls}
       </div>
-      {axes.length > 1 && <p>不同负载类型分开显示；切换横轴查看对应轮次。</p>}
-      <div className="metric-explorer-filter">
+      {axes.length > 1 && (
+        <p className="analysis-note">
+          不同负载类型分开显示；切换横轴查看对应轮次。
+        </p>
+      )}
+      {!tableOnly && (
+        <div className="analysis-charts lp:grid lp:grid-cols-2 lp:gap-4">
+          <section aria-label="请求吞吐趋势">
+            <h3>
+              请求吞吐 <small>req/s</small>
+            </h3>
+            <D3Chart
+              height={220}
+              title="请求吞吐"
+              identity={`throughput:${axis}:${params.get("window")}`}
+              series={makeSeries("workload_rps", ["value"])}
+              xLabel={chartTitle}
+              yLabel="req/s"
+              range={range}
+              onRange={changeRange}
+              cursor={cursor}
+              onCursor={setCursor}
+              selected={pinned}
+              onSelect={(p) => p.id && select(p.id)}
+            />
+          </section>
+          <section aria-label="所选指标趋势">
+            <h3>
+              {metricLabel(metric)} <small>{units[0]}</small>
+            </h3>
+            {units.length > 1 ? (
+              <p role="status">统计值单位不一致，请在表格中查看。</p>
+            ) : (
+              <D3Chart
+                height={220}
+                title={metricLabel(metric)}
+                identity={`${metric}:${axis}:${params.get("window")}`}
+                series={makeSeries(metric, stats)}
+                xLabel={chartTitle}
+                yLabel={units[0] ?? ""}
+                range={range}
+                onRange={changeRange}
+                cursor={cursor}
+                onCursor={setCursor}
+                selected={pinned}
+                onSelect={(p) => p.id && select(p.id)}
+              />
+            )}
+          </section>
+        </div>
+      )}
+      <div className="analysis-table-toolbar">
+        <h3>
+          Trial 明细 <small>{visible.length} 个轮次</small>
+        </h3>
+        <button type="button" onClick={exportTable}>
+          导出表格
+        </button>
         <label>
           搜索轮次
           <input
@@ -247,92 +324,136 @@ export default function MetricExplorer({
             placeholder="名称或轮次 ID"
           />
         </label>
-        <span>
-          {usable.length} / {points.length} 个轮次有可用结果
-        </span>
+        <details className="analysis-popover">
+          <summary>配置列（{columns.length}）</summary>
+          <div>
+            <input
+              aria-label="搜索结果列"
+              value={columnSearch}
+              onChange={(e) => setColumnSearch(e.target.value)}
+              placeholder="搜索指标"
+            />
+            {[...new Set([...columns, ...options.map((o) => o.key)])]
+              .filter((k) =>
+                `${k} ${options.find((o) => o.key === k)?.label}`
+                  .toLowerCase()
+                  .includes(columnSearch.toLowerCase()),
+              )
+              .map((k) => (
+                <label key={k}>
+                  <input
+                    type="checkbox"
+                    checked={columns.includes(k)}
+                    disabled={columns.length === 1 && columns.includes(k)}
+                    onChange={() => toggle(k, columns, "columns")}
+                  />
+                  {options.find((o) => o.key === k)?.label ?? k}
+                </label>
+              ))}
+          </div>
+        </details>
       </div>
-      {!compatible && <p role="status">统计值单位不一致，请在表格中查看。</p>}
-      {points.some((p) => p.values.some((v) => v.value === null)) && (
-        <p role="status">未计算或不可用的统计值不补零，表格保留原因。</p>
-      )}
-      {!points.length ? (
-        <p className="empty">没有匹配且已记录目标负载的轮次。</p>
-      ) : table ? (
-        <div className="table-scroll">
-          <table>
-            <caption>各 Trial 独立汇总，使用后端正式统计窗口。</caption>
-            <thead>
-              <tr>
-                <th>测试轮次</th>
-                <th aria-sort={descending ? "descending" : "ascending"}>
-                  <button onClick={() => setDescending(!descending)}>
-                    {axis ? LOAD_AXES[axis] : "目标负载"}{" "}
-                    {descending ? "↓" : "↑"}
+      <div className="table-scroll analysis-table">
+        <table aria-label="Trial 正式结果">
+          <caption>
+            各 Trial 独立保留，不合并分位数；不可用值不补零，表格保留原因。
+          </caption>
+          <thead>
+            <tr>
+              <th>测试轮次</th>
+              <th aria-sort={descending ? "descending" : "ascending"}>
+                <button onClick={() => setDescending(!descending)}>
+                  {chartTitle} {descending ? "↓" : "↑"}
+                </button>
+              </th>
+              <th>状态</th>
+              {columns.map((c) => (
+                <th key={c}>{options.find((o) => o.key === c)?.label ?? c}</th>
+              ))}
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(descending ? [...visible].reverse() : visible).map((t) => (
+              <tr
+                key={String(t.trial_id)}
+                data-selected={pinned === t.trial_id}
+              >
+                <th scope="row">
+                  <button onClick={() => select(String(t.trial_id))}>
+                    {String(t.name ?? t.trial_id)}
                   </button>
                 </th>
-                {selectedStats.map((s) => (
-                  <th key={s}>
-                    {metricLabel(metric)} · {statisticLabel(s)}
-                  </th>
+                <td>{renderValue(t, "load:" + axis)}</td>
+                <td>
+                  <State value={t.status} />
+                </td>
+                {columns.map((c) => (
+                  <td key={c}>{renderValue(t, c)}</td>
                 ))}
+                <td>
+                  {id && (
+                    <Link
+                      to={`/runs/${encodeURIComponent(id)}?panel=scene&trial=${encodeURIComponent(String(t.trial_id))}`}
+                    >
+                      查看过程
+                    </Link>
+                  )}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {(descending ? [...points].reverse() : points).map((p) => (
-                <tr key={p.id}>
-                  <th scope="row">
-                    <button onClick={() => setPinned(p.id)}>{p.name}</button>
-                  </th>
-                  <td>{format(p.x)}</td>
-                  {p.values.map((v, i) => (
-                    <td key={selectedStats[i]}>{format(v)}</td>
-                  ))}
-                </tr>
+            ))}
+            {!visible.length && (
+              <tr>
+                <td colSpan={columns.length + 4}>没有匹配的轮次。</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <dialog
+        ref={drawer}
+        className="analysis-drawer"
+        aria-label="选中轮次"
+        onClose={() => setPinned("")}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) drawer.current?.close();
+        }}
+      >
+        {selected && (
+          <>
+            <header>
+              <h2>{String(selected.name ?? selected.trial_id)}</h2>
+              <button onClick={() => drawer.current?.close()}>关闭详情</button>
+            </header>
+            <State value={selected.status} />
+            <p>
+              {chartTitle}：{renderValue(selected, "load:" + axis)}
+            </p>
+            <dl>
+              {columns.map((c) => (
+                <div key={c}>
+                  <dt>{options.find((o) => o.key === c)?.label ?? c}</dt>
+                  <dd>{renderValue(selected, c)}</dd>
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
-      ) : usable.length && compatible ? (
-        <Suspense fallback={<div className="empty">加载图表…</div>}>
-          <button
-            className="chart-tools-toggle"
-            type="button"
-            aria-pressed={toolsOpen}
-            onClick={() => setToolsOpen(!toolsOpen)}
-          >
-            图表工具
-          </button>
-          <Graph
-            data={traces}
-            layout={layout}
-            config={{
-              responsive: true,
-              displaylogo: false,
-              scrollZoom: false,
-              displayModeBar: toolsOpen,
-            }}
-            style={{ width: "100%" }}
-            onClick={(e: PlotMouseEvent) => {
-              const id = e.points[0]?.customdata;
-              if (typeof id === "string") setPinned(id);
-            }}
-          />
-        </Suspense>
-      ) : (
-        <p className="empty">当前轮次尚无可绘制的正式结果。</p>
-      )}
-      {selected && (
-        <aside className="metric-point-detail" aria-label="选中轮次">
-          <strong>{selected.name}</strong>
-          <span>{format(selected.x)}</span>
-          {selected.values.map((v, i) => (
-            <span key={selectedStats[i]}>
-              {statisticLabel(selectedStats[i])}：{format(v)}
-            </span>
-          ))}
-          <button onClick={() => setPinned("")}>关闭详情</button>
-        </aside>
-      )}
+            </dl>
+            {id && (
+              <Link
+                to={`/runs/${encodeURIComponent(id)}?panel=scene&trial=${encodeURIComponent(pinned)}`}
+              >
+                查看这个 Trial 的过程
+              </Link>
+            )}
+            {id && (
+              <Link
+                to={`/runs/${encodeURIComponent(id)}/requests?trial=${encodeURIComponent(pinned)}`}
+              >
+                查看本轮全部请求
+              </Link>
+            )}
+          </>
+        )}
+      </dialog>
     </section>
   );
 }

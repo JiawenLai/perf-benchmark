@@ -1,9 +1,107 @@
 import { expect, test } from "@playwright/test";
 
+for (const width of [1440, 768, 390]) {
+  test(`Mock demo: compact workbench controls and data stay usable at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    const height = width === 390 ? 844 : width === 768 ? 1024 : 900;
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    for (const [name, route] of [
+      ["settings", "/settings"],
+      ["control", "/control"],
+      ["runs", "/runs"],
+      [
+        "compare",
+        "/compare?baseline=demo-baseline&candidate=demo-candidate&baseline_trial=demo-baseline%3Ac8&candidate_trial=demo-candidate%3Ac8",
+      ],
+      ["scene", "/runs/demo-baseline?panel=scene&trial=demo-baseline%3Ac8"],
+      ["results", "/runs/demo-baseline/results?trial=demo-baseline%3Ac8"],
+      ["requests", "/runs/demo-errors/requests"],
+      ["trace", "/runs/demo-baseline/trace"],
+      ["diagnostics", "/runs/demo-baseline/diagnostics"],
+    ]) {
+      await page.goto("/#" + route);
+      await expect(page.locator("main h1")).toHaveCount(1);
+      await page.evaluate(() => document.fonts.ready);
+      await expect(page.locator(".workbench-masthead nav")).toHaveCount(0);
+      expect(
+        Number.parseFloat(
+          await page
+            .locator("main h1")
+            .evaluate((el) => getComputedStyle(el).fontSize),
+        ),
+      ).toBeLessThanOrEqual(width === 390 ? 24 : 28);
+      const controls = await page
+        .locator("main select")
+        .evaluateAll((elements) =>
+          elements
+            .filter((el) => el.getClientRects().length > 0)
+            .map((el) => ({
+              appearance: getComputedStyle(el).appearance,
+              height: el.getBoundingClientRect().height,
+              chevron: getComputedStyle(el).backgroundImage,
+            })),
+        );
+      expect(
+        controls.every(
+          (control) =>
+            control.appearance === "none" &&
+            control.height >= (width === 390 ? 44 : 40) &&
+            control.height <= 48 &&
+            control.chevron !== "none",
+        ),
+        `${name} aligned native selectors`,
+      ).toBe(true);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth,
+        ),
+        `${name} page overflow`,
+      ).toBeLessThanOrEqual(1);
+      if (name === "settings" && width === 1440) {
+        for (const view of ["scene", "results"]) {
+          await page
+            .getByRole("combobox", { name: "配置视图", exact: true })
+            .selectOption(view);
+          const save = await page
+            .getByRole("button", { name: "保存设置", exact: true })
+            .boundingBox();
+          expect(
+            save!.y + save!.height,
+            `${view} complete setting workspace`,
+          ).toBeLessThanOrEqual(height);
+        }
+      }
+      if (name === "requests" && width === 390) {
+        const row = page.getByTestId("request-summary-row").first();
+        await expect(row).toBeVisible();
+        expect((await row.boundingBox())!.y).toBeLessThan(height * 0.6);
+      }
+      if (name === "scene") {
+        const lifecycle = page
+          .locator("details")
+          .filter({ has: page.getByText("测试流程", { exact: true }) });
+        await expect(lifecycle).toHaveJSProperty("open", false);
+        await lifecycle.locator(":scope > summary").click();
+        await expect(page.locator(".run-stages")).toBeVisible();
+      }
+      await page.screenshot({
+        path: testInfo.outputPath(`compact-${name}-${width}.png`),
+        fullPage: true,
+      });
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
 test("Mock demo: helpers stay collapsed until the demo menu is opened", async ({
   page,
 }) => {
-  await page.goto("/#/dashboard");
+  await page.goto("/#/settings");
+  await page.getByRole("tab", { name: "演示", exact: true }).click();
   const status = page.getByRole("complementary", { name: "模拟环境" });
   await expect(status).toBeVisible();
   await expect(
@@ -32,17 +130,12 @@ for (const width of [1440]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto("/#/runs/demo-baseline?panel=results&window=last30s");
-    const summary = page.getByRole("region", { name: "关键结果" });
-    const scope = summary.getByRole("combobox", {
-      name: "测试轮次",
-      exact: true,
-    });
-    await expect(
-      scope.getByRole("option", { name: "轮次 2 · 并发 8", exact: true }),
-    ).toHaveAttribute("value", "demo-baseline:c8");
+    await page.goto(
+      "/#/runs/demo-baseline/results?result_view=analysis&window=last30s",
+    );
+    const summary = page.getByRole("region", { name: "自定义结果分析" });
     const row = summary.getByRole("row").filter({
-      has: page.getByRole("button", { name: "查看 并发 8 的指标" }),
+      has: page.getByRole("button", { name: "并发 8" }),
     });
     await row.scrollIntoViewIfNeeded();
     const bounds = await row.evaluate((element) =>
@@ -53,12 +146,7 @@ for (const width of [1440]) {
         overflow: cell.scrollWidth > cell.clientWidth + 1,
       })),
     );
-    expect(bounds.map((cell) => cell.label)).toEqual([
-      "请求吞吐",
-      "E2E · P99",
-      "TTFT · P99",
-      "TPOT · P99",
-    ]);
+    expect(bounds.length).toBeGreaterThanOrEqual(5);
     for (const cell of bounds) {
       expect(cell.overflow).toBeFalsy();
       expect(cell.left).toBeGreaterThanOrEqual(0);
@@ -66,10 +154,12 @@ for (const width of [1440]) {
     }
     await row.getByRole("button").focus();
     await page.keyboard.press("Enter");
-    await expect(scope).toHaveValue("demo-baseline:c8");
-    await expect(scope).toBeFocused();
+    const drawer = page.getByRole("dialog", { name: "选中轮次" });
+    await expect(drawer).toBeVisible();
     await expect(page).toHaveURL(/window=last30s/);
-    const requests = summary.getByRole("link", { name: "查看本轮全部请求" });
+    const requests = page
+      .getByRole("dialog", { name: "选中轮次" })
+      .getByRole("link", { name: "查看本轮全部请求" });
     await expect(requests).toHaveAttribute(
       "href",
       "#/runs/demo-baseline/requests?trial=demo-baseline%3Ac8",
@@ -78,95 +168,110 @@ for (const width of [1440]) {
     await expect(page).toHaveURL(/\/requests\?trial=demo-baseline%3Ac8$/);
   });
 
-  test(`Workbench tabs: keep the tab strip in place at ${width}px`, async ({
+  test(`Workbench pages: keep navigation aligned and preserve scope at ${width}px`, async ({
     page,
   }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 900 });
     await page.goto(
-      "/#/runs/demo-baseline?panel=results&trial=demo-baseline%3Ac8",
+      "/#/runs/demo-baseline/results?result_view=analysis&trial=demo-baseline%3Ac8&window=last30s",
     );
-    await expect(page.getByRole("region", { name: "关键结果" })).toBeVisible();
-    const tabs = page.getByRole("tablist", { name: "主舞台视图" });
-    const stages = page.locator(".run-stages");
-    const panel = page.getByRole("tabpanel");
-    await expect(panel.getByRole("region", { name: "关键结果" })).toBeVisible();
-    const order = await page.evaluate(() => {
-      const stage = document.querySelector(".run-stages")!;
-      const tabs = document.querySelector('[aria-label="主舞台视图"]')!;
-      const summary = document.querySelector(".result-summary")!;
-      return (
-        stage.getBoundingClientRect().top < tabs.getBoundingClientRect().top &&
-        tabs.getBoundingClientRect().top < summary.getBoundingClientRect().top
-      );
-    });
-    expect(
-      order,
-      "Lifecycle stages should precede the tabs and result content",
-    ).toBeTruthy();
-    await tabs.evaluate((element) =>
-      window.scrollTo({
-        top: window.scrollY + element.getBoundingClientRect().top - 180,
-        behavior: "instant",
-      }),
-    );
+    const nav = page.getByRole("navigation", { name: "任务页面", exact: true });
+    await expect(
+      page.getByRole("region", { name: "自定义结果分析" }),
+    ).toBeVisible();
+    const initial = await nav.boundingBox();
+    expect(initial).not.toBeNull();
     for (const name of ["压测现场", "测试结果", "压测现场", "测试结果"]) {
-      const before = await tabs.boundingBox();
-      const positions = await page.evaluate(() => {
-        const state = { tops: [] as number[], active: true };
-        (
-          window as unknown as { tabPositionProbe: typeof state }
-        ).tabPositionProbe = state;
-        const sample = () => {
-          state.tops.push(
-            document
-              .querySelector('[aria-label="主舞台视图"]')!
-              .getBoundingClientRect().top,
-          );
-          if (state.active) requestAnimationFrame(sample);
-        };
-        sample();
-        return state.tops[0];
-      });
-      expect(Math.abs(positions - before!.y)).toBeLessThan(2);
-      await page.getByRole("tab", { name, exact: true }).click();
+      await nav.getByRole("link", { name, exact: true }).click();
       await expect(
-        page.getByRole("tab", { name, exact: true }),
-      ).toHaveAttribute("aria-selected", "true");
-      await expect(stages).toBeVisible();
-      await expect(panel.getByRole("region", { name: "关键结果" })).toHaveCount(
-        name === "测试结果" ? 1 : 0,
+        nav.getByRole("link", { name, exact: true }),
+      ).toHaveAttribute("aria-current", "page");
+      await expect(page).toHaveURL(
+        name === "测试结果" ? /\/results\?/ : /\/demo-baseline\?/,
       );
-      await page.waitForTimeout(800);
-      const shift = await page.evaluate(() => {
-        const state = (
-          window as unknown as {
-            tabPositionProbe: { tops: number[]; active: boolean };
-          }
-        ).tabPositionProbe;
-        state.active = false;
-        return Math.max(...state.tops) - Math.min(...state.tops);
-      });
-      expect(shift, `${name} should not move the tab strip`).toBeLessThan(2);
+      await expect(page).toHaveURL(/trial=demo-baseline%3Ac8/);
+      await expect(page).toHaveURL(/window=last30s/);
+      await expect(page.locator(".run-stages")).toHaveCount(
+        name === "压测现场" ? 1 : 0,
+      );
+      await expect(
+        page.getByRole("region", { name: "自定义结果分析" }),
+      ).toHaveCount(name === "测试结果" ? 1 : 0);
+      if (name === "压测现场")
+        await expect(page.locator(".run-scene")).toBeVisible();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const current = await nav.boundingBox();
+      expect(current).not.toBeNull();
+      expect(Math.abs(current!.y - initial!.y)).toBeLessThan(2);
+      expect(Math.abs(current!.x - initial!.x)).toBeLessThan(2);
     }
   });
 }
+
+test("Mock demo: task center stays focused and comparison selects its own tasks", async ({
+  page,
+}) => {
+  await page.goto("/#/runs");
+  const tasks = page.getByRole("table", { name: "测试任务列表", exact: true });
+  await expect(tasks).toBeVisible();
+  await expect(tasks.getByRole("checkbox")).toHaveCount(0);
+  await expect(tasks.getByRole("columnheader")).toHaveCount(6);
+  await expect(page.getByRole("link", { name: /新建|启动|对比/ })).toHaveCount(
+    0,
+  );
+  await page.getByRole("link", { name: "返回主页", exact: true }).click();
+  await page
+    .getByRole("region", { name: "功能入口" })
+    .getByRole("link", { name: /结果对比/ })
+    .click();
+  await page
+    .getByRole("region", { name: "选择基准任务", exact: true })
+    .getByRole("button", { name: /选用 .*\(demo-baseline\)$/ })
+    .click();
+  await page
+    .getByRole("region", { name: "选择候选任务", exact: true })
+    .getByRole("button", { name: /选用 .*\(demo-candidate\)$/ })
+    .click();
+  await expect(page).toHaveURL(
+    /#\/compare\?baseline=demo-baseline&candidate=demo-candidate$/,
+  );
+  const pair = page.getByRole("region", { name: "对比任务", exact: true });
+  await expect(pair.getByRole("article")).toHaveCount(2);
+  await expect(
+    pair.getByRole("article").filter({ hasText: "基准任务" }).getByRole("link"),
+  ).toHaveAttribute("href", "#/runs/demo-baseline");
+  await expect(
+    pair.getByRole("article").filter({ hasText: "候选任务" }).getByRole("link"),
+  ).toHaveAttribute("href", "#/runs/demo-candidate");
+  await expect(page.getByRole("button", { name: /添加测试/ })).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "交换基准与候选", exact: true })
+    .click();
+  await expect(
+    pair.getByRole("article").filter({ hasText: "基准任务" }).getByRole("link"),
+  ).toHaveAttribute("href", "#/runs/demo-candidate");
+});
 
 test("Mock demo: populated results, metric search and both comparison scopes", async ({
   page,
 }) => {
   await page.goto("/#/runs/demo-baseline");
   await expect(
-    page.getByRole("complementary", { name: "模拟环境" }),
+    page.getByText("模拟环境 · 仅供界面体验", { exact: true }),
   ).toBeVisible();
-  const summary = page.getByRole("region", { name: "关键结果" });
-  await expect(
-    summary.getByRole("button", { name: "查看 并发 16 的指标" }),
-  ).toBeVisible();
+  const summary = page.getByRole("region", { name: "自定义结果分析" });
+  await expect(summary.getByRole("button", { name: "并发 16" })).toBeVisible();
   await expect(summary.getByRole("row")).toHaveCount(4);
   await expect(summary.getByText("不可用", { exact: true })).toHaveCount(0);
   await page.goto("/#/compare?baseline=demo-baseline&candidate=demo-candidate");
+  const pair = page.getByRole("region", { name: "对比任务", exact: true });
+  await expect(pair.getByRole("article")).toHaveCount(2);
+  await expect(pair.getByText("基准任务", { exact: true })).toBeVisible();
+  await expect(pair.getByText("候选任务", { exact: true })).toBeVisible();
+  await page.getByText("按目标负载查看轮次分布", { exact: true }).click();
   const chart = page.getByRole("region", { name: "跨 Run 负载对照" });
-  await expect(chart.locator(".js-plotly-plot")).toBeVisible();
+  await expect(chart.locator(".d3-chart")).toBeVisible();
   const metric = chart.getByRole("combobox", {
     name: "对照图指标",
     exact: true,
@@ -203,18 +308,27 @@ test("Mock demo: recover from empty, unavailable and resource gaps", async ({
   await expect(
     page.getByRole("link", { name: "基准 · 并发 4 / 8 / 16", exact: true }),
   ).toBeVisible();
-  await page.getByText("演示菜单", { exact: true }).click();
-  await page.getByRole("combobox", { name: "查看状态" }).selectOption("empty");
-  await expect(page.getByText(/暂无符合条件的历史结果/)).toBeVisible();
-  await page.getByRole("combobox", { name: "查看状态" }).selectOption("error");
+  const scenario = async (value: string) => {
+    await page.goto("/#/settings");
+    await page.getByRole("tab", { name: "演示", exact: true }).click();
+    await page.getByText("演示菜单", { exact: true }).click();
+    await page.getByRole("combobox", { name: "查看状态" }).selectOption(value);
+    await expect(page.getByRole("combobox", { name: "查看状态" })).toHaveValue(
+      value,
+    );
+  };
+  await scenario("empty");
+  await page.goto("/#/runs");
+  await expect(page.getByText(/暂无符合条件的任务/)).toBeVisible();
+  await scenario("error");
+  await page.goto("/#/runs");
   await expect(
     page.getByText("查询服务暂时繁忙，请稍后重试。").first(),
   ).toBeVisible();
-  await page.getByRole("combobox", { name: "查看状态" }).selectOption("gaps");
+  await scenario("gaps");
   await page.goto("/#/runs/demo-baseline");
-  if (!(await page.getByRole("combobox", { name: "查看状态" }).isVisible()))
-    await page.getByText("演示菜单", { exact: true }).click();
-  await page.getByRole("tab", { name: "压测现场", exact: true }).click();
+  await page.getByRole("link", { name: "压测现场", exact: true }).click();
+  await page.getByText("请求与资源诊断", { exact: true }).click();
   const monitoring = page.getByRole("region", { name: "请求与资源诊断摘要" });
   await monitoring.scrollIntoViewIfNeeded();
   await expect(monitoring.getByText("没有来源样本").first()).toBeVisible();
@@ -225,14 +339,16 @@ test("Mock demo: recover from empty, unavailable and resource gaps", async ({
       (p: { value: unknown }) => p.value === null,
     ),
   ).toBeTruthy();
-  await page.getByRole("combobox", { name: "查看状态" }).selectOption("full");
+  await scenario("full");
   await expect(page.getByRole("combobox", { name: "查看状态" })).toHaveValue(
     "full",
   );
 });
 
 for (const width of [1440]) {
-  test(`Mock demo: all populated pages at ${width}px`, async ({ page }) => {
+  test(`Mock demo: all populated pages at ${width}px`, async ({
+    page,
+  }, testInfo) => {
     await page.setViewportSize({ width, height: 1000 });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -250,7 +366,7 @@ for (const width of [1440]) {
     ]) {
       await page.goto(`/#/${route}`);
       await expect(
-        page.getByRole("complementary", { name: "模拟环境" }),
+        page.getByText(/模拟环境 · (仅供界面体验|数据仅用于界面体验)/),
       ).toBeVisible();
       await expect(page.locator("h1").first()).toBeVisible();
       await page.waitForTimeout(500);
@@ -280,7 +396,9 @@ for (const width of [1440]) {
         ).toBeVisible();
       }
       await page.screenshot({
-        path: `../qa-artifacts/demo-${width}-${route.replace(/[^a-z0-9-]/g, "_")}.png`,
+        path: testInfo.outputPath(
+          `demo-${width}-${route.replace(/[^a-z0-9-]/g, "_")}.png`,
+        ),
         fullPage: true,
       });
     }

@@ -1,29 +1,76 @@
-import { ArrowRightIcon } from "@phosphor-icons/react";
+import { useRef, useState, type KeyboardEvent } from "react";
+import StageDemo from "./StageDemo";
+import "./stage-pipeline.css";
 
 type Stage = { id: string; label: string; description: string };
 
-export default function StagePipeline({ stages }: { stages: Stage[] }) {
+export default function StagePipeline({
+  stages,
+}: {
+  stages: readonly Stage[];
+}) {
+  const [selected, setSelected] = useState(0);
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  function selectWithKeyboard(
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    let next: number;
+    if (event.key === "ArrowRight") next = (index + 1) % stages.length;
+    else if (event.key === "ArrowLeft")
+      next = (index - 1 + stages.length) % stages.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = stages.length - 1;
+    else if (/^[1-8]$/.test(event.key)) next = Number(event.key) - 1;
+    else return;
+    event.preventDefault();
+    setSelected(next);
+    tabs.current[next]?.focus();
+  }
   return (
-    <ol className="stage-pipeline" aria-label="八个 Stage 插件流水线">
-      {stages.map((stage, index) => (
-        <li className="stage-node" key={stage.id}>
-          <span className="stage-number" aria-hidden="true">
-            {String(index + 1).padStart(2, "0")}
-          </span>
-          <div className="stage-heading">
+    <div className="workflow-switcher">
+      <div className="workflow-tabs" role="tablist" aria-label="测试流水线环节">
+        {stages.map((stage, index) => (
+          <button
+            key={stage.id}
+            ref={(element) => {
+              tabs.current[index] = element;
+            }}
+            type="button"
+            role="tab"
+            id={`workflow-tab-${stage.id}`}
+            aria-label={`${stage.id} ${stage.label}`}
+            aria-controls={`workflow-panel-${stage.id}`}
+            aria-selected={selected === index}
+            tabIndex={selected === index ? 0 : -1}
+            onClick={() => setSelected(index)}
+            onKeyDown={(event) => selectWithKeyboard(event, index)}
+          >
             <code>{stage.id}</code>
-            <h3>{stage.label}</h3>
+            <span>{stage.label}</span>
+          </button>
+        ))}
+      </div>
+      {stages.map((stage, index) => (
+        <div
+          key={stage.id}
+          className="workflow-panel"
+          role="tabpanel"
+          id={`workflow-panel-${stage.id}`}
+          aria-labelledby={`workflow-tab-${stage.id}`}
+          hidden={selected !== index}
+          tabIndex={0}
+        >
+          <div className="workflow-stage-heading">
+            <h3>
+              <code>{stage.id}</code>
+              <span>{stage.label}</span>
+            </h3>
+            <p>{stage.description}</p>
           </div>
-          <p>{stage.description}</p>
-          {index < stages.length - 1 && (
-            <ArrowRightIcon
-              className="stage-connector"
-              size={20}
-              aria-hidden="true"
-            />
-          )}
-        </li>
+          {selected === index && <StageDemo stage={stage.id} />}
+        </div>
       ))}
-    </ol>
+    </div>
   );
 }

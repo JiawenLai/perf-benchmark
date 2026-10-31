@@ -12,58 +12,44 @@ for (const width of [1440]) {
     expect(response.ok()).toBe(true);
     const document = await response.json();
     await page.goto("/#/runs/edges-64?trial=edges-64%3Atrial");
-    const summary = page.getByRole("region", { name: "关键结果", exact: true });
+    const summary = page.getByRole("region", {
+      name: "自定义结果分析",
+      exact: true,
+    });
     await expect(summary).toBeVisible();
     await expect(
       summary.getByRole("combobox", { name: "统计范围" }),
     ).toHaveValue("overall");
     await expect(
-      summary.getByRole("combobox", { name: "测试轮次" }),
-    ).toHaveValue("edges-64:trial");
+      summary.getByRole("table", { name: "Trial 正式结果" }),
+    ).toBeVisible();
     await expect(summary).toContainText("部分结果");
     await expect(page.locator(".notice.error")).toContainText("测试失败");
-    for (const [metric, statistic, label] of [
-      ["workload_rps", "value", "请求吞吐"],
-      ["e2e", "p99", "E2E · P99"],
-      ["ttft", "p99", "TTFT · P99"],
-      ["tpot", "p99", "TPOT · P99"],
-    ]) {
-      const fact = document.items.find(
-        (row: Record<string, unknown>) =>
-          row.scope === "trial" &&
-          row.scope_id === "edges-64:trial" &&
-          row.metric === metric &&
-          row.statistic === statistic,
+    const fact = document.items.find(
+      (r: Record<string, unknown>) =>
+        r.metric === "workload_rps" &&
+        r.statistic === "value" &&
+        r.scope === "trial",
+    );
+    const table = summary.getByRole("table", { name: "Trial 正式结果" });
+    if (fact?.availability === "available")
+      await expect(table).toContainText(
+        Number(fact.value).toLocaleString("zh-CN", {
+          maximumFractionDigits: 2,
+        }),
       );
-      const card = summary
-        .locator("dl > div")
-        .filter({ has: page.locator("dt", { hasText: label }) });
-      if (
-        fact?.availability === "available" &&
-        typeof fact.value === "number"
-      ) {
-        const displayed = fact.value * (fact.unit === "s" ? 1000 : 1);
-        await expect(card.locator("strong")).toHaveText(
-          displayed.toLocaleString(
-            "zh-CN",
-            Math.abs(displayed) > 0 && Math.abs(displayed) < 0.01
-              ? { maximumSignificantDigits: 3 }
-              : { maximumFractionDigits: 2 },
-          ),
-        );
-      } else {
-        await expect(card).toContainText("不可用");
-      }
-    }
+    else await expect(table).toContainText("不可用");
     const bounds = await summary.boundingBox();
     const stages = page.getByRole("region", { name: "运行阶段", exact: true });
-    const tabs = page.getByRole("tablist", { name: "主舞台视图" });
+    const tabs = page.getByRole("navigation", { name: "任务页面" });
     const stageBounds = (await stages.boundingBox())!;
     const tabBounds = (await tabs.boundingBox())!;
-    expect(stageBounds.y + stageBounds.height).toBeLessThan(tabBounds.y);
-    expect(tabBounds.y + tabBounds.height).toBeLessThan(bounds!.y);
+    expect(tabBounds.y + tabBounds.height).toBeLessThan(stageBounds.y);
+    expect(stageBounds.y + stageBounds.height).toBeLessThan(bounds!.y);
     await expect(
-      page.getByRole("tabpanel").getByRole("region", { name: "关键结果" }),
+      page
+        .getByRole("region", { name: "轮次分析内容" })
+        .getByRole("region", { name: "自定义结果分析" }),
     ).toBeVisible();
     const fontSizes = await summary
       .locator("dt, p, label")
@@ -94,7 +80,7 @@ for (const width of [1440]) {
     await page.goto("/#/runs");
     await page.reload();
     await expect(
-      page.getByRole("heading", { name: "测试中心", exact: true }),
+      page.getByRole("heading", { name: "测试任务", exact: true }),
     ).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(

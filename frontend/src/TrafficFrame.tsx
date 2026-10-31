@@ -32,6 +32,9 @@ export default function TrafficFrameView({
   series,
   observation,
   range,
+  onCursor,
+  cursor,
+  onRange,
 }: {
   frame: TrafficFrame;
   label: string;
@@ -41,6 +44,9 @@ export default function TrafficFrameView({
   series?: Map<string, Row[]>;
   observation?: SceneObservation;
   range?: { from?: number; to?: number };
+  onCursor?: (at: number | null) => void;
+  cursor?: number | null;
+  onRange?: (from: number, to: number) => void;
 }) {
   const moment = loadMoment(trial);
   const [fullPlan, setFullPlan] = useState(false);
@@ -185,6 +191,9 @@ export default function TrafficFrameView({
               identity={`load:${frame.key}`}
               height={200}
               observation={chartObservation}
+              cursor={cursor}
+              onCursor={onCursor}
+              onRange={onRange}
             />
           </Suspense>
         </ChartBoundary>

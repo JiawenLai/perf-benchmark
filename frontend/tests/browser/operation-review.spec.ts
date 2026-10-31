@@ -1,39 +1,66 @@
 import { expect, test } from "@playwright/test";
 
-test("Operation review dashboard covers every demo scenario and metric and resumes updates", async ({
+test("Operation review task list filters and refreshes real task summaries", async ({
   page,
 }) => {
-  await page.goto("/#/dashboard");
-  await expect(page.locator(".demo-panel .main-svg").first()).toBeVisible();
-  await page.getByRole("button", { name: "暂停演示", exact: true }).click();
-  for (const scenario of ["steady", "ramp", "burst"]) {
-    await page
-      .getByRole("combobox", { name: "演示负载场景", exact: true })
-      .selectOption(scenario);
-    for (const [name, unit] of [
-      ["吞吐量", "req/s"],
-      ["首字延迟", "ms"],
-      ["端到端延迟", "ms"],
-    ]) {
-      await page.getByRole("button", { name, exact: true }).click();
-      await expect(
-        page.getByRole("button", { name, exact: true }),
-      ).toHaveAttribute("aria-pressed", "true");
-      await expect(page.locator(".demo-panel .ytitle")).toHaveText(unit);
-    }
-  }
-  await page.getByText("查看最近 5 个示例采样", { exact: true }).click();
-  const table = page.getByRole("table");
-  const before = await table.textContent();
-  await page.getByRole("button", { name: "继续演示", exact: true }).click();
-  await expect.poll(() => table.textContent()).not.toBe(before);
-  await page.getByRole("button", { name: "暂停演示", exact: true }).click();
+  await page.goto("/#/runs");
+  await expect(
+    page.getByRole("table", { name: "测试任务列表", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /新建|启动|对比/ })).toHaveCount(
+    0,
+  );
+  const status = page.getByRole("combobox", { name: "状态", exact: true });
+  await expect(status).toHaveCSS("appearance", "none");
+  expect((await status.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+  expect((await status.boundingBox())!.height).toBeLessThanOrEqual(44);
+  const pending = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/runs?") &&
+      response.url().includes("status=running"),
+  );
+  await page
+    .getByRole("combobox", { name: "状态", exact: true })
+    .selectOption("running");
+  await pending;
+  await expect(
+    page.getByRole("combobox", { name: "状态", exact: true }),
+  ).toHaveValue("running");
+  await page.getByRole("button", { name: "清除筛选", exact: true }).click();
+  await expect(
+    page.getByRole("combobox", { name: "状态", exact: true }),
+  ).toHaveValue("");
+  await expect(
+    page
+      .getByRole("table", { name: "测试任务列表", exact: true })
+      .getByRole("row")
+      .nth(1),
+  ).toBeVisible();
+  const refreshed = page.waitForResponse((response) =>
+    response.url().includes("/api/runs?"),
+  );
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await refreshed;
+  await expect(
+    page.getByRole("button", { name: "刷新", exact: true }),
+  ).toBeEnabled();
 });
 
 test("Operation review comparison updates statistics when the chosen metric changes", async ({
   page,
 }) => {
-  await page.goto("/#/compare?runs=edges-64");
+  await page.route("**/api/runs/comparison-copy**", async (route) => {
+    const response = await route.fetch({
+      url: route.request().url().replace("comparison-copy", "edges-64"),
+    });
+    await route.fulfill({
+      response,
+      body: (await response.text()).replaceAll("edges-64", "comparison-copy"),
+    });
+  });
+  await page.goto("/#/compare?baseline=edges-64&candidate=comparison-copy");
+  await page.getByText("按目标负载查看轮次分布", { exact: true }).click();
   const metric = page.getByRole("combobox", {
     name: "对照图指标",
     exact: true,
@@ -48,12 +75,10 @@ test("Operation review comparison updates statistics when the chosen metric chan
   await expect(statistic).toHaveValue("p90");
   await statistic.selectOption("p99");
   await expect(statistic).toHaveValue("p99");
-  await page
-    .getByRole("button", { name: "移除测试 edges-64", exact: true })
-    .click();
+  await page.getByRole("link", { name: "返回任务列表", exact: true }).click();
   await expect(metric).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "选择测试", exact: true }),
+    page.getByRole("heading", { name: "测试任务", exact: true }),
   ).toBeVisible();
 });
 
@@ -75,6 +100,7 @@ test("Operation review clipboard denial gives feedback and can be retried", asyn
     });
   });
   await page.goto("/#/runs/edges-64/requests");
+  await page.getByText("任务信息", { exact: true }).click();
   await page.getByRole("button", { name: "复制任务编号", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText(
     "未能复制，请手动选择编号",
@@ -200,25 +226,24 @@ test("Operation review result groups and detail filters remain usable with brows
   ).toHaveValue("");
 });
 
-test("Operation review history clears filters while preserving selected tests", async ({
+test("Operation review task list clears filters and keeps plain browsing", async ({
   page,
 }) => {
-  await page.goto(
-    "/#/runs?run=edges-64&search=not-found&status=cancelled&page=2",
-  );
+  await page.goto("/#/runs?search=not-found&status=cancelled&page=2");
   await page.getByRole("button", { name: "清除筛选", exact: true }).click();
   await expect(
-    page.getByRole("textbox", { name: "搜索", exact: true }),
+    page.getByRole("textbox", { name: "搜索任务", exact: true }),
   ).toHaveValue("");
   await expect(
     page.getByRole("combobox", { name: "状态", exact: true }),
   ).toHaveValue("");
   const params = new URLSearchParams(page.url().split("?")[1]);
   expect(params.has("page")).toBe(false);
-  expect(params.getAll("run")).toEqual(["edges-64"]);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
   await expect(
     page
-      .getByRole("table", { name: "历史测试记录", exact: true })
-      .getByRole("checkbox"),
-  ).toBeChecked();
+      .getByRole("table", { name: "测试任务列表", exact: true })
+      .locator("tbody tr")
+      .first(),
+  ).toBeVisible();
 });

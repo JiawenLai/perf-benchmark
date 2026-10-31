@@ -1,14 +1,20 @@
 import { lazy, Suspense, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useMutation, useQueries } from "@tanstack/react-query";
-import { api, path, text, type Row, type Document } from "../api";
-import { ChartBoundary, ErrorMessage, Json, Panel, Table } from "../components";
-import RunPicker from "../RunPicker";
+import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
+import { api, path, text, terminal, type Row, type Document } from "../api";
+import {
+  ChartBoundary,
+  ErrorMessage,
+  Json,
+  Panel,
+  Pager,
+  State,
+  Table,
+} from "../components";
 import MultiRunCharts from "../MultiRunCharts";
-import { comparisonPair, replaceRuns, selectedRuns } from "../multi-run-model";
-import { RESULT_COLORS } from "../result-dashboard-model";
+import { comparisonPair } from "../multi-run-model";
 import "../multi-run.css";
-import { ChartBarIcon } from "@phosphor-icons/react";
+import "../comparison-page.css";
 import ComparisonRules, {
   type Rule,
   type ComparisonOptions,
@@ -35,11 +41,158 @@ function unitGroups(rows: Row[]) {
   return [...groups];
 }
 
+function ComparisonTaskChooser({
+  side,
+  selectedIds,
+  onSelect,
+  onClose,
+}: {
+  side: "baseline" | "candidate";
+  selectedIds: string[];
+  onSelect: (row: Row) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [filter, setFilter] = useState({ search: "", page: 1 });
+  const query = new URLSearchParams({
+    group: "history",
+    page: String(filter.page),
+    page_size: "50",
+  });
+  if (filter.search) query.set("search", filter.search);
+  const catalog = useQuery({
+    queryKey: ["comparison-task-catalog", query.toString()],
+    queryFn: ({ signal }) => api<Document>(`/api/runs?${query}`, signal),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const rows = catalog.data?.items ?? [];
+  const duplicates = new Set(catalog.data?.duplicate_run_ids ?? []);
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const id = text(row.id);
+    if (seen.has(id)) duplicates.add(id);
+    seen.add(id);
+  }
+  const title = side === "baseline" ? "选择基准任务" : "选择候选任务";
+  return (
+    <section className="compare-task-chooser" aria-label={title}>
+      <div className="compare-chooser-toolbar">
+        <h2>{title}</h2>
+        <form
+          className="compare-task-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setFilter({ search: draft.trim(), page: 1 });
+          }}
+        >
+          <label>
+            <span className="compare-visually-hidden">查找任务</span>
+            <input
+              type="search"
+              value={draft}
+              placeholder="任务名称或 ID"
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          </label>
+          <button type="submit">搜索任务</button>
+        </form>
+        <button type="button" onClick={onClose}>
+          收起选择
+        </button>
+      </div>
+      <p className="compare-chooser-note">
+        已完成、失败或取消的任务可选；比较结论仍以条件与负载证据为准。
+      </p>
+      <ErrorMessage error={catalog.error} />
+      {catalog.error && (
+        <button type="button" onClick={() => void catalog.refetch()}>
+          重新读取任务
+        </button>
+      )}
+      {!!catalog.data?.errors?.length && (
+        <p className="notice">部分任务记录未能读取。</p>
+      )}
+      {!!duplicates.size && (
+        <p className="notice" role="alert">
+          存在重复的任务 ID，冲突任务无法选择。
+        </p>
+      )}
+      {catalog.isPending && (
+        <p role="status" className="muted">
+          正在读取任务…
+        </p>
+      )}
+      {!catalog.error && (
+        <ul
+          className="compare-task-options"
+          aria-label="可选对比任务"
+          aria-busy={catalog.isFetching}
+        >
+          {rows.map((row, index) => {
+            const id = text(row.id);
+            const reason = duplicates.has(id)
+              ? "ID 冲突"
+              : !terminal(row.status)
+                ? "任务尚未结束"
+                : selectedIds.includes(id)
+                  ? "已选择"
+                  : "";
+            return (
+              <li key={`${id}-${index}`}>
+                <button
+                  type="button"
+                  aria-label={`选用 ${text(row.name)} (${id})`}
+                  disabled={!!reason || catalog.isFetching}
+                  onClick={() => onSelect(row)}
+                >
+                  <span>
+                    <strong>{text(row.name)}</strong>
+                    <small>{id}</small>
+                  </span>
+                  <span className="compare-task-option-state">
+                    <State value={row.status} />
+                    {reason && <small>{reason}</small>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {!catalog.isPending && !catalog.error && !rows.length && (
+        <p className="muted" role="status">
+          没有匹配的已结束任务，请调整名称或 ID。
+        </p>
+      )}
+      <Pager
+        offset={(filter.page - 1) * 50}
+        size={50}
+        total={catalog.error ? 0 : (catalog.data?.total ?? 0)}
+        onPage={(offset) =>
+          setFilter((current) => ({ ...current, page: offset / 50 + 1 }))
+        }
+      />
+    </section>
+  );
+}
+
 export default function Compare() {
   const [params, setParams] = useSearchParams();
-  const [pickerOpen, setPickerOpen] = useState(false);
   const identity = params.toString();
-  const ids = selectedRuns(params);
+  const { baseline, candidate } = comparisonPair(params);
+  const ids = [...new Set([baseline, candidate].filter(Boolean))];
+  const [chooserSide, setChooserSide] = useState<
+    "baseline" | "candidate" | null
+  >(
+    !baseline
+      ? "baseline"
+      : !candidate || candidate === baseline
+        ? "candidate"
+        : null,
+  );
   const identities = useQueries({
     queries: ids.map((id) => ({
       queryKey: ["api", `/api/runs/${encodeURIComponent(id)}`],
@@ -49,7 +202,6 @@ export default function Compare() {
   });
   const runLabel = (id: string) =>
     text(identities[ids.indexOf(id)]?.data?.items?.[0]?.name ?? id);
-  const { baseline, candidate } = comparisonPair(params);
   let rules: Rule[] = [
     {
       metric: "e2e",
@@ -117,6 +269,12 @@ export default function Compare() {
     [...identities, ...sources].find((source) => source.error)?.error || null;
   const sourcesPending = [...identities, ...sources].some(
     (source) => source.isPending || source.isFetching,
+  );
+  const invalidTask = identities.some(
+    (result) =>
+      result.data &&
+      (result.data.items?.length !== 1 ||
+        !terminal(result.data.items[0]?.status)),
   );
   const chartRuns = ids.map((id, index) => ({
     id,
@@ -209,96 +367,140 @@ export default function Compare() {
   };
   return (
     <div className="compare-workspace">
-      <header className="page-head">
+      <header className="page-head compare-page-head">
         <div>
-          <Link className="eyebrow" to="/runs">
-            测试中心
-          </Link>
-          <h1>结果对比</h1>
-          <p className="muted">
-            选择 2 至 4 次测试，对比吞吐量、延迟和测试条件。
-          </p>
+          <h1>任务对比</h1>
+          <p className="muted">对齐测试条件，查看候选任务相对基准的变化。</p>
         </div>
+        <Link className="compare-back-link" to="/runs">
+          返回任务列表
+        </Link>
       </header>
-      <Panel
-        title="已选测试"
-        aside={
-          <button
-            type="button"
-            disabled={ids.length >= 4}
-            onClick={() => setPickerOpen(!pickerOpen)}
-          >
-            {pickerOpen ? "收起选择" : "添加测试"} · {ids.length}/4
-          </button>
-        }
+      <section
+        className="compare-roster"
+        aria-label="对比任务"
+        key={`${baseline}-${candidate}`}
       >
-        <div className="compare-roster">
-          {ids.map((id, index) => (
-            <div className="compare-run" key={id}>
+        {(["baseline", "candidate"] as const).map((side) => {
+          const id = side === "baseline" ? baseline : candidate;
+          const run = identities[ids.indexOf(id)]?.data?.items?.[0];
+          const label = side === "baseline" ? "基准任务" : "候选任务";
+          const trialResult = side === "baseline" ? a : b;
+          return (
+            <article
+              className="compare-run"
+              key={side}
+              data-comparison-side={side}
+            >
               <div className="compare-run-head">
-                <span
-                  className="compare-color"
-                  style={{ background: RESULT_COLORS[index] }}
-                />
-                <span className="muted">
-                  {id === baseline
-                    ? "基准"
-                    : id === candidate
-                      ? "候选"
-                      : "数据对照"}
+                <span className="compare-role">
+                  <b aria-hidden="true">{side === "baseline" ? "A" : "B"}</b>
+                  <span>{label}</span>
                 </span>
+                <div className="compare-run-actions">
+                  {run?.status != null && <State value={run.status} />}
+                  <button
+                    className="compare-change-task"
+                    type="button"
+                    aria-expanded={chooserSide === side}
+                    onClick={() =>
+                      setChooserSide(chooserSide === side ? null : side)
+                    }
+                  >
+                    {id ? "更换" : "选择"}
+                    {label}
+                  </button>
+                </div>
               </div>
-              <strong>{runLabel(id)}</strong>
-              <div className="identity" title={id}>
-                {id.slice(-12)}
-              </div>
-              <button
-                type="button"
-                aria-label={`移除测试 ${id}`}
-                onClick={() => {
-                  comparison.reset();
-                  setParams(
-                    replaceRuns(
-                      params,
-                      ids.filter((value) => value !== id),
-                    ),
-                  );
-                }}
-              >
-                移除
-              </button>
-            </div>
-          ))}
-        </div>
-        {!ids.length && (
-          <div className="compare-roster-empty">
-            <ChartBarIcon size={40} aria-hidden="true" />
-            <strong>选择要对比的测试</strong>
-            <p>
-              从测试中心勾选记录，或在这里添加测试。选择 2 至 4
-              次测试后，可查看指标差异和比较条件。
-            </p>
-            <button className="primary" onClick={() => setPickerOpen(true)}>
-              选择测试
-            </button>
-          </div>
-        )}
-        {pickerOpen && (
-          <div className="compare-picker">
-            <RunPicker
-              selectedIds={ids}
-              onClose={() => setPickerOpen(false)}
-              onSelect={(row) => {
-                const id = String(row.id);
-                if (ids.includes(id) || ids.length >= 4) return;
-                comparison.reset();
-                setParams(replaceRuns(params, [...ids, id]));
-                setPickerOpen(false);
-              }}
-            />
-          </div>
-        )}
-      </Panel>
+              {id ? (
+                <>
+                  <Link to={`/runs/${encodeURIComponent(id)}`}>
+                    <strong>{runLabel(id)}</strong>
+                  </Link>
+                  <div className="identity" title={id}>
+                    {id}
+                  </div>
+                </>
+              ) : (
+                <p className="compare-unselected">
+                  {side === "baseline"
+                    ? "选择作为参考的测试任务"
+                    : "选择要与基准比较的测试任务"}
+                </p>
+              )}
+              {id && (
+                <label className="compare-run-trial">
+                  {side === "baseline" ? "基准轮次" : "候选轮次"}
+                  <select
+                    form="comparison-rules"
+                    aria-label={
+                      side === "baseline"
+                        ? "基准结果测试轮次"
+                        : "待比较结果测试轮次"
+                    }
+                    required={needsTrial(id)}
+                    value={params.get(side + "_trial") || ""}
+                    onChange={(event) =>
+                      change(side + "_trial", event.target.value)
+                    }
+                  >
+                    <option value="" disabled={needsTrial(id)}>
+                      {needsTrial(id)
+                        ? "请选择要比较的轮次"
+                        : "整个测试任务的汇总"}
+                    </option>
+                    {trialResult?.data?.items?.map((trial) => (
+                      <option
+                        key={text(trial.trial_id)}
+                        value={text(trial.trial_id)}
+                      >
+                        {text(trial.name)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </article>
+          );
+        })}
+      </section>
+      {chooserSide && (
+        <ComparisonTaskChooser
+          key={chooserSide}
+          side={chooserSide}
+          selectedIds={ids}
+          onClose={() => setChooserSide(null)}
+          onSelect={(row) => {
+            const id = text(row.id);
+            if (!terminal(row.status) || ids.includes(id)) return;
+            comparison.reset();
+            const next = new URLSearchParams(params);
+            next.delete("runs");
+            if (baseline) next.set("baseline", baseline);
+            if (candidate) next.set("candidate", candidate);
+            next.set(chooserSide, id);
+            next.delete(chooserSide + "_trial");
+            setParams(next);
+            setChooserSide(
+              chooserSide === "baseline" && !candidate
+                ? "candidate"
+                : chooserSide === "candidate" && !baseline
+                  ? "baseline"
+                  : null,
+            );
+          }}
+        />
+      )}
+      {invalidTask && (
+        <p role="alert" className="notice">
+          仅可比较已结束且身份明确的任务，请更换未结束或无法确认的任务。
+        </p>
+      )}
+      {baseline && baseline === candidate && (
+        <p role="alert" className="notice">
+          基准与候选必须是两个不同任务，请更换候选任务。
+        </p>
+      )}
       <ErrorMessage error={sourceError} />
       {sourceError && (
         <button
@@ -312,32 +514,47 @@ export default function Compare() {
           重新加载对照数据
         </button>
       )}
-      {ids.length > 0 &&
-        !sourceError &&
-        (sourcesPending ? (
-          <div className="panel empty" role="status">
-            正在加载所选测试的最终统计…
-          </div>
-        ) : (
-          <MultiRunCharts runs={chartRuns} />
-        ))}
-      {ids.length < 2 && (
-        <p className="notice">
-          {ids.length === 0
-            ? "先选择至少两个测试，再设置基准、候选和比较指标。"
-            : "再添加一个测试，即可设置正式比较。"}
-        </p>
-      )}
       {ids.length >= 2 && (
-        <details className="compare-form-section" open>
-          <summary>基准与候选 · 正式比较</summary>
+        <section className="compare-form-section" aria-label="比较设置">
+          <div className="compare-section-heading">
+            <div>
+              <h2>比较设置</h2>
+              <p className="muted">配置指标与允许变化的条件。</p>
+            </div>
+            <button
+              type="button"
+              disabled={!baseline || !candidate}
+              onClick={() => {
+                comparison.reset();
+                const next = new URLSearchParams(params);
+                next.set("baseline", candidate);
+                next.set("candidate", baseline);
+                for (const [key, value] of [
+                  ["baseline_trial", params.get("candidate_trial")],
+                  ["candidate_trial", params.get("baseline_trial")],
+                ] as const) {
+                  if (value) next.set(key, value);
+                  else next.delete(key);
+                }
+                setParams(next);
+              }}
+            >
+              <span aria-hidden="true">↔</span>
+              交换基准与候选
+            </button>
+          </div>
           <ErrorMessage error={rulesError} />
           <ErrorMessage error={optionsError} />
           <form
+            id="comparison-rules"
+            aria-busy={pending}
             onSubmit={(e) => {
               e.preventDefault();
               if (
                 rulesError ||
+                invalidTask ||
+                sourceError ||
+                sourcesPending ||
                 optionsError ||
                 optionsPending ||
                 missingTrial ||
@@ -373,102 +590,6 @@ export default function Compare() {
               });
             }}
           >
-            <div className="toolbar">
-              <button
-                type="button"
-                disabled={!baseline || !candidate}
-                onClick={() => {
-                  comparison.reset();
-                  const next = new URLSearchParams(params);
-                  next.set("baseline", candidate);
-                  next.set("candidate", baseline);
-                  for (const [key, value] of [
-                    ["baseline_trial", params.get("candidate_trial")],
-                    ["candidate_trial", params.get("baseline_trial")],
-                  ] as const) {
-                    if (value) next.set(key, value);
-                    else next.delete(key);
-                  }
-                  setParams(next);
-                }}
-              >
-                交换基准与候选
-              </button>
-            </div>
-            <div className="compare-sides">
-              {[
-                ["baseline", "基准结果", a],
-                ["candidate", "待比较结果", b],
-              ].map(([key, label, result]) => {
-                const k = key as string,
-                  data = (result as typeof a)?.data;
-                return (
-                  <Panel key={k} title={label as string}>
-                    <label>
-                      测试任务
-                      <select
-                        required
-                        aria-label={`${label as string}测试任务`}
-                        value={k === "baseline" ? baseline : candidate}
-                        onChange={(e) => {
-                          comparison.reset();
-                          const next = new URLSearchParams(params);
-                          next.set("baseline", baseline);
-                          next.set("candidate", candidate);
-                          next.set(k, e.target.value);
-                          next.delete(k + "_trial");
-                          setParams(next);
-                        }}
-                      >
-                        <option value="">先添加测试</option>
-                        {ids.map((id) => (
-                          <option
-                            key={id}
-                            value={id}
-                            disabled={
-                              id === (k === "baseline" ? candidate : baseline)
-                            }
-                          >
-                            {runLabel(id)} · {id.slice(-8)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      测试轮次
-                      <select
-                        aria-label={`${label as string}测试轮次`}
-                        required={needsTrial(
-                          k === "baseline" ? baseline : candidate,
-                        )}
-                        value={params.get(k + "_trial") || ""}
-                        onChange={(e) => change(k + "_trial", e.target.value)}
-                      >
-                        <option
-                          value=""
-                          disabled={needsTrial(
-                            k === "baseline" ? baseline : candidate,
-                          )}
-                        >
-                          {needsTrial(k === "baseline" ? baseline : candidate)
-                            ? "请选择要比较的轮次"
-                            : "整个测试任务的汇总"}
-                        </option>
-                        {data?.items?.map((r) => (
-                          <option
-                            key={text(r.trial_id)}
-                            value={text(r.trial_id)}
-                          >
-                            {text(r.name)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <ErrorMessage error={(result as typeof a)?.error || null} />
-                  </Panel>
-                );
-              })}
-            </div>
             {missingTrial && (
               <p className="notice" role="status">
                 此测试按轮次保存结果。请分别选择基准和候选轮次；选择后再检查负载与测试条件是否可比。
@@ -524,6 +645,7 @@ export default function Compare() {
                 </button>
                 <button
                   className="primary"
+                  aria-busy={pending}
                   disabled={
                     pending ||
                     !!rulesError ||
@@ -531,6 +653,7 @@ export default function Compare() {
                     !candidate ||
                     baseline === candidate ||
                     !!sourceError ||
+                    invalidTask ||
                     sourcesPending ||
                     !!optionsError ||
                     optionsPending ||
@@ -542,7 +665,12 @@ export default function Compare() {
               </div>
             </ComparisonRules>
           </form>
-        </details>
+        </section>
+      )}
+      {pending && (
+        <div role="status" className="notice">
+          正在核对条件并比较指标…
+        </div>
       )}
       <ErrorMessage error={error} />
       {data && (
@@ -587,22 +715,61 @@ export default function Compare() {
               差异按“待比较结果 −
               基准结果”计算。未设置上限时只报告差异，不判定是否退化。已设置上限时，“退化未超过上限”表示仍在允许范围内，不能据此认定性能已经改善；指标、条件或负载证据不足时，结论会显示“无法确定”。
             </p>
-            <Table
-              rows={data.metrics}
-              columns={[
-                "metric",
-                "statistic",
-                "window",
-                "baseline",
-                "candidate",
-                "delta",
-                "relative_delta",
-                "unit",
-                "decision",
-                "reason",
-                "max_regression_ratio",
-              ]}
-            />
+            {[
+              {
+                title: "时延",
+                rows: data.metrics.filter((row) =>
+                  ["ttft", "itl", "tpot", "e2e"].includes(text(row.metric)),
+                ),
+              },
+              {
+                title: "吞吐与速率",
+                rows: data.metrics.filter((row) =>
+                  /throughput|_rate$/.test(text(row.metric)),
+                ),
+              },
+              {
+                title: "其他指标",
+                rows: data.metrics.filter(
+                  (row) =>
+                    !["ttft", "itl", "tpot", "e2e"].includes(
+                      text(row.metric),
+                    ) && !/throughput|_rate$/.test(text(row.metric)),
+                ),
+              },
+            ]
+              .filter((group) => group.rows.length)
+              .map((group) => (
+                <section
+                  className="compare-metric-group"
+                  key={group.title}
+                  aria-label={group.title}
+                >
+                  <h3>{group.title}</h3>
+                  <Table
+                    rows={group.rows}
+                    label={group.title + "对比"}
+                    columns={[
+                      "metric",
+                      "statistic",
+                      "window",
+                      "baseline",
+                      "candidate",
+                      "delta",
+                      "relative_delta",
+                      "unit",
+                      "decision",
+                      "reason",
+                      "max_regression_ratio",
+                    ]}
+                  />
+                </section>
+              ))}
+            {!data.metrics.length && (
+              <p className="empty">
+                此比较尚无指标记录。请调整比较指标后重试。
+              </p>
+            )}
             <ChartBoundary>
               <Suspense fallback={<p>加载图表…</p>}>
                 {unitGroups(data.metrics).map(([unit, rows]) => (
@@ -618,6 +785,18 @@ export default function Compare() {
             </ChartBoundary>
           </Panel>
         </>
+      )}
+      {ids.length === 2 && !sourceError && !invalidTask && (
+        <details className="compare-explore">
+          <summary>按目标负载查看轮次分布</summary>
+          {sourcesPending ? (
+            <div className="empty" role="status">
+              正在加载所选任务的最终统计…
+            </div>
+          ) : (
+            <MultiRunCharts runs={chartRuns} />
+          )}
+        </details>
       )}
     </div>
   );

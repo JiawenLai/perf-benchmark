@@ -1,7 +1,6 @@
 import { Suspense, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import Graph from "./PlotlyGraph";
-import { CHART_THEME } from "./chart-theme";
+import D3Chart from "./D3Chart";
 import { ChartBoundary } from "./components";
 import { isRemovedMetric, metricLabel, statisticLabel } from "./labels";
 import {
@@ -163,40 +162,18 @@ export default function MultiRunCharts({ runs }: { runs: ComparedRun[] }) {
               key={figure.unit}
               aria-label={`${metricLabel(metric)} ${statisticLabel(statistic)} (${figure.unit})`}
             >
-              <Graph
-                data={figure.traces}
-                layout={{
-                  ...CHART_THEME,
-                  autosize: true,
-                  height: 340,
-                  margin: { l: 65, r: 20, t: 65, b: 58 },
-                  xaxis: {
-                    ...CHART_THEME.xaxis,
-                    title: { text: LOAD_AXES[axis] },
-                    type: "linear",
-                    rangemode: "tozero",
-                  },
-                  yaxis: {
-                    ...CHART_THEME.yaxis,
-                    title: {
-                      text: `${metricLabel(metric)} · ${statisticLabel(statistic)} (${figure.unit || "无单位"})`,
-                    },
-                    rangemode: "tozero",
-                  },
-                  legend: { ...CHART_THEME.legend, y: 1.05 },
-                  uirevision:
-                    axis +
-                    metric +
-                    statistic +
-                    runs.map((run) => run.id).join(","),
-                }}
-                config={{
-                  responsive: true,
-                  displaylogo: false,
-                  scrollZoom: false,
-                  modeBarButtonsToRemove: ["lasso2d", "select2d"],
-                }}
-                style={{ width: "100%", height: 340 }}
+              <D3Chart
+                series={figure.series}
+                title={metricLabel(metric)}
+                xLabel={LOAD_AXES[axis]}
+                yLabel={figure.unit}
+                height={300}
+                identity={
+                  axis +
+                  metric +
+                  statistic +
+                  runs.map((run) => run.id).join(",")
+                }
               />
             </div>
           ))}

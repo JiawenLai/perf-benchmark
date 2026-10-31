@@ -1,0 +1,231 @@
+/* Hallmark · theme: Cobalt (by request) · hero: Field · redesign: restyle · scope: homepage */
+/* Critique: restore the reference type scale, keycap depth, quiet paper and live character field. */
+/* Hallmark · copy: verbatim · product routes retained; the mark is the user's p/. */
+/* Hallmark · waive 24b · 3px key travel and 6px inset from the reference · preserve the requested Cobalt keycap geometry. */
+html:has(.cobalt-platform) {
+  font-size: 16px;
+}
+.cobalt-platform {
+  --wb-bg: var(--cobalt-paper);
+  --wb-ink: var(--cobalt-ink);
+  --wb-muted: var(--cobalt-muted);
+  --wb-line: var(--cobalt-rule);
+  --wb-accent: var(--cobalt-accent);
+  --wb-surface: var(--cobalt-paper);
+  --wb-font-mono: var(--cobalt-font-mono);
+  width: 100%;
+  max-width: none;
+  padding: 0;
+  margin: 0;
+  font: 400 16px/1.55 var(--cobalt-font-body);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+.cobalt-platform :is(h1, h2, h3) {
+  font-family: var(--cobalt-font-display);
+  font-weight: 600;
+  letter-spacing: -0.028em;
+  color: var(--cobalt-ink);
+}
+.restored-home .launch-stage {
+  display: grid;
+  align-items: start;
+  min-height: 0;
+  background: var(--cobalt-paper);
+  border-bottom: 0;
+}
+.restored-home .launch-masthead {
+  width: 100%;
+  min-height: 72px;
+  border-bottom: 1px solid var(--cobalt-rule);
+  background: var(--cobalt-paper);
+}
+.restored-home .launch-masthead .launch-brand {
+  width: 100%;
+  max-width: var(--container);
+  min-height: 71px;
+  padding: 8px var(--gutter);
+  margin: 0 auto;
+  color: var(--cobalt-ink);
+  text-decoration: none;
+}
+.restored-home .launch-home {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 560px);
+  align-items: center;
+  width: 100%;
+  max-width: var(--container);
+  min-height: 0;
+  padding: 64px var(--gutter);
+  margin: 0 auto;
+  gap: 0;
+  color: var(--cobalt-ink);
+  font-family: var(--cobalt-font-body);
+  pointer-events: none;
+}
+.restored-home .launch-menu {
+  min-width: 0;
+  pointer-events: auto;
+}
+.restored-home .launch-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 0;
+}
+.restored-home .launch-mark {
+  padding: 0;
+  font: 600 32px/1 var(--cobalt-font-display);
+  letter-spacing: -0.06em;
+}
+.restored-home .launch-mark span {
+  color: var(--cobalt-accent);
+}
+.restored-home .launch-brand strong {
+  font: 600 21px/1.1 var(--cobalt-font-display);
+  letter-spacing: -0.03em;
+}
+.restored-home .launch-brand p {
+  margin: 6px 0 0;
+  color: var(--cobalt-muted);
+  font: 400 13px/1.4 var(--cobalt-font-body);
+}
+.restored-home .launch-intro h1 {
+  max-width: 15ch;
+  margin: 0;
+  font-size: clamp(38.4px, 4.4vw + 9.6px, 92px);
+  line-height: 0.98;
+  letter-spacing: -0.028em;
+  text-wrap: balance;
+}
+.restored-home .launch-intro p {
+  max-width: 34ch;
+  margin: 24px 0 32px;
+  color: var(--cobalt-ink-2);
+  font-size: clamp(18px, 0.35vw + 16px, 22px);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.restored-home .launch-actions {
+  display: grid;
+  width: 300px;
+  max-width: 100%;
+  gap: 16px;
+}
+.restored-home .launch-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.restored-home .launch-actions :where(.launch-start, .launch-pair a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 24px;
+  margin-bottom: 3px;
+  border: 1px solid var(--cobalt-rule-2);
+  border-radius: 6px;
+  background: var(--cobalt-key-face);
+  color: var(--cobalt-ink);
+  font: 500 16px/1 var(--cobalt-font-display);
+  white-space: nowrap;
+  text-decoration: none;
+  box-shadow: var(--cobalt-shadow-key);
+  transition:
+    transform 120ms var(--ease-out),
+    box-shadow 120ms var(--ease-out),
+    background-color 220ms var(--ease-out),
+    border-color 220ms var(--ease-out);
+}
+.restored-home .launch-actions :where(.launch-start, .launch-pair a):hover {
+  transform: translateY(-1px);
+  box-shadow: var(--cobalt-shadow-key-hover);
+}
+.restored-home .launch-actions :where(.launch-start, .launch-pair a):active {
+  transform: translateY(3px);
+  box-shadow: var(--cobalt-shadow-key-press);
+}
+.restored-home .launch-actions .launch-start {
+  border-color: var(--cobalt-accent-edge);
+  background: var(--cobalt-accent);
+  color: var(--cobalt-accent-ink);
+  box-shadow: var(--cobalt-shadow-key-accent);
+}
+.restored-home .launch-actions .launch-start:hover {
+  background: var(--cobalt-accent-hover);
+  box-shadow: var(--cobalt-shadow-key-accent-hover);
+}
+.restored-home .launch-actions .launch-start:active {
+  box-shadow: var(--cobalt-shadow-key-accent-press);
+}
+.restored-home .launch-start svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  transform: none;
+}
+.cobalt-platform :is(a, button):focus-visible {
+  outline: 2px solid var(--cobalt-accent);
+  outline-offset: 3px;
+}
+.restored-home .launch-footnote {
+  display: block;
+  margin: 24px 0 0;
+  color: var(--cobalt-muted);
+  font: 500 14px/1.4 var(--cobalt-font-display);
+}
+.restored-home .inference-field canvas {
+  width: 100%;
+  height: 100%;
+  opacity: 1;
+  mask-image: none;
+}
+.restored-home .platform-container {
+  max-width: var(--container);
+  padding-inline: var(--gutter);
+}
+.restored-home .cobalt-footer {
+  border-top: 1px solid var(--cobalt-rule);
+  padding-block: 32px;
+  font: 400 14px/1.5 var(--cobalt-font-body);
+}
+@media (max-width: 960px) {
+  .cobalt-platform {
+    --gutter: 24px;
+  }
+  .restored-home .launch-home {
+    padding-block: 40px;
+  }
+}
+@media (max-width: 640px) {
+  .cobalt-platform {
+    --gutter: 16px;
+  }
+  .restored-home .launch-home {
+    display: block;
+    padding-block: 32px 40px;
+  }
+  .restored-home .launch-intro h1 {
+    font-size: 37.6px;
+  }
+  .restored-home .launch-intro p {
+    max-width: 34ch;
+    margin-block: 24px;
+    font-size: 16px;
+  }
+  .restored-home .launch-actions {
+    width: 288px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .restored-home .launch-actions a,
+  .restored-home .launch-actions a:hover,
+  .restored-home .launch-actions a:active {
+    transition: none;
+    transform: none;
+  }
+}

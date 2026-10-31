@@ -16,6 +16,9 @@ export function useSceneLoadView({
   scopeLabels = {},
   trials = EMPTY,
   paused = false,
+  cursor,
+  onCursor,
+  onRange,
 }: {
   id: string;
   params: URLSearchParams;
@@ -23,6 +26,9 @@ export function useSceneLoadView({
   scopeLabels?: Record<string, string>;
   trials?: Row[];
   paused?: boolean;
+  cursor?: number | null;
+  onCursor?: (at: number | null) => void;
+  onRange?: (from: number, to: number) => void;
 }) {
   const ref = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(false);
@@ -275,7 +281,14 @@ export function useSceneLoadView({
               trial={observedTrials.find((item) => item.trial_id === frame.key)}
               active={active}
               series={frameIndex.get(frame.key)}
-              observation={observation}
+              observation={
+                observation && cursor != null
+                  ? { ...observation, at: cursor }
+                  : observation
+              }
+              cursor={cursor}
+              onCursor={onCursor}
+              onRange={onRange}
               range={{ from: rangeFrom, to: rangeTo }}
               phaseError={
                 !!before.error ||

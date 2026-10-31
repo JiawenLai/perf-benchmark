@@ -84,6 +84,7 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
     }),
   );
   await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
+  await page.getByText("请求与资源诊断", { exact: true }).click();
   const gpu = page.getByRole("region", { name: "GPU监控", exact: true });
   await gpu.scrollIntoViewIfNeeded();
   const rows = gpu.locator(".desk-resource-row");

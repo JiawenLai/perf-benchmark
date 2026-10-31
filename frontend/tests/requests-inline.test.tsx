@@ -458,5 +458,33 @@ describe("inline request details", () => {
     expect(screen.queryByTestId("request-detail-row")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("detail_expired");
     expect(screen.queryByRole("table", { name: "执行记录" })).toBeNull();
+    expect(screen.queryByRole("table", { name: "请求" })).toBeNull();
+    expect(
+      screen.queryByRole("navigation", { name: "请求列表分页" }),
+    ).toBeNull();
+  });
+
+  it("retains committed requests and selected details when a refresh fails transiently", async () => {
+    const view = app("/runs/run/requests?selected_turn=turn-a");
+    await screen.findByRole("region", { name: "请求详情 turn-a" });
+    await waitFor(() => expect(view.calls("attempts")).toHaveLength(1));
+    const read = view.fetch.getMockImplementation()!;
+    view.fetch.mockImplementation(async (url) =>
+      url.pathname.endsWith("/requests")
+        ? new Response('{"reason":"temporarily_busy"}', {
+            status: 503,
+            headers: { "Retry-After": "0" },
+          })
+        : read(url),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "刷新本页" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("temporarily_busy"),
+    );
+    expect(screen.getByRole("table", { name: "请求" })).toBeVisible();
+    expect(
+      screen.getByRole("region", { name: "请求详情 turn-a" }),
+    ).toBeVisible();
+    expect(screen.getByRole("table", { name: "执行记录" })).toBeVisible();
   });
 });

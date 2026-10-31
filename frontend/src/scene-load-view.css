@@ -228,7 +228,7 @@
 }
 .scene-traffic[data-state="complete"][data-animate="true"]
   .traffic-trend
-  .js-plotly-plot {
+  .d3-chart {
   animation: traffic-evidence-in 240ms var(--wb-ease-out);
 }
 @keyframes traffic-evidence-in {
@@ -253,7 +253,7 @@
   .scene-traffic[data-animate="true"] .traffic-value strong,
   .scene-traffic[data-state="complete"][data-animate="true"]
     .traffic-trend
-    .js-plotly-plot {
+    .d3-chart {
     animation: none;
   }
 }

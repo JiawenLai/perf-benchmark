@@ -1,0 +1,615 @@
+/* Hallmark: Cobalt desktop workbench. Signature: shared load axes and Trial table selection. */
+/* Critique: one scope toolbar, two compact charts, one authoritative result table. */
+.analysis-workbench {
+  padding: 16px;
+  border: 0;
+  border-radius: 0;
+}
+.analysis-heading,
+.analysis-toolbar,
+.analysis-table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.analysis-heading h2 {
+  font-size: 16px;
+  line-height: 1.2;
+  margin: 0;
+}
+.analysis-heading p,
+.analysis-note {
+  font-size: 12px;
+  color: var(--chart-muted);
+  margin: 8px 0;
+}
+.analysis-toolbar {
+  justify-content: flex-start;
+  margin: 12px 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--chart-grid);
+}
+.analysis-toolbar label,
+.analysis-table-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.analysis-workbench select,
+.analysis-workbench input[type="search"] {
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+.analysis-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.analysis-charts > section {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--chart-grid);
+  border-radius: 8px;
+  background: var(--chart-surface);
+}
+.analysis-charts h3 {
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 500;
+}
+.analysis-workbench small {
+  color: var(--chart-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.analysis-table-toolbar {
+  margin: 24px 0 12px;
+}
+.analysis-table-toolbar h3 {
+  margin: 0;
+  font-size: 16px;
+  margin-right: auto;
+}
+.analysis-table table {
+  white-space: nowrap;
+  font-size: 14px;
+}
+.analysis-table td,
+.analysis-table th {
+  height: 48px;
+  padding: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.analysis-table th:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--chart-surface);
+}
+.analysis-table tr[data-selected="true"] {
+  background: var(--chart-selected);
+}
+.analysis-table tr[data-selected="true"] th:first-child {
+  background: var(--chart-selected);
+}
+.analysis-table th button {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+}
+.analysis-table th button:hover {
+  color: var(--chart-focus);
+  transform: none;
+  box-shadow: none;
+}
+.analysis-table caption {
+  caption-side: bottom;
+  text-align: left;
+  font-size: 12px;
+  padding: 8px 0;
+  color: var(--chart-muted);
+}
+.analysis-popover {
+  position: relative;
+  font-size: 14px;
+}
+.analysis-popover summary {
+  cursor: pointer;
+  padding: 8px;
+}
+.analysis-popover > div,
+.analysis-popover > fieldset {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  min-width: 260px;
+  max-height: 340px;
+  overflow: auto;
+  background: var(--chart-surface);
+  border: 1px solid var(--chart-grid);
+  padding: 12px;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px var(--chart-shadow);
+}
+.analysis-popover label {
+  display: flex;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.analysis-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  height: 100dvh;
+  max-height: 100%;
+  width: 440px;
+  max-width: calc(100% - 24px);
+  padding: 24px;
+  background: var(--chart-surface);
+  color: var(--chart-ink);
+  border: 0;
+  border-left: 1px solid var(--chart-grid);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.analysis-drawer::backdrop {
+  background: var(--chart-backdrop);
+}
+.analysis-drawer header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  position: sticky;
+  top: -24px;
+  padding-block: 12px 20px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--chart-grid);
+  background: var(--chart-surface);
+  z-index: 1;
+}
+.analysis-drawer h2 {
+  font-size: 20px;
+  margin: 0;
+}
+.analysis-drawer dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--chart-grid);
+  font-size: 14px;
+}
+.analysis-workbench :focus-visible {
+  outline: 2px solid var(--chart-focus);
+  outline-offset: 2px;
+}
+.scene-analysis-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px;
+  align-items: start;
+}
+.scene-analysis-grid .scene-traffic {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.scene-analysis-grid .traffic-heading h2 {
+  font-size: 16px;
+  line-height: 24px;
+}
+.scene-analysis-grid .traffic-heading p {
+  display: none;
+}
+.scene-analysis-grid .traffic-heading {
+  padding: 0 0 8px;
+}
+.scene-analysis-grid .traffic-mode {
+  font-size: 12px;
+}
+.scene-analysis-grid .traffic-measured {
+  gap: 12px;
+  padding: 8px 0;
+}
+.scene-analysis-grid .traffic-value strong {
+  font-size: 24px;
+  line-height: 28px;
+}
+.scene-analysis-grid .traffic-frame {
+  padding: 0;
+}
+.scene-analysis-grid .traffic-frames {
+  padding: 0;
+}
+.scene-analysis-grid .scene-monitor-card {
+  border: 1px solid var(--chart-grid);
+  border-radius: 8px;
+  padding: 16px;
+}
+.scene-analysis-help {
+  padding: 16px;
+  font-size: 14px;
+}
+.scene-analysis-help h3 {
+  font-size: 16px;
+}
+.scene-analysis-help a {
+  display: block;
+  margin-top: 16px;
+}
+.analysis-diagnostics {
+  margin-top: 16px;
+}
+.analysis-diagnostics > summary {
+  padding: 12px 16px;
+  cursor: pointer;
+  font-weight: 500;
+}
+.analysis-diagnostics .desk-upper-row {
+  display: block;
+}
+.analysis-toolbar label,
+.analysis-table-toolbar label {
+  white-space: nowrap;
+}
+.analysis-toolbar {
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}
+.analysis-table {
+  min-height: 0;
+}
+.analysis-table table {
+  min-height: 0;
+}
+.analysis-table-toolbar {
+  margin-top: 12px;
+}
+.run-desk .run-stages {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 16px;
+}
+.run-desk .run-stages-heading {
+  gap: 12px;
+}
+.run-desk .run-stages-heading > span {
+  display: none;
+}
+.run-desk .run-stages-help {
+  font-size: 12px;
+}
+.run-desk .run-stages-notice {
+  grid-column: 1/-1;
+}
+.workbench-detail .platform-header {
+  min-height: 56px;
+}
+.workbench-detail .workspace-context {
+  margin-bottom: 8px;
+}
+.workbench-page .workbench-main > .workspace-context {
+  margin-bottom: 8px;
+}
+.run-desk .run-stages[data-compact="true"] {
+  padding: 4px 16px;
+}
+.run-desk .analysis-workbench {
+  padding: 12px 16px;
+}
+.run-desk .analysis-table {
+  min-height: 0;
+}
+.run-desk .analysis-table-toolbar {
+  margin: 12px 0 8px;
+}
+.run-desk .analysis-toolbar {
+  margin: 12px 0;
+}
+.run-desk .analysis-table th button,
+.run-desk .analysis-table td button {
+  min-height: 28px;
+  padding: 4px 8px;
+}
+.run-scene .scene-analysis-grid .traffic-frame {
+  display: block;
+}
+.run-scene .scene-analysis-grid .traffic-measured {
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 8px 0;
+}
+.run-scene .scene-analysis-grid .traffic-frame-heading {
+  margin-bottom: 4px;
+}
+.run-scene .scene-analysis-grid .traffic-evidence {
+  margin: 4px 0;
+}
+.analysis-drawer > a {
+  display: block;
+  margin-top: 16px;
+}
+@media (max-width: 800px) {
+  .analysis-charts,
+  .scene-analysis-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .analysis-heading,
+  .analysis-table-toolbar {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .analysis-table-toolbar h3 {
+    flex-basis: 100%;
+  }
+  .analysis-table-toolbar > label,
+  .analysis-table-toolbar > input,
+  .analysis-table-toolbar > select {
+    max-width: 100%;
+  }
+  .run-desk .analysis-workbench {
+    padding: 16px;
+  }
+  .analysis-charts > section {
+    padding: 12px;
+  }
+  .analysis-drawer {
+    padding: 20px;
+  }
+  .analysis-drawer header {
+    top: -20px;
+  }
+}
+
+/* Scope controls form a single working band; charts retain their measured height. */
+.run-workbench .run-scene .scene-trial-bar {
+  gap: 8px;
+  padding: 8px 0;
+}
+.run-workbench .run-scene .scene-trial-options {
+  gap: 8px;
+  padding: 0 0 4px;
+}
+.run-workbench .run-scene .scene-trial-options button {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+.run-workbench .run-scene .scene-totals {
+  padding: 8px 0;
+  gap: 8px 16px;
+}
+.run-workbench .scene-totals > div:not(.scene-metric-controls) {
+  gap: 8px;
+}
+.run-workbench .scene-metric-controls {
+  gap: 8px 12px;
+}
+.run-workbench .scene-metric-controls label {
+  gap: 8px;
+}
+.run-workbench .run-metric-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.run-workbench .scene-time-controls {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.run-workbench .scene-time-editor {
+  position: relative;
+}
+.run-workbench .scene-time-editor > summary {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  cursor: pointer;
+}
+.run-workbench .scene-time-editor[open] > .toolbar {
+  position: absolute;
+  z-index: 8;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(560px, 80vw);
+  max-height: 70dvh;
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+  gap: 12px;
+  border: 1px solid var(--wb-control-line);
+  border-radius: 6px;
+  background: var(--wb-surface);
+  box-shadow: var(--cobalt-shadow-card);
+}
+.run-workbench .scene-time-editor .toolbar > .muted,
+.run-workbench .scene-time-editor .toolbar > [role="alert"] {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.run-workbench .scene-time-editor .toolbar > label {
+  display: grid;
+  align-items: start;
+  gap: 4px;
+}
+.run-workbench .scene-time-editor input {
+  width: 100%;
+}
+.run-workbench .scene-monitor-toolbar {
+  gap: 12px;
+  padding: 8px 0;
+  flex-wrap: wrap;
+}
+.run-workbench .scene-preview-controls {
+  min-height: 48px;
+  gap: 8px;
+  padding: 4px 0;
+}
+.run-workbench .scene-monitor-card .scene-preview-controls > label {
+  min-width: 0;
+}
+.run-workbench .scene-preview-controls select {
+  height: auto;
+}
+.run-workbench .scene-analysis-grid {
+  padding: 12px 0;
+}
+.run-workbench .scene-analysis-help {
+  padding: 12px;
+}
+.run-workbench .scene-analysis-help h3 {
+  margin: 0 0 8px;
+}
+.run-workbench .scene-analysis-help p {
+  font-size: 14px;
+  line-height: 20px;
+}
+.run-workbench .scene-analysis-help a {
+  margin-top: 8px;
+}
+.run-workbench .analysis-heading h2 {
+  font-size: 16px;
+  line-height: 24px;
+}
+.run-workbench .analysis-workbench select,
+.run-workbench .analysis-workbench input[type="search"] {
+  min-height: 40px;
+}
+@media (max-width: 700px) {
+  .run-workbench .run-stages {
+    padding-inline: 8px;
+    gap: 8px;
+  }
+  .run-workbench .run-scene .scene-trial-options button,
+  .run-workbench .scene-time-editor > summary,
+  .run-workbench .analysis-workbench select,
+  .run-workbench .analysis-workbench input[type="search"] {
+    min-height: 44px;
+  }
+  .run-workbench .run-scene .scene-totals {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+  }
+  .run-workbench .scene-totals > div:not(.scene-metric-controls) {
+    display: grid;
+    gap: 4px;
+  }
+  .run-workbench .scene-totals .scene-scope {
+    grid-column: 1 / -1;
+  }
+  .run-workbench .scene-metric-controls {
+    grid-column: 1 / -1;
+    display: flex;
+    width: 100%;
+    margin-left: 0;
+  }
+  .run-workbench .scene-metric-controls .run-metric-controls {
+    width: 100%;
+  }
+  .run-workbench .scene-metric-controls .run-metric-controls > label {
+    flex: 1;
+  }
+  .run-workbench .scene-metric-controls .run-metric-controls select {
+    flex: 1;
+    width: 100%;
+  }
+  .run-workbench .scene-time-controls {
+    flex: 1;
+    justify-content: space-between;
+  }
+  .run-workbench .scene-time-editor[open] > .toolbar {
+    position: fixed;
+    inset: auto 16px 16px;
+    width: auto;
+    max-height: 70dvh;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .run-workbench .scene-monitor-toolbar > span {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .run-workbench .scene-monitor-toolbar > button {
+    margin-left: auto;
+  }
+  .run-workbench .analysis-workbench {
+    padding: 12px 0;
+  }
+  .analysis-toolbar > label {
+    display: grid;
+    min-width: 0;
+    white-space: normal;
+  }
+}
+/* Keep lifecycle and Trial selection legible when the shared controls use key material. */
+.workbench-page .run-workbench .run-stage-trigger {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  transform: none;
+  padding: 4px 0;
+}
+.run-workbench .run-scene .scene-trial-options button {
+  flex: 0 0 auto;
+}
+.run-workbench .scene-time-editor {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+@media (max-width: 700px) {
+  .run-workbench .run-stages[data-compact="true"] {
+    display: block;
+    padding: 8px;
+  }
+  .run-workbench .run-stages-heading {
+    margin-bottom: 4px;
+  }
+  .run-workbench .run-stages-list {
+    gap: 8px;
+  }
+  .run-workbench .run-stage-group {
+    padding-inline: 4px;
+  }
+  .workbench-page .run-workbench .run-stage-trigger {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    gap: 0 4px;
+  }
+  .run-workbench .run-stage-marker {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .run-workbench .run-stage-label,
+  .run-workbench .run-stage-status {
+    grid-column: 2;
+    margin-left: 0;
+  }
+  .run-workbench .run-stage-chevron {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+  .run-workbench .scene-totals > .scene-scope {
+    display: none;
+  }
+}

@@ -1,0 +1,223 @@
+/* Hallmark · theme: Cobalt (by request) · scope: component · redesign: eight Stages in one viewport */
+/* Critique: keep all eight Stages within one viewport without stretching the section to fill it. */
+/* Hallmark · dismissed 11 · Keycap lift and depth follow the requested Cobalt material. */
+.cobalt-platform.restored-home .cobalt-workflow {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 20px;
+  padding-block: 48px;
+  scroll-margin-top: 0;
+}
+.restored-home .cobalt-workflow .cobalt-workflow-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 0;
+}
+.restored-home .cobalt-workflow .cobalt-workflow-heading h2 {
+  min-width: 0;
+  margin: 0;
+  color: var(--cobalt-ink);
+  font: 600 clamp(32px, 2.5vw + 8px, 44px)/1.08 var(--cobalt-font-display);
+  letter-spacing: -0.028em;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.restored-home .cobalt-workflow .cobalt-workflow-heading > p {
+  margin: 0;
+  color: var(--cobalt-muted);
+  font: 400 16px/1.5 var(--cobalt-font-body);
+}
+.workflow-switcher {
+  min-width: 0;
+}
+.workflow-tabs {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px 8px 12px;
+  border: 1px solid var(--cobalt-rule-2);
+  border-radius: 8px;
+  background: var(--cobalt-paper-3);
+  box-shadow: var(--cobalt-shadow-tray);
+}
+.workflow-tabs button {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+  min-height: 64px;
+  padding: 8px;
+  border: 1px solid var(--cobalt-rule-2);
+  border-radius: 6px;
+  background: var(--cobalt-key-face);
+  box-shadow: var(--cobalt-shadow-key);
+  color: var(--cobalt-ink-2);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 120ms var(--ease-out),
+    box-shadow 120ms var(--ease-out),
+    background-color 220ms var(--ease-out),
+    color 220ms var(--ease-out);
+}
+.workflow-tabs button code {
+  font: 500 14px/1.2 var(--cobalt-font-display);
+  letter-spacing: -0.015em;
+}
+.workflow-tabs button > span {
+  color: var(--cobalt-muted);
+  font: 400 13px/1.2 var(--cobalt-font-body);
+}
+.workflow-tabs button:hover {
+  transform: translateY(-1px);
+  color: var(--cobalt-ink);
+  box-shadow: var(--cobalt-shadow-key-hover);
+}
+.workflow-tabs button:active,
+.workflow-tabs button[aria-selected="true"] {
+  transform: translateY(3px);
+  background: var(--cobalt-paper-2);
+  box-shadow: var(--cobalt-shadow-key-press);
+  color: var(--cobalt-accent);
+}
+.workflow-tabs button:focus-visible {
+  outline: 2px solid var(--cobalt-accent);
+  outline-offset: 3px;
+}
+.workflow-tabs button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: var(--cobalt-shadow-key-press);
+}
+.workflow-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding-top: 20px;
+}
+.workflow-panel[hidden] {
+  display: none;
+}
+.workflow-panel:focus-visible {
+  outline: 2px solid var(--cobalt-accent);
+  outline-offset: 8px;
+}
+.workflow-stage-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 220px) minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+}
+.workflow-stage-heading h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  color: var(--cobalt-ink);
+  font: 500 20px/1.3 var(--cobalt-font-display);
+}
+.workflow-stage-heading h3 code {
+  color: var(--cobalt-accent);
+  font: 500 14px/1.3 var(--cobalt-font-mono);
+}
+.workflow-stage-heading > p {
+  max-width: 65ch;
+  margin: 0;
+  color: var(--cobalt-muted);
+  font: 400 14px/1.5 var(--cobalt-font-body);
+}
+.restored-home .cobalt-workflow .cobalt-workflow-caption {
+  margin: 0;
+  color: var(--cobalt-muted);
+  font: 400 13px/1.5 var(--cobalt-font-body);
+}
+@supports (corner-shape: bevel) {
+  .workflow-tabs {
+    border-radius: 16px 4px 16px 4px;
+    corner-shape: bevel round bevel round;
+  }
+}
+@media (max-width: 1199px) {
+  .cobalt-platform.restored-home .cobalt-workflow {
+    padding-block: 40px;
+  }
+  .workflow-tabs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .workflow-tabs button {
+    min-height: 52px;
+    gap: 4px;
+  }
+  .workflow-stage-heading {
+    grid-template-columns: minmax(0, 180px) minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+@media (max-width: 640px) {
+  .cobalt-platform.restored-home .cobalt-workflow {
+    gap: 16px;
+    padding-block: 32px;
+  }
+  .restored-home .cobalt-workflow .cobalt-workflow-heading {
+    align-items: start;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .restored-home .cobalt-workflow .cobalt-workflow-heading h2 {
+    font-size: 30px;
+  }
+  .restored-home .cobalt-workflow .cobalt-workflow-heading > p {
+    font-size: 14px;
+  }
+  .workflow-tabs button {
+    min-height: 52px;
+    padding: 8px 0;
+    justify-items: center;
+    text-align: center;
+  }
+  .workflow-tabs button code {
+    font-size: 12px;
+    letter-spacing: -0.02em;
+  }
+  .workflow-tabs button > span {
+    font-size: 12px;
+  }
+  .workflow-panel {
+    gap: 12px;
+    padding-top: 16px;
+  }
+  .workflow-stage-heading {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .workflow-stage-heading h3 {
+    font-size: 18px;
+  }
+}
+@media (max-height: 760px) {
+  .cobalt-platform.restored-home .cobalt-workflow {
+    gap: 12px;
+    padding-block: 24px;
+  }
+  .workflow-panel {
+    gap: 12px;
+    padding-top: 16px;
+  }
+}
+@media (max-width: 640px) and (max-height: 760px) {
+  .cobalt-platform.restored-home .cobalt-workflow {
+    gap: 12px;
+    padding-block: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workflow-tabs button {
+    transition: none;
+  }
+}

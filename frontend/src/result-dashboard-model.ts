@@ -1,7 +1,7 @@
-import type { Data } from "plotly.js";
+import type { ChartSeries as FigureSeries } from "./chart-model";
 import { numeric, type Row } from "./api";
 import { reasonLabel, stateLabel } from "./labels";
-import { CHART_COLORS, CHART_INK } from "./chart-theme";
+import { CHART_COLORS } from "./chart-theme";
 
 export type LoadAxis =
   "concurrency" | "request_rate" | "session_rate" | "trial";
@@ -122,7 +122,7 @@ export interface ChartCell {
   row?: Row;
 }
 export interface ResultChart {
-  traces: Data[];
+  series: FigureSeries[];
   cells: ChartCell[];
   xTitle: string;
   yTitle: string;
@@ -141,42 +141,26 @@ export interface ChartContext {
 const trialLabel = (context: ChartContext, trial: Row) =>
   context.labels[String(trial.trial_id)] ??
   String(trial.name ?? trial.trial_id);
-const pointMeta = (cell: ChartCell) => [
-  cell.trial,
-  cell.label,
-  cell.load,
-  cell.series,
-  cell.unit,
-  String(cell.row?.source ?? "未记录来源"),
-  cell.row?.availability === "available"
-    ? String(cell.row.value ?? "N/A")
-    : "N/A",
-  String(cell.row?.unit ?? ""),
-  stateLabel(cell.row?.state),
-];
-const HOVER =
-  "%{customdata[1]} · %{customdata[2]}<br>%{customdata[3]}: %{y:.5g} %{customdata[4]}<br>来源 %{customdata[5]} · %{customdata[8]}<br>原始值 %{customdata[6]} %{customdata[7]}<extra></extra>";
 
 export function metricChart(
   context: ChartContext,
-  series: ChartSeries[],
+  definitions: ChartSeries[],
   kind: "load" | "bars" | "stack" | "quantiles" = "load",
 ): ResultChart {
   const cells: ChartCell[] = [];
-  const categorical =
+  const category =
     kind === "bars" || kind === "stack" || context.axis === "trial";
-  const singleQuantiles = kind === "quantiles" && context.trials.length === 1;
-  const usableTrials =
-    categorical || singleQuantiles
-      ? context.trials
-      : context.trials.filter(
-          (trial) => loadValue(trial, context.axis) !== null,
-        );
-  const traces: Data[] = [];
-  for (const [seriesIndex, entry] of series.entries()) {
-    const points = usableTrials.map((trial) => {
-      const id = String(trial.trial_id);
-      const row = metricRow(context.index, id, entry.metric, entry.statistic);
+  const trials = category
+    ? context.trials
+    : context.trials.filter((t) => loadValue(t, context.axis) !== null);
+  const series: FigureSeries[] = definitions.map((entry, i) => ({
+    id: entry.metric + ":" + entry.statistic,
+    label: entry.label,
+    color: entry.color ?? RESULT_COLORS[i % RESULT_COLORS.length],
+    kind: category ? "bar" : "scatter",
+    points: trials.map((trial) => {
+      const id = String(trial.trial_id),
+        row = metricRow(context.index, id, entry.metric, entry.statistic);
       const cell: ChartCell = {
         trial: id,
         label: trialLabel(context, trial),
@@ -187,120 +171,71 @@ export function metricChart(
         row,
       };
       cells.push(cell);
-      return { trial, cell };
-    });
-    const colors = points.map(({ trial }) =>
-      series.length === 1
-        ? RESULT_COLORS[context.trials.indexOf(trial) % RESULT_COLORS.length]
-        : (entry.color ?? RESULT_COLORS[seriesIndex % RESULT_COLORS.length]),
-    );
-    const trace: Data = {
-      type: categorical && !singleQuantiles ? "bar" : "scatter",
-      name: entry.label,
-      x: points.map(({ trial, cell }) =>
-        singleQuantiles
-          ? entry.label
-          : categorical
-            ? cell.label
-            : loadValue(trial, context.axis),
-      ),
-      y: points.map(({ cell }) => cell.value),
-      customdata: points.map(({ cell }) => pointMeta(cell)),
-      hovertemplate: HOVER,
-      marker: {
-        color: colors,
-        opacity: points.map(({ cell }) =>
-          !context.selected || context.selected === cell.trial ? 1 : 0.48,
-        ),
-        line: {
-          color: CHART_INK,
-          width: points.map(({ cell }) =>
-            context.selected === cell.trial ? 2 : 0,
-          ),
-        },
-        ...(!categorical || singleQuantiles
-          ? {
-              size: points.map(({ cell }) =>
-                context.selected === cell.trial ? 13 : 10,
-              ),
-              symbol: (["circle", "diamond", "square", "triangle-up"] as const)[
-                seriesIndex % 4
-              ],
-            }
-          : {}),
-      },
-      showlegend: series.length > 1,
-      ...(!categorical || singleQuantiles
-        ? { mode: "markers", connectgaps: false }
-        : {}),
-    };
-    traces.push(trace);
-  }
+      return {
+        id,
+        x: category ? cell.label : loadValue(trial, context.axis),
+        y: cell.value,
+        label: cell.label,
+        detail: [
+          cell.load,
+          "来源 " + String(row?.source ?? "未记录"),
+          stateLabel(row?.state),
+          cell.value === null ? missingReason(row) : "",
+        ],
+      };
+    }),
+  }));
   return {
-    traces,
+    series,
     cells,
-    xTitle: singleQuantiles
-      ? "正式统计值"
-      : categorical
-        ? "独立轮次（目标负载见上方）"
-        : LOAD_AXES[context.axis],
-    yTitle: cells.find((cell) => cell.unit)?.unit ?? "",
-    category: categorical || singleQuantiles,
-    excluded: context.trials.length - usableTrials.length,
+    xTitle: category ? "独立轮次" : LOAD_AXES[context.axis],
+    yTitle: cells.find((c) => c.unit)?.unit ?? "",
+    category,
+    excluded: context.trials.length - trials.length,
     stacked: kind === "stack",
   };
 }
-
 export function latencyThroughputChart(
   context: ChartContext,
   statistic: string,
 ): ResultChart {
   const cells: ChartCell[] = [];
-  const traces: Data[] = context.trials.map((trial, index) => {
-    const id = String(trial.trial_id);
-    const throughput = metricRow(context.index, id, "workload_rps", "value");
-    const latency = metricRow(context.index, id, "e2e", statistic);
-    const cell: ChartCell = {
-      trial: id,
-      label: trialLabel(context, trial),
-      load: loadDescription(trial),
-      series: `E2E ${statistic.toUpperCase()}`,
-      value: displayValue(latency),
-      unit: displayUnit(latency),
-      row: latency,
-    };
-    cells.push(
-      {
-        trial: id,
-        label: cell.label,
-        load: cell.load,
-        series: "实测请求吞吐",
-        value: displayValue(throughput),
-        unit: displayUnit(throughput),
-        row: throughput,
-      },
-      cell,
-    );
-    const x = displayValue(throughput);
-    return {
-      type: "scatter",
-      mode: "markers",
-      name: cell.label,
-      x: [x],
-      y: [x === null ? null : cell.value],
-      customdata: [pointMeta(cell)],
-      hovertemplate: `%{customdata[1]} · %{customdata[2]}<br>实测吞吐 %{x:.5g} req/s<br>${cell.series} %{y:.5g} ms<extra></extra>`,
-      marker: {
-        color: RESULT_COLORS[index % RESULT_COLORS.length],
-        size: context.selected === id ? 16 : 12,
-        opacity: !context.selected || context.selected === id ? 0.95 : 0.4,
-        line: { color: CHART_INK, width: context.selected === id ? 2 : 0 },
-      },
-      showlegend: false,
-    };
-  });
+  const series: FigureSeries[] = [
+    {
+      id: "tradeoff",
+      label: "E2E " + statistic.toUpperCase(),
+      kind: "scatter",
+      points: context.trials.map((trial) => {
+        const id = String(trial.trial_id),
+          throughput = metricRow(context.index, id, "workload_rps", "value"),
+          latency = metricRow(context.index, id, "e2e", statistic);
+        const label = trialLabel(context, trial),
+          load = loadDescription(trial);
+        for (const [row, name] of [
+          [throughput, "实测请求吞吐"],
+          [latency, "E2E " + statistic.toUpperCase()],
+        ] as const)
+          cells.push({
+            trial: id,
+            label,
+            load,
+            series: name,
+            value: displayValue(row),
+            unit: displayUnit(row),
+            row,
+          });
+        return {
+          id,
+          label,
+          x: displayValue(throughput),
+          y: displayValue(latency),
+          detail: [load],
+        };
+      }),
+    },
+  ];
   return {
-    traces,
+    series,
     cells,
     xTitle: "实测请求吞吐（req/s）",
     yTitle: "E2E（ms）",

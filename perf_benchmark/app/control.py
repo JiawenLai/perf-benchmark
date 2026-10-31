@@ -5,6 +5,7 @@ from pathlib import Path
 import signal
 import sqlite3
 import sys
+import tempfile
 from uuid import uuid4
 
 import orjson
@@ -64,6 +65,42 @@ class RunControl:
                 or path.suffix not in {".yaml", ".yml"}):
             raise ValueError("select an existing YAML inside config root")
         return path
+
+    def upload(self, name, content):
+        from .config import load_config
+        from .control_config import config_summary
+        from perf_benchmark.plugins import create_registry
+
+        if (not isinstance(name, str) or not name or len(name) > 160
+                or Path(name).name != name or any(c in name for c in ('/', '\\', '\x00'))
+                or name.startswith('.') or Path(name).suffix not in {'.yaml', '.yml'}
+                or not isinstance(content, str) or not content.strip()
+                or len(content.encode('utf-8')) > 262144):
+            raise ValueError('upload requires a YAML filename and nonempty content up to 256 KB')
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.config_root,
+                                             prefix='.upload-', delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(content)
+            try:
+                config, _ = load_config(temporary)
+                create_registry().bind_pipeline(config.get('pipeline', {}))
+                config_summary(temporary)
+            except Exception:
+                # Validators may include arbitrary source values, including secrets.
+                raise ValueError('场景校验失败：请检查 YAML 结构、插件名称及其设置。') from None
+            try:
+                # Atomic, no overwrite; the temporary file already has mode 0600.
+                os.link(temporary, self.config_root / name)
+            except FileExistsError:
+                raise web.HTTPConflict(text='同名场景已存在，请重命名文件后上传。') from None
+            return name
+        except OSError:
+            raise ValueError('无法保存场景，请检查服务端场景目录权限。') from None
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     async def start(self, name):
         path = self.config_path(name)
@@ -152,8 +189,15 @@ async def endpoint(request):
                 job["run_id"] = await service.read(identity)
     else:
         same_origin(request)
+        if action == "upload":
+            request = request.clone(client_max_size=2 * 1024 * 1024)
         value = await request.json()
-        if action == "start":
+        if action == "upload":
+            if not isinstance(value, dict) or set(value) != {"name", "content"}:
+                raise ValueError("upload requires name and content")
+            name = await asyncio.to_thread(control.upload, value["name"], value["content"])
+            value = {"config": name}
+        elif action == "start":
             if not isinstance(value, dict) or set(value) != {"config"} or not isinstance(value["config"], str):
                 raise ValueError("start requires config filename")
             value = {"id": await control.start(value["config"])}
@@ -168,7 +212,7 @@ async def endpoint(request):
 def add_routes(app, config_root, result_root):
     app[CONTROL] = RunControl(config_root, result_root)
     app.router.add_get("/api/control/{action:configs|config|jobs}", endpoint)
-    app.router.add_post("/api/control/{action:start|cancel}", endpoint)
+    app.router.add_post("/api/control/{action:start|cancel|upload}", endpoint)
     async def cleanup(app):
         await app[CONTROL].close()
     app.on_cleanup.append(cleanup)

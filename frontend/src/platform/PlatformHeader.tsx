@@ -13,7 +13,7 @@ export default function PlatformHeader() {
   return (
     <>
       <header className="platform-header lp:sticky lp:top-0 lp:z-40">
-        <div className="platform-container lp:flex lp:h-20 lp:items-center lp:justify-between lp:gap-6">
+        <div className="platform-container platform-header-layout">
           <Link
             to="/dashboard"
             aria-label="perf-benchmark 平台概览"

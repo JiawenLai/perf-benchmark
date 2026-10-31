@@ -18,13 +18,11 @@ import {
   type ChartContext,
 } from "../src/result-dashboard-model";
 import type { Row } from "../src/api";
+import { DEFAULT_DISPLAY, saveDisplay } from "../src/display-preferences";
 
-vi.mock("../src/PlotlyGraph", () => ({
-  default: ({ data, layout }: { data: unknown; layout: unknown }) => (
-    <div
-      data-testid="dashboard-chart"
-      data-figure={JSON.stringify({ data, layout })}
-    />
+vi.mock("../src/D3Chart", () => ({
+  default: (props: Record<string, unknown>) => (
+    <div data-testid="dashboard-chart" data-figure={JSON.stringify(props)} />
   ),
 }));
 
@@ -76,11 +74,46 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  localStorage.clear();
   cleanup();
   vi.unstubAllGlobals();
 });
 
 describe("final result load and metric semantics", () => {
+  it("applies saved chart, metric, statistic and page layout choices", () => {
+    saveDisplay({
+      ...DEFAULT_DISPLAY,
+      results: {
+        ...DEFAULT_DISPLAY.results,
+        charts: ["latency"],
+        metrics: ["ttft", "e2e"],
+        statistics: ["p95"],
+        rows: 1,
+        columns: 1,
+      },
+    });
+    render(
+      <ResultDashboard
+        id="x"
+        trials={[trial("a", 1)]}
+        rows={[
+          row("a", "ttft", 0.1, "p95", "s"),
+          row("a", "e2e", 0.4, "p95", "s"),
+        ]}
+        scopeLabels={{ a: "A" }}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "TTFT" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "E2E" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "请求吞吐" })).toBeNull();
+    const figure = JSON.parse(
+      screen.getByTestId("dashboard-chart").getAttribute("data-figure")!,
+    );
+    expect(figure.series).toHaveLength(1);
+    expect(figure.series[0].label).toContain("P95");
+    fireEvent.click(screen.getByRole("button", { name: "下一页图表" }));
+    expect(screen.getByRole("heading", { name: "E2E" })).toBeTruthy();
+  });
   it("retains all twelve detailed result charts", () => {
     const rows = [
       row("a", "workload_rps", 12, "value", "req/s"),
@@ -135,11 +168,14 @@ describe("final result load and metric semantics", () => {
     const figure = JSON.parse(
       screen.getByTestId("dashboard-chart").getAttribute("data-figure")!,
     );
-    expect(figure.layout.height).toBe(170);
-    expect(figure.data[0]).toMatchObject({
-      type: "bar",
-      x: ["轮次 A", "轮次 B", "轮次 C"],
-      y: [12, 14, 9],
+    expect(figure.height).toBe(170);
+    expect(figure.series[0]).toMatchObject({
+      kind: "bar",
+      points: [
+        { x: "轮次 A", y: 12 },
+        { x: "轮次 B", y: 14 },
+        { x: "轮次 C", y: 9 },
+      ],
     });
   });
 
@@ -203,12 +239,12 @@ describe("final result load and metric semantics", () => {
       ),
       [{ metric: "workload_rps", statistic: "value", label: "吞吐" }],
     );
-    expect(chart.traces[0]).toMatchObject({
-      type: "scatter",
-      mode: "markers",
-      x: [4, 4],
-      y: [20, 24],
-      connectgaps: false,
+    expect(chart.series[0]).toMatchObject({
+      kind: "scatter",
+      points: [
+        { x: 4, y: 20 },
+        { x: 4, y: 24 },
+      ],
     });
     expect(chart.cells.map((cell) => cell.trial)).toEqual(["a", "b"]);
   });
@@ -223,8 +259,14 @@ describe("final result load and metric semantics", () => {
     ];
     expect(metricChart(ctx, series).excluded).toBe(1);
     expect(
-      metricChart({ ...ctx, axis: "trial" }, series).traces[0],
-    ).toMatchObject({ x: ["轮次 A", "轮次 B"], y: [8, 9], type: "bar" });
+      metricChart({ ...ctx, axis: "trial" }, series).series[0],
+    ).toMatchObject({
+      kind: "bar",
+      points: [
+        { x: "轮次 A", y: 8 },
+        { x: "轮次 B", y: 9 },
+      ],
+    });
   });
 
   it("keeps zero, unavailable, absent statistic and run aggregate distinct, converting units only for display", () => {
@@ -240,10 +282,9 @@ describe("final result load and metric semantics", () => {
       context([trial("a", 1), trial("b", 2), trial("c", 3)], rows),
       [{ metric: "ttft", statistic: "p90", label: "P90" }],
     );
-    expect(chart.traces[0]).toMatchObject({ y: [0, null, null] });
-    const trace = chart.traces[0] as { customdata?: string[][] };
-    expect(trace.customdata?.[0]?.[6]).toBe("0");
-    expect(trace.customdata?.[1]?.[6]).toBe("N/A");
+    expect(chart.series[0].points.map((p) => p.y)).toEqual([0, null, null]);
+    expect(chart.cells[0].row?.value).toBe(0);
+    expect(chart.cells[1].value).toBeNull();
     expect(chart.cells[0].unit).toBe("ms");
     expect(chart.cells[1].row?.reason).toBe("non_streaming_response");
     expect(chart.cells[2].row).toBeUndefined();
@@ -274,12 +315,16 @@ describe("final result load and metric semantics", () => {
       ],
       "quantiles",
     );
-    expect(
-      chart.traces.map((trace) => ("x" in trace ? trace.x : null)),
-    ).toEqual([["Mean"], ["P90"], ["P99"]]);
-    expect(
-      chart.traces.map((trace) => ("y" in trace ? trace.y : null)),
-    ).toEqual([[300], [null], [800]]);
+    expect(chart.series.map((trace) => trace.points.map((p) => p.x))).toEqual([
+      [1],
+      [1],
+      [1],
+    ]);
+    expect(chart.series.map((trace) => trace.points.map((p) => p.y))).toEqual([
+      [300],
+      [null],
+      [800],
+    ]);
     expect(
       metricChart(ctx, [
         { metric: "workload_rps", statistic: "p90", label: "P90" },
@@ -297,8 +342,10 @@ describe("final result load and metric semantics", () => {
       ],
     );
     const chart = latencyThroughputChart(ctx, "p99");
-    expect(chart.traces[0]).toMatchObject({ x: [10], y: [500] });
-    expect(chart.traces[1]).toMatchObject({ x: [null], y: [null] });
+    expect(chart.series[0].points).toMatchObject([
+      { x: 10, y: 500 },
+      { x: null, y: 800 },
+    ]);
     expect(
       chart.cells
         .filter((cell) => cell.value === null)
@@ -334,30 +381,22 @@ describe("final result dashboard", () => {
     const figures = screen
       .getAllByTestId("dashboard-chart")
       .map((node) => JSON.parse(node.getAttribute("data-figure")!));
-    expect(figures.every((figure) => figure.layout.xaxis.type !== "date")).toBe(
-      true,
-    );
+    expect(figures.every((figure) => figure.xType !== "time")).toBe(true);
+    expect(figures.every((figure) => figure.selected === "b")).toBe(true);
     expect(
       new Set(
         figures.flatMap((figure) =>
-          figure.data.map((trace: Row) => trace.type),
+          figure.series.map((trace: Row) => trace.kind),
         ),
       ),
     ).toEqual(new Set(["bar", "scatter"]));
-    expect(figures.some((figure) => figure.layout.barmode === "stack")).toBe(
-      true,
-    );
+    expect(figures.some((figure) => figure.stacked === true)).toBe(true);
     expect(
       screen.getByText("从协议输出事件推导；不是服务端实测接受率"),
     ).toBeTruthy();
-    const loadPoints = screen.getByRole("generic", { name: "独立负载点" });
-    expect(
-      within(loadPoints)
-        .getByRole("button", { name: /轮次 B/ })
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
-    fireEvent.click(within(loadPoints).getByRole("button", { name: /轮次 A/ }));
-    expect(onTrial).toHaveBeenCalledWith("a");
+    expect(screen.queryByRole("generic", { name: "独立负载点" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "负载与产出" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "请求延迟" })).toBeTruthy();
     expect(screen.queryByLabelText(/开始时间/)).toBeNull();
   });
 
@@ -384,10 +423,12 @@ describe("final result dashboard", () => {
       within(card).getByTestId("dashboard-chart").getAttribute("data-figure")!,
     );
     expect(
-      chart.data.map((trace: { name: string; y: unknown }) => [
-        trace.name,
-        trace.y,
-      ]),
+      chart.series.map(
+        (s: { label: string; points: { y: number | null }[] }) => [
+          s.label,
+          s.points.map((p) => p.y),
+        ],
+      ),
     ).toEqual([
       ["输入 Token 命中率", [null]],
       ["可观测覆盖", [0]],

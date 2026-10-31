@@ -1,6 +1,5 @@
-import type { Data } from "plotly.js";
+import type { ChartSeries } from "./chart-model";
 import type { Row } from "./api";
-import { CHART_INK } from "./chart-theme";
 import {
   displayUnit,
   displayValue,
@@ -121,46 +120,31 @@ export function multiRunChart(
         .map((cell) => cell.unit),
     ),
   ];
+
   const figures = units.map((unit) => ({
     unit,
-    traces: runs
-      .map((run, index): Data => {
-        const points = cells
-          .filter(
-            (cell) =>
-              cell.runId === run.id &&
-              cell.unit === unit &&
-              cell.value !== null &&
-              cell.x !== null,
-          )
-          .sort((a, b) => a.x! - b.x!);
-        return {
-          type: "scatter",
-          mode: "markers",
-          name: `${run.label} · ${run.id.slice(-8)}`,
-          x: points.map((cell) => cell.x),
-          y: points.map((cell) => cell.value),
-          marker: {
-            color: RESULT_COLORS[index],
-            size: 11,
-            symbol: (["circle", "diamond", "square", "triangle-up"] as const)[
-              index
+    series: runs
+      .map((run, index): ChartSeries => ({
+        id: run.id,
+        label: run.label + " · " + run.id.slice(-8),
+        kind: "scatter",
+        color: RESULT_COLORS[index],
+        points: cells
+          .filter((c) => c.runId === run.id && c.unit === unit && c.x !== null)
+          .sort((a, b) => a.x! - b.x!)
+          .map((c) => ({
+            id: c.trialId,
+            x: c.x,
+            y: c.value,
+            label: c.runLabel + " / " + c.trialLabel,
+            detail: [
+              c.load,
+              "来源 " + String(c.row?.source ?? "未记录来源"),
+              String(c.row?.state ?? "未记录状态"),
             ],
-            line: { color: CHART_INK, width: 1 },
-          },
-          customdata: points.map((cell) => [
-            cell.runLabel,
-            cell.trialLabel,
-            cell.load,
-            cell.unit,
-            String(cell.row?.source ?? "未记录来源"),
-            String(cell.row?.state ?? "未记录状态"),
-          ]),
-          hovertemplate:
-            "%{customdata[0]} · %{customdata[1]}<br>%{customdata[2]}<br>%{y:.5g} %{customdata[3]}<br>来源 %{customdata[4]} · %{customdata[5]}<extra></extra>",
-        };
-      })
-      .filter((trace) => (trace as { x: unknown[] }).x.length > 0),
+          })),
+      }))
+      .filter((s) => s.points.length),
   }));
   return { cells, figures, missing: cells.filter((cell) => cell.reason) };
 }

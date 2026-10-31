@@ -64,7 +64,10 @@
 }
 body {
   margin: 0;
-  min-width: 1200px;
+  min-width: 0;
+}
+body:has(.run-desk, .task-list, .compare-workspace) {
+  min-width: 0;
 }
 html,
 body {
@@ -743,7 +746,7 @@ pre {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 24px;
-  padding-block: 12px 4px;
+  padding-block: 0;
 }
 .demo-notice,
 .demo-menu-label {
@@ -790,7 +793,7 @@ pre {
   justify-content: space-between;
   gap: 16px;
   cursor: pointer;
-  min-height: 40px;
+  min-height: 24px;
   list-style: none;
 }
 .demo-status summary::-webkit-details-marker {

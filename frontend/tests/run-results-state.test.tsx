@@ -8,6 +8,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -19,7 +20,7 @@ import {
 } from "react-router-dom";
 import Run from "../src/pages/Run";
 
-vi.mock("../src/PlotlyGraph", () => ({
+vi.mock("../src/D3Chart", () => ({
   default: () => <div data-testid="dashboard-chart" />,
 }));
 vi.mock("../src/RunScene", () => ({
@@ -192,17 +193,18 @@ describe("Run result loading and navigation", () => {
     { name: "测试结果", panel: "results", status: "running" },
     { name: "压测现场", panel: "scene", status: "succeeded" },
   ])(
-    "keeps the main stage navigation available before Run loads and preserves the selected $name view",
+    "keeps page navigation available before Run loads and preserves the selected $name destination",
     async ({ name, panel, status }) => {
       const run = deferred();
       backend({ run: () => run.promise });
       page("/runs/run?trial=trial-1&window=last30s&from=100&to=200");
-      const tab = screen.getByRole("tab", { name });
-      fireEvent.click(tab);
-      expect(tab).toHaveAttribute("aria-selected", "true");
-      expect(screen.getByRole("tabpanel", { name })).toHaveTextContent(
-        "正在读取测试状态…",
+      const navigation = screen.getByRole("navigation", { name: "任务页面" });
+      fireEvent.click(within(navigation).getByRole("link", { name }));
+      expect(screen.getByRole("link", { name })).toHaveAttribute(
+        "aria-current",
+        "page",
       );
+      expect(screen.getByText("正在读取测试状态…")).toBeInTheDocument();
       expect(screen.queryByTestId("run-scene")).not.toBeInTheDocument();
       expect(screen.queryByTestId("dashboard-chart")).not.toBeInTheDocument();
       expect(
@@ -216,15 +218,20 @@ describe("Run result loading and navigation", () => {
         window: "last30s",
         from: "100",
         to: "200",
-        panel,
+        ...(panel === "scene" ? { panel: "scene" } : {}),
       });
+      expect(screen.getByLabelText("页面地址").textContent).toMatch(
+        panel === "scene" ? /^\/runs\/run\?/ : /^\/runs\/run\/results\?/,
+      );
       await act(async () => {
         run.resolve(reply({ items: [{ ...RUN.items[0], status }] }));
       });
       if (panel === "scene") await screen.findByTestId("run-scene");
       else await screen.findAllByTestId("dashboard-chart");
-      expect(tab).toHaveAttribute("aria-selected", "true");
-      expect(screen.getByRole("tabpanel", { name })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
     },
   );
 
@@ -436,26 +443,42 @@ describe("Run result loading and navigation", () => {
     );
   });
 
-  it("switches main stage tabs with the keyboard and connects the active panel", async () => {
+  it("uses native page links and retains keyboard navigation within result sections", async () => {
     backend();
-    page("/runs/run?panel=scene");
+    page("/runs/run?panel=scene&trial=trial-1&window=last30s");
     await screen.findByTestId("run-scene");
-    const scene = screen.getByRole("tab", { name: "压测现场" });
-    const results = screen.getByRole("tab", { name: "测试结果" });
-    expect(scene).toHaveAttribute("tabindex", "0");
-    expect(results).toHaveAttribute("tabindex", "-1");
-    scene.focus();
-    fireEvent.keyDown(scene, { key: "ArrowRight" });
-    expect(results).toHaveFocus();
-    expect(results).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tabpanel", { name: "测试结果" }).id).toBe(
-      results.getAttribute("aria-controls"),
+    const navigation = screen.getByRole("navigation", { name: "任务页面" });
+    const scene = within(navigation).getByRole("link", { name: "压测现场" });
+    const results = within(navigation).getByRole("link", { name: "测试结果" });
+    expect(scene).toHaveAttribute("aria-current", "page");
+    expect(results).not.toHaveAttribute("aria-current");
+    expect(results).toHaveAttribute(
+      "href",
+      "/runs/run/results?panel=scene&trial=trial-1&window=last30s",
     );
-    fireEvent.keyDown(results, { key: "Home" });
-    expect(scene).toHaveFocus();
-    expect(
-      screen.getByRole("tabpanel", { name: "压测现场" }),
-    ).toBeInTheDocument();
+    results.focus();
+    expect(results).toHaveFocus();
+    fireEvent.click(results);
+    await screen.findAllByTestId("dashboard-chart");
+    expect(screen.queryByTestId("load-view")).not.toBeInTheDocument();
+    const charts = screen.getByRole("tab", { name: "图表总览" });
+    const analysis = screen.getByRole("tab", { name: "轮次明细" });
+    charts.focus();
+    fireEvent.keyDown(charts, { key: "ArrowRight" });
+    expect(analysis).toHaveFocus();
+    expect(analysis).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: "轮次明细" }).id).toBe(
+      analysis.getAttribute("aria-controls"),
+    );
+    fireEvent.keyDown(analysis, { key: "Home" });
+    expect(charts).toHaveFocus();
+    expect(charts).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("link", { name: "压测现场" }));
+    await screen.findByTestId("run-scene");
+    expect(screen.getByRole("link", { name: "压测现场" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
   it("sends only supported scope fields when opening detailed result sections", async () => {

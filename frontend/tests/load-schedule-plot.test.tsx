@@ -1,30 +1,12 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
 import Plot from "../src/Plot";
-
-const graphs = vi.hoisted(
-  () =>
-    [] as {
-      data: Record<string, unknown>[];
-      layout: Record<string, unknown>;
-    }[],
-);
-vi.mock("../src/PlotlyGraph", () => ({
-  default: (props: (typeof graphs)[number]) => {
-    graphs.push(props);
-    return <div data-testid="graph" />;
-  },
-}));
-afterEach(() => {
-  cleanup();
-  graphs.length = 0;
-});
-
-it("distinguishes planned load from measured load and marks ramp and hold on the same time axis", () => {
-  render(
+afterEach(cleanup);
+it("distinguishes planned load from measured load with shared time and phase regions", () => {
+  const { container } = render(
     <Plot
       identity="load"
-      title="请求在途与目标并发"
+      title="负载"
       rows={[
         {
           time: 1000,
@@ -50,39 +32,21 @@ it("distinguishes planned load from measured load and marks ramp and hold on the
           unit: "requests",
         },
       ]}
-      observation={{
-        from: 1000,
-        to: 5000,
-        at: 2000,
-      }}
+      observation={{ from: 1000, to: 5000, at: 2000 }}
       timeRegions={[
-        { from: 1000, to: 3000, label: "爬坡", color: "rgba(239,212,77,.07)" },
-        { from: 3000, to: 5000, label: "保持", color: "rgba(114,233,150,.07)" },
+        { from: 1000, to: 3000, label: "爬坡", color: "var(--chart-1)" },
+        { from: 3000, to: 5000, label: "保持", color: "var(--chart-2)" },
       ]}
     />,
   );
-  expect(screen.getByTestId("graph")).toBeTruthy();
-  const { data, layout } = graphs.at(-1)!;
-  expect(data[0].line).toEqual({ dash: "dash" });
-  expect(data[1].line).toEqual({ dash: "solid" });
-  expect(layout.shapes).toMatchObject([
-    {
-      x0: new Date(1000).toISOString(),
-      x1: new Date(3000).toISOString(),
-      layer: "below",
-    },
-    {
-      x0: new Date(3000).toISOString(),
-      x1: new Date(5000).toISOString(),
-      layer: "below",
-    },
-  ]);
-  expect(layout.annotations).toMatchObject([
-    { text: "爬坡" },
-    { text: "保持" },
-  ]);
-  expect(layout.legend).toMatchObject({ y: 1.16 });
+  const paths = container.querySelectorAll(".d3-line");
+  expect(paths[0].getAttribute("stroke-dasharray")).toBe("5 4");
+  expect(paths[1].getAttribute("stroke-dasharray")).toBeNull();
+  expect(container.querySelector("svg")?.textContent).toContain("爬坡");
+  expect(container.querySelector("svg")?.textContent).toContain("保持");
   expect(
-    document.querySelector<HTMLElement>(".plot-time-cursor")?.style.transform,
-  ).toBe("translateX(25%)");
+    container
+      .querySelector('[role="application"]')
+      ?.getAttribute("data-domain"),
+  ).toBe("[1000,5000]");
 });

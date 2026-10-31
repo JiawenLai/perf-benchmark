@@ -1,0 +1,369 @@
+/* Hallmark · theme: Cobalt (by request) · scope: app · redesign: shared material */
+/* Critique: the Cobalt workbench uses compact object headers, aligned field groups and one shared control material. */
+/* Hallmark · dismissed 11 · Cobalt keycaps lift the face and bottom edge together; this is the requested button material. */
+.workbench-page {
+  --wb-bg: var(--cobalt-paper);
+  --wb-surface: var(--cobalt-paper);
+  --wb-surface-muted: var(--cobalt-paper-2);
+  --wb-hover: var(--cobalt-paper-2);
+  --wb-ink: var(--cobalt-ink);
+  --wb-muted: var(--cobalt-muted);
+  --wb-line: var(--cobalt-rule);
+  --wb-line-soft: var(--cobalt-rule);
+  --wb-control-line: var(--cobalt-rule-2);
+  --wb-accent: var(--cobalt-accent);
+  --wb-accent-hover: var(--cobalt-accent-hover);
+  --wb-accent-ink: var(--cobalt-accent-ink);
+  --wb-accent-soft: var(--cobalt-accent-wash);
+  --wb-font-body: var(--cobalt-font-body);
+  --wb-font-display: var(--cobalt-font-display);
+  --wb-font-mono: var(--cobalt-font-mono);
+  --wb-ease-out: var(--ease-out);
+  --wb-control-height: 40px;
+  --wb-select-chevron: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='16'%20height='16'%20viewBox='0%200%2016%2016'%20fill='none'%3E%3Cpath%20d='m4%206%204%204%204-4'%20stroke='%235d6471'%20stroke-width='1.5'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+  --workbench-container: 1440px;
+  --workbench-gutter: 32px;
+  --workbench-sticky-top: 16px;
+  min-height: 100dvh;
+  background: var(--cobalt-paper);
+  color: var(--cobalt-ink);
+  font: 400 14px/1.55 var(--cobalt-font-body);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+.workbench-detail {
+  --workbench-container: 1600px;
+  --workbench-gutter: 32px;
+}
+.workbench-masthead {
+  border-bottom: 1px solid var(--cobalt-rule);
+  background: var(--cobalt-paper);
+}
+.workbench-masthead-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  max-width: var(--workbench-container);
+  min-height: 56px;
+  gap: 24px;
+  padding: 8px var(--workbench-gutter);
+  margin-inline: auto;
+}
+.workbench-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--cobalt-ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.workbench-brand:hover {
+  color: var(--cobalt-ink);
+  text-decoration: none;
+}
+.workbench-brand-mark {
+  font: 600 24px/1 var(--cobalt-font-display);
+  letter-spacing: -0.06em;
+}
+.workbench-brand-mark > span {
+  color: var(--cobalt-accent);
+}
+.workbench-brand strong {
+  font: 600 18px/1.1 var(--cobalt-font-display);
+  letter-spacing: -0.03em;
+}
+.workbench-masthead .function-brand {
+  margin: 0;
+  color: var(--cobalt-muted);
+  font: 400 12px/1.4 var(--cobalt-font-body);
+}
+.workbench-page .function-heading {
+  width: 100%;
+  max-width: var(--workbench-container);
+  min-height: 56px;
+  gap: 12px;
+  padding: 8px var(--workbench-gutter);
+  margin: 0 auto;
+}
+.workbench-page .function-name {
+  margin: 0;
+  font: 500 16px/1.4 var(--cobalt-font-display);
+  color: var(--cobalt-muted);
+}
+.workbench-page .workbench-main {
+  width: 100%;
+  max-width: var(--workbench-container);
+  min-height: 0;
+  margin: 0 auto;
+  padding: 4px var(--workbench-gutter) 40px;
+}
+.workbench-page :is(h1, h2, h3) {
+  font-family: var(--cobalt-font-display);
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.workbench-page .page-head {
+  padding: 0 0 16px;
+  margin: 0;
+}
+.workbench-page .page-head h1 {
+  margin: 0 0 8px;
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 600;
+}
+.workbench-page .page-head .muted {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.workbench-page button,
+.workbench-page .button,
+.workbench-page .page-back {
+  min-height: var(--wb-control-height);
+  padding: 8px 12px;
+  border: 1px solid var(--cobalt-rule-2);
+  border-radius: 6px;
+  background: var(--cobalt-key-face);
+  color: var(--cobalt-ink);
+  box-shadow: var(--cobalt-shadow-key);
+  font-family: var(--cobalt-font-display);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  transition:
+    transform 120ms var(--ease-out),
+    box-shadow 120ms var(--ease-out),
+    background-color 220ms var(--ease-out),
+    border-color 220ms var(--ease-out);
+}
+.workbench-page
+  :where(button, .button, .page-back):hover:where(:not(:disabled)) {
+  transform: translateY(-1px);
+  box-shadow: var(--cobalt-shadow-key-hover);
+}
+.workbench-page
+  :where(button, .button, .page-back):active:where(:not(:disabled)) {
+  transform: translateY(3px);
+  box-shadow: var(--cobalt-shadow-key-press);
+}
+.workbench-page :is(button.primary, .button.primary) {
+  border-color: var(--cobalt-accent-edge);
+  background: var(--cobalt-accent);
+  color: var(--cobalt-accent-ink);
+  box-shadow: var(--cobalt-shadow-key-accent);
+}
+.workbench-page :is(button.primary, .button.primary):hover:not(:disabled) {
+  background: var(--cobalt-accent-hover);
+  box-shadow: var(--cobalt-shadow-key-accent-hover);
+}
+.workbench-page :is(button.primary, .button.primary):active:not(:disabled) {
+  box-shadow: var(--cobalt-shadow-key-accent-press);
+}
+.workbench-page :is(button, .button):disabled {
+  opacity: 1;
+  color: var(--cobalt-muted);
+  background: var(--cobalt-paper-2);
+  border-color: var(--cobalt-rule);
+  transform: none;
+  box-shadow: var(--cobalt-shadow-key-press);
+  cursor: not-allowed;
+}
+.workbench-page
+  :is(
+    button[aria-pressed="true"],
+    button[aria-selected="true"],
+    .button[aria-current="page"]
+  ) {
+  background: var(--cobalt-paper-2);
+  color: var(--cobalt-accent);
+  box-shadow: var(--cobalt-shadow-key-press);
+  transform: translateY(3px);
+}
+.workbench-page :is(input, select, textarea) {
+  min-height: var(--wb-control-height);
+  border-color: var(--cobalt-rule-2);
+  border-radius: 6px;
+  background: var(--cobalt-key-face);
+  color: var(--cobalt-ink);
+  font-family: var(--cobalt-font-body);
+  font-size: 14px;
+  line-height: 20px;
+}
+.workbench-page.menu-workspace .workbench-main select {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: var(--wb-control-height);
+  margin: 0;
+  padding: 8px 36px 8px 12px;
+  border: 1px solid var(--cobalt-rule-2);
+  border-radius: 6px;
+  background-color: var(--cobalt-key-face);
+  background-image: var(--wb-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px;
+  box-shadow: var(--cobalt-shadow-key);
+  color: var(--cobalt-ink);
+  font: 500 14px/20px var(--cobalt-font-display);
+  cursor: pointer;
+  transition:
+    box-shadow 120ms var(--ease-out),
+    background-color 220ms var(--ease-out);
+}
+.workbench-page.menu-workspace .workbench-main select:hover:not(:disabled) {
+  box-shadow: var(--cobalt-shadow-key-hover);
+}
+.workbench-page.menu-workspace .workbench-main select:active:not(:disabled) {
+  box-shadow: var(--cobalt-shadow-key-press);
+}
+.workbench-page.menu-workspace .workbench-main select:disabled {
+  background-color: var(--cobalt-paper-2);
+  color: var(--cobalt-muted);
+  box-shadow: var(--cobalt-shadow-key-press);
+  cursor: not-allowed;
+}
+.workbench-page .page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--wb-control-height);
+  padding: 8px 12px;
+}
+.workbench-page input[type="file"] {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.workbench-page input[type="file"]::file-selector-button {
+  min-height: var(--wb-control-height);
+  padding: 8px 12px;
+  margin-right: 12px;
+  border: 1px solid var(--cobalt-rule-2);
+  border-radius: 6px;
+  background: var(--cobalt-key-face);
+  color: var(--cobalt-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.workbench-page :is(input[type="checkbox"], input[type="radio"]) {
+  min-height: 0;
+  accent-color: var(--cobalt-accent);
+}
+.workbench-page :is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--cobalt-accent);
+  outline-offset: 3px;
+}
+.workbench-page :is(input, select, textarea):focus-visible {
+  outline-offset: 1px;
+}
+.workbench-page :is(.panel, .result-summary, .compare-run, .chart-card) {
+  border-color: var(--cobalt-rule);
+  background: var(--cobalt-paper);
+}
+.workbench-page .panel > h2 {
+  font: 500 16px/1.3 var(--cobalt-font-display);
+}
+.workbench-page .table-scroll {
+  border-color: var(--cobalt-rule);
+  border-radius: 0;
+}
+.workbench-page th {
+  background: transparent;
+  font-family: var(--cobalt-font-display);
+  font-weight: 500;
+}
+.workbench-page tr:hover td {
+  background: var(--cobalt-paper-2);
+}
+.workbench-page :is(pre, code, .identity) {
+  font-family: var(--cobalt-font-mono);
+}
+.workbench-page .empty {
+  color: var(--cobalt-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.workbench-page .notice {
+  border-radius: 6px;
+  line-height: 1.6;
+}
+.workbench-page .skip-link {
+  opacity: 0;
+  pointer-events: none;
+}
+.workbench-page .skip-link:focus {
+  opacity: 1;
+  pointer-events: auto;
+}
+.workbench-page :is(.notice, .error, [role="status"]) {
+  overflow-wrap: anywhere;
+}
+.workbench-page .d3-canvas {
+  background: var(--cobalt-paper);
+}
+.workbench-page
+  .d3-chart
+  :is(button[aria-pressed="true"], .chart-legend-toggle) {
+  transform: none;
+  box-shadow: none;
+}
+@media (max-width: 1100px) {
+  .workbench-page {
+    --workbench-gutter: 24px;
+  }
+  .workbench-masthead-inner {
+    gap: 20px;
+  }
+  .workbench-masthead .function-brand {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .workbench-page {
+    --workbench-gutter: 16px;
+    --wb-control-height: 44px;
+  }
+  .workbench-masthead-inner {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding-block: 8px;
+  }
+  .workbench-brand strong {
+    font-size: 18px;
+  }
+  .workbench-page .function-heading {
+    min-height: 56px;
+    padding-block: 8px;
+  }
+  .workbench-page .workbench-main {
+    padding: 4px 16px 32px;
+  }
+  .workbench-page .page-head h1 {
+    font-size: 22px;
+  }
+  .workbench-page
+    :is(
+      button,
+      .button,
+      .page-back,
+      input:not([type="checkbox"]):not([type="radio"]),
+      select
+    ) {
+    min-height: 44px;
+  }
+  .workbench-page.menu-workspace .workbench-main select,
+  .workbench-page :is(input, textarea) {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workbench-page :is(button, .button, .page-back, select) {
+    transition: none;
+  }
+  .workbench-page :is(button, .button, .page-back):hover,
+  .workbench-page :is(button, .button, .page-back):active {
+    transform: none;
+  }
+}

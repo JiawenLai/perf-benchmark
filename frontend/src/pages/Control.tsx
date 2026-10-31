@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, text, useRefresh, type Row, type Settings } from "../api";
 import { Json, Panel } from "../components";
 import ControlPreview, { type ConfigSummary } from "../ControlPreview";
 import "../control.css";
+import "../platform/setup-pages.css";
 
 const CONTROL_REASONS: Record<string, string> = {
   "result root is not writable": "结果目录不可写，测试没有启动。",
@@ -41,7 +42,8 @@ function ControlError({ error }: { error: Error | null }) {
 
 export default function Control({ settings }: { settings?: Settings }) {
   const client = useQueryClient();
-  const [config, setConfig] = useState("");
+  const [params] = useSearchParams();
+  const [config, setConfig] = useState(params.get("config") || "");
   const enabled = !!settings?.control_enabled;
   const configs = useQuery({
     queryKey: ["api", "/api/control/configs"],
@@ -68,26 +70,54 @@ export default function Control({ settings }: { settings?: Settings }) {
       client.invalidateQueries({ queryKey: ["api", "/api/control/jobs"] }),
   });
   useRefresh(enabled, "control");
+  const summaryReady = !!preview.data && !preview.error && !preview.isFetching;
+  const accepted =
+    action.isSuccess &&
+    action.variables?.endpoint === "start" &&
+    (action.variables.body as { config?: string }).config === config;
+  const currentStep = !enabled ? -1 : accepted ? 2 : summaryReady ? 1 : 0;
+  const steps = [
+    {
+      label: "选择配置",
+      detail: config ? "已选择场景，读取配置摘要" : "从已有场景开始",
+    },
+    {
+      label: "核对参数",
+      detail: summaryReady
+        ? "核对模型、协议和负载后启动"
+        : "选择配置后查看显式设置",
+    },
+    {
+      label: "启动并查看结果",
+      detail: accepted ? "正在等待正式结果" : "由你确认启动，任务持续运行",
+    },
+  ];
   return (
-    <div className="control-workspace">
-      <header className="page-head">
-        <div>
-          <h1>启动测试</h1>
-          <p className="muted">
-            选择测试配置，核对模型、协议和负载参数，然后启动压测。
-          </p>
-        </div>
+    <div className="control-workspace setup-page">
+      <header className="page-head setup-page-head">
+        <h1>启动测试</h1>
+        <p className="muted">选择配置，核对模型、协议与负载后启动。</p>
       </header>
       <ol className="control-steps" aria-label="启动步骤">
-        <li>
-          <span>01</span>选择配置
-        </li>
-        <li>
-          <span>02</span>核对参数
-        </li>
-        <li>
-          <span>03</span>启动并查看结果
-        </li>
+        {steps.map((step, index) => (
+          <li
+            key={step.label}
+            data-state={
+              index < currentStep
+                ? "done"
+                : index === currentStep
+                  ? "current"
+                  : "waiting"
+            }
+            aria-current={index === currentStep ? "step" : undefined}
+          >
+            <span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+            <div>
+              <strong>{step.label}</strong>
+              <p>{step.detail}</p>
+            </div>
+          </li>
+        ))}
       </ol>
       {!enabled ? (
         <Panel title="当前为只读查看">
@@ -119,17 +149,36 @@ export default function Control({ settings }: { settings?: Settings }) {
             </div>
           )}
           <div className="control-layout">
-            <Panel title="选择测试配置">
+            <Panel
+              title="选择测试配置"
+              aside={
+                <span
+                  className="control-config-state"
+                  data-ready={summaryReady}
+                >
+                  {!config
+                    ? "等待选择"
+                    : preview.isFetching
+                      ? "正在读取"
+                      : preview.error
+                        ? "配置不可用"
+                        : summaryReady
+                          ? "摘要就绪"
+                          : "等待读取"}
+                </span>
+              }
+            >
               <p className="muted">
-                配置由管理员提前准备，例如模型地址、请求数量和并发设置。
+                选择已保存的场景，或到<Link to="/settings">设置</Link>上传
+                YAML。
               </p>
               {configs.data?.configs.length === 0 && (
                 <p className="notice">
-                  暂无可用配置，请联系管理员添加测试配置。
+                  暂无可用配置，可在设置的场景页上传 YAML。
                 </p>
               )}
               <form
-                className="toolbar"
+                className="toolbar control-start-form"
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (
@@ -177,16 +226,32 @@ export default function Control({ settings }: { settings?: Settings }) {
                 </p>
               )}
               {config && preview.data && !preview.error && (
-                <ControlPreview summary={preview.data} />
+                <div className="control-selected-config" key={config}>
+                  <ControlPreview summary={preview.data} />
+                </div>
               )}
             </Panel>
-            <Panel title="已启动的测试">
+            <Panel
+              title="已启动的测试"
+              aside={
+                jobs.data && (
+                  <span className="control-job-count">
+                    {jobs.data.jobs.length} 项记录
+                  </span>
+                )
+              }
+            >
               <p className="muted">
                 结果开始保存后，可进入结果页查看测试进度与结论。
               </p>
               {jobs.data &&
                 (jobs.data.jobs.length === 0 ? (
-                  <div className="empty">还没有从当前页面启动的测试。</div>
+                  <div className="empty control-job-empty">
+                    <p>还没有从当前页面启动的测试。</p>
+                    <small>
+                      启动请求被受理后，状态与结果入口会出现在这里。
+                    </small>
+                  </div>
                 ) : (
                   <ul className="control-jobs">
                     {jobs.data.jobs.map((r) => (

@@ -17,21 +17,11 @@ import {
   selectedRuns,
   type ComparedRun,
 } from "../src/multi-run-model";
-import type { Row } from "../src/api";
+import type { Row, Document } from "../src/api";
 
-vi.mock("../src/PlotlyGraph", () => ({
-  default: ({ data, layout }: { data: unknown; layout: unknown }) => (
-    <div
-      data-testid="multi-chart"
-      data-figure={JSON.stringify({ data, layout })}
-    />
-  ),
-}));
-vi.mock("../src/RunPicker", () => ({
-  default: ({ onSelect }: { onSelect: (row: Row) => void }) => (
-    <button onClick={() => onSelect({ id: "c", name: "模型 C" })}>
-      选择模型 C
-    </button>
+vi.mock("../src/D3Chart", () => ({
+  default: (props: Record<string, unknown>) => (
+    <div data-testid="multi-chart" data-figure={JSON.stringify(props)} />
   ),
 }));
 const metric = (
@@ -91,11 +81,12 @@ describe("multi Run final statistics", () => {
     const chart = multiRunChart(runs, "concurrency", "ttft", "p90");
     expect(chart.cells).toHaveLength(3);
     expect(chart.missing).toHaveLength(1);
-    expect(chart.figures[0].traces[0]).toMatchObject({
-      type: "scatter",
-      mode: "markers",
-      x: [2, 2],
-      y: [0, 30],
+    expect(chart.figures[0].series[0]).toMatchObject({
+      kind: "scatter",
+      points: [
+        { x: 2, y: 0 },
+        { x: 2, y: 30 },
+      ],
     });
     expect(chart.missing[0]).toMatchObject({
       runId: "b",
@@ -103,8 +94,8 @@ describe("multi Run final statistics", () => {
       reason: "未记录此目标负载",
     });
     expect(
-      multiRunChart(runs, "request_rate", "ttft", "p90").figures[0].traces[0],
-    ).toMatchObject({ x: [5], y: [40] });
+      multiRunChart(runs, "request_rate", "ttft", "p90").figures[0].series[0],
+    ).toMatchObject({ points: [{ x: 5, y: 40 }] });
   });
   it("separates incompatible units and ignores unavailable numbers", () => {
     const all = [
@@ -188,8 +179,8 @@ describe("multi Run final statistics", () => {
     const figure = JSON.parse(
       screen.getByTestId("multi-chart").getAttribute("data-figure")!,
     );
-    expect(figure.layout.xaxis.type).toBe("linear");
-    expect(figure.data[0].x).toEqual([5]);
+    expect(figure.xType ?? "number").toBe("number");
+    expect(figure.series[0].points.map((p: { x: number }) => p.x)).toEqual([5]);
   });
   it("keeps implicit pair Trial selections when adding or reordering the roster", () => {
     const params = new URLSearchParams(
@@ -208,7 +199,14 @@ describe("multi Run final statistics", () => {
   });
 });
 
-function setup(url: string, rejectRun = "") {
+function setup(
+  url: string,
+  rejectRun = "",
+  options: {
+    catalog?: (query: URLSearchParams) => Document;
+    status?: string;
+  } = {},
+) {
   const calls: string[] = [];
   const posts: unknown[] = [];
   vi.stubGlobal(
@@ -231,6 +229,19 @@ function setup(url: string, rejectRun = "") {
           { status: 200 },
         );
       }
+      if (url.pathname === "/api/runs")
+        return new Response(
+          JSON.stringify(
+            options.catalog?.(url.searchParams) ?? {
+              items: [...runs, { id: "c", label: "模型 C" }].map((run) => ({
+                id: run.id,
+                name: run.label,
+                status: "succeeded",
+              })),
+              total: 3,
+            },
+          ),
+        );
       const match = url.pathname.match(
         /\/runs\/(\w+)(?:\/(trials|metrics|comparison-options))?$/,
       );
@@ -246,7 +257,15 @@ function setup(url: string, rejectRun = "") {
       };
       if (!match[2])
         return new Response(
-          JSON.stringify({ items: [{ id: run.id, name: run.label }] }),
+          JSON.stringify({
+            items: [
+              {
+                id: run.id,
+                name: run.label,
+                status: options.status ?? "succeeded",
+              },
+            ],
+          }),
         );
       if (match[2] === "comparison-options")
         return new Response(
@@ -291,6 +310,14 @@ describe("comparison workspace", () => {
     expect(calls).toContain("/api/runs/a");
     expect(calls).toContain("/api/runs/b");
     await screen.findByText(/此测试按轮次保存结果/);
+    const compareForm = (
+      screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement
+    ).form;
+    for (const label of ["基准结果测试轮次", "待比较结果测试轮次"]) {
+      const select = screen.getByLabelText(label) as HTMLSelectElement;
+      expect(select.form).toBe(compareForm);
+      expect(select.closest("article")).not.toBeNull();
+    }
     expect(
       (screen.getByLabelText("基准结果测试轮次") as HTMLSelectElement)
         .selectedOptions[0].text,
@@ -318,80 +345,19 @@ describe("comparison workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
     expect(posts).toHaveLength(0);
   });
-  it.each([
-    [
-      "基准结果测试任务",
-      "待比较结果测试任务",
-      "baseline",
-      "candidate",
-      "a1",
-      "b1",
-    ],
-    [
-      "待比较结果测试任务",
-      "基准结果测试任务",
-      "candidate",
-      "baseline",
-      "b1",
-      "a1",
-    ],
-  ])(
-    "keeps the other implicit role and its Trial when changing %s",
-    async (
-      changedLabel,
-      retainedLabel,
-      changedRole,
-      retainedRole,
-      oldTrial,
-      retainedTrial,
-    ) => {
-      const { posts } = setup(
-        "/compare?runs=a,b,c&baseline_trial=a1&candidate_trial=b1",
-      );
-      await screen.findByTestId("multi-chart");
-      const retainedId = retainedRole === "baseline" ? "a" : "b";
-      fireEvent.change(screen.getByLabelText(changedLabel), {
-        target: { value: "c" },
-      });
-      expect(
-        (screen.getByLabelText(retainedLabel) as HTMLSelectElement).value,
-      ).toBe(retainedId);
-      await screen.findByText(/此测试按轮次保存结果/);
-      expect(
-        (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(true);
-      fireEvent.change(
-        screen.getByLabelText(
-          changedRole === "baseline"
-            ? "基准结果测试轮次"
-            : "待比较结果测试轮次",
-        ),
-        { target: { value: "a2" } },
-      );
-      await waitFor(() =>
-        expect(
-          (
-            screen.getByRole("button", {
-              name: "比较结果",
-            }) as HTMLButtonElement
-          ).disabled,
-        ).toBe(false),
-      );
-      fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
-      await waitFor(() => expect(posts).toHaveLength(1));
-      expect(posts[0]).toMatchObject({
-        [changedRole]: "c",
-        [retainedRole]: retainedId,
-        specification: { [retainedRole + "_trial"]: retainedTrial },
-      });
-      const specification = (
-        posts[0] as { specification: Record<string, unknown> }
-      ).specification;
-      expect(specification[changedRole + "_trial"]).toBe("a2");
-      expect(Object.values(specification)).not.toContain(oldTrial);
-    },
-  );
+  it("keeps exactly the selected baseline and candidate and ignores additional URL roster entries", async () => {
+    const { calls } = setup(
+      "/compare?runs=a,b,c&baseline=b&candidate=a&baseline_trial=b1&candidate_trial=a1",
+    );
+    await screen.findByText("模型 A", { selector: ".compare-run strong" });
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    expect(screen.queryByLabelText("基准结果测试任务")).toBeNull();
+    expect(screen.queryByRole("button", { name: /添加测试/ })).toBeNull();
+    expect(calls.some((url) => url.includes("/runs/c"))).toBe(false);
+    expect(
+      screen.getByRole("link", { name: "返回任务列表" }).getAttribute("href"),
+    ).toBe("/runs");
+  });
   it("loads final results and bounded option catalogs without time series and submits one explicit pair", async () => {
     const { calls, posts } = setup(
       "/compare?runs=a,b&baseline_trial=a1&candidate_trial=b1",
@@ -434,23 +400,6 @@ describe("comparison workspace", () => {
       candidate: "a",
       specification: { baseline_trial: "b1", candidate_trial: "a1" },
     });
-  });
-  it("adds an existing Run through selection and makes it a selectable formal candidate", async () => {
-    const { calls } = setup("/compare?runs=a,b");
-    await screen.findByTestId("multi-chart");
-    fireEvent.click(screen.getByRole("button", { name: /添加测试/ }));
-    fireEvent.click(screen.getByRole("button", { name: "选择模型 C" }));
-    await screen.findByRole("button", { name: "移除测试 c" });
-    fireEvent.change(screen.getByLabelText("待比较结果测试任务"), {
-      target: { value: "c" },
-    });
-    expect(
-      (screen.getByLabelText("待比较结果测试任务") as HTMLSelectElement).value,
-    ).toBe("c");
-    await waitFor(() =>
-      expect(calls.filter((url) => url.includes("/c/"))).toHaveLength(3),
-    );
-    expect(calls.some((url) => url.includes("series"))).toBe(false);
   });
   it("does not show partial or cached charts when a selected Run fails", async () => {
     setup("/compare?runs=a,b", "b");
@@ -508,9 +457,123 @@ describe("comparison workspace", () => {
       await screen.findByText(/测试条件尚未满足直接比较要求/),
     ).toBeTruthy();
   });
-  it("asks for selection before presenting comparison configuration", () => {
-    setup("/compare");
+  it("selects both tasks within the independent comparison page", async () => {
+    const { calls } = setup("/compare");
     expect(screen.queryByRole("group", { name: "比较指标 1" })).toBeNull();
-    expect(screen.getByText(/先选择至少两个测试/)).toBeTruthy();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "选用 模型 A (a)" }),
+    );
+    await screen.findByRole("region", { name: "选择候选任务" });
+    expect(
+      (
+        (await screen.findByRole("button", {
+          name: "选用 模型 A (a)",
+        })) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "选用 模型 B (b)" }));
+    await screen.findByRole("group", { name: "比较指标 1" });
+    expect(screen.queryByRole("region", { name: "选择候选任务" })).toBeNull();
+    expect(calls).toContain("/api/runs?group=history&page=1&page_size=50");
+  });
+  it("keeps a preselected baseline Trial and clears only the changed candidate Trial", async () => {
+    const { posts } = setup("/compare?baseline=a&baseline_trial=a1");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "选用 模型 B (b)" }),
+    );
+    await screen.findByRole("group", { name: "比较指标 1" });
+    fireEvent.change(screen.getByLabelText("待比较结果测试轮次"), {
+      target: { value: "b1" },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "更换候选任务" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "选用 模型 C (c)" }),
+    );
+    await screen.findByText(/此测试按轮次保存结果/);
+    expect(
+      (screen.getByLabelText("基准结果测试轮次") as HTMLSelectElement).value,
+    ).toBe("a1");
+    expect(
+      (screen.getByLabelText("待比较结果测试轮次") as HTMLSelectElement).value,
+    ).toBe("");
+    fireEvent.change(screen.getByLabelText("待比较结果测试轮次"), {
+      target: { value: "a2" },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({
+      baseline: "a",
+      candidate: "c",
+      specification: { baseline_trial: "a1", candidate_trial: "a2" },
+    });
+  });
+  it("queries another catalog page and submits search against the complete task catalog", async () => {
+    const { calls } = setup("/compare", "", {
+      catalog: (query) => ({
+        items:
+          query.get("page") === "2" || query.get("search") === "模型 C"
+            ? [{ id: "c", name: "模型 C", status: "cancelled" }]
+            : [{ id: "a", name: "模型 A", status: "failed" }],
+        total: query.has("search") ? 1 : 51,
+      }),
+    });
+    await screen.findByRole("button", { name: "选用 模型 A (a)" });
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    await screen.findByRole("button", { name: "选用 模型 C (c)" });
+    expect(calls).toContain("/api/runs?group=history&page=2&page_size=50");
+    fireEvent.change(screen.getByRole("searchbox", { name: "查找任务" }), {
+      target: { value: "模型 C" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "搜索任务" }));
+    await waitFor(() =>
+      expect(
+        calls.some((value) => value.includes("page=1&page_size=50&search=")),
+      ).toBe(true),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "选用 模型 C (c)" }),
+    );
+    await screen.findByText("模型 C", { selector: ".compare-run strong" });
+  });
+  it("disables active and duplicate tasks and blocks active identities supplied directly", async () => {
+    const view = setup(
+      "/compare?baseline=a&candidate=b&baseline_trial=a1&candidate_trial=b1",
+      "",
+      {
+        status: "running",
+        catalog: () => ({
+          items: [
+            { id: "active", name: "运行中", status: "running" },
+            { id: "dup", name: "冲突", status: "failed" },
+          ],
+          duplicate_run_ids: ["dup"],
+          total: 2,
+        }),
+      },
+    );
+    await screen.findByText(/仅可比较已结束且身份明确/);
+    expect(
+      (screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "更换候选任务" }));
+    for (const name of ["选用 运行中 (active)", "选用 冲突 (dup)"])
+      expect(
+        ((await screen.findByRole("button", { name })) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    expect(view.posts).toEqual([]);
   });
 });

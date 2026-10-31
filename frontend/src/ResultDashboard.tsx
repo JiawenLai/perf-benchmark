@@ -1,17 +1,14 @@
-import { memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import type { Config, Layout, PlotMouseEvent } from "plotly.js";
+import { useMemo, useState } from "react";
 import { type Row } from "./api";
 import { stateLabel, windowLabel } from "./labels";
-import Graph from "./PlotlyGraph";
-import { CHART_THEME } from "./chart-theme";
+import D3Chart from "./D3Chart";
 import {
   availableAxes,
   formatResultNumber,
   indexMetrics,
   latencyThroughputChart,
   LOAD_AXES,
-  loadDescription,
-  metricChart,
+  metricChart as buildMetricChart,
   missingReason,
   RESULT_COLORS,
   type ChartContext,
@@ -19,146 +16,46 @@ import {
   type ResultChart,
 } from "./result-dashboard-model";
 import "./result-dashboard.css";
-
-const CONFIG: Partial<Config> = {
-  responsive: true,
-  displaylogo: false,
-  scrollZoom: false,
-  modeBarButtons: [
-    ["toImage"],
-    ["zoom2d", "pan2d", "autoScale2d", "resetScale2d"],
-  ],
-};
-
-const ResultFigure = memo(function ResultFigure({
+import { useDisplayPreferences } from "./display-preferences";
+import ChartPages from "./ChartPages";
+import { statisticLabel } from "./labels";
+function ResultFigure({
   chart,
   identity,
   title,
   onTrial,
+  selectedTrial,
   height,
 }: {
   chart: ResultChart;
   identity: string;
   title: string;
   onTrial?: (trial: string) => void;
+  selectedTrial?: string;
   height: number;
 }) {
-  const container = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
-  const config = useMemo(
-    () => ({ ...CONFIG, displayModeBar: toolsOpen }),
-    [toolsOpen],
-  );
-  useEffect(() => {
-    if (!container.current) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "160px" },
-    );
-    observer.observe(container.current);
-    return () => observer.disconnect();
-  }, []);
-  const layout = useMemo<Partial<Layout>>(
-    () => ({
-      ...CHART_THEME,
-      autosize: true,
-      height,
-      uirevision: identity,
-      margin:
-        height < 200
-          ? { l: 48, r: 12, t: 22, b: 36 }
-          : { l: 57, r: 13, t: 38, b: 72 },
-      xaxis: {
-        ...CHART_THEME.xaxis,
-        type: chart.category ? "category" : "linear",
-        title: { text: chart.xTitle },
-        automargin: true,
-      },
-      yaxis: {
-        ...CHART_THEME.yaxis,
-        title: { text: chart.yTitle },
-        rangemode: "tozero",
-        automargin: true,
-      },
-      barmode: chart.stacked ? "stack" : "group",
-      bargap: 0.35,
-      hovermode: "closest",
-    }),
-    [
-      chart.category,
-      chart.xTitle,
-      chart.yTitle,
-      chart.stacked,
-      identity,
-      height,
-    ],
-  );
-  const click = (event: PlotMouseEvent) => {
-    const data = event.points[0]?.customdata;
-    if (Array.isArray(data) && typeof data[0] === "string") onTrial?.(data[0]);
-  };
   return (
-    <div
-      className="result-figure"
-      ref={container}
-      role="group"
-      aria-label={title}
-      style={{ minHeight: height }}
-    >
-      <button
-        className="chart-tools-toggle"
-        type="button"
-        aria-pressed={toolsOpen}
-        onClick={() => setToolsOpen(!toolsOpen)}
-      >
-        图表工具
-      </button>
-      {visible ? (
-        <Suspense
-          fallback={
-            <div
-              className="result-figure-placeholder"
-              style={{ minHeight: height }}
-            >
-              加载图表…
-            </div>
-          }
-        >
-          <Graph
-            data={chart.traces}
-            layout={layout}
-            config={config}
-            style={{
-              width: "100%",
-              height,
-              fontVariantNumeric: "tabular-nums",
-            }}
-            onClick={click}
-          />
-        </Suspense>
-      ) : (
-        <div
-          className="result-figure-placeholder"
-          style={{ minHeight: height }}
-          aria-hidden="true"
-        />
-      )}
-    </div>
+    <D3Chart
+      series={chart.series}
+      identity={identity}
+      title={title}
+      xType={chart.category ? "category" : "number"}
+      xLabel={chart.xTitle}
+      yLabel={chart.yTitle}
+      stacked={chart.stacked}
+      height={height}
+      selected={selectedTrial}
+      onSelect={(p) => p.id && onTrial?.(p.id)}
+    />
   );
-});
-
+}
 function ChartCard({
   title,
   subtitle,
   chart,
   identity,
   onTrial,
+  selectedTrial,
   span = 4,
   height = 224,
 }: {
@@ -167,14 +64,12 @@ function ChartCard({
   chart: ResultChart;
   identity: string;
   onTrial?: (trial: string) => void;
+  selectedTrial?: string;
   span?: number;
   height?: number;
 }) {
-  const hasValues = chart.traces.some(
-    (trace) =>
-      "y" in trace &&
-      Array.isArray(trace.y) &&
-      trace.y.some((value) => typeof value === "number"),
+  const hasValues = chart.series.some((s) =>
+    s.points.some((p) => p.y !== null && p.x !== null),
   );
   const reasons = [
     ...new Set(
@@ -198,6 +93,7 @@ function ChartCard({
           identity={identity}
           title={title}
           onTrial={onTrial}
+          selectedTrial={selectedTrial}
           height={height}
         />
       ) : (
@@ -296,6 +192,8 @@ export default function ResultDashboard({
   presentation?: "support";
 }) {
   const [requestedAxis, setRequestedAxis] = useState<LoadAxis | undefined>();
+  const { preferences, customized } = useDisplayPreferences();
+  const preference = preferences.results;
   const [statistic, setStatistic] = useState("p99");
   const axes = useMemo(() => availableAxes(trials), [trials]);
   const axis =
@@ -307,15 +205,49 @@ export default function ResultDashboard({
   const context = useMemo<ChartContext>(
     () => ({
       trials,
-      index: indexMetrics(rows),
+      index: indexMetrics(
+        customized
+          ? rows.filter((row) =>
+              preference.metrics.includes(String(row.metric)),
+            )
+          : rows,
+      ),
       labels: scopeLabels,
       selected: selectedTrial,
       axis,
     }),
-    [trials, rows, scopeLabels, selectedTrial, axis],
+    [
+      trials,
+      rows,
+      scopeLabels,
+      selectedTrial,
+      axis,
+      customized,
+      preference.metrics.join(","),
+    ],
   );
-  const charts = useMemo(
-    () => ({
+  const charts = useMemo(() => {
+    const metricChart = (...args: Parameters<typeof buildMetricChart>) => {
+      const [ctx, definitions, kind] = args;
+      const selected = customized
+        ? definitions
+            .filter((entry) => preference.metrics.includes(entry.metric))
+            .flatMap((entry) =>
+              entry.statistic === "value" || kind === "quantiles"
+                ? [entry]
+                : preference.statistics.map((statistic) => ({
+                    ...entry,
+                    statistic,
+                    label: entry.label.replace(
+                      /Mean|均值/,
+                      statisticLabel(statistic),
+                    ),
+                  })),
+            )
+        : definitions;
+      return buildMetricChart(ctx, selected, kind);
+    };
+    return {
       requests: metricChart(context, [
         { metric: "workload_rps", statistic: "value", label: "实测请求吞吐" },
       ]),
@@ -337,11 +269,12 @@ export default function ResultDashboard({
         metric,
         chart: metricChart(
           context,
-          [
-            { metric, statistic: "am", label: "Mean", color: RESULT_COLORS[0] },
-            { metric, statistic: "p90", label: "P90", color: RESULT_COLORS[2] },
-            { metric, statistic: "p99", label: "P99", color: RESULT_COLORS[1] },
-          ],
+          preference.statistics.map((statistic, index) => ({
+            metric,
+            statistic,
+            label: statisticLabel(statistic),
+            color: RESULT_COLORS[index % RESULT_COLORS.length],
+          })),
           "quantiles",
         ),
       })),
@@ -437,9 +370,13 @@ export default function ResultDashboard({
           color: RESULT_COLORS[2],
         },
       ]),
-    }),
-    [context],
-  );
+    };
+  }, [
+    context,
+    customized,
+    preference.statistics.join(","),
+    preference.metrics.join(","),
+  ]);
   const tradeoff = useMemo(
     () => latencyThroughputChart(context, statistic),
     [context, statistic],
@@ -460,10 +397,104 @@ export default function ResultDashboard({
           chart={charts.requests}
           identity={identity}
           onTrial={onTrial}
+          selectedTrial={selectedTrial}
           height={170}
         />
       </div>
     );
+  if (customized) {
+    const titles: Record<string, [string, string]> = {
+      requests: ["请求吞吐", "目标负载 → 实测 req/s"],
+      tokens: ["Token 吞吐", "输入与输出 · 正式统计窗口"],
+      tokenCounts: ["每请求 Token", "每请求分布，非累计 Token"],
+      outcomes: ["请求结果", "成功、失败、取消的正式记录数"],
+      occupancy: ["并发与等待队列", "时间加权统计值"],
+      cache: ["Token 缓存", "命中率与可观测覆盖分别展示"],
+      proxy: ["推测解码 · 代理估算", "协议输出事件推导，非服务端实测接受率"],
+    };
+    const cards = Object.entries(titles)
+      .filter(([key]) => preference.charts.includes(key))
+      .flatMap(([key, [title, subtitle]]) => {
+        const chart = charts[key as Exclude<keyof typeof charts, "latency">];
+        return chart.series.length
+          ? [
+              <ChartCard
+                key={key}
+                title={title}
+                subtitle={subtitle}
+                chart={chart}
+                identity={identity}
+                onTrial={onTrial}
+                selectedTrial={selectedTrial}
+              />,
+            ]
+          : [];
+      });
+    if (preference.charts.includes("latency"))
+      for (const { metric, chart } of charts.latency) {
+        if (preference.metrics.includes(metric))
+          cards.push(
+            <ChartCard
+              key={metric}
+              title={metric.toUpperCase()}
+              subtitle="所选统计值 · 正式统计 · ms"
+              chart={chart}
+              identity={identity}
+              onTrial={onTrial}
+              selectedTrial={selectedTrial}
+            />,
+          );
+      }
+    if (
+      preference.charts.includes("tradeoff") &&
+      preference.metrics.includes("e2e") &&
+      preference.metrics.includes("workload_rps")
+    ) {
+      for (const stat of preference.statistics)
+        cards.push(
+          <ChartCard
+            key={`tradeoff-${stat}`}
+            title={`吞吐与延迟 · ${statisticLabel(stat)}`}
+            subtitle="每个点为一个独立轮次"
+            chart={latencyThroughputChart(context, stat)}
+            identity={`${identity}:${stat}`}
+            onTrial={onTrial}
+            selectedTrial={selectedTrial}
+          />,
+        );
+    }
+    return (
+      <div className="result-dashboard">
+        <div className="result-dashboard-controls">
+          <div>
+            <strong>{trials.length} 个独立负载点</strong>
+            <span>
+              {windowLabel(window)} ·{" "}
+              {stateLabel(state ?? rows[0]?.state ?? "尚无统计")}
+            </span>
+          </div>
+          <label>
+            负载横轴
+            <select
+              value={axis}
+              onChange={(event) =>
+                setRequestedAxis(event.target.value as LoadAxis)
+              }
+            >
+              {axes.map((item) => (
+                <option key={item} value={item}>
+                  {LOAD_AXES[item]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <ChartPages preference={preference} label="结果图表布局">
+          {cards}
+        </ChartPages>
+      </div>
+    );
+  }
   return (
     <div className="result-dashboard">
       <div className="result-dashboard-controls">
@@ -491,29 +522,6 @@ export default function ResultDashboard({
           </select>
         </label>
       </div>
-      <div className="result-load-points" aria-label="独立负载点">
-        {trials.map((trial, index) => (
-          <button
-            key={String(trial.trial_id)}
-            type="button"
-            className={selectedTrial === trial.trial_id ? "selected" : ""}
-            aria-pressed={selectedTrial === trial.trial_id}
-            onClick={() => onTrial?.(String(trial.trial_id))}
-            style={
-              {
-                "--point-color": RESULT_COLORS[index % RESULT_COLORS.length],
-              } as React.CSSProperties
-            }
-          >
-            <i aria-hidden="true" />
-            <strong>
-              {scopeLabels[String(trial.trial_id)] ??
-                String(trial.name ?? trial.trial_id)}
-            </strong>
-            <span>{loadDescription(trial)}</span>
-          </button>
-        ))}
-      </div>
       <div className="result-dashboard-section">
         <h2>负载与产出</h2>
         <p>对照目标负载与实际完成能力；相同负载的重复轮次独立保留。</p>
@@ -525,6 +533,7 @@ export default function ResultDashboard({
           chart={charts.requests}
           identity={identity}
           onTrial={onTrial}
+          selectedTrial={selectedTrial}
         />
         <ChartCard
           title="Token 吞吐"
@@ -532,6 +541,7 @@ export default function ResultDashboard({
           chart={charts.tokens}
           identity={identity}
           onTrial={onTrial}
+          selectedTrial={selectedTrial}
         />
         <div className="result-chart-tradeoff result-chart-span-4">
           <label>
@@ -551,6 +561,7 @@ export default function ResultDashboard({
             chart={tradeoff}
             identity={`${identity}:${statistic}`}
             onTrial={onTrial}
+            selectedTrial={selectedTrial}
           />
         </div>
       </div>
@@ -574,6 +585,7 @@ export default function ResultDashboard({
             chart={chart}
             identity={identity}
             onTrial={onTrial}
+            selectedTrial={selectedTrial}
             span={3}
           />
         ))}
@@ -589,6 +601,7 @@ export default function ResultDashboard({
           chart={charts.tokenCounts}
           identity={identity}
           onTrial={onTrial}
+          selectedTrial={selectedTrial}
         />
         <ChartCard
           title="请求结果"
@@ -596,6 +609,7 @@ export default function ResultDashboard({
           chart={charts.outcomes}
           identity={identity}
           onTrial={onTrial}
+          selectedTrial={selectedTrial}
         />
         <ChartCard
           title="并发与等待队列"
@@ -603,6 +617,7 @@ export default function ResultDashboard({
           chart={charts.occupancy}
           identity={identity}
           onTrial={onTrial}
+          selectedTrial={selectedTrial}
         />
         <ChartCard
           title="Token 缓存"
@@ -610,6 +625,7 @@ export default function ResultDashboard({
           chart={charts.cache}
           identity={identity}
           onTrial={onTrial}
+          selectedTrial={selectedTrial}
           span={6}
         />
         <ChartCard
@@ -618,6 +634,7 @@ export default function ResultDashboard({
           chart={charts.proxy}
           identity={identity}
           onTrial={onTrial}
+          selectedTrial={selectedTrial}
           span={6}
         />
       </div>

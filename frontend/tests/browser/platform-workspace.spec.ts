@@ -24,11 +24,11 @@ for (const width of [1440]) {
       await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
       await expect(page.locator(".workbench-page")).toHaveCSS(
         "background-color",
-        "rgb(248, 250, 252)",
+        "oklch(0.986 0.005 250)",
       );
       await expect(page.locator(".workbench-page")).toHaveCSS(
         "color",
-        "rgb(20, 29, 44)",
+        "oklch(0.21 0.028 262)",
       );
       expect(
         await page
@@ -37,7 +37,7 @@ for (const width of [1440]) {
       ).toContain("IBM Plex Sans Variable");
       await expect(
         page.getByRole("link", {
-          name: "perf-benchmark 平台概览",
+          name: /返回主页|返回上一级/,
           exact: true,
         }),
       ).toBeVisible();

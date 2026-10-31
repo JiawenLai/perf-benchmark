@@ -10,9 +10,9 @@ import {
 } from "../src/metric-options";
 import type { Row } from "../src/api";
 
-vi.mock("../src/PlotlyGraph", () => ({
-  default: ({ data }: { data: unknown }) => (
-    <div data-testid="plot" data-values={JSON.stringify(data)} />
+vi.mock("../src/D3Chart", () => ({
+  default: ({ series }: { series: unknown }) => (
+    <div data-testid="plot" data-values={JSON.stringify(series)} />
   ),
 }));
 afterEach(cleanup);
@@ -128,7 +128,7 @@ it("uses actual statistic options, switches chart/table and preserves missing ro
     />,
   );
   expect(screen.getByLabelText("横轴负载")).toHaveValue("concurrency");
-  expect(screen.getByText(/未计算或不可用的统计值不补零/)).toBeInTheDocument();
+  expect(screen.getByText(/不可用值不补零/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "表格" }));
   expect(change).toHaveBeenCalledWith({ plot_view: "table" });
   view.rerender(
@@ -206,14 +206,21 @@ it("plots one series per statistic across all Trials, keeping missing points nul
     />,
   );
   const data = JSON.parse(
-    screen.getByTestId("plot").getAttribute("data-values")!,
+    screen.getAllByTestId("plot")[1].getAttribute("data-values")!,
   );
   expect(data).toHaveLength(2);
-  expect(data[0].x).toEqual([10, 20]);
-  expect(data[0].y).toEqual([200, null]);
-  expect(data[1].y).toEqual([400, null]);
-  expect(
-    data.every((d: { connectgaps: boolean }) => d.connectgaps === false),
-  ).toBe(true);
+  expect(data[0].points.map((p: { x: number }) => p.x)).toEqual([10, 20]);
+  expect(data[0].points.map((p: { y: number | null }) => p.y)).toEqual([
+    200,
+    null,
+  ]);
+  expect(data[1].points.map((p: { y: number | null }) => p.y)).toEqual([
+    400,
+    null,
+  ]);
+  expect(data.map((s: { id: string }) => s.id)).toEqual([
+    "ttft:p95",
+    "ttft:p99",
+  ]);
   expect(screen.getByLabelText("横轴负载")).toHaveValue("request_rate");
 });

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   numeric,
@@ -141,6 +141,22 @@ export default function TracePane({
   const requests = useRead(requestPath);
   usePageCache(`/api/runs/${encodeURIComponent(id)}`, "requests", requestPath);
   const committedTotal = numeric(requests.data?.total);
+  const evidenceHeading = useRef<HTMLHeadingElement>(null);
+  const revealedSelection = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!selected) {
+      revealedSelection.current = null;
+      return;
+    }
+    const selection = JSON.stringify([id, selected]);
+    if (requests.isPending || revealedSelection.current === selection) return;
+    revealedSelection.current = selection;
+    // On phones the evidence follows the request list; a selection should reveal it once.
+    if (window.innerWidth > 700) return;
+    const heading = evidenceHeading.current;
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, [id, selected, requests.isPending]);
   const timeline = useRead(
     selected
       ? path(id, "timeline", {
@@ -291,7 +307,13 @@ export default function TracePane({
         </div>
         <div className="trace-evidence-column">
           <div className="trace-column-heading">
-            <h3>客户端终态区间</h3>
+            <h3
+              ref={evidenceHeading}
+              className="trace-evidence-heading"
+              tabIndex={-1}
+            >
+              客户端终态区间
+            </h3>
             <span className="trace-evidence-stamp">已提交事实</span>
           </div>
           {!error && selected && (

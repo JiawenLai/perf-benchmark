@@ -20,7 +20,10 @@ import WorkbenchShell from "./platform/WorkbenchShell";
 import "./styles.css";
 import "@fontsource-variable/familjen-grotesk";
 import "@fontsource-variable/ibm-plex-sans";
+import "@fontsource-variable/jetbrains-mono";
 import "./platform/platform.css";
+import "./platform/cobalt-tokens.css";
+import "./platform/cobalt-workbench.css";
 
 const PlatformPage = lazy(() => import("./platform/PlatformPage"));
 const Runs = lazy(() => import("./pages/Runs"));
@@ -29,6 +32,7 @@ const RunDetail = lazy(() => import("./pages/RunDetail"));
 const Requests = lazy(() => import("./pages/Requests"));
 const Compare = lazy(() => import("./pages/Compare"));
 const Control = lazy(() => import("./pages/Control"));
+const Preferences = lazy(() => import("./pages/Preferences"));
 
 function App() {
   const location = useLocation();
@@ -127,6 +131,10 @@ function App() {
             }
           />
           <Route path="/compare" element={<Compare />} />
+          <Route
+            path="/settings"
+            element={<Preferences settings={settings.data} />}
+          />
           <Route
             path="/control"
             element={<Control settings={settings.data} />}

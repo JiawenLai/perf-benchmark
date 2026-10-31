@@ -1,0 +1,131 @@
+/* Hallmark: Cobalt workbench; chart interaction and precise data are the signature. */
+/* Critique: fixed chart bounds, one legend, no nested cards or animated layout. */
+:root {
+  --chart-1: #155ddb;
+  --chart-2: #526580;
+  --chart-3: #087c9c;
+  --chart-4: #a74058;
+  --chart-ink: #141d2c;
+  --chart-muted: #5d6a7f;
+  --chart-grid: #e4eaf2;
+  --chart-surface: #fff;
+  --chart-focus: #155ddb;
+  --chart-shadow: #141d2c16;
+  --chart-backdrop: #141d2c38;
+  --chart-selected: #edf3ff;
+}
+.d3-chart {
+  min-width: 0;
+  width: 100%;
+  color: var(--chart-ink);
+  font-variant-numeric: tabular-nums;
+}
+.d3-chart-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 12px;
+}
+.d3-legend,
+.d3-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.d3-chart-bar button {
+  border: 0;
+  background: transparent;
+  color: var(--chart-muted);
+  font-size: 12px;
+  padding: 5px 7px;
+  min-height: 28px;
+}
+.d3-legend button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.d3-legend button[aria-pressed="false"] {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+.d3-legend span {
+  width: 16px;
+  height: 2px;
+  display: inline-block;
+}
+.d3-canvas {
+  position: relative;
+  outline-offset: -2px;
+}
+.d3-canvas svg {
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+}
+.d3-tick,
+.d3-axis-title {
+  fill: var(--chart-muted);
+  font-size: 11px;
+}
+.d3-axis-title {
+  font-size: 12px;
+}
+.d3-grid {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+.d3-cursor {
+  stroke: var(--chart-muted);
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+.d3-interaction {
+  cursor: crosshair;
+}
+.d3-tooltip {
+  position: absolute;
+  width: 240px;
+  padding: 12px;
+  background: var(--chart-surface);
+  border: 1px solid var(--chart-grid);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px var(--chart-shadow);
+  z-index: 4;
+  pointer-events: none;
+  font-size: 12px;
+}
+.d3-tooltip div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+.d3-tooltip small {
+  display: block;
+  color: var(--chart-muted);
+  margin-top: 4px;
+}
+.d3-tooltip button {
+  pointer-events: auto;
+  margin-top: 8px;
+}
+.d3-chart :focus-visible {
+  outline: 2px solid var(--chart-focus);
+  outline-offset: 2px;
+}
+.d3-empty {
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--chart-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .d3-chart * {
+    animation: none;
+    transition: none;
+  }
+}

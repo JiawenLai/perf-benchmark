@@ -30,16 +30,6 @@ export const text = (value: unknown): string =>
       : String(value);
 export const numeric = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
-// Plotly date-axis relayout strings are UTC, without an explicit timezone.
-export const plotTime = (value: unknown): number => {
-  if (typeof value === "number") return value;
-  const timestamp = String(value).replace(" ", "T");
-  return Date.parse(
-    /[zZ]$|[+-]\d{2}:\d{2}$/.test(timestamp)
-      ? timestamp
-      : timestamp + (timestamp.length === 10 ? "T00:00:00Z" : "Z"),
-  );
-};
 export const terminal = (status: unknown) =>
   ["succeeded", "failed", "cancelled"].includes(String(status));
 

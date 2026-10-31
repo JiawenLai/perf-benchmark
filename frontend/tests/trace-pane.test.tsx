@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "@testing-library/jest-dom/vitest";
 import {
   act,
   cleanup,
@@ -14,7 +15,17 @@ import TracePane from "../src/TracePane";
 import type { Row } from "../src/api";
 import type { TraceInterval } from "../src/TraceWaterfall";
 
+const originalScrollIntoView = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  "scrollIntoView",
+);
+const scrollIntoView = vi.fn();
 beforeEach(() => {
+  scrollIntoView.mockClear();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: scrollIntoView,
+  });
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(360);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(740);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(740);
@@ -27,6 +38,13 @@ afterEach(() => {
   clients.length = 0;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  if (originalScrollIntoView)
+    Object.defineProperty(
+      HTMLElement.prototype,
+      "scrollIntoView",
+      originalScrollIntoView,
+    );
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
 const intervalLabel = "客户端等待首输出";
@@ -221,6 +239,60 @@ function pane(
 }
 
 describe("Trace evidence pane", () => {
+  it("reveals and focuses a newly selected mobile request once while refresh and timeline paging keep the reading position", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    const view = pane("trial=t&from=10&to=20");
+    await screen.findByRole("button", {
+      name: /Trial 1 \/ Session 2 \/ Turn 1/,
+    });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    view.rerenderQuery("trial=t&from=10&to=20&selected_turn=turn");
+    const heading = screen.getByRole("heading", { name: "客户端终态区间" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({
+      block: "start",
+      behavior: "instant",
+    });
+    expect(scrollIntoView.mock.instances[0]).toBe(heading);
+    await act(async () => {
+      await view.client.invalidateQueries({ queryKey: ["api"] });
+    });
+    view.rerenderQuery(
+      "trial=t&from=10&to=20&selected_turn=turn&timeline_page=1",
+    );
+    await waitFor(() =>
+      expect(
+        view.fetch.mock.calls.some(
+          ([url]) => url.searchParams.get("timeline_page") === "1",
+        ),
+      ).toBe(true),
+    );
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    view.rerenderQuery("trial=t&from=10&to=20&selected_turn=turn-2");
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
+    expect(heading).toHaveFocus();
+  });
+  it("reveals an initial mobile request deep link after its request list is ready", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    pane("selected_turn=turn");
+    const heading = screen.getByRole("heading", { name: "客户端终态区间" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.instances[0]).toBe(heading);
+  });
+  it("keeps desktop focus and scroll position when a request is selected", async () => {
+    vi.stubGlobal("innerWidth", 1440);
+    const view = pane();
+    await screen.findByRole("button", {
+      name: /Trial 1 \/ Session 2 \/ Turn 1/,
+    });
+    view.rerenderQuery("selected_turn=turn");
+    await screen.findByRole("group", { name: "当前选择的请求" });
+    expect(
+      screen.getByRole("heading", { name: "客户端终态区间" }),
+    ).not.toHaveFocus();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
   it("keeps request filters and the complete list link beside the request slice", async () => {
     const query =
       "trial=trial&from=100&to=200&status=succeeded&selected_turn=turn";

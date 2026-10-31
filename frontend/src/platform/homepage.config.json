@@ -37,48 +37,48 @@
   ],
   "workflow": {
     "title": "测试流水线",
-    "description": "八个 Stage 插件分别负责负载准备、测试执行、指标计算与结果输出。",
-    "caption": "图示为插件职责顺序；实际执行由 Scheduler 驱动 Executor，指标与结果增量处理。",
+    "description": "八个 Stage，各司其职。",
+    "caption": "运行时由 Scheduler 驱动请求；指标计算与结果保存增量协作。",
     "stages": [
       {
         "id": "loader",
         "label": "加载数据",
-        "description": "读取原始数据"
+        "description": "读取原始记录并保留来源顺序，为后续整理提供批量数据。"
       },
       {
         "id": "normalization",
         "label": "规范化",
-        "description": "映射会话与请求"
+        "description": "映射会话、轮次与时间字段，整理请求正文及元数据。"
       },
       {
         "id": "selector",
         "label": "选择负载",
-        "description": "排序、筛选与限量"
+        "description": "完成排序、筛选和限量，确定最终使用的会话与请求顺序。"
       },
       {
         "id": "executor",
         "label": "协议执行",
-        "description": "构造请求、解析响应"
+        "description": "按协议构造请求并解析响应，返回执行与计时事实。"
       },
       {
         "id": "scheduler",
         "label": "调度测试",
-        "description": "控制并发、速率与重试"
+        "description": "驱动请求运行，控制速率、准入、并发、重试与停止。"
       },
       {
         "id": "metrics",
         "label": "计算指标",
-        "description": "计算测量与聚合统计"
+        "description": "根据测量事实计算指标、统计分布和聚合结果，说明不可观测的原因。"
       },
       {
         "id": "saver",
         "label": "保存结果",
-        "description": "持久化请求事实与指标"
+        "description": "提交请求事实与指标到 SQLite，收尾后校验并封存 Parquet。"
       },
       {
         "id": "exporter",
         "label": "导出报告",
-        "description": "读取正式结果并输出报告"
+        "description": "通过 ResultReader 读取正式结果，生成报告与导出文件。"
       }
     ]
   },

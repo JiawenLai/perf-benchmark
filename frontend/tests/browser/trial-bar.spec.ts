@@ -9,7 +9,7 @@ test("scene preferences survive view changes and reload", async ({
     "Requires demo fixture",
   );
   await page.goto("/#/runs/demo-baseline?panel=scene");
-  await expect(page.locator(".scene-monitor-card")).toHaveCount(3);
+  await expect(page.locator(".scene-monitor-card")).toHaveCount(2);
   const metric = page.getByRole("combobox", {
     name: "监控指标 1",
     exact: true,
@@ -20,8 +20,8 @@ test("scene preferences survive view changes and reload", async ({
     .selectOption("p90");
   await page.getByText("更多现场指标", { exact: true }).click();
   await expect(page.locator(".scene-monitor-card")).toHaveCount(6);
-  await page.getByRole("tab", { name: "测试结果", exact: true }).click();
-  await page.getByRole("tab", { name: "压测现场", exact: true }).click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
+  await page.getByRole("link", { name: "压测现场", exact: true }).click();
   await expect(metric).toHaveValue("e2e");
   await page.reload();
   await expect(metric).toHaveValue("e2e");
@@ -31,7 +31,7 @@ test("scene preferences survive view changes and reload", async ({
   await expect(page.locator(".scene-monitor-card")).toHaveCount(6);
   await page.getByRole("button", { name: "恢复默认指标" }).click();
   await expect(metric).toHaveValue("ttft");
-  await expect(page.locator(".scene-monitor-card")).toHaveCount(3);
+  await expect(page.locator(".scene-monitor-card")).toHaveCount(2);
 });
 
 test("mock lifecycle navigation stays on the chosen Trial", async ({

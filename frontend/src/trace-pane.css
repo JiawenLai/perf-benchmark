@@ -514,3 +514,11 @@
     transform: none;
   }
 }
+
+.trace-evidence-heading {
+  scroll-margin-block-start: 16px;
+}
+.trace-evidence-heading:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 4px;
+}

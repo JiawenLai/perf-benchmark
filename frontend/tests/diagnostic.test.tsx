@@ -34,7 +34,9 @@ vi.mock("../src/Plot", () => ({
   ),
 }));
 vi.mock("../src/MetricExplorer", () => ({
-  default: () => <div data-testid="result-dashboard" />,
+  default: ({ controls }: { controls: import("react").ReactNode }) => (
+    <div data-testid="result-dashboard">{controls}</div>
+  ),
 }));
 vi.mock("../src/ResultDashboard", () => ({
   default: ({ presentation }: { presentation?: "support" }) => (
@@ -252,11 +254,19 @@ function app(
 }
 
 async function openTrace() {
+  const disclosure = await screen.findByText("请求与资源诊断", { exact: true });
+  if (!disclosure.parentElement?.hasAttribute("open"))
+    fireEvent.click(disclosure);
   fireEvent.click(await screen.findByRole("link", { name: "完整 Trace ↗" }));
   await screen.findByRole("heading", { name: "请求与 Trace" });
 }
 
 async function openMonitor(container: HTMLElement) {
+  const disclosure = screen.queryByText("请求与资源诊断", { exact: true });
+  if (disclosure && !disclosure.parentElement?.hasAttribute("open")) {
+    fireEvent.click(disclosure);
+    await screen.findByRole("region", { name: "推理服务监控" });
+  }
   const summary = screen.queryByRole("region", { name: "推理服务监控" });
   if (summary)
     fireEvent.click(within(summary).getByRole("link", { name: "展开 ↗" }));
@@ -269,45 +279,25 @@ function openRange() {
 }
 
 describe("desk diagnostics and detail routes", () => {
-  it("opens full results with shared load sampling but no detail reads and preserves the statistics query across diagnostics", async () => {
-    const view = app(
-      "/runs/run?panel=results&trial=trial&window=last30s&view=means",
-    );
+  it("opens grouped full results without timeline reads and preserves the statistics query across diagnostics", async () => {
+    const view = app("/runs/run/results?trial=trial&window=last30s&view=means");
     await screen.findByTestId("result-dashboard");
     expect(
       screen
-        .getByRole("tab", { name: "测试结果" })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
+        .getByRole("link", { name: "测试结果" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
     expect(
       view.fetch.mock.calls.some(([url]) => /\/requests$/.test(url.pathname)),
     ).toBe(false);
-    await waitFor(() =>
-      expect(
-        new Set(
-          view.fetch.mock.calls
-            .filter(([url]) => url.pathname.endsWith("/series"))
-            .map(([url]) => url.searchParams.get("metric")),
-        ),
-      ).toEqual(
-        new Set([
-          "actual_in_flight_concurrency",
-          "workload_completion",
-          "offered_rps",
-          "pre_output_concurrency",
-          "output_concurrency",
-          "completed_rps",
-        ]),
-      ),
+    expect(
+      view.fetch.mock.calls.filter(([url]) => url.pathname.endsWith("/series")),
+    ).toHaveLength(0);
+    expect(screen.getByLabelText("页面地址").textContent).toContain(
+      "trial=trial",
     );
-    expect(
-      (screen.getByRole("combobox", { name: "测试轮次" }) as HTMLSelectElement)
-        .value,
-    ).toBe("trial");
-    expect(
-      (screen.getByRole("combobox", { name: "统计范围" }) as HTMLSelectElement)
-        .value,
-    ).toBe("last30s");
+    expect(screen.queryByRole("combobox", { name: "统计范围" })).toBeNull();
+    expect(screen.queryByTestId("load-trend")).toBeNull();
     expect(
       view.fetch.mock.calls
         .filter(([url]) => url.pathname.endsWith("/metrics"))
@@ -318,14 +308,14 @@ describe("desk diagnostics and detail routes", () => {
         ),
     ).toBe(true);
     expect(
-      screen.getByRole("region", { name: "请求与资源诊断摘要" }),
-    ).toBeTruthy();
-    fireEvent.click(screen.getByRole("link", { name: "全部图表与统计 ↗" }));
-    expect(screen.getByLabelText("页面地址").textContent).toContain(
-      "/runs/run/results?",
-    );
+      screen.queryByRole("region", { name: "请求与资源诊断摘要" }),
+    ).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "指标统计" }));
     await screen.findByRole("table", { name: "请求延迟 · 分布" });
+    expect(
+      (screen.getByRole("combobox", { name: "统计范围" }) as HTMLSelectElement)
+        .value,
+    ).toBe("last30s");
     await waitFor(() =>
       expect(
         view.fetch.mock.calls.some(
@@ -346,7 +336,7 @@ describe("desk diagnostics and detail routes", () => {
         })) as HTMLSelectElement
       ).value,
     ).toBe("means");
-    fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
+    fireEvent.click(screen.getByRole("link", { name: "压测现场" }));
     await openMonitor(view.container);
     expect(
       new URL(view.container.querySelector("iframe")!.src).searchParams.get(
@@ -373,12 +363,14 @@ describe("desk diagnostics and detail routes", () => {
 
   it("uses readable choices while sending the original metric and window keys", async () => {
     const view = app("/runs/run");
-    fireEvent.click(screen.getByRole("tab", { name: "测试结果" }));
+    fireEvent.click(screen.getByRole("link", { name: "测试结果" }));
     await screen.findByTestId("result-dashboard");
+    expect(screen.queryByRole("combobox", { name: "统计范围" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "指标统计" }));
     const option = await screen.findByRole("option", { name: "最后 30 秒" });
     expect(option.getAttribute("value")).toBe("last30s");
     expect(screen.queryByTestId("plot")).toBeNull();
-    expect(screen.getByTestId("load-trend")).toBeTruthy();
+    expect(screen.queryByTestId("load-trend")).toBeNull();
     const before = view.fetch.mock.calls.length;
     fireEvent.change(screen.getByRole("combobox", { name: "统计范围" }), {
       target: { value: "last30s" },
@@ -397,7 +389,7 @@ describe("desk diagnostics and detail routes", () => {
         .slice(before)
         .some(([url]) => url.pathname.endsWith("/series")),
     ).toBe(false);
-    fireEvent.click(screen.getByRole("tab", { name: "压测现场" }));
+    fireEvent.click(screen.getByRole("link", { name: "压测现场" }));
     await screen.findByRole("region", { name: "测试过程监控" });
     expect(
       within(screen.getByRole("combobox", { name: "监控分布曲线" }))
@@ -422,12 +414,12 @@ describe("desk diagnostics and detail routes", () => {
   });
   it("loads only the selected view, keeps scope, pauses result polling and releases the frame", async () => {
     const view = app("/runs/run?trial=trial&from=100&to=200");
-    fireEvent.click(screen.getByRole("tab", { name: "测试结果" }));
+    fireEvent.click(screen.getByRole("link", { name: "测试结果" }));
     await screen.findByTestId("result-dashboard");
     expect(screen.queryByTestId("plot")).toBeNull();
-    expect(screen.getByTestId("load-trend")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "压测现场" }));
-    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(4));
+    expect(screen.queryByTestId("load-trend")).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "压测现场" }));
+    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(2));
     expect(view.container.querySelector("iframe")).toBeNull();
     await openMonitor(view.container);
     await waitFor(() => expect(screen.queryByTestId("plot")).toBeNull());
@@ -464,20 +456,17 @@ describe("desk diagnostics and detail routes", () => {
 
   it("keeps expired diagnostic details unmounted while the permanent result remains readable", async () => {
     const view = app("/runs/run", false, true);
-    fireEvent.click(screen.getByRole("tab", { name: "测试结果" }));
+    fireEvent.click(screen.getByRole("link", { name: "测试结果" }));
     await screen.findByTestId("result-dashboard");
-    fireEvent.click(
-      within(screen.getByRole("region", { name: "推理服务监控" })).getByRole(
-        "link",
-        { name: "展开 ↗" },
-      ),
-    );
+    fireEvent.click(screen.getByRole("link", { name: "资源诊断" }));
     expect(
       await screen.findByText("已超出七天诊断保留期，正式汇总仍可查看。"),
     ).toBeTruthy();
     expect(view.container.querySelector("iframe")).toBeNull();
     fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
-    expect(screen.getByTestId("result-dashboard")).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "测试结果" }));
+    expect(await screen.findByTestId("result-dashboard")).toBeTruthy();
+    expect(screen.queryByTestId("load-trend")).toBeNull();
     view.unmount();
     view.client.clear();
   });
@@ -486,9 +475,10 @@ describe("desk diagnostics and detail routes", () => {
     const view = app("/runs/run?trial=trial&from=100&to=200");
     expect(
       screen
-        .getByRole("tab", { name: "压测现场" })
-        .getAttribute("aria-selected"),
-    ).toBe("true");
+        .getByRole("link", { name: "压测现场" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    fireEvent.click(await screen.findByText("请求与资源诊断", { exact: true }));
     await waitFor(() =>
       expect(
         view.fetch.mock.calls.some(([url]) =>
@@ -496,7 +486,7 @@ describe("desk diagnostics and detail routes", () => {
         ),
       ).toBe(true),
     );
-    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(4));
+    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(2));
     expect(
       new Set(
         view.fetch.mock.calls
@@ -508,7 +498,6 @@ describe("desk diagnostics and detail routes", () => {
         "ttft",
         "workload_completion",
         "actual_in_flight_concurrency",
-        "input_tokens",
         "offered_rps",
         "pre_output_concurrency",
         "output_concurrency",
@@ -907,7 +896,7 @@ describe("desk diagnostics and detail routes", () => {
     expect(screen.getByText(/Session 不是 Grafana 变量/)).toBeTruthy();
     expect(view.container.querySelector("iframe")).toBeNull();
     fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
-    expect(await screen.findByRole("tab", { name: "压测现场" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "压测现场" })).toBeTruthy();
     expect(view.container.querySelector("iframe")).toBeNull();
     view.unmount();
     view.client.clear();

@@ -1,0 +1,675 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  format,
+  line,
+  pointer,
+  scaleLinear,
+  scalePoint,
+  select,
+  utcFormat,
+  zoom,
+  zoomIdentity,
+} from "d3";
+import type { ZoomBehavior } from "d3";
+import {
+  nearestPoints,
+  numericDomain,
+  pointAvailable,
+  type ChartPoint,
+  type ChartRange,
+  type ChartSeries,
+} from "./chart-model";
+import "./d3-chart.css";
+
+export interface D3ChartProps {
+  series: ChartSeries[];
+  title: string;
+  identity: string;
+  xLabel?: string;
+  yLabel?: string;
+  xType?: "number" | "time" | "category";
+  height?: number;
+  stacked?: boolean;
+  range?: ChartRange;
+  cursor?: number | null;
+  selected?: string;
+  onCursor?: (x: number | null) => void;
+  onRange?: (from: number, to: number) => void;
+  onSelect?: (point: ChartPoint) => void;
+  regions?: { from: number; to: number; label: string; color: string }[];
+  tools?: boolean;
+}
+
+/** React owns the SVG; D3 owns scales, paths and gesture interpretation. */
+export default function D3Chart(props: D3ChartProps) {
+  return <ChartCanvas key={props.identity} {...props} />;
+}
+
+function ChartCanvas({
+  series,
+  title,
+  xLabel = "",
+  yLabel = "",
+  xType = "number",
+  height = 280,
+  stacked = false,
+  range,
+  cursor,
+  selected,
+  onCursor,
+  onRange,
+  onSelect,
+  regions,
+  tools = true,
+}: D3ChartProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const svg = useRef<SVGSVGElement>(null);
+  const surface = useRef<SVGRectElement>(null);
+  const zoomer = useRef<ZoomBehavior<SVGRectElement, unknown> | null>(null);
+  const callbacks = useRef({ onCursor, onRange, onSelect });
+  callbacks.current = { onCursor, onRange, onSelect };
+  const [width, setWidth] = useState(640);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [view, setView] = useState<ChartRange | null>(null);
+  const [hover, setHover] = useState<number | string | null>(null);
+  const [pinned, setPinned] = useState(false);
+  const [focusedPoint, setFocusedPoint] = useState(-1);
+  const clip = useId().replaceAll(":", "");
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const resize = () => {
+      if (element.clientWidth) setWidth(element.clientWidth);
+    };
+    resize();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const visible = useMemo(
+    () => series.filter((s) => !hidden.includes(s.id)),
+    [series, hidden],
+  );
+  const all = visible.flatMap((s) => s.points);
+  const left = 60,
+    right = 18,
+    top = 20,
+    bottom = 52;
+  const w = Math.max(100, width - left - right),
+    h = Math.max(60, height - top - bottom);
+  const categories = [
+    ...new Set(all.filter((p) => p.x !== null).map((p) => String(p.x))),
+  ];
+  const full = numericDomain(
+    all.map((p) => p.x).filter((x): x is number => typeof x === "number"),
+    xType === "time",
+  );
+  const bounds = view ?? range ?? full;
+  const linear = scaleLinear().domain(bounds).range([0, w]);
+  const category = scalePoint().domain(categories).range([0, w]).padding(0.5);
+  const x = (p: ChartPoint) =>
+    xType === "category" ? (category(String(p.x)) ?? 0) : linear(Number(p.x));
+  const totals = new Map<string, number>();
+  if (stacked)
+    for (const p of all)
+      if (pointAvailable(p))
+        totals.set(String(p.x), (totals.get(String(p.x)) ?? 0) + p.y!);
+  const ys = stacked
+    ? [...totals.values()]
+    : all.filter(pointAvailable).map((p) => p.y!);
+  const y = scaleLinear()
+    .domain([Math.min(0, ...ys), Math.max(0, ...ys) || 1])
+    .nice(4)
+    .range([h, 0]);
+  const xTicks =
+    xType === "category"
+      ? categories
+      : linear.ticks(Math.max(2, Math.floor(w / 110)));
+  const num = format(".4~g");
+  const formatX = (value: number | string) =>
+    xType === "time"
+      ? utcFormat(
+          bounds[1] - bounds[0] < 86400000 ? "%H:%M:%S" : "%m-%d %H:%M",
+        )(new Date(Number(value)))
+      : typeof value === "number"
+        ? num(value)
+        : value;
+  const hovered = hover ?? cursor ?? null;
+  const nearest = hovered === null ? [] : nearestPoints(visible, hovered);
+  const activeX = nearest[0]?.point.x;
+  const hoverX = hovered == null ? null : x({ x: hovered, y: 0 });
+  useEffect(() => {
+    setView(null);
+  }, [range?.[0], range?.[1]]);
+  const commitRange = (next: ChartRange | null) => {
+    setView(next);
+    if (next) callbacks.current.onRange?.(...next);
+    else callbacks.current.onRange?.(...full);
+  };
+  const domainRef = useRef({ full, w });
+  domainRef.current = { full, w };
+  useEffect(() => {
+    if (!surface.current || xType === "category") return;
+    const el = select(surface.current);
+    const base = scaleLinear().domain(domainRef.current.full).range([0, w]);
+    const behavior = zoom<SVGRectElement, unknown>()
+      .extent([
+        [0, 0],
+        [w, h],
+      ])
+      .scaleExtent([1, 100])
+      .filter((event) =>
+        event.type !== "wheel" ? !event.button : event.shiftKey,
+      )
+      .on("zoom", (event) => {
+        if (!event.sourceEvent) return;
+        const d = event.transform.rescaleX(base).domain() as ChartRange;
+        setView(d);
+      })
+      .on("end", (event) => {
+        if (!event.sourceEvent) return;
+        callbacks.current.onRange?.(
+          ...(event.transform.rescaleX(base).domain() as ChartRange),
+        );
+      });
+    zoomer.current = behavior;
+    el.call(behavior).on("dblclick.zoom", null);
+    return () => {
+      el.on(".zoom", null);
+    };
+  }, [w, h, xType, full[0], full[1]]);
+  useEffect(() => {
+    if (!surface.current || !zoomer.current || xType === "category") return;
+    const scale = (full[1] - full[0]) / (bounds[1] - bounds[0]);
+    const offset = (-(bounds[0] - full[0]) / (full[1] - full[0])) * w * scale;
+    select(surface.current).call(
+      zoomer.current.transform,
+      zoomIdentity.translate(offset, 0).scale(scale),
+    );
+  }, [w, h, xType, full[0], full[1], bounds[0], bounds[1]]);
+  const selectAt = (value: number | string, pointerY?: number) => {
+    setHover(value);
+    setPinned(true);
+    const candidates = nearestPoints(visible, value).filter((p) =>
+      pointAvailable(p.point),
+    );
+    if (pointerY !== undefined)
+      candidates.sort(
+        (a, b) =>
+          Math.abs(y(a.point.y!) - pointerY) -
+          Math.abs(y(b.point.y!) - pointerY),
+      );
+    const point = candidates[0]?.point;
+    if (point) callbacks.current.onSelect?.(point);
+  };
+  const positions = all
+    .filter(pointAvailable)
+    .sort((a, b) =>
+      typeof a.x === "number" && typeof b.x === "number" ? a.x - b.x : 0,
+    );
+  const exportSvg = () => {
+    if (!svg.current) return;
+    const clone = svg.current.cloneNode(true) as SVGSVGElement;
+    const originals = [svg.current, ...svg.current.querySelectorAll("*")];
+    const copies = [clone, ...clone.querySelectorAll("*")];
+    originals.forEach((element, i) => {
+      const style = getComputedStyle(element);
+      for (const name of [
+        "fill",
+        "stroke",
+        "stroke-width",
+        "font-family",
+        "font-size",
+        "font-weight",
+      ])
+        copies[i].setAttribute(name, style.getPropertyValue(name));
+    });
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clone.setAttribute("height", String(height + 28 + visible.length * 20));
+    const label = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "text",
+    );
+    label.setAttribute("x", "16");
+    label.setAttribute("y", String(height + 20));
+    label.setAttribute("fill", getComputedStyle(host.current!).color);
+    label.setAttribute("font-size", "12");
+    label.textContent = title;
+    clone.append(label);
+    visible.forEach((s, i) => {
+      const text = label.cloneNode() as SVGTextElement;
+      text.setAttribute("x", "40");
+      text.setAttribute("y", String(height + 40 + i * 20));
+      text.textContent = s.label;
+      const marker = document.createElementNS(
+        "http://www.w3.org/2000/svg",
+        "line",
+      );
+      const swatch =
+        host.current?.querySelectorAll(".d3-legend span")[series.indexOf(s)];
+      marker.setAttribute("x1", "16");
+      marker.setAttribute("x2", "32");
+      marker.setAttribute("y1", String(height + 36 + i * 20));
+      marker.setAttribute("y2", String(height + 36 + i * 20));
+      marker.setAttribute(
+        "stroke",
+        swatch ? getComputedStyle(swatch).backgroundColor : "currentColor",
+      );
+      marker.setAttribute("stroke-width", "2");
+      if (s.dashed) marker.setAttribute("stroke-dasharray", "5 4");
+      clone.append(marker);
+      clone.append(text);
+    });
+    const url = URL.createObjectURL(
+      new Blob([new XMLSerializer().serializeToString(clone)], {
+        type: "image/svg+xml",
+      }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = title + ".svg";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const barSeries = visible.filter((s) => s.kind === "bar");
+  const barWidth = Math.min(
+    36,
+    ((w /
+      Math.max(
+        categories.length,
+        all.length / Math.max(visible.length, 1),
+        1,
+      )) *
+      0.7) /
+      (stacked ? 1 : Math.max(barSeries.length, 1)),
+  );
+  const sums = new Map<string, number>();
+  return (
+    <div
+      ref={host}
+      className="d3-chart"
+      data-series-count={visible.length}
+      data-x-type={xType}
+    >
+      <div className="d3-chart-bar">
+        <div className="d3-legend" aria-label={title + "图例"}>
+          {series.map((s, i) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-label={`显示系列：${s.label}`}
+              aria-pressed={!hidden.includes(s.id)}
+              onClick={() =>
+                setHidden(
+                  hidden.includes(s.id)
+                    ? hidden.filter((id) => id !== s.id)
+                    : [...hidden, s.id],
+                )
+              }
+            >
+              <span
+                style={{ background: s.color ?? `var(--chart-${(i % 4) + 1})` }}
+              />
+              {s.label}
+            </button>
+          ))}
+        </div>
+        {tools && (
+          <div
+            className="d3-tools"
+            role="group"
+            aria-label={title + "图表工具"}
+          >
+            {xType !== "category" && (
+              <>
+                <button
+                  type="button"
+                  aria-label="放大"
+                  onClick={() => {
+                    const mid = (bounds[0] + bounds[1]) / 2,
+                      delta = (bounds[1] - bounds[0]) / 4;
+                    commitRange([mid - delta, mid + delta]);
+                  }}
+                >
+                  ＋
+                </button>
+                <button
+                  type="button"
+                  aria-label="缩小"
+                  onClick={() => {
+                    const mid = (bounds[0] + bounds[1]) / 2,
+                      delta = bounds[1] - bounds[0];
+                    commitRange([mid - delta, mid + delta]);
+                  }}
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (surface.current && zoomer.current)
+                      select(surface.current).call(
+                        zoomer.current.transform,
+                        zoomIdentity,
+                      );
+                    commitRange(null);
+                  }}
+                >
+                  重置视图
+                </button>
+              </>
+            )}
+            <button type="button" onClick={exportSvg}>
+              导出 SVG
+            </button>
+          </div>
+        )}
+      </div>
+      <div
+        className="d3-canvas"
+        role="application"
+        aria-label={title + "图表"}
+        tabIndex={0}
+        data-domain={JSON.stringify(bounds)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            setPinned(false);
+            setHover(null);
+            callbacks.current.onCursor?.(null);
+            return;
+          }
+          if (!positions.length) return;
+          const index = focusedPoint;
+          if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+            event.preventDefault();
+            const nextIndex = Math.max(
+              0,
+              Math.min(
+                positions.length - 1,
+                index + (event.key === "ArrowRight" ? 1 : -1),
+              ),
+            );
+            const next = positions[nextIndex].x!;
+            setFocusedPoint(nextIndex);
+            setHover(next);
+            if (typeof next === "number") callbacks.current.onCursor?.(next);
+          } else if (event.key === "Enter" && activeX != null) {
+            event.preventDefault();
+            const point = positions[focusedPoint];
+            if (point) {
+              setPinned(true);
+              callbacks.current.onSelect?.(point);
+            } else selectAt(activeX);
+          }
+        }}
+      >
+        <svg
+          ref={svg}
+          width={width}
+          height={height}
+          aria-label={title}
+          role="img"
+        >
+          <title>{title}</title>
+          <desc>
+            {xLabel}；{yLabel}。方向键查看数据，回车选择，Escape 关闭提示。
+          </desc>
+          <defs>
+            <clipPath id={clip}>
+              <rect width={w} height={h} />
+            </clipPath>
+          </defs>
+          <g transform={`translate(${left},${top})`}>
+            {y.ticks(4).map((t) => (
+              <g key={t} transform={`translate(0,${y(t)})`}>
+                <line className="d3-grid" x2={w} />
+                <text className="d3-tick" x={-10} dy="0.32em" textAnchor="end">
+                  {num(t)}
+                </text>
+              </g>
+            ))}
+            {xTicks.map((t) => (
+              <text
+                className="d3-tick"
+                key={t}
+                x={x({ x: t, y: 0 })}
+                y={h + 19}
+                textAnchor="middle"
+              >
+                {formatX(t).length > 24
+                  ? formatX(t).slice(0, 22) + "…"
+                  : formatX(t)}
+                <title>{formatX(t)}</title>
+              </text>
+            ))}
+            <text
+              className="d3-axis-title"
+              x={w / 2}
+              y={h + 42}
+              textAnchor="middle"
+            >
+              {xLabel}
+            </text>
+            <text
+              className="d3-axis-title"
+              transform={`translate(-43,${h / 2}) rotate(-90)`}
+              textAnchor="middle"
+            >
+              {yLabel}
+            </text>
+            <g clipPath={`url(#${clip})`}>
+              {regions?.map((r, i) => (
+                <g key={i}>
+                  <rect
+                    x={linear(r.from)}
+                    width={Math.max(0, linear(r.to) - linear(r.from))}
+                    height={h}
+                    fill={r.color}
+                  />
+                  <text
+                    className="d3-tick"
+                    x={linear((r.from + r.to) / 2)}
+                    y={12}
+                    textAnchor="middle"
+                  >
+                    {r.label}
+                  </text>
+                </g>
+              ))}
+              {visible.map((s, i) => {
+                const color =
+                  s.color ?? `var(--chart-${(series.indexOf(s) % 4) + 1})`;
+                const path = line<ChartPoint>()
+                  .defined(pointAvailable)
+                  .x(x)
+                  .y((p) => y(p.y!));
+                return (
+                  <g key={s.id} data-series={s.id}>
+                    {(s.kind ?? "line") === "line" && (
+                      <path
+                        className="d3-line"
+                        d={path(s.points) ?? undefined}
+                        fill="none"
+                        stroke={color}
+                        strokeWidth={2}
+                        strokeDasharray={s.dashed ? "5 4" : undefined}
+                      />
+                    )}
+                    {s.points.filter(pointAvailable).map((p, j) => {
+                      if (s.kind === "bar") {
+                        const key = String(p.x),
+                          base = stacked ? (sums.get(key) ?? 0) : 0;
+                        const isSelected = !!selected && selected === p.id;
+                        sums.set(key, base + p.y!);
+                        const xPos =
+                          x(p) -
+                          barWidth * (stacked ? 0.5 : barSeries.length / 2) +
+                          (stacked ? 0 : barSeries.indexOf(s) * barWidth);
+                        return (
+                          <rect
+                            key={j}
+                            className="d3-point"
+                            data-point-id={p.id}
+                            data-point-y={p.y}
+                            x={xPos}
+                            y={Math.min(y(base), y(base + p.y!))}
+                            width={Math.max(1, barWidth - 2)}
+                            height={Math.max(
+                              p.y === 0 ? 1 : 0,
+                              Math.abs(y(base) - y(base + p.y!)),
+                            )}
+                            fill={color}
+                            opacity={!selected || isSelected ? 1 : 0.48}
+                            stroke={isSelected ? "var(--chart-ink)" : undefined}
+                            strokeWidth={isSelected ? 2 : 0}
+                            aria-current={isSelected ? "true" : undefined}
+                          >
+                            <title>
+                              {p.label} {s.label}: {p.y} {yLabel}
+                              {isSelected ? " · 已选中" : ""}
+                            </title>
+                          </rect>
+                        );
+                      }
+                      return (
+                        <circle
+                          key={j}
+                          className="d3-point"
+                          data-point-id={p.id}
+                          data-point-y={p.y}
+                          cx={x(p)}
+                          cy={y(p.y!)}
+                          r={
+                            selected && selected === p.id
+                              ? 6
+                              : all.length > 150
+                                ? 1.5
+                                : 3.5
+                          }
+                          fill={color}
+                          stroke="var(--chart-surface)"
+                          strokeWidth={1.5}
+                        >
+                          <title>
+                            {p.label} {s.label}: {p.y} {yLabel}
+                          </title>
+                        </circle>
+                      );
+                    })}
+                  </g>
+                );
+              })}
+              {hoverX !== null && (
+                <line className="d3-cursor" x1={hoverX} x2={hoverX} y2={h} />
+              )}
+            </g>
+            <rect
+              ref={surface}
+              className="d3-interaction"
+              width={w}
+              height={h}
+              fill="transparent"
+              onDoubleClick={() => commitRange(null)}
+              onPointerMove={(event) => {
+                if (pinned) return;
+                const [px] = pointer(event.nativeEvent, event.currentTarget);
+                const value =
+                  xType === "category"
+                    ? categories[
+                        Math.max(
+                          0,
+                          Math.min(
+                            categories.length - 1,
+                            Math.floor((px / w) * categories.length),
+                          ),
+                        )
+                      ]
+                    : linear.invert(px);
+                setHover(value ?? null);
+                if (typeof value === "number")
+                  callbacks.current.onCursor?.(value);
+              }}
+              onPointerLeave={() => {
+                if (!pinned) {
+                  setHover(null);
+                  callbacks.current.onCursor?.(null);
+                }
+              }}
+              onClick={(event) => {
+                const [px, py] = pointer(
+                  event.nativeEvent,
+                  event.currentTarget,
+                );
+                const value =
+                  xType === "category"
+                    ? categories[
+                        Math.max(
+                          0,
+                          Math.min(
+                            categories.length - 1,
+                            Math.floor((px / w) * categories.length),
+                          ),
+                        )
+                      ]
+                    : linear.invert(px);
+                if (value !== undefined) selectAt(value, py);
+              }}
+            />
+          </g>
+        </svg>
+        {hoverX !== null && nearest.length > 0 && (
+          <div
+            role="tooltip"
+            className="d3-tooltip"
+            style={{
+              left: Math.min(width - 260, Math.max(8, left + hoverX + 12)),
+              top: 28,
+            }}
+          >
+            <strong>{nearest[0].point.label || formatX(activeX!)}</strong>
+            {nearest.map(({ series: s, point: p }, i) => (
+              <div key={`${s.id}:${p.id ?? i}`}>
+                <span>
+                  {s.label}
+                  {p.label && ` · ${p.label}`}
+                </span>
+                <b>
+                  {p.y === null ? "不可用" : num(p.y)}{" "}
+                  {p.y === null ? "" : yLabel}
+                </b>
+                {onSelect && p.id && (
+                  <button
+                    type="button"
+                    onClick={() => callbacks.current.onSelect?.(p)}
+                  >
+                    查看 {p.label ?? p.id}
+                  </button>
+                )}
+              </div>
+            ))}
+            {nearest[0].point.detail?.map((d, i) => (
+              <small key={i}>{d}</small>
+            ))}
+            {pinned && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPinned(false);
+                  setHover(null);
+                }}
+              >
+                关闭提示
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {!all.some(pointAvailable) && (
+        <p className="d3-empty" role="status">
+          当前范围没有可绘制的数据
+        </p>
+      )}
+    </div>
+  );
+}

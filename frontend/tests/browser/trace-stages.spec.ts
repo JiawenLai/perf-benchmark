@@ -41,7 +41,7 @@ function traceUrl(turnId: string) {
 }
 
 async function noPlayback(page: Page) {
-  // Match app controls, not Plotly's own unrelated toolbar buttons.
+  // Match app controls, not the chart's own unrelated toolbar buttons.
   await expect(page.getByRole("slider")).toHaveCount(0);
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(
@@ -65,7 +65,7 @@ test("Trace stages committed lifecycle and waterfall keep keyboard expansion and
   expect(
     stagesDocument.items.find((row: Row) => row.stage === "executor").status,
   ).toBe("failed");
-  await page.goto("/#/runs/edges-64?from=0&to=now");
+  await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
   const stages = page.getByRole("region", { name: "运行阶段", exact: true });
   await expect(stages).toBeVisible();
   await expect(stages).toHaveAttribute("data-terminal", "true");
@@ -204,7 +204,7 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
       await route.fulfill({ json: { ...initialStages, items } });
     },
   );
-  await page.goto("/#/runs/edges-64?from=0&to=now");
+  await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
   const stages = page.getByRole("region", { name: "运行阶段", exact: true });
   const current = stages.locator('[data-current="true"]');
   await expect(current).toHaveCount(1);
@@ -278,7 +278,7 @@ test("Trace stages desktop reduced motion preserves failed, cancelled and missin
 }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/#/runs/edges-64?from=0&to=now");
+  await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
   const stages = page.getByRole("region", { name: "运行阶段", exact: true });
   await expect(stages).toBeVisible();
   const stageAnimation = await stages
@@ -333,7 +333,7 @@ test("Trace stages desktop reduced motion preserves failed, cancelled and missin
     (url) => url.pathname === `${runPath}/stages`,
     (route) => route.fulfill({ json: { items: [], state: "not_recorded" } }),
   );
-  await page.goto("/#/runs/edges-64?from=0&to=now");
+  await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
   // Hash navigation preserves the infinite-stale-time query cache. A new
   // mock response only becomes evidence after an explicit application read.
   await page.getByRole("button", { name: "刷新", exact: true }).click();

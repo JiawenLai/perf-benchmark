@@ -5,12 +5,16 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import type { Layout } from "plotly.js";
 
-type AxisRangeUpdate = Partial<Layout> & {
-  "xaxis.range": [string, string];
-};
-
+async function openDiagnostics(page: Page) {
+  const disclosure = page.locator(".analysis-diagnostics");
+  await expect(disclosure).toBeVisible();
+  if (
+    (await disclosure.count()) &&
+    !((await disclosure.getAttribute("open")) !== null)
+  )
+    await disclosure.locator(":scope > summary").click();
+}
 const metricNames: Record<string, string> = {
   ttft: "首个输出耗时（TTFT）",
   tpot: "每 token 输出耗时（TPOT）",
@@ -34,7 +38,6 @@ const defaultSceneMetrics = [
   "tpot",
   "itl",
   "e2e",
-  "input_tokens",
 ];
 const loadSceneMetrics = [
   "actual_in_flight_concurrency",
@@ -63,21 +66,17 @@ async function assertSceneCharts(page: Page, mainMetric = "ttft", prefix = "") {
     await more.click();
   const panels = page.locator(".scene-monitor-card, .scene-metric-preview");
   await expect(page.locator(".scene-monitor-card")).toHaveCount(6);
-  await expect(page.locator(".scene-metric-preview")).toHaveCount(1);
-  await expect(panels).toHaveCount(7);
+  await expect(page.locator(".scene-metric-preview")).toHaveCount(0);
+  await expect(panels).toHaveCount(6);
   let plots = 0;
   let points = 0;
   const current = new URLSearchParams(page.url().split("?")[1]);
   const mainStatistics = await page
     .getByRole("combobox", { name: "监控分布曲线", exact: true })
     .inputValue();
-  const extraStatistics = await page
-    .getByRole("combobox", { name: "分布曲线", exact: true })
-    .inputValue();
   const metrics = [mainMetric, ...defaultSceneMetrics.slice(1)];
   for (const [index, metric] of metrics.entries()) {
-    const preview = index === 6;
-    const statistics = preview ? extraStatistics : mainStatistics;
+    const statistics = mainStatistics;
     const query = new URLSearchParams({
       metric,
       statistics: scalarMetrics.has(metric) ? "value" : statistics,
@@ -104,21 +103,24 @@ async function assertSceneCharts(page: Page, mainMetric = "ttft", prefix = "") {
         typeof row.value === "number" &&
         Number.isFinite(row.value),
     );
-    const panel = preview
-      ? page.locator(".scene-metric-preview")
-      : page.locator(".scene-monitor-card").nth(index);
+    const panel = page.locator(".scene-monitor-card").nth(index);
     await expect(panel).toHaveAttribute("data-metric", metric);
     await expect(panel).toHaveAttribute(
       "aria-label",
-      preview ? "更多性能趋势" : `${metricNames[metric]}监控`,
+      `${metricNames[metric]}监控`,
     );
     await panel.scrollIntoViewIfNeeded();
-    await expect(panel.locator(".js-plotly-plot")).toHaveCount(
-      drawable ? 1 : 0,
-    );
+    await expect(panel.locator(".d3-chart")).toHaveCount(drawable ? 1 : 0);
     if (drawable) {
       plots++;
-      points += rows.length;
+      points += rows.filter(
+        (row) =>
+          row.availability === "available" &&
+          typeof row.time === "number" &&
+          Number.isFinite(row.time) &&
+          typeof row.value === "number" &&
+          Number.isFinite(row.value),
+      ).length;
     } else {
       const empty = panel.getByRole("status");
       await expect(empty).toBeVisible();
@@ -147,8 +149,7 @@ async function assertResultCharts(page: Page) {
     fullResults ? ".result-dashboard" : ".metric-explorer",
   );
   await expect(dashboard).toBeVisible();
-  // The shared load panel precedes this lazy chart region; scroll it into view
-  // just as a user does before checking the actual Plotly data.
+  // Read actual rendered D3 data after bringing the grouped results into view.
   await dashboard.scrollIntoViewIfNeeded();
   await expect(
     dashboard.getByRole("combobox", {
@@ -159,34 +160,22 @@ async function assertResultCharts(page: Page) {
   if (fullResults) {
     await expect(dashboard.locator(".result-chart-card")).toHaveCount(12);
   } else {
-    await expect(dashboard.locator(".js-plotly-plot")).toHaveCount(1);
+    await expect(dashboard.locator(".d3-chart")).toHaveCount(2);
     await expect(
       page.locator(".result-dashboard-support .result-chart-card"),
-    ).toHaveCount(1);
+    ).toHaveCount(0);
   }
   let plots: { x: string; y: string; points: number }[] = [];
   await expect
     .poll(async () => {
       const snapshot = await dashboard
-        .locator(".js-plotly-plot")
+        .locator(".d3-chart")
         .evaluateAll((elements) =>
           elements.map((element) => {
-            const graph = element as HTMLElement & {
-              _fullLayout?: {
-                xaxis?: { type: string };
-                yaxis?: { type: string };
-              };
-              data?: { y?: unknown[] }[];
-            };
-            const layout = graph._fullLayout;
-            if (!layout?.xaxis || !layout.yaxis || !graph.data) return null;
             return {
-              x: layout.xaxis.type,
-              y: layout.yaxis.type,
-              points: graph.data.reduce(
-                (count, trace) => count + (trace.y?.length ?? 0),
-                0,
-              ),
+              x: element.getAttribute("data-x-type") ?? "number",
+              y: "linear",
+              points: element.querySelectorAll(".d3-point").length,
             };
           }),
         );
@@ -203,6 +192,16 @@ async function assertResultCharts(page: Page) {
     plots: plots.length,
     points: plots.reduce((count, plot) => count + plot.points, 0),
   };
+}
+
+async function returnToScene(page: Page) {
+  const results = new URL(page.url()).hash.split("?")[0].endsWith("/results");
+  await page
+    .getByRole("link", {
+      name: results ? "压测现场" : "← 返回工作台",
+      exact: true,
+    })
+    .click();
 }
 
 async function diagnosticLogin(diagnostic: FrameLocator, ready: Locator) {
@@ -238,6 +237,54 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
 }, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
+  // Browser failure notifications may lag an aborted fetch's rejection. Measure
+  // the API fetch/body lifetime, retaining browser pending counts as diagnostics.
+  await page.addInitScript(() => {
+    const activity = { active: 0, peak: 0, settled: 0 };
+    (
+      window as typeof window & { __apiFetchBody: typeof activity }
+    ).__apiFetchBody = activity;
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = new URL(
+        input instanceof Request ? input.url : input,
+        window.location.href,
+      );
+      if (!url.pathname.startsWith("/api/")) return nativeFetch(input, init);
+      activity.active++;
+      activity.peak = Math.max(activity.peak, activity.active);
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        activity.active--;
+        activity.settled++;
+      };
+      try {
+        const response = await nativeFetch(input, init);
+        const json = response.json.bind(response);
+        const text = response.text.bind(response);
+        response.json = async () => {
+          try {
+            return await json();
+          } finally {
+            finish();
+          }
+        };
+        response.text = async () => {
+          try {
+            return await text();
+          } finally {
+            finish();
+          }
+        };
+        return response;
+      } catch (error) {
+        finish();
+        throw error;
+      }
+    };
+  });
   let active = 0,
     peak = 0,
     completed = 0;
@@ -261,15 +308,15 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   await page.goto("/#/runs/edges-64?from=0&to=now");
   await expect(
     page
-      .getByRole("tablist", { name: "主舞台视图", exact: true })
-      .getByRole("tab"),
-  ).toHaveCount(2);
+      .getByRole("navigation", { name: "任务页面", exact: true })
+      .getByRole("link"),
+  ).toHaveCount(5);
   await expect(
-    page.getByRole("tab", { name: "测试结果", exact: true }),
-  ).toHaveAttribute("aria-selected", "true");
-  await page.getByText("查看各轮次过程曲线", { exact: true }).click();
+    page.getByRole("link", { name: "测试结果", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await page.getByRole("link", { name: "压测现场", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "负载与响应", exact: true }),
+    page.getByRole("region", { name: "测试过程监控", exact: true }),
   ).toBeVisible();
   const load = page.locator(".traffic-frame").first();
   await load.scrollIntoViewIfNeeded();
@@ -284,7 +331,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   await expect(
     page.getByRole("button", { name: /播放|回放|跟随|完整曲线/ }),
   ).toHaveCount(0);
-  await expect(load.locator(".traffic-trend .js-plotly-plot")).toBeVisible();
+  await expect(load.locator(".traffic-trend .d3-chart")).toBeVisible();
   await expect(page.locator(".traffic-stream, .traffic-profile")).toHaveCount(
     0,
   );
@@ -294,18 +341,20 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   await expect(phases.getByText("首输出前", { exact: true })).toBeVisible();
   await phases.getByText("请求阶段明细", { exact: true }).click();
   await expect(phases).toHaveJSProperty("open", false);
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await assertResultCharts(page);
-  const sceneTab = page.getByRole("tab", { name: "压测现场", exact: true });
+  const sceneTab = page.getByRole("link", { name: "压测现场", exact: true });
   const scene = page.locator(".run-scene");
   const evidence = page.locator(".trace-pane");
   await sceneTab.click();
-  await expect(sceneTab).toHaveAttribute("aria-selected", "true");
+  await expect(sceneTab).toHaveAttribute("aria-current", "page");
   await expect(
     scene.getByRole("region", { name: "当前范围性能指标", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".results-workspace")).toHaveCount(0);
   await expect(page.locator("iframe")).toHaveCount(0);
   await expect(evidence).toHaveCount(0);
+  await openDiagnostics(page);
   await expect(
     page.getByRole("region", { name: "请求与资源诊断摘要", exact: true }),
   ).toBeVisible();
@@ -314,10 +363,26 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect.poll(() => completed).toBeGreaterThan(beforeRefresh);
   await expect.poll(() => active).toBe(0);
-  expect(peak).toBeLessThanOrEqual(4);
+  const apiActivity = () =>
+    page.evaluate(
+      () =>
+        (
+          window as typeof window & {
+            __apiFetchBody: { active: number; peak: number; settled: number };
+          }
+        ).__apiFetchBody,
+    );
+  await expect.poll(async () => (await apiActivity()).active).toBe(0);
+  const apiCounts = await apiActivity();
+  expect(apiCounts.settled).toBeGreaterThan(0);
+  expect(apiCounts.peak).toBeLessThanOrEqual(4);
   console.log(
-    "Desk initial load, scene selection and refresh",
-    JSON.stringify({ peak, completed }),
+    "Desk initial load, scene selection and refresh: API fetch/body lifetimes",
+    JSON.stringify({
+      ...apiCounts,
+      browserPendingPeak: peak,
+      browserCompleted: completed,
+    }),
   );
   page.off("request", onRequest);
   page.off("requestfinished", finish);
@@ -341,6 +406,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
     path: testInfo.outputPath("scene-desktop.png"),
     fullPage: true,
   });
+  await openDiagnostics(page);
   await page.getByRole("link", { name: "完整 Trace ↗", exact: true }).click();
   await expect(page).toHaveURL(/\/trace\?/);
 
@@ -407,8 +473,8 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
     path: testInfo.outputPath("scene-request.png"),
   });
 
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
-  await expect(sceneTab).toHaveAttribute("aria-selected", "true");
+  await returnToScene(page);
+  await expect(sceneTab).toHaveAttribute("aria-current", "page");
   const original = page.url();
   const pages = page.context().pages().length;
   const runResponse = await request.get("/api/runs/edges-64");
@@ -440,29 +506,28 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
     Object.fromEntries(new URLSearchParams(original.split("?")[1])),
   );
   expect(page.context().pages()).toHaveLength(pages);
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
+  await returnToScene(page);
   expect(page.url()).toBe(original);
   await expect(page.locator("iframe")).toHaveCount(0);
-  await expect(sceneTab).toHaveAttribute("aria-selected", "true");
+  await expect(sceneTab).toHaveAttribute("aria-current", "page");
   expect(
     new URLSearchParams(page.url().split("?")[1]).get("selected_turn"),
   ).toBe(requests[0].turn_id);
 
-  await page.getByRole("tab", { name: "测试结果", exact: true }).click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await assertResultCharts(page);
-  await page
-    .getByRole("link", { name: "全部图表与统计 ↗", exact: true })
-    .click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await page.getByRole("tab", { name: "指标统计", exact: true }).click();
   await expect(
     page.getByRole("table", { name: "请求延迟 · 分布", exact: true }).first(),
   ).toBeVisible();
   await expect(scene).toHaveCount(0);
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
+  await returnToScene(page);
   await sceneTab.click();
   await expect(
     trialChoice.getByTitle(trial.trial_id, { exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+  await openDiagnostics(page);
   await page.getByRole("link", { name: "完整 Trace ↗", exact: true }).click();
   await expect(cards.first()).toHaveAttribute("aria-pressed", "true");
   expect(errors).toEqual([]);
@@ -483,14 +548,12 @@ test("scene controls stay with their data across desktop layouts", async ({
     name: "测试过程监控",
     exact: true,
   });
+  await openDiagnostics(page);
   const summary = page.getByRole("region", {
     name: "请求与资源诊断摘要",
     exact: true,
   });
-  const trends = summary.getByRole("region", {
-    name: "更多性能趋势",
-    exact: true,
-  });
+
   await expect(page.locator(".run-filters, .run-jumps")).toHaveCount(0);
   await expect(
     overview
@@ -506,7 +569,7 @@ test("scene controls stay with their data across desktop layouts", async ({
   await expect(
     scene.getByRole("navigation", { name: "现场轮次", exact: true }),
   ).toBeVisible();
-  await expect(monitoring.locator(".scene-monitor-card")).toHaveCount(3);
+  await expect(monitoring.locator(".scene-monitor-card")).toHaveCount(2);
   await page.getByText("更多现场指标", { exact: true }).click();
   await expect(monitoring.locator(".scene-monitor-card")).toHaveCount(6);
   for (const [index, metric] of defaultSceneMetrics.slice(0, 6).entries()) {
@@ -520,10 +583,7 @@ test("scene controls stay with their data across desktop layouts", async ({
   await expect(
     monitoring.getByRole("combobox", { name: "监控分布曲线", exact: true }),
   ).toHaveValue("am,p99");
-  await expect(
-    trends.getByRole("combobox", { name: "现场指标", exact: true }),
-  ).toHaveValue("input_tokens");
-  await expect(trends).toBeVisible();
+
   for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const bounds = await Promise.all(
@@ -543,6 +603,7 @@ test("scene controls stay with their data across desktop layouts", async ({
       summary.getByRole("link", { name: "完整 Trace ↗", exact: true }),
     ).toBeVisible();
   }
+  await openDiagnostics(page);
   await page.getByRole("link", { name: "完整 Trace ↗", exact: true }).click();
   const evidence = page.locator(".trace-pane");
   await expect(
@@ -658,15 +719,15 @@ test("Trace request pages retain selected evidence and Desk filters reset the sl
     .selectOption("");
   await expect(titles).toHaveText(first.map((row) => row.request));
   await cards.first().click();
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
+  await returnToScene(page);
   const latency = page.getByRole("region", {
     name: "首个输出耗时（TTFT）监控",
     exact: true,
   });
   await latency.scrollIntoViewIfNeeded();
-  const plot = latency.locator(".js-plotly-plot");
+  const plot = latency.locator(".d3-chart");
   await expect(plot).toBeVisible();
-  const point = plot.locator(".scatterlayer .point").first();
+  const point = plot.locator(".d3-point").first();
   await point.scrollIntoViewIfNeeded();
   const pointBounds = await point.boundingBox();
   expect(pointBounds).not.toBeNull();
@@ -677,17 +738,13 @@ test("Trace request pages retain selected evidence and Desk filters reset the sl
       y: pointBounds!.height / 2,
     },
   });
-  await expect(plot.locator(".hovertext")).toContainText(
-    "2026-09-28 23:59:59.000 UTC",
+  await expect(plot.locator(".d3-tooltip")).toContainText(
+    "2026-09-28T23:59:59.000Z",
   );
-  await plot.evaluate(async (element) => {
-    if (!(element instanceof HTMLElement))
-      throw new Error("Plotly graph is missing");
-    const update: AxisRangeUpdate = {
-      "xaxis.range": ["2026-09-28 23:59:58", "2026-09-29 00:00:01"],
-    };
-    await window.Plotly.relayout(element, update);
-  });
+  await page.getByText("设置精确时段", { exact: true }).click();
+  await page.getByLabel("开始时间", { exact: true }).fill("1790639998000");
+  await page.getByLabel("结束时间", { exact: true }).fill("1790640001000");
+  await page.getByRole("button", { name: "应用时段", exact: true }).click();
   await expect(page).toHaveURL(/from=1790639998000/);
   await expect(page).toHaveURL(/to=1790640001000/);
   expect(
@@ -695,6 +752,7 @@ test("Trace request pages retain selected evidence and Desk filters reset the sl
   ).toBe(false);
   await expect(page.getByLabel("当前曲线时段")).toBeVisible();
   await page
+    .getByRole("group", { name: "当前曲线时段" })
     .getByRole("button", { name: "查看整个测试过程", exact: true })
     .click();
   const reset = new URLSearchParams(page.url().split("?")[1]);
@@ -711,21 +769,19 @@ test("real frozen SQLite and Parquet: runs, million pages, Turn and all Attempts
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/#/runs");
   await expect(
-    page.getByRole("table", { name: "历史测试记录", exact: true }),
+    page.getByRole("table", { name: "测试任务列表", exact: true }),
   ).toBeVisible();
   await page
     .getByRole("link", { name: "standard-1000000", exact: true })
     .click();
-  await page.getByRole("tab", { name: "测试结果", exact: true }).click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await assertResultCharts(page);
-  await page
-    .getByRole("link", { name: "全部图表与统计 ↗", exact: true })
-    .click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await page.getByRole("tab", { name: "指标统计", exact: true }).click();
   await expect(
     page.getByRole("table", { name: "请求延迟 · 分布", exact: true }).first(),
   ).toBeVisible();
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
+  await returnToScene(page);
   await expect(serviceMonitorLink(page)).toBeVisible();
   await expect(page.locator("iframe")).toHaveCount(0);
   for (const offset of [0, 500000, 999950]) {
@@ -765,7 +821,7 @@ test("real frozen SQLite and Parquet: runs, million pages, Turn and all Attempts
   expect(errors).toEqual([]);
 });
 
-test("results workspace compares typed load points with only shared load sampling and preserves the matrix", async ({
+test("results workspace compares typed load points without timeline reads and preserves the matrix", async ({
   page,
 }, testInfo) => {
   const pending = new Set<object>();
@@ -799,7 +855,7 @@ test("results workspace compares typed load points with only shared load samplin
         .filter((url) => url.pathname.endsWith("/series"))
         .map((url) => url.searchParams.get("metric")),
     ),
-  ).toEqual(new Set(loadSceneMetrics));
+  ).toEqual(new Set());
   expect(
     reads
       .filter((url) => url.pathname.endsWith("/metrics"))
@@ -828,14 +884,15 @@ test("results workspace compares typed load points with only shared load samplin
     const selectedAxis = await axis.inputValue();
     expect(["request_rate", "session_rate", "trial"]).toContain(selectedAxis);
   }
+  await expect(page).toHaveURL(/trial=edges-64%3Atrial/);
   await expect(
-    page
-      .getByRole("region", { name: "关键结果", exact: true })
-      .getByRole("combobox", { name: "测试轮次", exact: true }),
-  ).toHaveValue("edges-64:trial");
+    page.getByRole("combobox", { name: "统计范围", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("tab", { name: "指标统计", exact: true }).click();
   await page
     .getByRole("combobox", { name: "统计范围", exact: true })
     .selectOption("last30s");
+  await page.getByRole("tab", { name: "图表总览", exact: true }).click();
   await expect
     .poll(() =>
       reads.some(
@@ -915,35 +972,26 @@ test("results workspace compares typed load points with only shared load samplin
     reads.slice(beforeMatrix).some((url) => url.pathname.endsWith("/series")),
   ).toBe(false);
 
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
-  await page.getByRole("tab", { name: "压测现场", exact: true }).click();
+  await returnToScene(page);
+  await page.getByRole("link", { name: "压测现场", exact: true }).click();
   await assertSceneCharts(page);
   const beforeRange = reads.length;
   await page
     .locator('.scene-monitor-card[data-metric="ttft"]')
     .scrollIntoViewIfNeeded();
   await expect(
-    page.locator('.scene-monitor-card[data-metric="ttft"] .js-plotly-plot'),
+    page.locator('.scene-monitor-card[data-metric="ttft"] .d3-chart'),
   ).toBeVisible();
-  await page
-    .locator('.scene-monitor-card[data-metric="ttft"] .js-plotly-plot')
-    .evaluate(async (element) => {
-      if (!(element instanceof HTMLElement))
-        throw new Error("Plotly graph is missing");
-      const update: AxisRangeUpdate = {
-        "xaxis.range": ["2026-09-28 23:59:58", "2026-09-29 00:00:01"],
-      };
-      await window.Plotly.relayout(element, update);
-    });
+  await page.getByText("设置精确时段", { exact: true }).click();
+  await page.getByLabel("开始时间", { exact: true }).fill("1790639998000");
+  await page.getByLabel("结束时间", { exact: true }).fill("1790640001000");
+  await page.getByRole("button", { name: "应用时段", exact: true }).click();
   await expect(page).toHaveURL(/from=1790639998000.*to=1790640001000/);
   await expect.poll(() => pending.size).toBe(0);
   expect(
     reads.slice(beforeRange).some((url) => url.pathname.endsWith("/metrics")),
   ).toBe(false);
-  await page.getByRole("tab", { name: "测试结果", exact: true }).click();
-  await page
-    .getByRole("link", { name: "全部图表与统计 ↗", exact: true })
-    .click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await page.getByRole("tab", { name: "指标统计", exact: true }).click();
   await expect(matrix).toBeVisible();
   await expect(cell).toHaveText(value);
@@ -999,23 +1047,29 @@ test("results workspace compares typed load points with only shared load samplin
   expect(
     reads.slice(beforeReload).some((url) => url.pathname.endsWith("/series")),
   ).toBe(false);
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
+  await returnToScene(page);
+  await openDiagnostics(page);
   await serviceMonitorLink(page).click();
   await expect(page).toHaveURL(/\/diagnostics\?/);
   expect(currentScope()).toEqual(scope);
   await page.goBack();
-  await expect(page).toHaveURL(/\/runs\/edges-64\?panel=results/);
-  await assertResultCharts(page);
-  expect(currentScope()).toEqual(scope);
-  await expect(page.locator("iframe")).toHaveCount(0);
-  await serviceMonitorLink(page).click();
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
-  await assertResultCharts(page);
-  await page.getByRole("tab", { name: "压测现场", exact: true }).click();
+  await expect(page).toHaveURL(/\/runs\/edges-64\?/);
   await expect(page.locator(".run-scene")).toBeVisible();
   expect(currentScope()).toEqual(scope);
-  await page.getByRole("tab", { name: "测试结果", exact: true }).click();
-  await assertResultCharts(page);
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await openDiagnostics(page);
+  await serviceMonitorLink(page).click();
+  await expect(page).toHaveURL(/\/diagnostics\?/);
+  await returnToScene(page);
+  await expect(page.locator(".run-scene")).toBeVisible();
+  await page.getByRole("link", { name: "压测现场", exact: true }).click();
+  await expect(page.locator(".run-scene")).toBeVisible();
+  expect(currentScope()).toEqual(scope);
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
+  await expect(
+    page.getByRole("tab", { name: "指标统计", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("table")).toHaveText(matrixValues);
   expect(currentScope()).toEqual(scope);
 });
 
@@ -1057,26 +1111,20 @@ test("real series charts, fixed range URL, read-only mode and formal comparison"
   ).toHaveCount(0);
   const downloaded = page.waitForEvent("download");
   await page
-    .getByRole("button", { name: "Download plot as a PNG" })
+    .getByRole("button", { name: "导出 SVG", exact: true })
     .first()
     .click();
-  expect((await downloaded).suggestedFilename()).toMatch(/\.png$/);
+  expect((await downloaded).suggestedFilename()).toMatch(/\.svg$/);
   await page
     .locator('.scene-monitor-card[data-metric="ttft"]')
     .scrollIntoViewIfNeeded();
   await expect(
-    page.locator('.scene-monitor-card[data-metric="ttft"] .js-plotly-plot'),
+    page.locator('.scene-monitor-card[data-metric="ttft"] .d3-chart'),
   ).toBeVisible();
-  await page
-    .locator('.scene-monitor-card[data-metric="ttft"] .js-plotly-plot')
-    .evaluate(async (element) => {
-      if (!(element instanceof HTMLElement))
-        throw new Error("Plotly graph is missing");
-      const update: AxisRangeUpdate = {
-        "xaxis.range": ["2026-09-29 07:59:59", "2026-09-29 08:00:01"],
-      };
-      await window.Plotly.relayout(element, update);
-    });
+  await page.getByText("设置精确时段", { exact: true }).click();
+  await page.getByLabel("开始时间", { exact: true }).fill("1790668799000");
+  await page.getByLabel("结束时间", { exact: true }).fill("1790668801000");
+  await page.getByRole("button", { name: "应用时段", exact: true }).click();
   await expect
     .poll(() => new URLSearchParams(page.url().split("?")[1]).get("from"))
     .toBe(String(Date.parse("2026-09-29T07:59:59Z")));
@@ -1084,11 +1132,9 @@ test("real series charts, fixed range URL, read-only mode and formal comparison"
   await page.getByLabel("开始时间", { exact: true }).fill("1790639999000");
   await page.getByRole("button", { name: "应用时段", exact: true }).click();
   await expect(page).toHaveURL(/from=1790639999000/);
-  await page.getByRole("tab", { name: "测试结果", exact: true }).click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await assertResultCharts(page);
-  await page
-    .getByRole("link", { name: "全部图表与统计 ↗", exact: true })
-    .click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await page.getByRole("tab", { name: "测试信息", exact: true }).click();
   await page.getByText("查看完整统计数据（高级）", { exact: true }).click();
   await expect(
@@ -1107,9 +1153,9 @@ test("real series charts, fixed range URL, read-only mode and formal comparison"
   await expect(
     page.getByRole("heading", { name: "指标差异与结论" }),
   ).toBeVisible();
-  await expect(page.getByRole("table").last()).toContainText(
-    "仅展示差异（未设阈值）",
-  );
+  await expect(
+    page.getByRole("table", { name: "时延对比", exact: true }),
+  ).toContainText("仅展示差异（未设阈值）");
   expect(errors).toEqual([]);
 });
 
@@ -1133,7 +1179,7 @@ test("manual time drafts stay local and Apply or Enter commits both bounds toget
     "/#/runs/edges-64/trace?panel=scene&trial=edges-64%3Atrial&from=0&to=now&selected_turn=edges-64%3Atrial%3Aturn-0-0",
   );
   await expect(page.locator(".trace-request-card").first()).toBeVisible();
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
+  await returnToScene(page);
   await assertSceneCharts(page);
   await page.getByText("设置精确时段", { exact: true }).click();
   await expect.poll(() => pending.size).toBe(0);
@@ -1245,11 +1291,9 @@ test("expiration and late responses do not display cached details or overwrite a
     page.getByRole("table", { name: "执行记录", exact: true }),
   ).toHaveCount(0);
   await page.goto("/#/runs/edges-64");
-  await page.getByRole("tab", { name: "测试结果", exact: true }).click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await assertResultCharts(page);
-  await page
-    .getByRole("link", { name: "全部图表与统计 ↗", exact: true })
-    .click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await page.getByRole("tab", { name: "指标统计", exact: true }).click();
   await expect(
     page.getByRole("table", { name: "请求延迟 · 分布", exact: true }).first(),
@@ -1279,9 +1323,11 @@ test("comparison history cannot display another identity, including a late respo
   await expect(
     page.getByRole("heading", { name: "指标差异与结论" }),
   ).toHaveCount(0);
-  await expect(page.getByLabel("待比较结果测试任务")).toHaveValue(
-    "varied-100000",
-  );
+  const pair = page.getByRole("region", { name: "对比任务", exact: true });
+  await expect(pair.getByRole("article")).toHaveCount(2);
+  await expect(
+    pair.getByRole("article").filter({ hasText: "候选任务" }).getByRole("link"),
+  ).toHaveAttribute("href", "#/runs/varied-100000");
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -1314,15 +1360,12 @@ test("comparison history cannot display another identity, including a late respo
   ).toHaveCount(0);
 });
 
-test("terminal manual refresh covers visible queries and Compare keeps the selected Trial", async ({
+test("terminal manual refresh covers visible queries and comparison starts from task details", async ({
   page,
   request,
 }) => {
   await page.goto("/#/runs/edges-64?from=0&to=now");
-  await page.getByRole("tab", { name: "测试结果", exact: true }).click();
-  await page
-    .getByRole("link", { name: "全部图表与统计 ↗", exact: true })
-    .click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await page.getByRole("tab", { name: /^测试信息/ }).click();
   await page.getByText("查看完整统计数据（高级）", { exact: true }).click();
   await expect(
@@ -1345,8 +1388,8 @@ test("terminal manual refresh covers visible queries and Compare keeps the selec
     )
     .toBe(true);
   expect(refreshed.has("/api/runs/edges-64/series")).toBe(false);
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
-  await page.getByRole("tab", { name: "压测现场", exact: true }).click();
+  await returnToScene(page);
+  await page.getByRole("link", { name: "压测现场", exact: true }).click();
   await assertSceneCharts(page);
   refreshed.clear();
   await page.getByRole("button", { name: "刷新", exact: true }).click();
@@ -1356,23 +1399,23 @@ test("terminal manual refresh covers visible queries and Compare keeps the selec
   expect(refreshed.has("/api/runs/edges-64/statistics")).toBe(false);
   const response = await request.get("/api/runs/edges-64/trials");
   const trial = (await response.json()).items[0].trial_id;
-  await page.getByRole("tab", { name: "测试结果", exact: true }).click();
-  await page
-    .getByRole("link", { name: "全部图表与统计 ↗", exact: true })
-    .click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await page.getByRole("tab", { name: "指标统计", exact: true }).click();
   await page
     .getByRole("combobox", { name: "测试轮次", exact: true })
     .selectOption(trial);
   await page.getByText("任务信息", { exact: true }).click();
   await page.getByRole("link", { name: "比较结果 ↗", exact: true }).click();
-  await expect(page).toHaveURL(
-    new RegExp(`baseline_trial=${encodeURIComponent(trial)}`),
-  );
-  await expect(page).toHaveURL(/from=0.*to=now/);
+  await expect(page).toHaveURL(/#\/compare\?baseline=edges-64$/);
+  await expect(
+    page.getByRole("region", { name: "对比任务", exact: true }),
+  ).toContainText("基准任务");
+  await expect(
+    page.getByRole("region", { name: "选择候选任务", exact: true }),
+  ).toBeVisible();
 });
 
-test("subpath deployment, actual Plotly values and stable repeated navigation", async ({
+test("subpath deployment, actual D3 values and stable repeated navigation", async ({
   page,
   request,
 }, testInfo) => {
@@ -1384,20 +1427,17 @@ test("subpath deployment, actual Plotly values and stable repeated navigation", 
     "/api/runs/edges-64/metrics?window=overall",
   );
   const data = await response.json();
-  const throughput = page
-    .locator(".result-dashboard-support")
-    .getByRole("region", { name: "请求吞吐", exact: true });
+  const throughput = page.getByRole("region", {
+    name: "请求吞吐趋势",
+    exact: true,
+  });
   await throughput.scrollIntoViewIfNeeded();
-  await expect(throughput.locator(".js-plotly-plot")).toBeVisible();
+  await expect(throughput.locator(".d3-chart")).toBeVisible();
   const actual = () =>
-    throughput.locator(".js-plotly-plot").evaluate((element) => {
-      const graph = element as HTMLElement & {
-        data: { y: (number | null)[] }[];
-      };
-      return graph.data
-        .flatMap((trace) => trace.y)
-        .filter((value) => value !== null)
-        .sort((a, b) => a! - b!);
+    throughput.locator(".d3-chart").evaluate((element) => {
+      return [...element.querySelectorAll("[data-point-y]")]
+        .map((p) => Number(p.getAttribute("data-point-y")))
+        .sort((a, b) => a - b);
     });
   await expect.poll(actual).toEqual(
     data.items
@@ -1432,11 +1472,11 @@ test("subpath deployment, actual Plotly values and stable repeated navigation", 
       .poll(() =>
         page.evaluate(
           () =>
-            document.querySelectorAll(".js-plotly-plot").length -
+            document.querySelectorAll(".d3-chart").length -
             document.querySelectorAll(
-              ".result-dashboard .js-plotly-plot, .metric-explorer .js-plotly-plot",
+              ".result-dashboard .d3-chart, .metric-explorer .d3-chart",
             ).length -
-            document.querySelectorAll(".traffic-trend .js-plotly-plot").length,
+            document.querySelectorAll(".traffic-trend .d3-chart").length,
         ),
       )
       .toBe(0);
@@ -1447,7 +1487,7 @@ test("subpath deployment, actual Plotly values and stable repeated navigation", 
     };
     return {
       heap: perf.memory?.usedJSHeapSize,
-      plots: document.querySelectorAll(".js-plotly-plot").length,
+      plots: document.querySelectorAll(".d3-chart").length,
     };
   });
   console.log("Repeated navigation memory", JSON.stringify(memory));
@@ -1465,6 +1505,7 @@ test("fixed Grafana opens in the same page and is unloaded when returning to res
   const original = page.url();
   const pages = page.context().pages().length;
   await expect(page.locator("iframe")).toHaveCount(0);
+  await openDiagnostics(page);
   await serviceMonitorLink(page).click();
   await expect(page).toHaveURL(/\/diagnostics\?/);
   await expect(page.locator("iframe")).toHaveAttribute(
@@ -1481,19 +1522,17 @@ test("fixed Grafana opens in the same page and is unloaded when returning to res
   expect(Object.fromEntries(diagnosticScope)).toEqual(
     Object.fromEntries(new URLSearchParams(original.split("?")[1])),
   );
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
+  await returnToScene(page);
   expect(page.url()).toBe(original);
   await expect(page.locator("iframe")).toHaveCount(0);
   await assertResultCharts(page);
-  await page
-    .getByRole("link", { name: "全部图表与统计 ↗", exact: true })
-    .click();
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await page.getByRole("tab", { name: "指标统计", exact: true }).click();
   await expect(
     page.getByRole("table", { name: "请求延迟 · 分布", exact: true }).first(),
   ).toBeVisible();
   await expect(
-    page.locator(".js-plotly-plot:not(.traffic-trend .js-plotly-plot)"),
+    page.locator(".d3-chart:not(.traffic-trend .d3-chart)"),
   ).toHaveCount(0);
 });
 
@@ -1633,8 +1672,8 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
   });
   await page.goto("/#/runs/edges-64?from=0&to=now");
   await expect(
-    page.getByRole("tab", { name: "压测现场", exact: true }),
-  ).toHaveAttribute("aria-selected", "true");
+    page.getByRole("link", { name: "压测现场", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
   const expected = await assertSceneCharts(page);
   const cdp = await page.context().newCDPSession(page);
   const memory: {
@@ -1650,21 +1689,13 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
     const dom = await cdp.send("Memory.getDOMCounters");
     const chart = await page.evaluate(() => ({
       plots: document.querySelectorAll(
-        ".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot",
+        ".scene-monitor-card .d3-chart, .scene-metric-preview .d3-chart",
       ).length,
       points: [
         ...document.querySelectorAll(
-          ".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot",
+          ".scene-monitor-card .d3-chart, .scene-metric-preview .d3-chart",
         ),
-      ].reduce(
-        (count, e) =>
-          count +
-          (e as HTMLElement & { data: { y: unknown[] }[] }).data.reduce(
-            (n, t) => n + t.y.length,
-            0,
-          ),
-        0,
-      ),
+      ].reduce((count, e) => count + e.querySelectorAll(".d3-point").length, 0),
     }));
     memory.push({ elapsed_seconds, heap, nodes: dom.nodes, ...chart });
   };
@@ -1675,17 +1706,10 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
     (expected) =>
       [
         ...document.querySelectorAll(
-          ".scene-monitor-card .js-plotly-plot, .scene-metric-preview .js-plotly-plot",
+          ".scene-monitor-card .d3-chart, .scene-metric-preview .d3-chart",
         ),
-      ].reduce(
-        (n, e) =>
-          n +
-          (e as HTMLElement & { data: { y: unknown[] }[] }).data.reduce(
-            (count, t) => count + t.y.length,
-            0,
-          ),
-        0,
-      ) === expected,
+      ].reduce((n, e) => n + e.querySelectorAll(".d3-point").length, 0) ===
+      expected,
     expected.points,
   );
   // Record startup separately from steady polling; both share the same API gate.
@@ -1730,8 +1754,8 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
     timeout: 15_000,
   });
   await expect(
-    page.getByRole("tab", { name: "测试结果", exact: true }),
-  ).toHaveAttribute("aria-selected", "true");
+    page.getByRole("link", { name: "测试结果", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
   await expect(page.locator(".run-scene")).toHaveCount(0);
   await expect
     .poll(() => active === 0 && Date.now() - lastActivity > 1000)
