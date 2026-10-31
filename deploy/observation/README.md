@@ -1,6 +1,6 @@
 # 四信号观测平台运维
 
-独立 Docker 部署见 [部署入口](../README.md)。官方结果是 SQLite，入口是 `http://127.0.0.1:8088/#/runs`。本目录的 Grafana 是可选排查，不是结果事实来源，也不改变 `observation.enabled` 的默认值 `false`。首跑和 `deploy/benchmark` 不启动这里。
+独立 Docker 部署见 [部署入口](../README.md)。浏览器打开 `http://127.0.0.1:8088/` 进入 `#/dashboard` 平台概览。首页没有合成性能图。官方结果是 SQLite，入口是 `http://127.0.0.1:8088/#/runs`。本目录的 Grafana 是可选排查，不是结果事实来源，也不改变 `observation.enabled` 的默认值 `false`。首跑和 `deploy/benchmark` 不启动这里。
 
 默认 **minimal**：
 
@@ -34,7 +34,7 @@ Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录
 
 | 入口 | 跳板机地址 | 档位 |
 | --- | --- | --- |
-| 工作台与内嵌 Grafana | http://127.0.0.1:8088/#/runs | 工作台始终；`/grafana/` 需本平台已启动 |
+| 工作台与内嵌 Grafana | http://127.0.0.1:8088/ 默认 `#/dashboard`；官方结果 http://127.0.0.1:8088/#/runs | 工作台始终；`/grafana/` 需本平台已启动 |
 | Alloy 组件状态 | http://<host-ip>:12345 | minimal 与 full |
 | Prometheus | http://<host-ip>:9090 | minimal 与 full |
 | Tempo | <host-ip>:3200 | minimal 与 full |
@@ -43,7 +43,9 @@ Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录
 | Pyroscope | <host-ip>:4040 | 仅 full |
 | Profile SDK 接收端 | http://<host-ip>:9999 | 仅 full |
 
-在工作台内切换 “监控与排查”；公开 `/grafana/d/perf-runs` 提供 Run 总览、请求列表/详情、客户端、服务与 GPU、诊断导航，以及独立平台运维看板。登录和固定看板深导航保持在同一页面，管理员也使用公开 `/grafana/` 入口。详见 [Run 统一观测](../../docs/run-observation.md)及[工作台说明](../../docs/workbench.md)。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
+在工作台内切换 “监控与排查”。公开 `/grafana/d/perf-runs` 是 Run 列表。单 Run 看板是 `/grafana/d/perf-run`，按顺序包含测试结果、推理服务、GPU 与互联、Nsight 分析、压测客户端。镜像里就是这两张看板。登录和固定看板深导航保持在同一页面，管理员也使用公开 `/grafana/` 入口。详见 [Run 统一观测](../../docs/run-observation.md)及[工作台说明](../../docs/workbench.md)。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
+
+推理引擎 scrape（`config.alloy` 与 `config.minimal.alloy` 的 `prometheus.scrape "engines"`）使用 `metric_name_validation_scheme = "utf8"` 和 `metric_name_escaping_scheme = "allow-utf-8"`，保留服务原生的 `sglang:`、`vllm:` 名称，查询用原名。`up=1` 只说明抓到了目标，不把这些样本写成客户端 TTFT、ITL 或 SQLite 分位数。
 
 DCGM 与 Nsight Systems 的 Docker/nerdctl 诊断入口见 [GPU 部署](../gpu/README.md)。
 Nsight 摘要通过离线导入器写入现有 Loki，原始报告以外部 artifact 链接展示，不使用 `targets.profiles`。
@@ -109,7 +111,7 @@ Loki 的 `schema_config.configs[].index.period: 24h` 是TSDB索引粒度，必�
 
 targets 会撤销，但后端数据按自身保留策略过期。清理按block/compaction周期执行，7天不是精确到秒的磁盘删除保证。SQLite正式结果独立保存，不受平台停机或诊断保留期影响，也不自动在7天后删除。已被旧策略删除的数据无法恢复。
 
-配置在构建时复制进镜像；更新后用 `bash deploy/observation/deploy.sh up` 重建并重建容器，保留现有数据卷。只修改源文件或只restart旧容器不会替换镜像内配置。查询服务也需更新Benchmark镜像，以取消旧的一天查询限制。
+配置在构建时复制进镜像；更新后用 `bash deploy/observation/deploy.sh up` 重建并重建容器，保留现有数据卷。只修改源文件或只 restart 旧容器不会替换镜像内配置。结果查询服务在 Benchmark 镜像里，诊断查询窗口是七天（168h），与上表保留一致。更新该窗口需要重建 Benchmark 镜像并重启 `results`；只重启旧容器不会换成当前镜像里的窗口。
 
 按实测每日新增量规划7天数据、WAL/写入缓冲、压缩/清理临时空间；固定流量下，原一天的稳态数据预算约需扩大到七天量级，不能从SQLite每请求字节数推算这些后端空间。诊断采样和低基数标签策略仍保持；不要为了7天诊断向SQLite复制每个采样点。
 

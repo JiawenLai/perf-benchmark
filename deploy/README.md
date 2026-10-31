@@ -8,6 +8,8 @@ Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchma
 
 官方结果是 SQLite，入口是 `http://127.0.0.1:8088/#/runs`（ResultReader）。Grafana 与 `deploy/observation` 是可选排查，不是结果事实来源。首跑和 `deploy/benchmark` 不要求启动 Observation，也不改变 `observation.enabled` 的默认值 `false`。
 
+浏览器打开 `http://127.0.0.1:8088/` 会进入 `#/dashboard` Cobalt 平台概览。首页是功能菜单、Stage 流水线和背景，没有合成性能图。Stage 示意图是流程说明：不发送请求，不创建 Run，不是吞吐、TTFT、TPOT、goodput 或 SLO 的实测。首页文案在 `frontend/src/platform/homepage.config.json`，不在本目录。
+
 | 组件 | 入口 | 容器 | 生命周期 |
 | --- | --- | --- | --- |
 | Observation | `bash deploy/observation/deploy.sh up`（minimal）；日志 / Nsight / Profile 用 `up full` | `perf-observation` | 按需常驻。minimal 四个进程；full 六个进程。同一个数据卷 |
@@ -30,7 +32,7 @@ bash deploy/benchmark/deploy.sh up
 docker exec -it perf-benchmark bash
 ```
 
-打开 `http://127.0.0.1:8088/#/runs` 即可看官方结果。这条路径不启动 Observation。
+打开 `http://127.0.0.1:8088/` 先进入平台概览。官方结果在 `http://127.0.0.1:8088/#/runs`。这条路径不启动 Observation。
 
 需要可选排查时再启动诊断容器。默认 **minimal** 是 Grafana、Prometheus、Tempo、Alloy，不发布 3100、4040、9999。日志、Nsight 导入或 Profile 用 **full**：
 
@@ -191,7 +193,7 @@ docker cp perf-benchmark:/work/results/. deploy/results/run-001/
 Observer 监听容器内 `0.0.0.0` 的动态端口，并公布 `perf-benchmark:<port>`；不将这些动态端口发布给宿主机。
 每个 Observer 使用独立发现文件，退出时撤销自己的注册，平台 Alloy 可以同时发现多个 Run。
 
-统一工作台：`http://127.0.0.1:8088/#/runs`。这是官方结果入口。Nginx 将 `/` 转给 `results:8088`，将 `/grafana/` 原样转给 `observation:3000`；Grafana 11.6.11 与 Infinity 4.0.0 固定在镜像中。Grafana 使用公开 origin 下的 `/grafana/`，保留登录认证，未启用匿名访问。网关只允许同源 iframe，并支持 Grafana Live WebSocket；固定看板的 Run、请求、Trace 和 Nsight 深导航继续在 iframe 内进行，不增加工作台回链或新标签页。Grafana 不是录取来源。
+统一工作台根地址是 `http://127.0.0.1:8088/`，默认 `#/dashboard`。官方结果入口是 `http://127.0.0.1:8088/#/runs`。Nginx 将 `/` 转给 `results:8088`，将 `/grafana/` 原样转给 `observation:3000`；Grafana 11.6.11 与 Infinity 4.0.0 固定在镜像中。Grafana 使用公开 origin 下的 `/grafana/`，保留登录认证，未启用匿名访问。网关只允许同源 iframe，并支持 Grafana Live WebSocket；固定看板的 Run、请求、Trace 和 Nsight 深导航继续在 iframe 内进行，不增加工作台回链或新标签页。Grafana 不是录取来源。公开列表是 `/grafana/d/perf-runs`，单 Run 看板是 `/grafana/d/perf-run`。
 结果查询服务只对 Docker 网络暴露。标准 `up` 把结果卷以只读方式挂载，包含 SQLite/WAL，并且不会启动压测。`up web-start` 才让 `results` 写 `/work/results` 并从网页启动 Run。Benchmark 与 results 共享 `result-coordination` 卷管理租约及清理互斥；协调文件不是正式结果。Grafana 3000 仅为 Docker 网络内部端口，未发布到宿主机；管理员也从工作台公开 `/grafana/` 入口登录。其他 Observation 端口默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
 
 | 入口 | 宿主机端口 | 档位 |
@@ -222,6 +224,7 @@ Grafana 的管理员初始密码仅在新数据目录生效，已有数据卷通
 Run 列表及总览、请求、客户端、服务与 GPU、诊断页面见 [Run 统一观测](../docs/run-observation.md)。日志/Trace 关联与 Nsight 导入见 [Observation 运维](observation/README.md)。
 Observation 的数据和资源开销独立于 Benchmark 正式事实；部署在同一主机仍需评估 CPU、内存与 I/O 竞争。
 服务端父子 Span 和请求到 kernel 的精确关联需要推理引擎真实埋点，不能用诊断摘要虚构链路。
+`config.alloy` 与 `config.minimal.alloy` 的推理引擎 scrape 使用 `metric_name_validation_scheme = "utf8"` 和 `metric_name_escaping_scheme = "allow-utf-8"`，保留服务原生的 `sglang:`、`vllm:` 名称，查询用原名。`up=1` 只说明抓到了目标。这些样本不是客户端 TTFT、ITL 或 SQLite 分位数。
 
 ## 推理服务的 Qwen3.5 tokenizer
 
