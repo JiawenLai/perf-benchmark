@@ -10,15 +10,15 @@
 | 首次试跑，确认工具可用 | [2. 本地 Mock 首跑](#2-本地-mock-首跑) | 否 |
 | 对 OpenAI-compatible 服务发压 | [3. 连接真实模型](#3-连接真实模型) | 是 |
 | 生成离线 HTML 报告 | [5. 查看结果](#5-查看结果) | 不需要再连模型 |
-| 在工作台看官方 / 验收数字 | [5. 查看结果](#5-查看结果)；要在 `:8088` 看到 Mock，见 [7.3](#73-启动平台和工具箱) | 只有发压时需要 |
+| 在工作台看官方 / 验收数字 | 打开 `:8088` 默认是 Cobalt `#/dashboard`；验收数字在 [5. 查看结果](#5-查看结果) 的 `#/runs`。要在 `:8088` 看到 Mock，见 [7.3](#73-启动平台和工具箱) | 只有发压时需要 |
 | 可选诊断：Grafana、`/grafana/`、`deploy/observation` | [6. Observation 与 Trace](#6-observation-与-trace) | 否 |
 | 连接远程 GPU、DCGM 或 Nsight | [8. GPU 和诊断](#8-gpu-和诊断) | 是 |
 
 工具有三个不同的运行部分：
 
 - `perf-benchmark run`：正式发压入口，读取一份 Run YAML。这次 Run 的官方事实写入 SQLite。
-- `perf-benchmark results serve`：承载 React + Plotly 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。官方结果和验收数字从 `http://127.0.0.1:8088/#/runs` 看。默认命令不发压。只有本机显式加上 `--config-root`，或 Docker 显式 `bash deploy/benchmark/deploy.sh up web-start` 时，`#/control` 才能选择已有 YAML 并启动 CLI。标准 Docker 的 results 服务没有这个参数，不能从网页开跑。见 [5.3](#53-启动只读结果服务) 与 [7.5](#75-执行正式测试)。
-- Observation 平台：可选诊断。默认 `bash deploy/observation/deploy.sh up` 是 **minimal**（Grafana、Prometheus、Tempo、Alloy）。日志、Nsight 导入和 Profile 用 `up full`（再加 Loki、Pyroscope）。浏览器路径是同源 `/grafana/`。官方结果仍是 `http://127.0.0.1:8088/#/runs`。首跑和验收都不启动它。
+- `perf-benchmark results serve`：承载 React 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`（开始测试、任务中心、结果对比、Docs 和设置，以及八 Stage 流水线）。首页不展示正式分位数；Stage 示意图是流程说明，不是实测结果。官方结果和验收数字仍从任务中心 `http://127.0.0.1:8088/#/runs` 看；单次 Run 是 `#/runs/<run_id>`，请求样本是 `#/runs/<run_id>/requests`。默认命令不发压。只有本机显式加上 `--config-root`，或 Docker 显式 `bash deploy/benchmark/deploy.sh up web-start` 时，`#/control` 才能选择已有 YAML 并启动 CLI。标准 Docker 的 results 服务没有这个参数，不能从网页开跑。见 [5.3](#53-启动只读结果服务) 与 [7.5](#75-执行正式测试)。
+- Observation 平台：可选诊断。默认 `bash deploy/observation/deploy.sh up` 是 **minimal**（Grafana、Prometheus、Tempo、Alloy）。日志、Nsight 导入和 Profile 用 `up full`（再加 Loki、Pyroscope）。浏览器路径是同源 `/grafana/`。官方结果仍是 `http://127.0.0.1:8088/#/runs`，不是 `#/dashboard`，也不是 `/grafana/`。首跑和验收都不启动它。
 
 运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久。验收数字以 SQLite 和工作台为准。Grafana、Trace 和 GPU 数据是独立诊断；没有这些数据，已经提交的官方结果仍然有效。
 
@@ -44,7 +44,7 @@ bash deploy/benchmark/deploy.sh up
 bash deploy/benchmark/deploy.sh smoke
 ```
 
-`up` 按宿主机架构在本地构建镜像并启动。只构建、不启动时用 `bash deploy/benchmark/deploy.sh build`。工作台是 `http://127.0.0.1:8088/#/runs`。`smoke` 把 LongBench mock 写到 `/work/results`，并确认 `http://127.0.0.1:8088/api/runs` 的响应里有 `02-sweep-single-longbench`。步骤见 [7. 完整 Docker 部署](#7-完整-docker-部署)。
+`up` 按宿主机架构在本地构建镜像并启动。只构建、不启动时用 `bash deploy/benchmark/deploy.sh build`。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`。`smoke` 把 LongBench mock 写到 `/work/results`，并确认 `http://127.0.0.1:8088/api/runs` 的响应里有 `02-sweep-single-longbench`。这次 Run 出现在任务中心 `http://127.0.0.1:8088/#/runs`。步骤见 [7. 完整 Docker 部署](#7-完整-docker-部署)。
 
 `scripts/build-release.sh` 只在本地核对前端静态文件是否写进 wheel/sdist，不是这条分发。
 
@@ -119,7 +119,7 @@ mode=mock smoke=True tokenizer=fixture database=.../examples/scenarios/debug/<�
 {"run_id": "...", "status": "succeeded", "database": ".../run.db"}
 ```
 
-这次 SQLite 在 `examples/scenarios/debug/<本次目录>/run.db`。工作台 `http://127.0.0.1:8088/#/runs` 不扫描该目录，只扫描容器内的 `/work/results`。只完成本节，运行列表里不会出现这次 Run。要在工作台看到一次 Mock，按 [7.3](#73-启动平台和工具箱) 执行 `bash deploy/benchmark/deploy.sh up`，再执行 `bash deploy/benchmark/deploy.sh smoke`。这条路径不执行 `bash deploy/observation/deploy.sh up`，也不打开 `/grafana/`。
+这次 SQLite 在 `examples/scenarios/debug/<本次目录>/run.db`。工作台默认页 `#/dashboard` 和任务中心 `http://127.0.0.1:8088/#/runs` 都不扫描该目录，只扫描容器内的 `/work/results`。只完成本节，运行列表里不会出现这次 Run。要在工作台看到一次 Mock，按 [7.3](#73-启动平台和工具箱) 执行 `bash deploy/benchmark/deploy.sh up`，再执行 `bash deploy/benchmark/deploy.sh smoke`。这条路径不执行 `bash deploy/observation/deploy.sh up`，也不打开 `/grafana/`。
 
 `examples/scenarios/02-sweep-single-longbench.yaml` 里写了 `observation.enabled: true`，所以上面的源码命令带 `--extra observation`，让 Observer 子进程能够启动。这不要求本机有 Docker、Grafana 或可达的 OTLP 采集器。采集器缺失时，写出的 SQLite 仍是这次 Mock 的官方结果。
 
@@ -455,7 +455,7 @@ loader -> normalization -> selector -> executor
 
 ## 5. 查看结果
 
-官方数字和验收数字来自本次 Run 的 SQLite，以及工作台经 ResultReader 读出的同一份事实。浏览器入口是 `http://127.0.0.1:8088/#/runs`。终端 Console 和离线 HTML 也读这份结果。`/grafana/` 与 `deploy/observation` 是可选诊断，用来看服务、GPU、Trace、日志和 profiling。它们不是官方结果入口，也不是默认推荐栈。首跑按 [2](#2-本地-mock-首跑) 或 [7.3](#73-启动平台和工具箱) 的 `deploy/benchmark/deploy.sh smoke` 即可，不必启动 Observation。
+官方数字和验收数字来自本次 Run 的 SQLite，以及工作台经 ResultReader 读出的同一份事实。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`。首页不展示正式分位数；Stage 示意图是流程说明，不是实测结果。官方结果入口仍是任务中心 `http://127.0.0.1:8088/#/runs`。终端 Console 和离线 HTML 也读这份结果。`/grafana/` 与 `deploy/observation` 是可选诊断，用来看服务、GPU、Trace、日志和 profiling。它们不是官方结果入口，也不是默认推荐栈。首跑按 [2](#2-本地-mock-首跑) 或 [7.3](#73-启动平台和工具箱) 的 `deploy/benchmark/deploy.sh smoke` 即可，不必启动 Observation。
 
 工作台矩阵、结果图和离线报告里的 P50 / P90 / P95 / P99 是 SQLite 正式分位数。Grafana 面板上的分位数来自 Prometheus [`histogram_quantile`](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile)，按直方图桶估算。桶宽和聚合窗口都可以让这个估算和 SQLite 正式分位数不一致。禁止把 Grafana 面板分位数当作验收或门禁标准。直方图桶见 [Observation](observation.md) 的 “Prometheus / Grafana 语义”。
 
@@ -496,7 +496,7 @@ uv run perf-benchmark report /absolute/results/run-001.db \
 
 也可在 Run YAML 的 `pipeline.exporter.plugins` 中追加 `html`，让报告在 Run 收尾时自动生成。Console 始终先输出；HTML 与 telemetry 是附加 Exporter，不能替换 console，也不得再登记 console。
 
-对外分享用另一份骨架，不改上面的对内 HTML，也不替代 Observation。在 `pipeline.exporter.plugins` 中追加 `shareable` 后，Run 结束写出 Markdown 和 HTML。SLO 阈值单元格固定为 `PENDING`。章节、脱敏默认和示例见 [对外可分享结果报告](shareable-report.md)。
+对外分享用另一份骨架，不改上面的对内 HTML，也不替代 Observation。在 `pipeline.exporter.plugins` 中追加 `shareable` 后，Run 结束写出 Markdown 和 HTML。SLO 阈值单元格固定为 `PENDING`。章节、脱敏默认和示例见 [对外可分享结果报告](shareable-report.md)；可运行配置是 [examples/shareable/export.yaml](../examples/shareable/export.yaml)。
 
 ```yaml
 exporter:
@@ -518,7 +518,7 @@ uv run perf-benchmark results serve \
 ```
 
 它扫描 `--root` 下的 SQLite 和完整 Parquet archive，同一来源只登记一次；明细删除后仍能读取永久汇总。上面这条命令不带 `--config-root`，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。这些地址不可达时，`#/runs` 上的官方结果仍然可读。
-打开 `http://127.0.0.1:8088/#/runs` 浏览 Run、请求、曲线及比较。这是官方结果入口。源码运行先按[工作台说明](workbench.md)构建静态资源。标准 Docker 镜像带上这些静态资源；Nginx 仅在 Observation 已启动时才能打开同源 `/grafana/`。
+打开 `http://127.0.0.1:8088/` 会进入 Cobalt `#/dashboard`。浏览 Run、请求、曲线及比较请打开 `http://127.0.0.1:8088/#/runs`。这是官方结果入口。源码运行先按[工作台说明](workbench.md)构建静态资源。标准 Docker 镜像带上这些静态资源；Nginx 仅在 Observation 已启动时才能打开同源 `/grafana/`。
 
 未提供 `--config-root` 时，`#/control` 是只读查看，`/api/control/*` 不存在。要在网页上选已有 YAML 并开跑，给同一命令加上 `--config-root /absolute/configs`，打开 `http://127.0.0.1:8088/#/control`。启动立刻返回的是进程句柄，不是 Run ID；Saver 写出可读身份后，jobs 才填入 `run_id`，「查看测试结果」进入 `#/runs/<run_id>`。关闭网页不取消 Run；取消发送 SIGINT。本地同时运行的进程默认最多 8 个。关掉这个结果服务会取消它自己启动的进程；重启不接管旧 PID。步骤见[工作台说明](workbench.md#从网页启动一次-run)。
 
@@ -528,7 +528,7 @@ uv run perf-benchmark results serve \
 
 本节是可选诊断。产品默认是 `observation.enabled: false`，见 `examples/quickstart-openai.yaml`。首跑、工作台官方数字和验收都不依赖本节。只有要采集运行中资源、请求 Trace，或打开 `/grafana/` 时，才把 `enabled` 设为 `true`，并按 [7.3](#73-启动平台和工具箱) 启动 `deploy/observation`。诊断起不来时的结果边界见 [5. 查看结果](#5-查看结果)。
 
-官方结果始终是 SQLite，入口是 `http://127.0.0.1:8088/#/runs`。Grafana 与 `deploy/observation` 只做可选排查，不是录取来源，也不改变 `observation.enabled` 的默认值。
+官方结果始终是 SQLite。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`；结果列表入口是 `http://127.0.0.1:8088/#/runs`。Grafana 与 `deploy/observation` 只做可选排查，不是录取来源，也不改变 `observation.enabled` 的默认值。
 
 默认 `bash deploy/observation/deploy.sh up` 只启动 **minimal**：Grafana、Prometheus、Tempo、Alloy。它不启动 Loki、Pyroscope，也不向宿主机发布 3100、4040、9999。健康检查只等待已经启动的进程。minimal 足够查看 Prometheus 指标、Tempo Trace 和同源 `/grafana/`。
 
@@ -544,7 +544,7 @@ Observation 没启动，或只启动了 minimal，都不使已经写入的官方
 
 ### 6.1 工作台到 Grafana 的身份跳转
 
-官方结果仍是 `http://127.0.0.1:8088/#/runs`。下面的链接只在可选诊断已配置时出现，不把 Grafana 变成验收入口，也不改变 `observation.enabled` 的默认值。
+官方结果仍是 `http://127.0.0.1:8088/#/runs`。`#/dashboard` 不代替这份列表。下面的链接只在可选诊断已配置时出现，不把 Grafana 变成验收入口，也不改变 `observation.enabled` 的默认值。
 
 配置了浏览器可达的 `grafana_url`，且该 Run 仍在七天诊断保留期内时，「监控与排查」才挂载 iframe。地址是 `{grafana_url}/d/perf-run`，并与工作台当前选择一致：
 
@@ -597,7 +597,7 @@ uv run --extra observation perf-benchmark observe /absolute/results/run-001.db \
 
 ## 7. 完整 Docker 部署
 
-本节是对内分发的 Path B：在本机用 `deploy/benchmark` 构建并启动。官方命令是 `bash deploy/benchmark/deploy.sh up`。工作台是 `http://127.0.0.1:8088/#/runs`。只构建镜像时用 `bash deploy/benchmark/deploy.sh build`。
+本节是对内分发的 Path B：在本机用 `deploy/benchmark` 构建并启动。官方命令是 `bash deploy/benchmark/deploy.sh up`。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`；任务中心是 `http://127.0.0.1:8088/#/runs`。只构建镜像时用 `bash deploy/benchmark/deploy.sh build`。
 
 Docker 方案包含三类进程：
 
@@ -666,10 +666,10 @@ bash deploy/benchmark/deploy.sh status
 打开：
 
 ```text
-http://127.0.0.1:8088/#/runs
+http://127.0.0.1:8088/
 ```
 
-此时运行列表为空。第 2 节的本机 Mock 把 SQLite 写在 `examples/scenarios/debug/`；容器里直接跑场景脚本也写在该目录。工作台只扫描 `/work/results`，所以那两次结果不会出现在页面上。要让 `:8088/#/runs` 看到一次成功 Run，且不启动 Observation：
+默认进入 Cobalt `#/dashboard`。任务中心运行列表是 `http://127.0.0.1:8088/#/runs`。此时该列表为空。第 2 节的本机 Mock 把 SQLite 写在 `examples/scenarios/debug/`；容器里直接跑场景脚本也写在该目录。工作台只扫描 `/work/results`，所以那两次结果不会出现在 `#/dashboard` 或 `#/runs` 上。要让 `:8088/#/runs` 看到一次成功 Run，且不启动 Observation：
 
 ```bash
 bash deploy/benchmark/deploy.sh smoke
@@ -677,7 +677,7 @@ bash deploy/benchmark/deploy.sh smoke
 
 该命令在工具箱里执行同一条 LongBench mock smoke，把数据库写到 `/work/results`，然后请求 `http://127.0.0.1:8088/api/runs` 并确认响应里有 `02-sweep-single-longbench`。页面地址仍是上面的 `#/runs`。这条 smoke 不执行 `bash deploy/observation/deploy.sh up`。
 
-`/grafana/` 和 `deploy/observation` 是可选诊断，不是默认推荐栈，也不是验收入口。官方结果仍是 `http://127.0.0.1:8088/#/runs`。需要同页“监控与排查”时，先把 `deploy/.env` 里的 `GRAFANA_ADMIN_PASSWORD` 换成随机长密码。下面这条是 **minimal**，只启动 Grafana、Prometheus、Tempo、Alloy：
+`/grafana/` 和 `deploy/observation` 是可选诊断，不是默认推荐栈，也不是验收入口。官方结果仍是任务中心 `http://127.0.0.1:8088/#/runs`，不是 `#/dashboard` 上的流程示意图。需要同页“监控与排查”时，先把 `deploy/.env` 里的 `GRAFANA_ADMIN_PASSWORD` 换成随机长密码。下面这条是 **minimal**，只启动 Grafana、Prometheus、Tempo、Alloy：
 
 ```bash
 bash deploy/observation/deploy.sh up
@@ -759,7 +759,7 @@ bash deploy/benchmark/deploy.sh up web-start
 
 YAML 使用容器路径，例如 `/work/data/requests.jsonl` 和 `/work/tokenizer`。网页启动忽略 YAML 里的 saver 路径，把 SQLite 写到 `/work/results/<进程句柄>.sqlite`。
 
-`GET /api/workbench` 的 `control_enabled` 为 true。「启动测试」是同源 `POST /api/control/start`。响应里的 `id` 是进程句柄，不是 Run ID。`GET /api/control/jobs` 在 Saver 写出身份后填入 `run_id`；「查看测试结果」进入 `#/runs/<run_id>`，测试中心列出同一任务。关闭网页不取消 Run。取消发送 SIGINT 并等待收尾。同时运行的进程默认最多 8 个，满员时拒绝新建。停掉 `results` 会取消它自己启动的进程；`stop_grace_period` 为 60 秒。再次启动不接管旧 PID。
+`GET /api/workbench` 的 `control_enabled` 为 true。「启动测试」是同源 `POST /api/control/start`。响应里的 `id` 是进程句柄，不是 Run ID。`GET /api/control/jobs` 在 Saver 写出身份后填入 `run_id`；「查看测试结果」进入 `#/runs/<run_id>`，任务中心列出同一任务。关闭网页不取消 Run。取消发送 SIGINT 并等待收尾。同时运行的进程默认最多 8 个，满员时拒绝新建。停掉 `results` 会取消它自己启动的进程；`stop_grace_period` 为 60 秒。再次启动不接管旧 PID。
 
 结果根只读、配置目录缺失或不可读、无法执行 CLI 时，页面或 API 写明原因，不返回成功句柄。标准只读部署下 `#/control` 仍是只读查看。完整步骤见[工作台说明](workbench.md#docker-网页起-run)。
 
@@ -858,7 +858,7 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 ### Grafana 打不开，或 P99 和工作台不一样
 
-官方 P50 / P90 / P95 / P99 在 SQLite，工作台 `http://127.0.0.1:8088/#/runs` 经 ResultReader 显示。Grafana 面板分位数是 Prometheus `histogram_quantile` 估算，可以和 SQLite 不一致。禁止用面板分位数做验收或门禁。
+官方 P50 / P90 / P95 / P99 在 SQLite，任务中心 `http://127.0.0.1:8088/#/runs` 经 ResultReader 显示。默认首页 `#/dashboard` 不展示这些分位数；Stage 示意图是流程说明，不是实测结果。Grafana 面板分位数是 Prometheus `histogram_quantile` 估算，可以和 SQLite 不一致。禁止用面板分位数或首页示意图做验收或门禁。
 
 没有 Docker、诊断端口冲突、没装 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。`/grafana/` 空白只说明可选诊断没起来。minimal 已启动时 `/grafana/` 应能打开；日志、Nsight、Profile 面板显示缺失时，需要 `bash deploy/observation/deploy.sh up full`，不是把缺失记成零。未配置 `grafana_url` 时工作台不挂载诊断 iframe。身份跳转参数见 [6.1](#61-工作台到-grafana-的身份跳转)。详见 [5. 查看结果](#5-查看结果)。
 
@@ -915,12 +915,15 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
   tokenize-prompt 整数 ID 见同文的 `tokenid-tokenize-prompt.yaml` 与 `run-tokenize-prompt.yaml`
 - Plugin 开发与执行契约：[plugin-runtime.md](plugin-runtime.md)
 - 系统架构：[architecture.md](architecture.md)
+- Cobalt 首页（默认路由 `#/dashboard`）与文案：[平台首页](platform-dashboard.md)、[首页内容配置](homepage-content.md)。任务中心、Run 详情和请求页仍是 `#/runs`、`#/runs/<run_id>`、`#/runs/<run_id>/requests`
 
 
 ## 原始回放、业务协议与实验工作台
 
 - 六来源先离线准备、再运行 timeline 或 AgentX causal：见 [生产 Trace](production-traces.md)，示例
-  `examples/trace-timeline.yaml`、`examples/trace-causal.yaml`。AgentX 子代理是 SPAWN：
+  `examples/trace-timeline.yaml`、`examples/trace-causal.yaml`。AgentX 1.0.7 正文准备是
+  `examples/agentx-prepare.yaml`；整树持续回放与快照预热是 `examples/agentx-replay.yaml`。
+  这两份示例不构成提交认证。客户端发出 marker 或 salt 只说明请求已带上隔离字段，不证明后端缓存隔离已经生效。AgentX 子代理是 SPAWN：
   `parent_correlation_id` 标明直接父分支，sticky 登记在子会话自己的 `correlation_id`。FORK 共享父
   entry；JOIN 只表示父是否等待，不共享 sticky。
 - `openai-completions` 使用文本 snapshot，也接受 tokenize-prompt 的整数 `prompt` 数组
@@ -964,4 +967,4 @@ summary 的 `runs/trials/trial_facts/metrics/windows/groups` 视图独立于明�
 跨 Run SQL 是显式分析，不将平均 P99 标成合并分位数；正式对比继续使用 `perf-benchmark compare`。
 
 
-专用结果工作台见[React + Plotly 工作台](workbench.md)。只读浏览官方结果不需要启用 Observation，也不需要打开 `/grafana/`。同页“监控与排查”只在启动了可选诊断后才有数据。
+专用结果工作台见[React 工作台](workbench.md)。只读浏览官方结果不需要启用 Observation，也不需要打开 `/grafana/`。同页“监控与排查”只在启动了可选诊断后才有数据。

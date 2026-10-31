@@ -3,7 +3,7 @@
 Observation 是可选公共 Host，不是第九 Stage。优先级始终是测量准确性、客户端性能，再是观测及时性。
 请求指标已经随 Metrics/Saver 批次在 Trial 内提交；观察者只读已提交结果，不触发额外 flush。
 
-官方结果和验收数字不在 Grafana。它们在 SQLite，由工作台 `http://127.0.0.1:8088/#/runs` 经 ResultReader 读取。`/grafana/` 与 `deploy/observation` 只提供可选诊断，不是默认推荐栈。没有 Docker、诊断端口冲突、缺少 `observation` extra，或采集器 / OTLP 不可达，都不否定已经提交的官方结果；缺诊断不是压测失败。详见[用户手册第 5 节](user-guide.md#5-查看结果)。
+官方结果和验收数字不在 Grafana，也不在 Cobalt `#/dashboard` 的流程示意图上。它们在 SQLite，由工作台任务中心 `http://127.0.0.1:8088/#/runs` 经 ResultReader 读取。打开 `http://127.0.0.1:8088/` 默认进入 `#/dashboard`。`/grafana/` 与 `deploy/observation` 只提供可选诊断，不是默认推荐栈。没有 Docker、诊断端口冲突、缺少 `observation` extra，或采集器 / OTLP 不可达，都不否定已经提交的官方结果；缺诊断不是压测失败。详见[用户手册第 5 节](user-guide.md#5-查看结果)。
 
 ## 启用与查看
 

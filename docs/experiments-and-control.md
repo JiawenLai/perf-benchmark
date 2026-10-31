@@ -167,7 +167,7 @@ commit revision 记录为来源身份；其余来源标为未知，不借由 `al
 
 ## Web / Rich TUI
 
-专用 React + Plotly 工作台的构建、页面、只读/控制模式和 Grafana 导航见[工作台说明](workbench.md)。官方指标来自 ResultReader，入口是 `http://127.0.0.1:8088/#/runs`。Grafana 导航是可选诊断；面板 `histogram_quantile` 分位数不作为验收或门禁。源码启动先构建前端。标准 Docker 镜像在构建阶段带上静态资源。本里程碑不提供 pip、wheel 或 deb。
+专用 React 工作台的构建、页面、只读/控制模式和 Grafana 导航见[工作台说明](workbench.md)。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`。官方指标来自 ResultReader，入口仍是任务中心 `http://127.0.0.1:8088/#/runs`。首页 Stage 示意图是流程说明，不是实测结果。Grafana 导航是可选诊断；面板 `histogram_quantile` 分位数不作为验收或门禁。源码启动先构建前端。标准 Docker 镜像在构建阶段带上静态资源。本里程碑不提供 pip、wheel 或 deb。
 
 ```bash
 uv run perf-benchmark results serve --root results --config-root examples \
@@ -179,7 +179,7 @@ uv run perf-benchmark tui --url http://127.0.0.1:8088
 分别查看运行状态、负载资格、正式指标、观察覆盖、实验条件和已提交请求；`compare` 展示条件差异、
 重复资格与判定。操作界面只读取 HTTP/ResultReader 投影，关闭界面不取消 Run。
 
-结果目录和配置目录必须已存在。Web 打开 `http://127.0.0.1:8088/#/runs`。带 `--config-root` 时从 `http://127.0.0.1:8088/#/control` 选择已有 YAML 并启动；未提供 config-root 时，原只读结果
+结果目录和配置目录必须已存在。Web 打开 `http://127.0.0.1:8088/`，默认进入 `#/dashboard`；官方结果列表是 `http://127.0.0.1:8088/#/runs`。带 `--config-root` 时从 `http://127.0.0.1:8088/#/control` 选择已有 YAML 并启动；未提供 config-root 时，原只读结果
 服务继续可用，`#/control` 明示只读、不提供启动。标准 Docker results 服务不传 config-root，不能从网页开跑；显式 `bash deploy/benchmark/deploy.sh up web-start` 才给 results 加上 `--config-root /work/config` 和可写结果根。配置列表仅选择已有 YAML，没有配置向导；实际运行由独立子进程调用同一 CLI，SQLite
 和 HTML 自动使用新路径。进程句柄最多保留 8 个；额度满时先移除已退出句柄，全部运行中则拒绝新建。
 取消发送 SIGINT，等待正常收尾，不强杀 writer。服务关闭时请求取消自己启动的进程并等待清理。

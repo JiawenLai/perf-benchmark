@@ -11,7 +11,7 @@ uv run perf-benchmark results serve \
   --host 127.0.0.1 --port 8088
 ```
 
-打开 `http://127.0.0.1:8088/#/runs`。一次 Run 收尾后，请求样本在 `#/runs/<run_id>/requests`。
+打开 `http://127.0.0.1:8088/` 默认进入 `#/dashboard`。任务中心运行列表是 `http://127.0.0.1:8088/#/runs`。一次 Run 收尾后，请求样本在 `#/runs/<run_id>/requests`。
 
 ## 1. Chat：`gsm8k` 与 `sharegpt`
 

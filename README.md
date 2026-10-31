@@ -12,9 +12,9 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 对内分发是两条，见手册[对内分发](docs/user-guide.md#对内分发)。**Path A** 是源码 + uv。**Path B** 是 `deploy/benchmark` 本地 build/up。本里程碑不提供 pip、wheel 或 deb。
 
-[React + Plotly 工作台](docs/workbench.md)经 ResultReader 提供 Run、请求明细、曲线和比较。官方数字和验收数字看 `http://127.0.0.1:8088/#/runs`。同页“监控与排查”里的 `/grafana/` 是可选诊断（登录、服务/GPU、Trace、日志、profiling），不是官方结果入口。
+[React 工作台](docs/workbench.md)经 ResultReader 提供 Run、请求明细、曲线和比较。官方数字和验收数字看任务中心 `http://127.0.0.1:8088/#/runs`。同页“监控与排查”里的 `/grafana/` 是可选诊断（登录、服务/GPU、Trace、日志、profiling），不是官方结果入口。
 
-默认首页为 `http://127.0.0.1:8088/#/dashboard`，提供测试入口、Stage 职责流水线与明确标注的图表示例。[首页文案与流动名词](docs/homepage-content.md)统一由 `frontend/src/platform/homepage.config.json` 配置。
+默认首页为 `http://127.0.0.1:8088/#/dashboard`，提供开始测试、任务中心和八 Stage 职责流水线。流水线示意图是流程说明，不是实测结果。[首页文案与流动名词](docs/homepage-content.md)统一由 `frontend/src/platform/homepage.config.json` 配置。
 
 [同页动态端到端验证](docs/single-page-workbench-e2e-2026-10-13.md)记录 2026-10-13 的页面启动、刷新、比较、取消与客户端 Trace。当前从零路径以本节和用户手册为准。
 
@@ -36,7 +36,7 @@ bash deploy/benchmark/deploy.sh up
 bash deploy/benchmark/deploy.sh smoke
 ```
 
-`up` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。linux/arm64 使用 Rust `target-cpu=generic`。构建结束时核对 `perf_benchmark._native` 的 ELF 与容器架构一致。aarch64 上只有 `sve-probe` 的 `cntb` 失败才设置 `OPENSSL_armcap=0`，请求计时不使用该库。`smoke` 把 LongBench mock 写到 `/work/results`。打开 `http://127.0.0.1:8088/#/runs`，列表中应有 `02-sweep-single-longbench`。这条路径不启动 Observation。容器里直接跑场景脚本会写到 `examples/scenarios/debug/`，页面列表仍为空。验收数字在 `#/runs`，不在 `/grafana/`。需要同页诊断时再执行 `bash deploy/observation/deploy.sh up`（minimal：Grafana、Prometheus、Tempo、Alloy）。日志、Nsight 导入和 Profile 用 `up full`。细节见手册[第 7 节](docs/user-guide.md#7-完整-docker-部署)。
+`up` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。linux/arm64 使用 Rust `target-cpu=generic`。构建结束时核对 `perf_benchmark._native` 的 ELF 与容器架构一致。aarch64 上只有 `sve-probe` 的 `cntb` 失败才设置 `OPENSSL_armcap=0`，请求计时不使用该库。`smoke` 把 LongBench mock 写到 `/work/results`。打开 `http://127.0.0.1:8088/` 默认进入 `#/dashboard`。任务中心 `http://127.0.0.1:8088/#/runs` 的列表中应有 `02-sweep-single-longbench`。这条路径不启动 Observation。容器里直接跑场景脚本会写到 `examples/scenarios/debug/`，页面列表仍为空。验收数字在 `#/runs`，不在 `/grafana/`，也不在 `#/dashboard` 的流程示意图上。需要同页诊断时再执行 `bash deploy/observation/deploy.sh up`（minimal：Grafana、Prometheus、Tempo、Alloy）。日志、Nsight 导入和 Profile 用 `up full`。细节见手册[第 7 节](docs/user-guide.md#7-完整-docker-部署)。
 
 连接真实 OpenAI-compatible 服务时，从 [最小模板](examples/quickstart-openai.yaml) 开始。[示例导航](examples/README.md) 说明每份示例的用途；[config-reference.yaml](examples/config-reference.yaml) 是全参数字典，不是建议直接复制的日常配置。
 
@@ -284,7 +284,7 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 开启 Observation 的并发扫描、开环、多轮 SWE 20 分钟和长短连接 7 天配置，
 以及无需模型服务的一键 Mock 入口，见 [场景示例](examples/scenarios/README.md)。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite schema 20 / `standard-window-v11` 保存四层状态、
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 22 / `standard-window-v13` 保存四层状态、
 typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。
@@ -303,9 +303,10 @@ role + 空 content、空 reasoning、空 `tool_calls`、空 delta、usage、fini
 HTTP 200 的 Chat SSE 若带非空 `error`，或扁平 `object` 为 `error`，该请求记为失败，不进入成功数、goodput 或成功请求的 TTFT / completion token 均值。这与 EvalScope [#1887](https://github.com/modelscope/evalscope/pull/1887) / v1.14 一致；`error: null` 不是这条失败。
 
 `perf-benchmark run CONFIG --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另报 `request_goodput`
-（达标数 / 窗口时长）、`slo_attainment`（达标数 / sent）和已列出键的 `slo_attainment_<key>`
-（SGLang #43967）。键只有 `ttft`、`tpot`、`e2el`，值是毫秒。不传则这些指标不出现，也不改 YAML
-`goodput.rules` 的 `goodput_rate` / `goodput_percentage`。
+（联合达标数 / 窗口时长）、`output_token_goodput`（达标成功请求的服务端 completion token 之和 / 同一窗口）、
+联合 `slo_attainment`（达标数 / 可判定数）和已列出键的 `slo_attainment_<key>`
+（GuideLLM #1270，`serving-goodput-v2`）。失败计入未达标；取消排除；成功请求缺少某项测量时只退出该项和联合分母。没有取消或缺测时，可判定数才与 SGLang `goodput.py` #43967 的 `sent` 分母相同。键只有 `ttft`、`tpot`、`e2el`，值是毫秒。不传则这些指标不出现，也不改 YAML
+`goodput.rules` 的 `goodput_rate` / `goodput_percentage`，也不改 TTFT / ITL / TPOT / E2E 公式。
 
 ### 离线请求分析
 
@@ -315,11 +316,13 @@ HTTP 200 的 Chat SSE 若带非空 `error`，或扁平 `object` 为 `error`，�
 报告包含正式指标、长度/缓存分组、逐请求与 Attempt 下钻及外部证据入口，无需网络或 Trace 采样。
 字段口径、配置和受控验证流程见 [请求分析文档](docs/request-analysis.md)。
 
-对外可分享骨架是附加 Exporter `shareable`（Markdown + HTML）。它不替换对内 HTML / console，也不替代 Observation。SLO 单元格保持 `PENDING`。字段和脱敏默认见 [docs/shareable-report.md](docs/shareable-report.md)。
+对外可分享骨架是附加 Exporter `shareable`（Markdown + HTML）。它不替换对内 HTML / console，也不替代 Observation。SLO 单元格保持 `PENDING`。字段和脱敏默认见 [docs/shareable-report.md](docs/shareable-report.md)，可运行示例是 [examples/shareable/export.yaml](examples/shareable/export.yaml)。
 
 生产 Trace 的离线文本准备与 timeline 回放见 [production-traces.md](docs/production-traces.md)，
 配置示例为 [trace-timeline.yaml](examples/trace-timeline.yaml) 与
-[trace-causal.yaml](examples/trace-causal.yaml)。AgentX 子代理是 SPAWN：sticky 登记在自己的
+[trace-causal.yaml](examples/trace-causal.yaml)。AgentX 1.0.7 正文准备见
+[agentx-prepare.yaml](examples/agentx-prepare.yaml)，整树回放见
+[agentx-replay.yaml](examples/agentx-replay.yaml)；这两份示例不构成提交认证。AgentX 子代理是 SPAWN：sticky 登记在自己的
 `correlation_id` 上，`parent_correlation_id` 只标明直接父分支。FORK 共享父 entry；JOIN 只表示
 父是否等待，不共享 sticky。
 综合改进的已实现范围与待办见 [实施状态](docs/improvement-implementation-status.md)；
@@ -334,7 +337,7 @@ perf-benchmark 的负载构造、协议适配、测量口径和验收设计参�
 | --- | --- | --- |
 | AISBench | [https://github.com/AISBench/benchmark](https://github.com/AISBench/benchmark) | string/tokenid 合成、长度分布、公共前缀，以及厂商协议和稳态发压口径。 |
 | vLLM / bench serve | [https://github.com/vllm-project/vllm](https://github.com/vllm-project/vllm) | Serving benchmark 的请求构造、SSE 事件、服务 token usage、TTFT/TPOT 和 goodput；Responses reasoning 与 Rerank usage 的协议验证样本。Chat streamed output 对齐 #62341（`dcf8158cdc`）。PyPI `vllm==0.32.0` 与 `rust/src/bench`（止于 2026-10-06）仍把 content-free `choices` 帧算作输出。 |
-| SGLang / bench_serving | [https://github.com/sgl-project/sglang](https://github.com/sgl-project/sglang) | OpenAI-compatible 请求、流式/非流式行为、速率与并发控制，以及服务指标和缓存状态的对照。`--goodput` 对齐 `benchmark/goodput.py` #43967（`3671503e44`，不在 `sglang==0.5.22`）。 |
+| SGLang / bench_serving | [https://github.com/sgl-project/sglang](https://github.com/sgl-project/sglang) | OpenAI-compatible 请求、流式/非流式行为、速率与并发控制，以及服务指标和缓存状态的对照。`--goodput` 的人口是 GuideLLM #1270（`serving-goodput-v2`）。没有取消或缺测时，可判定分母才与 `benchmark/goodput.py` #43967（`3671503e44`，不在 `sglang==0.5.22`）的 `sent` 相同。 |
 | GuideLLM | [https://github.com/vllm-project/guidellm](https://github.com/vllm-project/guidellm) | 数据准备、负载 profile、多轮场景、生产 Trace 回放，以及调度延迟与结果展示的设计对照。prefetch 与 sweep rampup 对齐 #1280（`a50aefb994`）和 #1288（`e608371f68`），不是 `guidellm==0.8.1`。 |
 | AIPerf | [https://github.com/ai-dynamo/aiperf](https://github.com/ai-dynamo/aiperf) | 合成分布、端点与输入/输出模态划分、active/effective 统计窗口、HTTP 时序和指标口径展示。AgentX SPAWN sticky 对齐 #1567（`d1f80b6f04`）：子会话用自己的 correlation id，不是 FORK。raw payload 与 system prompt 对齐 #1328（`3fc7d4c542`，不是 `aiperf==0.13.0`）。 |
 | EvalScope | [https://github.com/modelscope/evalscope](https://github.com/modelscope/evalscope) | 随机 Embedding/Rerank 负载、请求模板与协议覆盖，以及质量结果的身份关联。Chat HTTP 200 SSE 的非空 `error` 与扁平 `object:"error"` 记为失败，对齐 [#1887](https://github.com/modelscope/evalscope/pull/1887) / v1.14。 |
