@@ -39,12 +39,21 @@ export default function Runs() {
   const rows = result.data?.items ?? [];
   const duplicateIds = new Set(result.data?.duplicate_run_ids ?? []);
   const counts = result.data?.counts;
+  const listLocation = `/runs${params.size ? `?${params}` : ""}`;
+  const returnQuery = new URLSearchParams({ return_to: listLocation });
+  const filtered = !!(params.get("search") || params.get("status"));
   const update = (key: string, value: string, resetPage = false) => {
     // Compose rapid edits while the router's transition is still pending.
     const next = new URLSearchParams(pendingParams.current);
     if (value) next.set(key, value);
     else next.delete(key);
     if (resetPage) next.delete("page");
+    pendingParams.current = next;
+    setParams(next, { replace: key === "search" });
+  };
+  const clearFilters = () => {
+    const next = new URLSearchParams(pendingParams.current);
+    for (const key of ["search", "status", "page"]) next.delete(key);
     pendingParams.current = next;
     setParams(next);
   };
@@ -57,19 +66,12 @@ export default function Runs() {
           <p>查看任务运行状态与测试结果。</p>
         </div>
         <div className="task-list-heading-actions">
-          <div className="task-list-summary" aria-label="测试数量">
-            <span>
-              <strong>{count(counts?.total)}</strong> 全部任务
-            </span>
-            <span>
-              <strong>{count(counts?.active)}</strong> 进行中
-            </span>
-            <span>
-              <strong>{count(counts?.history)}</strong> 已结束
-            </span>
-            <Updated time={result.dataUpdatedAt} stale={!!result.error} />
-          </div>
-
+          <nav className="task-list-entry-actions" aria-label="任务操作">
+            <Link className="task-primary-link" to="/control">
+              开始测试
+            </Link>
+            <Link to={`/compare?${returnQuery}`}>对比结果</Link>
+          </nav>
           <button
             className="task-refresh"
             aria-busy={result.isFetching}
@@ -126,19 +128,19 @@ export default function Runs() {
               ))}
             </select>
           </label>
-          {(params.get("search") || params.get("status")) && (
-            <button
-              onClick={() => {
-                const next = new URLSearchParams(pendingParams.current);
-                for (const key of ["search", "status", "page"])
-                  next.delete(key);
-                pendingParams.current = next;
-                setParams(next);
-              }}
-            >
-              清除筛选
-            </button>
-          )}
+          {filtered && <button onClick={clearFilters}>清除筛选</button>}
+          <div className="task-list-summary" aria-label="测试数量">
+            <span>
+              <strong>{count(counts?.total)}</strong> 全部任务
+            </span>
+            <span>
+              <strong>{count(counts?.active)}</strong> 进行中
+            </span>
+            <span>
+              <strong>{count(counts?.history)}</strong> 已结束
+            </span>
+            <Updated time={result.dataUpdatedAt} stale={!!result.error} />
+          </div>
           <span className="task-filter-total">
             {count(result.data?.total)} 个任务
           </span>
@@ -169,7 +171,7 @@ export default function Runs() {
                       ) : (
                         <Link
                           className="task-name"
-                          to={`/runs/${encodeURIComponent(id)}${ended ? "/results" : ""}`}
+                          to={`/runs/${encodeURIComponent(id)}${ended ? "/results" : ""}?${returnQuery}`}
                         >
                           {text(row.name)}
                         </Link>
@@ -202,12 +204,39 @@ export default function Runs() {
           </table>
         </div>
         {!rows.length && !result.error && (
-          <div className="task-list-empty" role="status">
+          <div
+            className="task-list-empty"
+            role="status"
+            aria-label={
+              result.isFetching
+                ? "正在读取任务"
+                : filtered
+                  ? "筛选无结果"
+                  : page > 1
+                    ? "本页无任务"
+                    : "暂无测试任务"
+            }
+          >
             <p>
               {result.isFetching
                 ? "正在读取测试任务…"
-                : "暂无符合条件的任务，可调整筛选条件。"}
+                : filtered
+                  ? "暂无符合条件的任务，可调整筛选条件。"
+                  : page > 1
+                    ? "本页暂无任务，可返回第一页查看。"
+                    : result.data?.errors?.length
+                      ? "未读取到可展示的任务，请处理读取错误后重试。"
+                      : "还没有测试任务，从选择场景开始第一次测试。"}
             </p>
+            {!result.isFetching &&
+              !filtered &&
+              page === 1 &&
+              !result.data?.errors?.length && (
+                <Link to="/control">开始第一次测试</Link>
+              )}
+            {!result.isFetching && !filtered && page > 1 && (
+              <button onClick={clearFilters}>返回第一页</button>
+            )}
           </div>
         )}
         <footer className="task-list-footer">

@@ -1,9 +1,9 @@
 import { defineConfig } from "@playwright/test";
-import config from "./playwright.config";
+import config, { demoTests } from "./playwright.config";
 
 export default defineConfig({
   ...config,
-  testMatch: "mock-demo.spec.ts",
+  testMatch: demoTests,
   testIgnore: [],
   outputDir: "test-results-demo",
   timeout: 90_000,

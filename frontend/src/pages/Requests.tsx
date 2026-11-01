@@ -25,6 +25,7 @@ import {
 } from "../components";
 import DiagnosticFrame, { DiagnosticScopeNote } from "../DiagnosticFrame";
 import { fieldLabel, metricHelp, reasonLabel, stateLabel } from "../labels";
+import { runListReturn } from "../workspace-navigation";
 import "../requests.css";
 import "../task-detail.css";
 
@@ -33,6 +34,24 @@ const requestNumber = new Intl.NumberFormat("zh-CN", {
   maximumSignificantDigits: 6,
 });
 const countNumber = new Intl.NumberFormat("zh-CN");
+const advancedKeys = [
+  "from",
+  "to",
+  "session_id",
+  "turn_id",
+  "page_size",
+  "offset",
+] as const;
+type AdvancedDraft = Record<(typeof advancedKeys)[number], string>;
+function advancedDraft(params: URLSearchParams): AdvancedDraft {
+  return Object.fromEntries(
+    advancedKeys.map((key) => [
+      key,
+      params.get(key) ??
+        (key === "page_size" ? "50" : key === "offset" ? "0" : ""),
+    ]),
+  ) as AdvancedDraft;
+}
 
 function metricText(row: Row, name: RequestMetric) {
   const value = numeric(row[name]);
@@ -334,6 +353,19 @@ export default function Requests({ settings }: { settings?: Settings }) {
   const trace =
     traceSelection?.scope === params.toString() ? traceSelection.trace : null;
   const query = Object.fromEntries(params);
+  const [draft, setDraft] = useState(() => advancedDraft(params));
+  const [filterError, setFilterError] = useState("");
+  useEffect(() => {
+    setDraft(advancedDraft(params));
+    setFilterError("");
+  }, [
+    query.from,
+    query.to,
+    query.session_id,
+    query.turn_id,
+    query.page_size,
+    query.offset,
+  ]);
   const navigationScope = new URLSearchParams(params);
   for (const key of [
     "offset",
@@ -405,6 +437,80 @@ export default function Requests({ settings }: { settings?: Settings }) {
     if (key === "selected_turn") next.set("attempt_offset", "0");
     setParams(next);
   };
+  const edit = (key: keyof AdvancedDraft, value: string) => {
+    setDraft((current) => ({ ...current, [key]: value }));
+    setFilterError("");
+  };
+  const applyAdvanced = () => {
+    const values = Object.fromEntries(
+      Object.entries(draft).map(([key, value]) => [key, value.trim()]),
+    ) as AdvancedDraft;
+    const validTime = (value: string) =>
+      /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
+    if (
+      (values.from && !validTime(values.from)) ||
+      (values.to && values.to !== "now" && !validTime(values.to))
+    ) {
+      setFilterError("时间须为非负整数毫秒时间戳；结束时间也可填写 now。");
+      return;
+    }
+    const runRow = run.data?.items?.[0];
+    const from = values.from ? Number(values.from) : numeric(runRow?.start_ms);
+    const to =
+      values.to === "now"
+        ? Date.now()
+        : values.to
+          ? Number(values.to)
+          : numeric(runRow?.end_ms);
+    if (from !== null && to !== null && from > to) {
+      setFilterError("开始时间不能晚于结束时间。");
+      return;
+    }
+    if (!validTime(values.offset)) {
+      setFilterError("跳过请求数须为非负整数。");
+      return;
+    }
+    const next = new URLSearchParams(params);
+    for (const key of advancedKeys) {
+      if (values[key]) next.set(key, values[key]);
+      else next.delete(key);
+    }
+    const changedScope = advancedKeys.some(
+      (key) =>
+        key !== "offset" &&
+        values[key] !== (query[key] ?? (key === "page_size" ? "50" : "")),
+    );
+    if (changedScope && values.offset === (query.offset ?? "0"))
+      next.set("offset", "0");
+    setTraceSelection(null);
+    setFilterError("");
+    setParams(next);
+  };
+  const clearFilters = () => {
+    const next = new URLSearchParams(params);
+    for (const key of [
+      "trial",
+      "status",
+      "from",
+      "to",
+      "session_id",
+      "turn_id",
+    ])
+      next.delete(key);
+    next.set("offset", "0");
+    setDraft(advancedDraft(next));
+    setFilterError("");
+    setTraceSelection(null);
+    setParams(next);
+  };
+  const hasFilters = [
+    "trial",
+    "status",
+    "from",
+    "to",
+    "session_id",
+    "turn_id",
+  ].some((key) => query[key]);
   const total = numeric(page.data?.total) ?? 0;
   const rows = page.data?.items ?? [];
   const selectedOnPage = rows.some(
@@ -453,7 +559,7 @@ export default function Requests({ settings }: { settings?: Settings }) {
           <div className="run-task-menu">
             <span className="identity">测试任务编号：{id}</span>
             <CopyButton key={id} value={id} label="复制任务编号" />
-            <Link className="request-back-link" to="/runs">
+            <Link className="request-back-link" to={runListReturn(params)}>
               返回测试列表
             </Link>
             <Link
@@ -514,63 +620,103 @@ export default function Requests({ settings }: { settings?: Settings }) {
             </select>
           </label>
         </div>
+        {hasFilters && (
+          <section
+            className="request-applied-scope"
+            aria-label="已应用的请求范围"
+          >
+            <p>
+              <strong>当前范围</strong>
+              {" · "}
+              {query.trial
+                ? `轮次：${text(trials.data?.items?.find((trial) => trial.trial_id === query.trial)?.name ?? query.trial)}`
+                : "全部轮次"}
+              {" · "}
+              {query.status ? stateLabel(query.status) : "全部状态"}
+              {" · "}
+              {query.from || "测试开始"} →{" "}
+              {query.to === "now" ? "当前时间" : query.to || "测试结束"}
+              {query.session_id && ` · 会话：${query.session_id}`}
+              {query.turn_id && ` · 请求：${query.turn_id}`}
+            </p>
+            <button onClick={clearFilters}>清除筛选</button>
+          </section>
+        )}
         <details>
           <summary>
             时间、标识与列表位置（高级）
             {advancedFilterCount > 0 && ` · 已设置 ${advancedFilterCount} 项`}
           </summary>
-          <div className="toolbar request-secondary-filters">
-            <label>
-              每页请求数
-              <select
-                value={size}
-                onChange={(e) => change("page_size", e.target.value)}
-              >
-                {[10, 25, 50, 100, 250, 1000].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-            {["from", "to"].map((key) => (
-              <label key={key}>
-                {key === "from" ? "开始时间" : "结束时间"}
-                <input
-                  value={query[key] || ""}
-                  onChange={(e) => change(key, e.target.value)}
-                  title={
-                    key === "from"
-                      ? "毫秒时间戳，留空使用测试开始时间"
-                      : "毫秒时间戳或 now，留空使用测试结束时间"
-                  }
-                  placeholder={
-                    key === "to"
-                      ? "留空使用测试结束时间"
-                      : "留空使用测试开始时间"
-                  }
-                />
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              applyAdvanced();
+            }}
+          >
+            <div className="toolbar request-secondary-filters">
+              <label>
+                每页请求数
+                <select
+                  value={draft.page_size}
+                  onChange={(e) => edit("page_size", e.target.value)}
+                >
+                  {[10, 25, 50, 100, 250, 1000].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
               </label>
-            ))}
+              {(["from", "to"] as const).map((key) => (
+                <label key={key}>
+                  {key === "from" ? "开始时间" : "结束时间"}
+                  <input
+                    value={draft[key]}
+                    onChange={(e) => edit(key, e.target.value)}
+                    title={
+                      key === "from"
+                        ? "毫秒时间戳，留空使用测试开始时间"
+                        : "毫秒时间戳或 now，留空使用测试结束时间"
+                    }
+                    placeholder={
+                      key === "to"
+                        ? "留空使用测试结束时间"
+                        : "留空使用测试开始时间"
+                    }
+                  />
+                </label>
+              ))}
 
-            {["session_id", "turn_id"].map((key) => (
-              <label key={key}>
-                {fieldLabel(key)}
+              {(["session_id", "turn_id"] as const).map((key) => (
+                <label key={key}>
+                  {fieldLabel(key)}
+                  <input
+                    value={draft[key]}
+                    onChange={(e) => edit(key, e.target.value)}
+                    placeholder="粘贴完整标识"
+                  />
+                </label>
+              ))}
+              <label>
+                跳过前几条请求
                 <input
-                  value={query[key] || ""}
-                  onChange={(e) => change(key, e.target.value)}
-                  placeholder="粘贴完整标识"
+                  type="number"
+                  min="0"
+                  value={draft.offset}
+                  onChange={(e) => edit("offset", e.target.value)}
                 />
               </label>
-            ))}
-            <label>
-              跳过前几条请求
-              <input
-                type="number"
-                min="0"
-                value={query.offset ?? "0"}
-                onChange={(e) => change("offset", e.target.value)}
-              />
-            </label>
-          </div>
+            </div>
+            {filterError && (
+              <p className="error" role="alert">
+                {filterError}
+              </p>
+            )}
+            <div className="toolbar request-filter-actions">
+              <button type="submit" className="primary">
+                应用高级筛选
+              </button>
+              <span className="muted">编辑后点击应用，列表才会更新。</span>
+            </div>
+          </form>
           <p className="muted">
             留空查看整个测试过程。手动填写时间时使用毫秒时间戳；结束时间可填
             now，表示当前时间。筛选时间不会截短请求本身的耗时。
@@ -708,6 +854,18 @@ export default function Requests({ settings }: { settings?: Settings }) {
                   ? "当前没有可显示的请求记录。"
                   : "当前分页没有符合条件的请求。"}
             </p>
+          )}
+          {!trace && !rows.length && !page.isPending && !page.error && (
+            <div className="toolbar request-empty-actions">
+              {offset > 0 && (
+                <button onClick={() => change("offset", "0")}>
+                  回到第一页
+                </button>
+              )}
+              {hasFilters && (
+                <button onClick={clearFilters}>清除条件并查看请求</button>
+              )}
+            </div>
           )}
           <nav aria-label="请求列表分页" hidden={!!trace}>
             <Pager

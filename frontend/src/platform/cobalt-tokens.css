@@ -1,5 +1,5 @@
 /* Hallmark · Cobalt reference tokens, shared by the homepage and application. */
-:is(.cobalt-platform, .workbench-page) {
+:is(.cobalt-platform, .workbench-page, .workbench-feedback) {
   color-scheme: light;
   --space-3xs: 2px;
   --space-2xs: 4px;

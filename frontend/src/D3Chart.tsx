@@ -11,6 +11,7 @@ import {
   zoomIdentity,
 } from "d3";
 import type { ZoomBehavior } from "d3";
+import { notify } from "./operation-feedback";
 import {
   nearestPoints,
   numericDomain,
@@ -209,68 +210,81 @@ function ChartCanvas({
       typeof a.x === "number" && typeof b.x === "number" ? a.x - b.x : 0,
     );
   const exportSvg = () => {
-    if (!svg.current) return;
-    const clone = svg.current.cloneNode(true) as SVGSVGElement;
-    const originals = [svg.current, ...svg.current.querySelectorAll("*")];
-    const copies = [clone, ...clone.querySelectorAll("*")];
-    originals.forEach((element, i) => {
-      const style = getComputedStyle(element);
-      for (const name of [
-        "fill",
-        "stroke",
-        "stroke-width",
-        "font-family",
-        "font-size",
-        "font-weight",
-      ])
-        copies[i].setAttribute(name, style.getPropertyValue(name));
-    });
-    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    clone.setAttribute("height", String(height + 28 + visible.length * 20));
-    const label = document.createElementNS(
-      "http://www.w3.org/2000/svg",
-      "text",
-    );
-    label.setAttribute("x", "16");
-    label.setAttribute("y", String(height + 20));
-    label.setAttribute("fill", getComputedStyle(host.current!).color);
-    label.setAttribute("font-size", "12");
-    label.textContent = title;
-    clone.append(label);
-    visible.forEach((s, i) => {
-      const text = label.cloneNode() as SVGTextElement;
-      text.setAttribute("x", "40");
-      text.setAttribute("y", String(height + 40 + i * 20));
-      text.textContent = s.label;
-      const marker = document.createElementNS(
+    let url: string | undefined;
+    try {
+      if (!svg.current) throw new Error("Chart is not ready");
+      const clone = svg.current.cloneNode(true) as SVGSVGElement;
+      const originals = [svg.current, ...svg.current.querySelectorAll("*")];
+      const copies = [clone, ...clone.querySelectorAll("*")];
+      originals.forEach((element, i) => {
+        const style = getComputedStyle(element);
+        for (const name of [
+          "fill",
+          "stroke",
+          "stroke-width",
+          "font-family",
+          "font-size",
+          "font-weight",
+        ])
+          copies[i].setAttribute(name, style.getPropertyValue(name));
+      });
+      clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      clone.setAttribute("height", String(height + 28 + visible.length * 20));
+      const label = document.createElementNS(
         "http://www.w3.org/2000/svg",
-        "line",
+        "text",
       );
-      const swatch =
-        host.current?.querySelectorAll(".d3-legend span")[series.indexOf(s)];
-      marker.setAttribute("x1", "16");
-      marker.setAttribute("x2", "32");
-      marker.setAttribute("y1", String(height + 36 + i * 20));
-      marker.setAttribute("y2", String(height + 36 + i * 20));
-      marker.setAttribute(
-        "stroke",
-        swatch ? getComputedStyle(swatch).backgroundColor : "currentColor",
+      label.setAttribute("x", "16");
+      label.setAttribute("y", String(height + 20));
+      label.setAttribute("fill", getComputedStyle(host.current!).color);
+      label.setAttribute("font-size", "12");
+      label.textContent = title;
+      clone.append(label);
+      visible.forEach((s, i) => {
+        const text = label.cloneNode() as SVGTextElement;
+        text.setAttribute("x", "40");
+        text.setAttribute("y", String(height + 40 + i * 20));
+        text.textContent = s.label;
+        const marker = document.createElementNS(
+          "http://www.w3.org/2000/svg",
+          "line",
+        );
+        const swatch =
+          host.current?.querySelectorAll(".d3-legend span")[series.indexOf(s)];
+        marker.setAttribute("x1", "16");
+        marker.setAttribute("x2", "32");
+        marker.setAttribute("y1", String(height + 36 + i * 20));
+        marker.setAttribute("y2", String(height + 36 + i * 20));
+        marker.setAttribute(
+          "stroke",
+          swatch ? getComputedStyle(swatch).backgroundColor : "currentColor",
+        );
+        marker.setAttribute("stroke-width", "2");
+        if (s.dashed) marker.setAttribute("stroke-dasharray", "5 4");
+        clone.append(marker);
+        clone.append(text);
+      });
+      url = URL.createObjectURL(
+        new Blob([new XMLSerializer().serializeToString(clone)], {
+          type: "image/svg+xml",
+        }),
       );
-      marker.setAttribute("stroke-width", "2");
-      if (s.dashed) marker.setAttribute("stroke-dasharray", "5 4");
-      clone.append(marker);
-      clone.append(text);
-    });
-    const url = URL.createObjectURL(
-      new Blob([new XMLSerializer().serializeToString(clone)], {
-        type: "image/svg+xml",
-      }),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = title + ".svg";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = title + ".svg";
+      a.click();
+      notify.success("已发起SVG下载");
+    } catch {
+      notify.error("SVG导出失败", {
+        description:
+          "请在当前图表中重新点击导出；若仍无法下载，请检查浏览器的下载权限。",
+      });
+    } finally {
+      if (url) {
+        const downloadUrl = url;
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      }
+    }
   };
   const barSeries = visible.filter((s) => s.kind === "bar");
   const barWidth = Math.min(

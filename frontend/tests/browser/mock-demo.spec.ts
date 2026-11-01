@@ -217,13 +217,12 @@ test("Mock demo: task center stays focused and comparison selects its own tasks"
   await expect(tasks).toBeVisible();
   await expect(tasks.getByRole("checkbox")).toHaveCount(0);
   await expect(tasks.getByRole("columnheader")).toHaveCount(6);
-  await expect(page.getByRole("link", { name: /新建|启动|对比/ })).toHaveCount(
-    0,
-  );
-  await page.getByRole("link", { name: "返回主页", exact: true }).click();
+  await expect(
+    page.locator("main").getByRole("link", { name: "开始测试", exact: true }),
+  ).toHaveAttribute("href", "#/control");
   await page
-    .getByRole("region", { name: "功能入口" })
-    .getByRole("link", { name: /结果对比/ })
+    .locator("main")
+    .getByRole("link", { name: "对比结果", exact: true })
     .click();
   await page
     .getByRole("region", { name: "选择基准任务", exact: true })
@@ -233,24 +232,25 @@ test("Mock demo: task center stays focused and comparison selects its own tasks"
     .getByRole("region", { name: "选择候选任务", exact: true })
     .getByRole("button", { name: /选用 .*\(demo-candidate\)$/ })
     .click();
-  await expect(page).toHaveURL(
-    /#\/compare\?baseline=demo-baseline&candidate=demo-candidate$/,
-  );
+  const selection = new URLSearchParams(page.url().split("?")[1]);
+  expect(selection.get("baseline")).toBe("demo-baseline");
+  expect(selection.get("candidate")).toBe("demo-candidate");
+  expect(selection.get("return_to")).toBe("/runs");
   const pair = page.getByRole("region", { name: "对比任务", exact: true });
   await expect(pair.getByRole("article")).toHaveCount(2);
   await expect(
     pair.getByRole("article").filter({ hasText: "基准任务" }).getByRole("link"),
-  ).toHaveAttribute("href", "#/runs/demo-baseline");
+  ).toHaveAttribute("href", "#/runs/demo-baseline?return_to=%2Fruns");
   await expect(
     pair.getByRole("article").filter({ hasText: "候选任务" }).getByRole("link"),
-  ).toHaveAttribute("href", "#/runs/demo-candidate");
+  ).toHaveAttribute("href", "#/runs/demo-candidate?return_to=%2Fruns");
   await expect(page.getByRole("button", { name: /添加测试/ })).toHaveCount(0);
   await page
     .getByRole("button", { name: "交换基准与候选", exact: true })
     .click();
   await expect(
     pair.getByRole("article").filter({ hasText: "基准任务" }).getByRole("link"),
-  ).toHaveAttribute("href", "#/runs/demo-candidate");
+  ).toHaveAttribute("href", "#/runs/demo-candidate?return_to=%2Fruns");
 });
 
 test("Mock demo: populated results, metric search and both comparison scopes", async ({
@@ -319,7 +319,11 @@ test("Mock demo: recover from empty, unavailable and resource gaps", async ({
   };
   await scenario("empty");
   await page.goto("/#/runs");
-  await expect(page.getByText(/暂无符合条件的任务/)).toBeVisible();
+  const empty = page.getByRole("status", { name: "暂无测试任务", exact: true });
+  await expect(empty).toBeVisible();
+  await expect(
+    empty.getByRole("link", { name: "开始第一次测试", exact: true }),
+  ).toHaveAttribute("href", "#/control");
   await scenario("error");
   await page.goto("/#/runs");
   await expect(
@@ -424,8 +428,11 @@ test("Mock demo: actual local start, completion, cancellation and failure", asyn
     await expect(job.getByRole("link", { name: "查看测试结果" })).toBeVisible({
       timeout: 40_000,
     });
-    if (status === "cancelled")
+    if (status === "cancelled") {
       await job.getByRole("button", { name: "取消测试" }).click();
+      await expect(job.getByRole("button", { name: "继续运行" })).toBeFocused();
+      await job.getByRole("button", { name: "确认取消", exact: true }).click();
+    }
     const href = await job
       .getByRole("link", { name: "查看测试结果" })
       .getAttribute("href");

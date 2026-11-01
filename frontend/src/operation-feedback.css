@@ -1,0 +1,124 @@
+/* Hallmark · theme: Cobalt (kept brand) · scope: app · signature: one operation, one evolving notice. */
+/* Critique: task feedback stays legible, bounded and separate from persistent form facts. */
+.workbench-feedback[data-sonner-toaster] {
+  z-index: var(--z-toast);
+  font-family: var(--cobalt-font-body);
+  color: var(--cobalt-ink);
+}
+
+.workbench-feedback[data-sonner-toaster] [data-sonner-toast] {
+  width: 100%;
+  transition:
+    transform var(--dur-short) var(--ease-out),
+    opacity var(--dur-short) var(--ease-out);
+}
+
+.workbench-feedback .operation-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 16px 12px 16px 16px;
+  border: 1px solid var(--cobalt-rule-2);
+  border-radius: var(--radius-card);
+  background: var(--cobalt-key-face);
+  box-shadow: var(--cobalt-shadow-card);
+  color: var(--cobalt-ink);
+  font: 400 14px/1.5 var(--cobalt-font-body);
+  overflow-wrap: anywhere;
+}
+
+.workbench-feedback .operation-notice-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--cobalt-accent);
+}
+
+.workbench-feedback .operation-notice-success .operation-notice-icon {
+  color: var(--cobalt-success);
+}
+
+.workbench-feedback .operation-notice-error .operation-notice-icon {
+  color: var(--cobalt-error);
+}
+
+.workbench-feedback .operation-notice-loading .operation-notice-icon {
+  animation: operation-notice-spin 900ms linear infinite;
+}
+
+.workbench-feedback .operation-notice-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.workbench-feedback .operation-notice-content strong {
+  font-weight: 600;
+}
+
+.workbench-feedback .operation-notice-content p {
+  margin: 4px 0 0;
+  color: var(--cobalt-ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.workbench-feedback .operation-notice-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius-input);
+  background: transparent;
+  color: var(--cobalt-ink-2);
+  font: 500 13px/20px var(--cobalt-font-body);
+  cursor: pointer;
+}
+
+.workbench-feedback .operation-notice-close {
+  flex-shrink: 0;
+  margin: -8px -4px 0 0;
+}
+
+.workbench-feedback .operation-notice-close:hover {
+  background: var(--cobalt-paper-2);
+}
+
+.workbench-feedback .operation-notice-close:active {
+  background: var(--cobalt-paper-3);
+  transform: none;
+}
+
+.workbench-feedback :is([data-sonner-toast], button):focus-visible {
+  outline: 2px solid var(--cobalt-focus);
+  outline-offset: 2px;
+}
+
+@keyframes operation-notice-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 600px) {
+  .workbench-feedback[data-sonner-toaster] [data-sonner-toast] {
+    width: calc(100% - var(--mobile-offset-left) - var(--mobile-offset-right));
+  }
+
+  .workbench-feedback .operation-notice-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench-feedback[data-sonner-toaster] [data-sonner-toast] {
+    transition: none;
+  }
+
+  .workbench-feedback .operation-notice-loading .operation-notice-icon {
+    animation: none;
+  }
+}

@@ -1,9 +1,18 @@
 import { defineConfig } from "@playwright/test";
 delete process.env.NO_COLOR;
 const externalWorkbench = process.env.WORKBENCH_TEST_URL;
+export const demoTests = [
+  "mock-demo.spec.ts",
+  "secondary-workflow.spec.ts",
+  "operation-feedback.spec.ts",
+  "notification-keyboard.spec.ts",
+  "control-feedback-boundaries.spec.ts",
+  "copy-keyboard.spec.ts",
+  "upload-navigation.spec.ts",
+];
 export default defineConfig({
   testDir: "./tests/browser",
-  testIgnore: "**/mock-demo.spec.ts",
+  testIgnore: demoTests.map((file) => `**/${file}`),
   workers: 1,
   timeout: 60_000,
   use: {

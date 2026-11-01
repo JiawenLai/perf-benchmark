@@ -1,9 +1,15 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api, text, useRefresh, type Row, type Settings } from "../api";
 import { Json, Panel } from "../components";
 import ControlPreview, { type ConfigSummary } from "../ControlPreview";
+import { notify } from "../operation-feedback";
 import "../control.css";
 import "../platform/setup-pages.css";
 
@@ -22,6 +28,14 @@ const CONTROL_REASONS: Record<string, string> = {
   "cannot read config summary":
     "配置摘要无法读取，请检查所选 YAML 的格式和访问权限。",
 };
+
+type ControlAction = {
+  endpoint: "start" | "cancel";
+  body: { config: string } | { id: string };
+  target: string;
+};
+
+const CONTROL_ACTION_KEY = ["control-action"] as const;
 
 function ControlError({ error }: { error: Error | null }) {
   if (!error) return null;
@@ -42,8 +56,18 @@ function ControlError({ error }: { error: Error | null }) {
 
 export default function Control({ settings }: { settings?: Settings }) {
   const client = useQueryClient();
-  const [params] = useSearchParams();
-  const [config, setConfig] = useState(params.get("config") || "");
+  const [params, setParams] = useSearchParams();
+  const config = params.get("config") || "";
+  const [cancelTarget, setCancelTarget] = useState<string | null>(null);
+  const cancelButtons = useRef(new Map<string, HTMLButtonElement>());
+  const cancellationReturn = useRef<string | null>(null);
+  const actionFeedback = useRef<HTMLDivElement>(null);
+  const actionInFlight = useRef(false);
+  const operationId = useId();
+  function dismissCancellation(id: string) {
+    setCancelTarget(null);
+    cancelButtons.current.get(id)?.focus();
+  }
   const enabled = !!settings?.control_enabled;
   const configs = useQuery({
     queryKey: ["api", "/api/control/configs"],
@@ -64,11 +88,67 @@ export default function Control({ settings }: { settings?: Settings }) {
     enabled: enabled && !!config,
   });
   const action = useMutation({
-    mutationFn: ({ endpoint, body }: { endpoint: string; body: unknown }) =>
+    mutationKey: CONTROL_ACTION_KEY,
+    mutationFn: ({ endpoint, body }: ControlAction) =>
       api<Record<string, unknown>>("/api/control/" + endpoint, undefined, body),
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: ["api", "/api/control/jobs"] }),
+    onMutate: (request) => ({
+      toastId: notify.loading(
+        request.endpoint === "start"
+          ? "正在提交启动请求…"
+          : "正在提交取消请求…",
+        { id: operationId, description: request.target },
+      ),
+    }),
+    onSuccess: (data, request, context) => {
+      notify.success(
+        request.endpoint === "start" ? "启动请求已受理" : "取消请求已提交",
+        {
+          id: context?.toastId,
+          description:
+            request.endpoint === "start"
+              ? `${request.target} · 进程 ${text(data.id)}。测试状态与结果请查看启动记录。`
+              : `${request.target}。已经产生的结果仍可查看，最终状态请查看测试记录。`,
+        },
+      );
+      void client.invalidateQueries({
+        queryKey: ["api", "/api/control/jobs"],
+      });
+    },
+    onError: (error, request, context) => {
+      notify.error(
+        request.endpoint === "start" ? "未能确认启动请求" : "未能确认取消请求",
+        {
+          id: context?.toastId,
+          description: `${request.target}：${CONTROL_REASONS[error.message.trim()] ?? error.message} 请核对启动记录后重试。`,
+        },
+      );
+    },
+    onSettled: () => {
+      actionInFlight.current = false;
+    },
   });
+  const pendingActions = useMutationState({
+    filters: { mutationKey: CONTROL_ACTION_KEY, status: "pending" },
+    select: (mutation) => mutation.state.variables as ControlAction,
+  });
+  const pendingAction =
+    pendingActions.at(-1) ?? (action.isPending ? action.variables : undefined);
+  const actionPending = action.isPending || !!pendingAction;
+  function submitAction(request: ControlAction) {
+    if (
+      actionInFlight.current ||
+      client.isMutating({ mutationKey: CONTROL_ACTION_KEY }) > 0
+    )
+      return;
+    actionInFlight.current = true;
+    action.mutate(request);
+  }
+  useEffect(() => {
+    if (actionPending || !cancellationReturn.current) return;
+    const button = cancelButtons.current.get(cancellationReturn.current);
+    (button ?? actionFeedback.current)?.focus();
+    cancellationReturn.current = null;
+  }, [actionPending]);
   useRefresh(enabled, "control");
   const summaryReady = !!preview.data && !preview.error && !preview.isFetching;
   const accepted =
@@ -136,18 +216,32 @@ export default function Control({ settings }: { settings?: Settings }) {
           </div>
           <ControlError error={configs.error ?? null} />
           <ControlError error={jobs.error ?? null} />
-          <ControlError error={action.error ?? null} />
-          {action.isSuccess && action.data && (
-            <div role="status" className="notice success">
-              {action.variables?.endpoint === "cancel"
-                ? "取消请求已处理，请查看下方测试状态。"
-                : "启动请求已受理，正在等待结果。请查看下方测试状态。"}
-              <details>
-                <summary>查看操作详情</summary>
-                <Json value={action.data} />
-              </details>
-            </div>
-          )}
+          <div ref={actionFeedback} tabIndex={-1}>
+            {pendingAction && (
+              <p role="status" className="notice">
+                正在等待{pendingAction.endpoint === "start" ? "启动" : "取消"}
+                请求确认：{pendingAction.target}
+                。确认前暂不可再次启动或取消测试。
+              </p>
+            )}
+            {action.error && (
+              <>
+                <p className="muted">操作对象：{action.variables?.target}</p>
+                <ControlError error={action.error} />
+              </>
+            )}
+            {action.isSuccess && action.data && (
+              <div className="notice">
+                <Link to="/runs">浏览测试结果</Link>
+                <p>下方启动记录持续显示状态与对应结果入口。</p>
+                <details>
+                  <summary>查看操作详情</summary>
+                  <p>{action.variables?.target}</p>
+                  <Json value={action.data} />
+                </details>
+              </div>
+            )}
+          </div>
           <div className="control-layout">
             <Panel
               title="选择测试配置"
@@ -169,8 +263,8 @@ export default function Control({ settings }: { settings?: Settings }) {
               }
             >
               <p className="muted">
-                选择已保存的场景，或到<Link to="/settings">设置</Link>上传
-                YAML。
+                选择已保存的场景，或
+                <Link to="/settings?tab=scenarios">上传场景</Link>导入 YAML。
               </p>
               {configs.data?.configs.length === 0 && (
                 <p className="notice">
@@ -178,17 +272,22 @@ export default function Control({ settings }: { settings?: Settings }) {
                 </p>
               )}
               <form
-                className="toolbar control-start-form"
+                className="control-start-form"
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (
+                    actionPending ||
                     !config ||
                     !preview.data ||
                     preview.error ||
                     preview.isFetching
                   )
                     return;
-                  action.mutate({ endpoint: "start", body: { config } });
+                  submitAction({
+                    endpoint: "start",
+                    body: { config },
+                    target: config,
+                  });
                 }}
               >
                 <label>
@@ -196,7 +295,12 @@ export default function Control({ settings }: { settings?: Settings }) {
                   <select
                     required
                     value={config}
-                    onChange={(e) => setConfig(e.target.value)}
+                    onChange={(e) => {
+                      const next = new URLSearchParams(params);
+                      if (e.target.value) next.set("config", e.target.value);
+                      else next.delete("config");
+                      setParams(next);
+                    }}
                   >
                     <option value="">请选择测试配置</option>
                     {configs.data?.configs.map((c) => (
@@ -204,32 +308,41 @@ export default function Control({ settings }: { settings?: Settings }) {
                     ))}
                   </select>
                 </label>
-                <button
-                  className="primary"
-                  disabled={
-                    action.isPending ||
-                    !config ||
-                    !preview.data ||
-                    !!preview.error ||
-                    preview.isFetching
-                  }
-                >
-                  {action.isPending && action.variables?.endpoint === "start"
-                    ? "正在启动…"
-                    : "启动测试"}
-                </button>
-              </form>
-              {config && <ControlError error={preview.error} />}
-              {config && preview.isPending && (
-                <p role="status" className="muted">
-                  正在读取配置摘要…
-                </p>
-              )}
-              {config && preview.data && !preview.error && (
-                <div className="control-selected-config" key={config}>
-                  <ControlPreview summary={preview.data} />
+                {config && <ControlError error={preview.error} />}
+                {config && preview.isPending && (
+                  <p role="status" className="muted">
+                    正在读取配置摘要…
+                  </p>
+                )}
+                {config && preview.data && !preview.error && (
+                  <div className="control-selected-config" key={config}>
+                    <ControlPreview summary={preview.data} />
+                  </div>
+                )}
+                <div className="control-start-action">
+                  <p className="muted">
+                    {summaryReady
+                      ? "确认以上参数后启动测试。"
+                      : "选择配置并读取摘要后即可启动。"}
+                  </p>
+                  <button
+                    className="primary"
+                    disabled={
+                      actionPending ||
+                      !config ||
+                      !preview.data ||
+                      !!preview.error ||
+                      preview.isFetching
+                    }
+                  >
+                    {actionPending
+                      ? pendingAction?.endpoint === "start"
+                        ? "正在启动…"
+                        : "等待操作确认…"
+                      : "启动测试"}
+                  </button>
                 </div>
-              )}
+              </form>
             </Panel>
             <Panel
               title="已启动的测试"
@@ -276,18 +389,75 @@ export default function Control({ settings }: { settings?: Settings }) {
                           )}
                           {r.process_state === "running" && (
                             <button
-                              disabled={action.isPending}
+                              type="button"
+                              disabled={actionPending}
+                              ref={(element) => {
+                                if (element)
+                                  cancelButtons.current.set(
+                                    text(r.id),
+                                    element,
+                                  );
+                                else cancelButtons.current.delete(text(r.id));
+                              }}
+                              aria-expanded={cancelTarget === text(r.id)}
                               onClick={() => {
-                                action.mutate({
-                                  endpoint: "cancel",
-                                  body: { id: r.id },
-                                });
+                                setCancelTarget(text(r.id));
                               }}
                             >
                               取消测试
                             </button>
                           )}
                         </div>
+                        {cancelTarget === text(r.id) &&
+                          r.process_state === "running" && (
+                            <div
+                              className="control-cancel-confirmation"
+                              role="group"
+                              aria-label={`取消 ${text(r.config)}`}
+                              onKeyDown={(event) => {
+                                if (event.key === "Escape") {
+                                  event.preventDefault();
+                                  dismissCancellation(text(r.id));
+                                }
+                              }}
+                            >
+                              <strong>取消 {text(r.config)}？</strong>
+                              <p>
+                                进程：{text(r.id)}
+                                {typeof r.run_id === "string"
+                                  ? ` · 任务：${r.run_id}`
+                                  : ""}
+                                。取消后，已经产生的结果仍可查看。
+                              </p>
+                              <div className="toolbar">
+                                <button
+                                  type="button"
+                                  autoFocus
+                                  onClick={() =>
+                                    dismissCancellation(text(r.id))
+                                  }
+                                >
+                                  继续运行
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={actionPending}
+                                  onClick={() => {
+                                    if (actionInFlight.current) return;
+                                    setCancelTarget(null);
+                                    cancellationReturn.current = text(r.id);
+                                    submitAction({
+                                      endpoint: "cancel",
+                                      body: { id: text(r.id) },
+                                      target: `${text(r.config)} · 进程 ${text(r.id)}`,
+                                    });
+                                  }}
+                                >
+                                  确认取消
+                                </button>
+                              </div>
+                            </div>
+                          )}
                       </li>
                     ))}
                   </ul>

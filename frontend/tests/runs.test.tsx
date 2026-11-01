@@ -31,55 +31,58 @@ function Location() {
     </>
   );
 }
-function setup(query = "", duplicates = false, fail = false) {
+function setup(query = "", duplicates = false, fail = false, empty = false) {
   const fetch = vi.fn(async (url: URL) => {
     if (fail) return new Response("unavailable", { status: 500 });
     const page = Number(url.searchParams.get("page"));
-    const items = url.searchParams.get("search")
-      ? []
-      : page === 2
-        ? [
-            {
-              id: "run-51",
-              name: "第二页任务",
-              status: "succeeded",
-              start_ms: 1000,
-              succeeded_turns: 0,
-              failed_turns: 0,
-              cancelled_turns: 0,
-            },
-          ]
-        : [
-            {
-              id: "run-active",
-              name: "当前负载",
-              status: "running",
-              start_ms: 1000,
-              succeeded_turns: null,
-            },
-            ...[1, 2, 3, 4, 5].map((index) => ({
-              id: `run-${index}`,
-              name: "同名任务",
-              status:
-                index === 4
-                  ? "failed"
-                  : index === 5
-                    ? "cancelled"
-                    : "succeeded",
-              start_ms: 1000,
-              succeeded_turns: index * 10,
-              failed_turns: 0,
-              cancelled_turns: 0,
-            })),
-          ];
+    const items =
+      empty || url.searchParams.get("search")
+        ? []
+        : page === 2
+          ? [
+              {
+                id: "run-51",
+                name: "第二页任务",
+                status: "succeeded",
+                start_ms: 1000,
+                succeeded_turns: 0,
+                failed_turns: 0,
+                cancelled_turns: 0,
+              },
+            ]
+          : [
+              {
+                id: "run-active",
+                name: "当前负载",
+                status: "running",
+                start_ms: 1000,
+                succeeded_turns: null,
+              },
+              ...[1, 2, 3, 4, 5].map((index) => ({
+                id: `run-${index}`,
+                name: "同名任务",
+                status:
+                  index === 4
+                    ? "failed"
+                    : index === 5
+                      ? "cancelled"
+                      : "succeeded",
+                start_ms: 1000,
+                succeeded_turns: index * 10,
+                failed_turns: 0,
+                cancelled_turns: 0,
+              })),
+            ];
     return new Response(
       JSON.stringify({
         items: url.searchParams.get("status")
           ? items.filter((row) => row.status === url.searchParams.get("status"))
           : items,
-        total: url.searchParams.get("search") ? 0 : 52,
+        total: empty || url.searchParams.get("search") ? 0 : 52,
         page,
-        counts: { active: 1, history: 51, total: 52 },
+        counts: empty
+          ? { active: 0, history: 0, total: 0 }
+          : { active: 1, history: 51, total: 52 },
         errors: duplicates
           ? [{ file: "invalid.db", error: "DatabaseError" }]
           : [],
@@ -106,12 +109,15 @@ function setup(query = "", duplicates = false, fail = false) {
 it("only lists tasks with bounded paging, status facts and name navigation", async () => {
   const fetch = setup();
   const activeLink = await screen.findByRole("link", { name: "当前负载" });
-  expect(activeLink).toHaveAttribute("href", "/runs/run-active");
+  expect(activeLink).toHaveAttribute(
+    "href",
+    "/runs/run-active?return_to=%2Fruns",
+  );
   const table = screen.getByRole("table", { name: "测试任务列表" });
   expect(within(table).getAllByRole("columnheader")).toHaveLength(6);
   expect(screen.getAllByRole("link", { name: "同名任务" })[0]).toHaveAttribute(
     "href",
-    "/runs/run-1/results",
+    "/runs/run-1/results?return_to=%2Fruns",
   );
   expect(within(activeLink.closest("tr")!).getAllByText("—")).toHaveLength(3);
   expect(
@@ -121,9 +127,14 @@ it("only lists tasks with bounded paging, status facts and name navigation", asy
   expect(
     screen.queryByRole("columnheader", { name: "对比" }),
   ).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("link", { name: /新建|启动|对比/ }),
-  ).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "开始测试" })).toHaveAttribute(
+    "href",
+    "/control",
+  );
+  expect(screen.getByRole("link", { name: "对比结果" })).toHaveAttribute(
+    "href",
+    "/compare?return_to=%2Fruns",
+  );
   expect(
     fetch.mock.calls.every(
       ([url]) =>
@@ -137,6 +148,10 @@ it("only lists tasks with bounded paging, status facts and name navigation", asy
 it("pages through the same list, applies status and resets page", async () => {
   const fetch = setup("?page=2");
   const second = await screen.findByRole("link", { name: "第二页任务" });
+  expect(second).toHaveAttribute(
+    "href",
+    "/runs/run-51/results?return_to=%2Fruns%3Fpage%3D2",
+  );
   expect(within(second.closest("tr")!).getAllByText("0")).toHaveLength(3);
   fireEvent.change(screen.getByRole("combobox", { name: "状态" }), {
     target: { value: "running" },
@@ -159,16 +174,14 @@ it("pages through the same list, applies status and resets page", async () => {
   ).toBe(false);
 });
 
-it("keeps search empty states focused on filtering without offering creation or comparison", async () => {
+it("offers clearing filters when a search has no matches", async () => {
   setup();
   await screen.findByRole("link", { name: "当前负载" });
   fireEvent.change(screen.getByPlaceholderText("任务名称或 ID"), {
     target: { value: "nothing" },
   });
   await screen.findByText("暂无符合条件的任务，可调整筛选条件。");
-  expect(
-    screen.queryByRole("link", { name: /新建|启动|对比/ }),
-  ).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "清除筛选" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
   await screen.findByRole("link", { name: "当前负载" });
   expect(screen.getByTestId("location")).toHaveTextContent("");
@@ -232,10 +245,8 @@ it("keeps a cleared search when status changes before navigation renders", async
   await waitFor(() => expect(status).toHaveValue(""));
   expect(search).toHaveValue("");
   fireEvent.click(screen.getByRole("button", { name: "历史后退" }));
-  await waitFor(() => expect(search).toHaveValue("nothing"));
-  expect(screen.getByTestId("location")).toHaveTextContent("page=2");
-  fireEvent.click(screen.getByRole("button", { name: "历史前进" }));
-  await waitFor(() => expect(search).toHaveValue(""));
+  expect(search).toHaveValue("");
+  expect(screen.getByTestId("location").textContent).toBe("");
   fireEvent.click(screen.getByRole("button", { name: "历史前进" }));
   await waitFor(() => expect(status).toHaveValue("running"));
   await screen.findByRole("link", { name: "当前负载" });
@@ -253,5 +264,41 @@ it("does not restore removed comparison UI from obsolete selection parameters", 
   await screen.findByRole("link", { name: "当前负载" });
   expect(screen.queryByLabelText("已选测试")).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: /对比/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "对比结果" })).toHaveAttribute(
+    "href",
+    "/compare?return_to=%2Fruns%3Frun%3Drun-1%26run%3Drun-2",
+  );
+});
+
+it("replaces successive search edits while keeping status history and list context", async () => {
+  setup("?page=2");
+  await screen.findByRole("link", { name: "第二页任务" });
+  fireEvent.change(screen.getByRole("combobox", { name: "状态" }), {
+    target: { value: "running" },
+  });
+  const active = await screen.findByRole("link", { name: "当前负载" });
+  expect(active).toHaveAttribute(
+    "href",
+    "/runs/run-active?return_to=%2Fruns%3Fstatus%3Drunning",
+  );
+  for (const value of ["n", "no", "nothing"])
+    fireEvent.change(screen.getByPlaceholderText("任务名称或 ID"), {
+      target: { value },
+    });
+  await screen.findByText("暂无符合条件的任务，可调整筛选条件。");
+  fireEvent.click(screen.getByRole("button", { name: "历史后退" }));
+  await screen.findByRole("link", { name: "第二页任务" });
+  expect(screen.getByPlaceholderText("任务名称或 ID")).toHaveValue("");
+  expect(screen.getByTestId("location")).toHaveTextContent("?page=2");
+});
+
+it("gives a first test entry when there are no tasks", async () => {
+  setup("", false, false, true);
+  const empty = await screen.findByRole("status", { name: "暂无测试任务" });
+  expect(
+    within(empty).getByRole("link", { name: "开始第一次测试" }),
+  ).toHaveAttribute("href", "/control");
+  expect(
+    screen.queryByRole("button", { name: "清除筛选" }),
+  ).not.toBeInTheDocument();
 });

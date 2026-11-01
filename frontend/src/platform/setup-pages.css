@@ -374,7 +374,7 @@
   font: 400 12px/1.5 var(--cobalt-font-body);
 }
 .workbench-page .setup-page .control-layout {
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.44fr);
   gap: 16px;
   margin-top: 12px;
 }
@@ -474,6 +474,53 @@
 .setup-page .control-jobs strong {
   overflow-wrap: anywhere;
   font: 500 14px/1.4 var(--cobalt-font-display);
+}
+.workbench-page .setup-page .control-start-form {
+  display: grid;
+  gap: 16px;
+}
+.workbench-page .setup-page .control-start-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--cobalt-rule);
+}
+.workbench-page .setup-page .control-start-action p {
+  margin: 0;
+  color: var(--cobalt-muted);
+}
+.workbench-page .setup-page .control-layout > .panel:last-child {
+  background: var(--cobalt-paper-2);
+}
+.workbench-page .setup-page .control-cancel-confirmation {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--cobalt-rule-2);
+  border-radius: 6px;
+  background: var(--cobalt-paper);
+}
+.workbench-page .setup-page .control-cancel-confirmation p {
+  margin: 8px 0 12px;
+  overflow-wrap: anywhere;
+  color: var(--cobalt-muted);
+  font: 400 12px/1.5 var(--cobalt-font-body);
+}
+.workbench-page .settings-page .settings-page-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-top: 20px;
+  padding: 16px 0;
+  border-block: 1px solid var(--cobalt-rule);
+  background: var(--cobalt-paper);
+}
+.workbench-page .settings-page-save .settings-save-feedback small {
+  color: var(--cobalt-muted);
+  font: 400 12px/1.5 var(--cobalt-font-body);
 }
 @media (max-width: 1200px) {
   .settings-editor {

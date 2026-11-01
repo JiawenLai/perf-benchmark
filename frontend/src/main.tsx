@@ -17,6 +17,7 @@ import { api, queryClient, type Settings } from "./api";
 import { ErrorMessage } from "./components";
 import { MotionConfig } from "framer-motion";
 import WorkbenchShell from "./platform/WorkbenchShell";
+import { OperationToaster } from "./operation-feedback";
 import "./styles.css";
 import "@fontsource-variable/familjen-grotesk";
 import "@fontsource-variable/ibm-plex-sans";
@@ -24,6 +25,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "./platform/platform.css";
 import "./platform/cobalt-tokens.css";
 import "./platform/cobalt-workbench.css";
+import "./workspace-flow.css";
 
 const PlatformPage = lazy(() => import("./platform/PlatformPage"));
 const Runs = lazy(() => import("./pages/Runs"));
@@ -158,6 +160,7 @@ createRoot(document.getElementById("root")!).render(
       <QueryClientProvider client={queryClient}>
         <HashRouter>
           <App />
+          <OperationToaster />
         </HashRouter>
       </QueryClientProvider>
     </MotionConfig>

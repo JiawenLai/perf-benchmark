@@ -113,13 +113,15 @@ function app(route = "/runs/run/requests", first: Row = {}) {
   const fetch = vi.fn(async (url: URL) => {
     let payload: object = { items: [] };
     if (url.pathname === "/api/runs/run")
-      payload = { items: [{ status: "succeeded" }] };
+      payload = {
+        items: [{ status: "succeeded", start_ms: 100, end_ms: 400 }],
+      };
     if (url.pathname.endsWith("/trials"))
       payload = { items: [{ trial_id: "trial", name: "测试轮次一" }] };
     if (url.pathname.endsWith("/requests")) {
       const offset = Number(url.searchParams.get("offset"));
       payload = {
-        items: offset ? [request("turn-page-two")] : [a, b],
+        items: offset >= 60 ? [] : offset ? [request("turn-page-two")] : [a, b],
         total: 60,
       };
     }
@@ -167,6 +169,146 @@ function app(route = "/runs/run/requests", first: Row = {}) {
 }
 
 describe("inline request details", () => {
+  it("keeps advanced edits local and applies the complete scope once while retaining the selected request and return route", async () => {
+    const view = app(
+      "/runs/run/requests?selected_turn=turn-a&return_to=%2Fruns%3Fstatus%3Dfailed%26offset%3D50",
+    );
+    await screen.findByRole("region", { name: "请求详情 turn-a" });
+    fireEvent.click(screen.getByText(/时间、标识与列表位置（高级）/));
+    const before = view.calls("requests").length;
+    fireEvent.change(screen.getByRole("textbox", { name: "开始时间" }), {
+      target: { value: "100" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "结束时间" }), {
+      target: { value: "200" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "会话 ID" }), {
+      target: { value: "session-x" },
+    });
+    expect(view.calls("requests")).toHaveLength(before);
+    expect(screen.getByLabelText("页面地址")).not.toHaveTextContent("from=");
+    fireEvent.click(screen.getByRole("button", { name: "应用高级筛选" }));
+    await waitFor(() =>
+      expect(view.calls("requests")).toHaveLength(before + 1),
+    );
+    expect(
+      Object.fromEntries(view.calls("requests").at(-1)!.searchParams),
+    ).toMatchObject({
+      from: "100",
+      to: "200",
+      session_id: "session-x",
+      offset: "0",
+    });
+    expect(screen.getByLabelText("页面地址")).toHaveTextContent(
+      "selected_turn=turn-a",
+    );
+    fireEvent.click(screen.getByText("任务信息", { exact: true }));
+    expect(screen.getByRole("link", { name: "返回测试列表" })).toHaveAttribute(
+      "href",
+      "/runs?status=failed&offset=50",
+    );
+    expect(
+      screen.getByRole("region", { name: "已应用的请求范围" }),
+    ).toHaveTextContent("100 → 200");
+  });
+
+  it.each([
+    ["-1", "200"],
+    ["1.5", "200"],
+    ["now", "200"],
+    ["201", "200"],
+    ["100", "tomorrow"],
+    ["9007199254740992", "now"],
+    ["", "99"],
+    ["401", ""],
+  ])(
+    "rejects invalid advanced time range %s to %s without querying",
+    async (from, to) => {
+      const view = app();
+      await screen.findByRole("table", { name: "请求" });
+      fireEvent.click(screen.getByText(/时间、标识与列表位置（高级）/));
+      const before = view.calls("requests").length;
+      fireEvent.change(screen.getByRole("textbox", { name: "开始时间" }), {
+        target: { value: from },
+      });
+      fireEvent.change(screen.getByRole("textbox", { name: "结束时间" }), {
+        target: { value: to },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "应用高级筛选" }));
+      expect(screen.getByRole("alert")).toBeVisible();
+      expect(view.calls("requests")).toHaveLength(before);
+      expect(screen.getByLabelText("页面地址")).not.toHaveTextContent("from=");
+    },
+  );
+
+  it("clears applied filters and pagination without closing selected details or losing return context", async () => {
+    const view = app(
+      "/runs/run/requests?trial=trial&status=failed&from=100&to=now&session_id=session-x&turn_id=turn-a&offset=50&selected_turn=turn-a&return_to=%2Fruns%3Fq%3Dabc",
+    );
+    await screen.findByRole("region", { name: "当前页外的所选请求" });
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    await waitFor(() =>
+      expect(
+        Object.fromEntries(view.calls("requests").at(-1)!.searchParams),
+      ).not.toHaveProperty("from"),
+    );
+    const search = new URLSearchParams(
+      screen.getByLabelText("页面地址").textContent!,
+    );
+    expect(Object.fromEntries(search)).toMatchObject({
+      selected_turn: "turn-a",
+      return_to: "/runs?q=abc",
+      offset: "0",
+    });
+    for (const key of [
+      "trial",
+      "status",
+      "from",
+      "to",
+      "session_id",
+      "turn_id",
+    ])
+      expect(search.has(key)).toBe(false);
+  });
+
+  it("restores applied advanced fields through browser history and recovers an empty page without closing the selection", async () => {
+    const view = app(
+      "/runs/run/requests?from=100&to=200&offset=100&selected_turn=turn-a",
+    );
+    await screen.findByRole("region", { name: "当前页外的所选请求" });
+    fireEvent.click(screen.getByRole("button", { name: "回到第一页" }));
+    await waitFor(() =>
+      expect(view.calls("requests").at(-1)!.searchParams.get("offset")).toBe(
+        "0",
+      ),
+    );
+    expect(
+      screen.getByRole("region", { name: "请求详情 turn-a" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByText(/时间、标识与列表位置（高级）/));
+    fireEvent.change(screen.getByRole("textbox", { name: "开始时间" }), {
+      target: { value: "150" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "应用高级筛选" }));
+    await waitFor(() =>
+      expect(view.calls("requests").at(-1)!.searchParams.get("from")).toBe(
+        "150",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "浏览器后退" }));
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "开始时间" })).toHaveValue(
+        "100",
+      ),
+    );
+    expect(screen.getByRole("textbox", { name: "结束时间" })).toHaveValue(
+      "200",
+    );
+    expect(screen.getByLabelText("页面地址")).toHaveTextContent(
+      "selected_turn=turn-a",
+    );
+  });
+
   it("labels absent units and identity explicitly without guessing or rounding source identities", async () => {
     app("/runs/run/requests", {
       request: null,

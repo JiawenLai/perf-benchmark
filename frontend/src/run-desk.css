@@ -248,3 +248,37 @@
 .run-desk .notice {
   margin: 0;
 }
+
+.workbench-page .desk-diagnostic-scope {
+  padding: 12px 0;
+  border-block: 1px solid var(--wb-line-soft);
+  overflow-wrap: anywhere;
+}
+
+.workbench-page .desk-diagnostic-scope p {
+  margin: 0 0 4px;
+}
+
+.workbench-page .desk-diagnostic-direction {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding-block: 16px;
+}
+
+.workbench-page .desk-diagnostic-direction > div {
+  flex: 1;
+  min-width: min(100%, 320px);
+}
+
+.workbench-page .desk-diagnostic-direction h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.workbench-page .desk-diagnostic-direction p {
+  margin: 4px 0;
+  font-size: 12px;
+}

@@ -169,6 +169,28 @@
   box-shadow: var(--cobalt-shadow-key-press);
   cursor: not-allowed;
 }
+.workbench-page .copy-control button {
+  display: inline-grid;
+}
+.workbench-page .copy-control :is(.copy-button-label, .copy-button-progress) {
+  grid-area: 1 / 1;
+}
+.workbench-page .copy-control .copy-button-progress,
+.workbench-page .copy-control [aria-busy="true"] .copy-button-label {
+  visibility: hidden;
+}
+.workbench-page .copy-control [aria-busy="true"] .copy-button-progress {
+  visibility: visible;
+}
+.workbench-page .copy-control button[aria-disabled="true"] {
+  opacity: 0.65;
+  color: var(--cobalt-muted);
+  background: var(--cobalt-paper-2);
+  border-color: var(--cobalt-rule);
+  transform: none;
+  box-shadow: none;
+  cursor: not-allowed;
+}
 .workbench-page
   :is(
     button[aria-pressed="true"],

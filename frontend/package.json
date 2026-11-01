@@ -27,7 +27,8 @@
     "framer-motion": "14.7.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "react-router-dom": "7.18.4"
+    "react-router-dom": "7.18.4",
+    "sonner": "2.0.8"
   },
   "devDependencies": {
     "@playwright/test": "1.64.0",

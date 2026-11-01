@@ -12,6 +12,20 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter } from "react-router-dom";
 import Control from "../src/pages/Control";
 import type { Settings } from "../src/api";
+import { notify } from "../src/operation-feedback";
+
+vi.mock("../src/operation-feedback", () => ({
+  notify: {
+    loading: vi.fn(
+      (_title: string, options?: { id?: string | number }) =>
+        options?.id ?? "control-operation",
+    ),
+    success: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  },
+}));
 
 const clients: QueryClient[] = [];
 afterEach(() => {
@@ -19,10 +33,21 @@ afterEach(() => {
   clients.forEach((client) => client.clear());
   clients.length = 0;
   vi.unstubAllGlobals();
+  window.location.hash = "";
+  vi.clearAllMocks();
 });
 
-function renderControl(settings?: Settings) {
-  const fetch = vi.fn(async (url: URL) => {
+function renderControl(
+  settings?: Settings,
+  reply?: (
+    url: URL,
+    init?: RequestInit,
+  ) => Response | Promise<Response> | undefined,
+  sharedClient?: QueryClient,
+) {
+  const fetch = vi.fn(async (url: URL, init?: RequestInit) => {
+    const response = reply?.(url, init);
+    if (response) return response;
     const json = (body: unknown) =>
       new Response(JSON.stringify(body), {
         headers: { "Content-Type": "application/json" },
@@ -61,9 +86,11 @@ function renderControl(settings?: Settings) {
     });
   });
   vi.stubGlobal("fetch", fetch);
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client =
+    sharedClient ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
   clients.push(client);
   render(
     <QueryClientProvider client={client}>
@@ -120,6 +147,12 @@ it("posts the selected YAML and links #/runs only after run_id exists", async ()
   expect(result).toHaveAttribute("href", "#/runs/run-2");
   expect(screen.getAllByRole("link", { name: "查看测试结果" })).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "取消测试" }));
+  expect(
+    fetch.mock.calls.filter(([url]) =>
+      String(url).endsWith("/api/control/cancel"),
+    ),
+  ).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
   await waitFor(() =>
     expect(posted(fetch, "/api/control/cancel")).toEqual({ id: "handle-1" }),
   );
@@ -131,10 +164,85 @@ it("posts the selected YAML and links #/runs only after run_id exists", async ()
     expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
   );
   fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
-  await screen.findByText(/启动请求已受理/);
+  await waitFor(() =>
+    expect(notify.success).toHaveBeenCalledWith(
+      "启动请求已受理",
+      expect.objectContaining({
+        id: vi.mocked(notify.loading).mock.results[1]?.value,
+      }),
+    ),
+  );
   expect(posted(fetch, "/api/control/start")).toEqual({
     config: "nested/run.yaml",
   });
+});
+
+it("links directly to scenario upload and restores configuration from navigation", async () => {
+  renderControl({ control_enabled: true, grafana_url: null });
+  expect(screen.getByRole("link", { name: "上传场景" })).toHaveAttribute(
+    "href",
+    "#/settings?tab=scenarios",
+  );
+  await screen.findByRole("option", { name: "nested/run.yaml" });
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+    target: { value: "nested/run.yaml" },
+  });
+  await waitFor(() =>
+    expect(window.location.hash).toContain("config=nested%2Frun.yaml"),
+  );
+  await act(async () => {
+    window.history.pushState(null, "", "#/control");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(screen.getByRole("combobox", { name: "测试配置" })).toHaveValue("");
+  expect(screen.queryByText("preview-model")).not.toBeInTheDocument();
+});
+
+it("allows Escape to keep the identified test running before one explicit cancellation", async () => {
+  const fetch = renderControl({ control_enabled: true, grafana_url: null });
+  const cancel = await screen.findByRole("button", { name: "取消测试" });
+  fireEvent.click(cancel);
+  const confirmation = screen.getByRole("group", {
+    name: "取消 nested/run.yaml",
+  });
+  expect(confirmation).toHaveTextContent("已经产生的结果仍可查看");
+  fireEvent.keyDown(screen.getByRole("button", { name: "确认取消" }), {
+    key: "Escape",
+  });
+  expect(
+    screen.queryByRole("button", { name: "确认取消" }),
+  ).not.toBeInTheDocument();
+  expect(cancel).toHaveFocus();
+  expect(
+    fetch.mock.calls.filter(([url]) =>
+      String(url).endsWith("/api/control/cancel"),
+    ),
+  ).toHaveLength(0);
+  expect(notify.loading).not.toHaveBeenCalled();
+  fireEvent.click(cancel);
+  fireEvent.click(screen.getByRole("button", { name: "继续运行" }));
+  expect(cancel).toHaveFocus();
+  expect(notify.loading).not.toHaveBeenCalled();
+  fireEvent.click(cancel);
+  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  await waitFor(() =>
+    expect(notify.success).toHaveBeenCalledWith(
+      "取消请求已提交",
+      expect.objectContaining({
+        id: vi.mocked(notify.loading).mock.results[0]?.value,
+      }),
+    ),
+  );
+  await waitFor(() => expect(cancel).toHaveFocus());
+  expect(
+    fetch.mock.calls.filter(([url]) =>
+      String(url).endsWith("/api/control/cancel"),
+    ),
+  ).toHaveLength(1);
+  expect(screen.getByRole("link", { name: "查看测试结果" })).toHaveAttribute(
+    "href",
+    "#/runs/run-2",
+  );
 });
 
 it("shows the server reason and does not claim success when start is refused", async () => {
@@ -184,6 +292,286 @@ it("shows the server reason and does not claim success when start is refused", a
   );
   expect(screen.getByText("result root is not writable")).toBeInTheDocument();
   expect(screen.queryByText(/启动请求已受理/)).not.toBeInTheDocument();
+  expect(notify.error).toHaveBeenCalledWith(
+    "未能确认启动请求",
+    expect.objectContaining({
+      id: vi.mocked(notify.loading).mock.results[0]?.value,
+      description: expect.stringContaining("run.yaml"),
+    }),
+  );
+});
+
+it("updates one start notification and blocks duplicate submissions while awaiting acceptance", async () => {
+  let accept!: (response: Response) => void;
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) =>
+      url.pathname === "/api/control/start"
+        ? new Promise<Response>((resolve) => {
+            accept = resolve;
+          })
+        : undefined,
+  );
+  await screen.findByRole("option", { name: "nested/run.yaml" });
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "nested/run.yaml" },
+  });
+  await screen.findByText("preview-model");
+  const button = screen.getByRole("button", { name: "启动测试" });
+  await waitFor(() => expect(button).toBeEnabled());
+  const form = button.closest("form")!;
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  await waitFor(() => expect(notify.loading).toHaveBeenCalledTimes(1));
+  expect(notify.success).not.toHaveBeenCalled();
+  expect(button).toBeDisabled();
+  expect(
+    fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
+  ).toHaveLength(1);
+  await act(async () =>
+    accept(new Response(JSON.stringify({ id: "handle-new" }))),
+  );
+  await waitFor(() =>
+    expect(notify.success).toHaveBeenCalledWith(
+      "启动请求已受理",
+      expect.objectContaining({
+        id: vi.mocked(notify.loading).mock.results[0]?.value,
+        description: expect.stringContaining("handle-new"),
+      }),
+    ),
+  );
+  expect(screen.queryByText("测试已成功完成")).not.toBeInTheDocument();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("keeps cancellation error identity readable and permits a fresh confirmed retry", async () => {
+  let attempts = 0;
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) => {
+      if (url.pathname !== "/api/control/cancel") return;
+      attempts += 1;
+      return attempts === 1
+        ? new Response("process handle not owned by this service", {
+            status: 404,
+          })
+        : new Response(JSON.stringify({ cancel_requested: true }));
+    },
+  );
+  const cancel = await screen.findByRole("button", { name: "取消测试" });
+  fireEvent.click(cancel);
+  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "process handle not owned by this service",
+  );
+  expect(notify.error).toHaveBeenCalledWith(
+    "未能确认取消请求",
+    expect.objectContaining({
+      id: vi.mocked(notify.loading).mock.results[0]?.value,
+      description: expect.stringContaining("handle-1"),
+    }),
+  );
+  await waitFor(() => expect(cancel).toBeEnabled());
+  expect(cancel).toHaveFocus();
+  fireEvent.click(cancel);
+  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  await waitFor(() =>
+    expect(notify.success).toHaveBeenCalledWith(
+      "取消请求已提交",
+      expect.objectContaining({
+        id: vi.mocked(notify.loading).mock.results[1]?.value,
+        description: expect.stringContaining("最终状态"),
+      }),
+    ),
+  );
+  expect(
+    fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/cancel"),
+  ).toHaveLength(2);
+  const initialId = vi.mocked(notify.loading).mock.calls[0]?.[1]?.id;
+  expect(initialId).toEqual(expect.any(String));
+  expect(vi.mocked(notify.loading).mock.calls[1]?.[1]?.id).toBe(initialId);
+});
+
+it("uses the newly selected config for an explicit retry after start failure", async () => {
+  let attempts = 0;
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) => {
+      if (url.pathname === "/api/control/configs")
+        return new Response(
+          JSON.stringify({ configs: ["nested/run.yaml", "other.yaml"] }),
+        );
+      if (url.pathname !== "/api/control/start") return;
+      attempts += 1;
+      return attempts === 1
+        ? new Response("cannot execute perf-benchmark CLI", { status: 400 })
+        : new Response(JSON.stringify({ id: "handle-other" }));
+    },
+  );
+  await screen.findByRole("option", { name: "other.yaml" });
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "nested/run.yaml" },
+  });
+  await screen.findByText("preview-model");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await screen.findByRole("alert");
+  expect(vi.mocked(notify.error).mock.calls[0]?.[1]).toEqual(
+    expect.objectContaining({
+      description: expect.stringContaining("nested/run.yaml"),
+    }),
+  );
+  expect(vi.mocked(notify.error).mock.calls[0]?.[1]).not.toHaveProperty(
+    "action",
+  );
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "other.yaml" },
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await waitFor(() =>
+    expect(notify.success).toHaveBeenCalledWith(
+      "启动请求已受理",
+      expect.objectContaining({
+        description: expect.stringContaining("other.yaml"),
+      }),
+    ),
+  );
+  expect(
+    fetch.mock.calls
+      .filter(([url]) => url.pathname === "/api/control/start")
+      .map(([, init]) => JSON.parse(String(init?.body))),
+  ).toEqual([{ config: "nested/run.yaml" }, { config: "other.yaml" }]);
+  const initialId = vi.mocked(notify.loading).mock.calls[0]?.[1]?.id;
+  expect(initialId).toEqual(expect.any(String));
+  expect(vi.mocked(notify.loading).mock.calls[1]?.[1]).toEqual({
+    id: initialId,
+    description: "other.yaml",
+  });
+});
+
+it("keeps notification identities separate for distinct Control instances", async () => {
+  renderControl({ control_enabled: true, grafana_url: null });
+  fireEvent.click(await screen.findByRole("button", { name: "取消测试" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  await waitFor(() => expect(notify.success).toHaveBeenCalledTimes(1));
+  const firstId = vi.mocked(notify.loading).mock.calls[0]?.[1]?.id;
+  expect(firstId).toEqual(expect.any(String));
+  cleanup();
+  renderControl({ control_enabled: true, grafana_url: null });
+  fireEvent.click(await screen.findByRole("button", { name: "取消测试" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  await waitFor(() => expect(notify.success).toHaveBeenCalledTimes(2));
+  const secondId = vi.mocked(notify.loading).mock.calls[1]?.[1]?.id;
+  expect(secondId).toEqual(expect.any(String));
+  expect(secondId).not.toBe(firstId);
+});
+
+it("releases control buttons after POST acceptance while the jobs refresh is still pending", async () => {
+  let reads = 0;
+  let releaseRefresh!: (response: Response) => void;
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) => {
+      if (url.pathname !== "/api/control/jobs") return;
+      reads += 1;
+      if (reads > 1)
+        return new Promise<Response>((resolve) => {
+          releaseRefresh = resolve;
+        });
+    },
+  );
+  await screen.findByRole("option", { name: "nested/run.yaml" });
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "nested/run.yaml" },
+  });
+  await screen.findByText("preview-model");
+  const button = screen.getByRole("button", { name: "启动测试" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await waitFor(() => expect(reads).toBe(2));
+  try {
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(button).toHaveTextContent("启动测试");
+    expect(screen.getByRole("button", { name: "取消测试" })).toBeEnabled();
+    expect(
+      fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
+    ).toHaveLength(1);
+  } finally {
+    await act(async () =>
+      releaseRefresh(new Response(JSON.stringify({ jobs: [] }))),
+    );
+  }
+});
+
+it("keeps a pending control submission locked after leaving and remounting the page", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  let rejectStart!: (response: Response) => void;
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) =>
+      url.pathname === "/api/control/start"
+        ? new Promise<Response>((resolve) => {
+            rejectStart = resolve;
+          })
+        : undefined,
+    client,
+  );
+  await screen.findByRole("option", { name: "nested/run.yaml" });
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "nested/run.yaml" },
+  });
+  await screen.findByText("preview-model");
+  const initialButton = screen.getByRole("button", { name: "启动测试" });
+  await waitFor(() => expect(initialButton).toBeEnabled());
+  fireEvent.click(initialButton);
+  await waitFor(() => expect(initialButton).toBeDisabled());
+  cleanup();
+  const remountedFetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    undefined,
+    client,
+  );
+  await screen.findByText("preview-model");
+  try {
+    const button = screen.getByRole("button", { name: "正在启动…" });
+    expect(button).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("nested/run.yaml");
+    expect(screen.getByRole("button", { name: "取消测试" })).toBeDisabled();
+    fireEvent.submit(button.closest("form")!);
+    expect(
+      remountedFetch.mock.calls.filter(
+        ([url]) => url.pathname === "/api/control/start",
+      ),
+    ).toHaveLength(0);
+    expect(
+      fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
+    ).toHaveLength(1);
+  } finally {
+    await act(async () =>
+      rejectStart(
+        new Response("cannot execute perf-benchmark CLI", { status: 400 }),
+      ),
+    );
+  }
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+  );
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await waitFor(() =>
+    expect(
+      remountedFetch.mock.calls.filter(
+        ([url]) => url.pathname === "/api/control/start",
+      ),
+    ).toHaveLength(1),
+  );
 });
 
 function posted(fetch: ReturnType<typeof vi.fn>, path: string) {

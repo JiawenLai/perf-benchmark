@@ -1,4 +1,11 @@
-import { lazy, Suspense, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import { api, path, text, terminal, type Row, type Document } from "../api";
@@ -13,6 +20,7 @@ import {
 } from "../components";
 import MultiRunCharts from "../MultiRunCharts";
 import { comparisonPair } from "../multi-run-model";
+import { runListReturn } from "../workspace-navigation";
 import "../multi-run.css";
 import "../comparison-page.css";
 import ComparisonRules, {
@@ -78,7 +86,16 @@ function ComparisonTaskChooser({
   }
   const title = side === "baseline" ? "选择基准任务" : "选择候选任务";
   return (
-    <section className="compare-task-chooser" aria-label={title}>
+    <section
+      className="compare-task-chooser"
+      aria-label={title}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onClose();
+        }
+      }}
+    >
       <div className="compare-chooser-toolbar">
         <h2>{title}</h2>
         <form
@@ -91,6 +108,7 @@ function ComparisonTaskChooser({
           <label>
             <span className="compare-visually-hidden">查找任务</span>
             <input
+              autoFocus
               type="search"
               value={draft}
               placeholder="任务名称或 ID"
@@ -181,6 +199,14 @@ function ComparisonTaskChooser({
 
 export default function Compare() {
   const [params, setParams] = useSearchParams();
+  const chooserButtons = useRef<
+    Partial<Record<"baseline" | "candidate", HTMLButtonElement | null>>
+  >({});
+  const trialInputs = useRef<
+    Partial<Record<"baseline" | "candidate", HTMLSelectElement | null>>
+  >({});
+  const [focusTrials, setFocusTrials] = useState<string | null>(null);
+  const conclusion = useRef<HTMLDivElement>(null);
   const identity = params.toString();
   const { baseline, candidate } = comparisonPair(params);
   const ids = [...new Set([baseline, candidate].filter(Boolean))];
@@ -350,6 +376,74 @@ export default function Compare() {
     comparison.variables?.identity === identity ? comparison.error : null;
   const pending =
     comparison.variables?.identity === identity && comparison.isPending;
+  useLayoutEffect(() => {
+    if (!focusTrials) return;
+    const cancelHandoff = () => setFocusTrials(null);
+    document.addEventListener("focusin", cancelHandoff, true);
+    document.addEventListener("pointerdown", cancelHandoff, true);
+    document.addEventListener("keydown", cancelHandoff, true);
+    return () => {
+      document.removeEventListener("focusin", cancelHandoff, true);
+      document.removeEventListener("pointerdown", cancelHandoff, true);
+      document.removeEventListener("keydown", cancelHandoff, true);
+    };
+  }, [focusTrials]);
+  useLayoutEffect(() => {
+    if (
+      focusTrials === identity &&
+      !chooserSide &&
+      !sourcesPending &&
+      !sourceError &&
+      !invalidTask
+    ) {
+      const side =
+        needsTrial(baseline) && !params.get("baseline_trial")
+          ? "baseline"
+          : needsTrial(candidate) && !params.get("candidate_trial")
+            ? "candidate"
+            : "baseline";
+      const input = trialInputs.current[side];
+      if (!input || (input.required && input.options.length < 2)) return;
+      input.focus();
+      setFocusTrials(null);
+    }
+  }, [
+    focusTrials,
+    chooserSide,
+    identity,
+    params,
+    sourcesPending,
+    sourceError,
+    invalidTask,
+  ]);
+  useEffect(() => {
+    if (data) conclusion.current?.focus();
+  }, [data]);
+  const blockingReason = pending
+    ? "正在核对条件并比较指标…"
+    : !baseline
+      ? "请选择基准任务，再选择候选任务。"
+      : !candidate
+        ? "请选择候选任务。"
+        : baseline === candidate
+          ? "基准与候选必须是两个不同任务。"
+          : rulesError
+            ? "比较规则无法读取，请重新设置比较指标。"
+            : invalidTask
+              ? "请更换尚未结束或身份无法确认的任务。"
+              : sourceError
+                ? "对照数据读取失败，请重新加载对照数据。"
+                : sourcesPending
+                  ? "正在读取任务与轮次…"
+                  : needsTrial(baseline) && !params.get("baseline_trial")
+                    ? "请选择基准轮次，再核对候选轮次。"
+                    : needsTrial(candidate) && !params.get("candidate_trial")
+                      ? "请选择候选轮次。"
+                      : optionsError
+                        ? "比较指标读取失败，请重新读取比较设置。"
+                        : optionsPending
+                          ? "正在读取可比较的指标与条件…"
+                          : "任务与轮次已就绪，可以比较；结论以条件和负载证据为准。";
   const change = (key: string, value: string) => {
     comparison.reset();
     const next = new URLSearchParams(params);
@@ -365,6 +459,16 @@ export default function Compare() {
     q.set("rules", JSON.stringify(next));
     setParams(q);
   };
+  const readiness = (
+    <p
+      id="comparison-readiness"
+      className="compare-readiness"
+      role="status"
+      aria-label="比较准备状态"
+    >
+      {blockingReason}
+    </p>
+  );
   return (
     <div className="compare-workspace">
       <header className="page-head compare-page-head">
@@ -372,10 +476,34 @@ export default function Compare() {
           <h1>任务对比</h1>
           <p className="muted">对齐测试条件，查看候选任务相对基准的变化。</p>
         </div>
-        <Link className="compare-back-link" to="/runs">
+        <Link className="compare-back-link" to={runListReturn(params)}>
           返回任务列表
         </Link>
       </header>
+      <ol className="compare-workflow" aria-label="比较流程">
+        {["选择任务", "确认轮次", "设置规则", "查看结论"].map(
+          (label, index) => {
+            const step =
+              !baseline || !candidate || baseline === candidate
+                ? 0
+                : missingTrial
+                  ? 1
+                  : data
+                    ? 3
+                    : 2;
+            return (
+              <li
+                key={label}
+                aria-current={step === index ? "step" : undefined}
+              >
+                <span aria-hidden="true">{index + 1}</span>
+                {label}
+              </li>
+            );
+          },
+        )}
+      </ol>
+      {(ids.length < 2 || missingTrial) && readiness}
       <section
         className="compare-roster"
         aria-label="对比任务"
@@ -400,6 +528,9 @@ export default function Compare() {
                 <div className="compare-run-actions">
                   {run?.status != null && <State value={run.status} />}
                   <button
+                    ref={(element) => {
+                      chooserButtons.current[side] = element;
+                    }}
                     className="compare-change-task"
                     type="button"
                     aria-expanded={chooserSide === side}
@@ -414,7 +545,9 @@ export default function Compare() {
               </div>
               {id ? (
                 <>
-                  <Link to={`/runs/${encodeURIComponent(id)}`}>
+                  <Link
+                    to={`/runs/${encodeURIComponent(id)}?${new URLSearchParams({ return_to: runListReturn(params) })}`}
+                  >
                     <strong>{runLabel(id)}</strong>
                   </Link>
                   <div className="identity" title={id}>
@@ -432,6 +565,9 @@ export default function Compare() {
                 <label className="compare-run-trial">
                   {side === "baseline" ? "基准轮次" : "候选轮次"}
                   <select
+                    ref={(element) => {
+                      trialInputs.current[side] = element;
+                    }}
                     form="comparison-rules"
                     aria-label={
                       side === "baseline"
@@ -469,7 +605,11 @@ export default function Compare() {
           key={chooserSide}
           side={chooserSide}
           selectedIds={ids}
-          onClose={() => setChooserSide(null)}
+          onClose={() => {
+            const side = chooserSide;
+            setChooserSide(null);
+            chooserButtons.current[side]?.focus();
+          }}
           onSelect={(row) => {
             const id = text(row.id);
             if (!terminal(row.status) || ids.includes(id)) return;
@@ -481,13 +621,14 @@ export default function Compare() {
             next.set(chooserSide, id);
             next.delete(chooserSide + "_trial");
             setParams(next);
-            setChooserSide(
+            const nextSide =
               chooserSide === "baseline" && !candidate
                 ? "candidate"
                 : chooserSide === "candidate" && !baseline
                   ? "baseline"
-                  : null,
-            );
+                  : null;
+            setChooserSide(nextSide);
+            if (!nextSide) setFocusTrials(next.toString());
           }}
         />
       )}
@@ -517,10 +658,6 @@ export default function Compare() {
       {ids.length >= 2 && (
         <section className="compare-form-section" aria-label="比较设置">
           <div className="compare-section-heading">
-            <div>
-              <h2>比较设置</h2>
-              <p className="muted">配置指标与允许变化的条件。</p>
-            </div>
             <button
               type="button"
               disabled={!baseline || !candidate}
@@ -543,128 +680,145 @@ export default function Compare() {
               交换基准与候选
             </button>
           </div>
-          <ErrorMessage error={rulesError} />
-          <ErrorMessage error={optionsError} />
-          <form
-            id="comparison-rules"
-            aria-busy={pending}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (
-                rulesError ||
-                invalidTask ||
-                sourceError ||
-                sourcesPending ||
-                optionsError ||
-                optionsPending ||
-                missingTrial ||
-                !baseline ||
-                !candidate ||
-                baseline === candidate
-              )
-                return;
-              comparison.mutate({
-                identity,
-                payload: {
-                  baseline,
-                  candidate,
-                  specification: {
-                    allowed_changes: (params.get("allowed_changes") || "")
-                      .split(",")
-                      .map((s) => s.trim())
-                      .filter(Boolean),
-                    ...(params.get("baseline_trial")
-                      ? { baseline_trial: params.get("baseline_trial") }
-                      : {}),
-                    ...(params.get("candidate_trial")
-                      ? { candidate_trial: params.get("candidate_trial") }
-                      : {}),
-                    metrics: rules.map(({ threshold, ...r }) => ({
-                      ...r,
-                      ...(threshold === ""
-                        ? {}
-                        : { max_regression_ratio: Number(threshold) }),
-                    })),
-                  },
-                },
-              });
-            }}
-          >
-            {missingTrial && (
-              <p className="notice" role="status">
-                此测试按轮次保存结果。请分别选择基准和候选轮次；选择后再检查负载与测试条件是否可比。
-              </p>
+          <details className="compare-rules-disclosure" open={!missingTrial}>
+            <summary>
+              {missingTrial ? "选齐两侧轮次后设置比较规则" : "比较规则"}
+              <span>指标与允许变化的条件</span>
+            </summary>
+            <ErrorMessage error={rulesError} />
+            <ErrorMessage error={optionsError} />
+            {optionsError && (
+              <button
+                type="button"
+                onClick={() =>
+                  void Promise.all(
+                    optionQueries.map((query) => query.refetch()),
+                  )
+                }
+              >
+                重新读取比较设置
+              </button>
             )}
-            <ComparisonRules
-              rules={rules}
-              catalogs={catalogs}
-              allowed={(params.get("allowed_changes") || "")
-                .split(",")
-                .map((name) => name.trim())
-                .filter(Boolean)}
-              onAllowed={(names) => change("allowed_changes", names.join(","))}
-              onEdit={edit}
-              onRemove={(i) => {
-                comparison.reset();
-                const next = new URLSearchParams(params);
-                next.set(
-                  "rules",
-                  JSON.stringify(rules.filter((_, index) => index !== i)),
-                );
-                setParams(next);
+            <form
+              id="comparison-rules"
+              aria-busy={pending}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (
+                  rulesError ||
+                  invalidTask ||
+                  sourceError ||
+                  sourcesPending ||
+                  optionsError ||
+                  optionsPending ||
+                  missingTrial ||
+                  !baseline ||
+                  !candidate ||
+                  baseline === candidate
+                )
+                  return;
+                comparison.mutate({
+                  identity,
+                  payload: {
+                    baseline,
+                    candidate,
+                    specification: {
+                      allowed_changes: (params.get("allowed_changes") || "")
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                      ...(params.get("baseline_trial")
+                        ? { baseline_trial: params.get("baseline_trial") }
+                        : {}),
+                      ...(params.get("candidate_trial")
+                        ? { candidate_trial: params.get("candidate_trial") }
+                        : {}),
+                      metrics: rules.map(({ threshold, ...r }) => ({
+                        ...r,
+                        ...(threshold === ""
+                          ? {}
+                          : { max_regression_ratio: Number(threshold) }),
+                      })),
+                    },
+                  },
+                });
               }}
             >
-              <p className="muted">
-                P99 表示 99%
-                的请求不超过该值，适合查看慢请求。退化上限填写比例，例如 0.05
-                表示 5%；留空只展示差异。
-              </p>
-              <div className="toolbar">
-                <button
-                  type="button"
-                  disabled={rules.length >= 4}
-                  onClick={() => {
-                    const next = [
-                      ...rules,
-                      {
-                        metric: "ttft",
-                        statistic: "p99",
-                        window: "overall",
-                        direction: "lower",
-                        threshold: "",
-                      },
-                    ];
+              <ComparisonRules
+                rules={rules}
+                catalogs={catalogs}
+                allowed={(params.get("allowed_changes") || "")
+                  .split(",")
+                  .map((name) => name.trim())
+                  .filter(Boolean)}
+                onAllowed={(names) =>
+                  change("allowed_changes", names.join(","))
+                }
+                onEdit={edit}
+                onRemove={(i) => {
+                  comparison.reset();
+                  const next = new URLSearchParams(params);
+                  next.set(
+                    "rules",
+                    JSON.stringify(rules.filter((_, index) => index !== i)),
+                  );
+                  setParams(next);
+                }}
+              >
+                <p className="muted">
+                  P99 表示 99%
+                  的请求不超过该值，适合查看慢请求。退化上限填写比例，例如 0.05
+                  表示 5%；留空只展示差异。
+                </p>
+                <div className="toolbar">
+                  {!missingTrial && readiness}
+                  <button
+                    type="button"
+                    disabled={rules.length >= 4}
+                    onClick={() => {
+                      const next = [
+                        ...rules,
+                        {
+                          metric: "ttft",
+                          statistic: "p99",
+                          window: "overall",
+                          direction: "lower",
+                          threshold: "",
+                        },
+                      ];
 
-                    const q = new URLSearchParams(params);
-                    q.set("rules", JSON.stringify(next));
-                    setParams(q);
-                    comparison.reset();
-                  }}
-                >
-                  添加比较指标
-                </button>
-                <button
-                  className="primary"
-                  aria-busy={pending}
-                  disabled={
-                    pending ||
-                    !!rulesError ||
-                    !baseline ||
-                    !candidate ||
-                    baseline === candidate ||
-                    !!sourceError ||
-                    invalidTask ||
-                    sourcesPending ||
-                    !!optionsError ||
-                    optionsPending ||
-                    missingTrial
-                  }
-                >
-                  比较结果
-                </button>
-              </div>
-            </ComparisonRules>
-          </form>
+                      const q = new URLSearchParams(params);
+                      q.set("rules", JSON.stringify(next));
+                      setParams(q);
+                      comparison.reset();
+                    }}
+                  >
+                    添加比较指标
+                  </button>
+                  <button
+                    className="primary"
+                    aria-describedby="comparison-readiness"
+                    aria-busy={pending}
+                    disabled={
+                      pending ||
+                      !!rulesError ||
+                      !baseline ||
+                      !candidate ||
+                      baseline === candidate ||
+                      !!sourceError ||
+                      invalidTask ||
+                      sourcesPending ||
+                      !!optionsError ||
+                      optionsPending ||
+                      missingTrial
+                    }
+                  >
+                    比较结果
+                  </button>
+                </div>
+              </ComparisonRules>
+            </form>
+          </details>
         </section>
       )}
       {pending && (
@@ -676,8 +830,13 @@ export default function Compare() {
       {data && (
         <>
           <div
+            ref={conclusion}
+            role="region"
+            aria-label="比较结论"
+            tabIndex={-1}
             className={`notice ${data.directly_comparable ? "success" : "warning"}`}
           >
+            <h2>比较结论</h2>
             {data.directly_comparable
               ? "测试条件满足比较要求，可以直接比较。"
               : "测试条件尚未满足直接比较要求，请先查看下方的条件差异。"}{" "}

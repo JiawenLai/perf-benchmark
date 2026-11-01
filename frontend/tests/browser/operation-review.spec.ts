@@ -8,9 +8,12 @@ test("Operation review task list filters and refreshes real task summaries", asy
     page.getByRole("table", { name: "测试任务列表", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: /新建|启动|对比/ })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.locator("main").getByRole("link", { name: "开始测试", exact: true }),
+  ).toHaveAttribute("href", "#/control");
+  await expect(
+    page.locator("main").getByRole("link", { name: "对比结果", exact: true }),
+  ).toHaveAttribute("href", /#\/compare\?return_to=/);
   const status = page.getByRole("combobox", { name: "状态", exact: true });
   await expect(status).toHaveCSS("appearance", "none");
   expect((await status.boundingBox())!.height).toBeGreaterThanOrEqual(40);
@@ -114,7 +117,7 @@ test("Operation review clipboard denial gives feedback and can be retried", asyn
   });
   await page.getByRole("button", { name: "复制任务编号", exact: true }).click();
   await expect(
-    page.getByRole("status").filter({ hasText: "已复制" }),
+    page.getByTestId("operation-toast").filter({ hasText: "已复制" }),
   ).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
@@ -140,7 +143,7 @@ test("Operation review task menu copies the selected task ID with success feedba
   await page.getByRole("button", { name: "复制任务编号", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-copied", "edges-64");
   await expect(
-    page.getByRole("status").filter({ hasText: "已复制" }),
+    page.getByTestId("operation-toast").filter({ hasText: "已复制" }),
   ).toBeVisible();
 });
 

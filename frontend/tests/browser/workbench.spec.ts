@@ -1406,7 +1406,9 @@ test("terminal manual refresh covers visible queries and comparison starts from 
     .selectOption(trial);
   await page.getByText("任务信息", { exact: true }).click();
   await page.getByRole("link", { name: "比较结果 ↗", exact: true }).click();
-  await expect(page).toHaveURL(/#\/compare\?baseline=edges-64$/);
+  await expect(page).toHaveURL(
+    /#\/compare\?baseline=edges-64&return_to=%2Fruns$/,
+  );
   await expect(
     page.getByRole("region", { name: "对比任务", exact: true }),
   ).toContainText("基准任务");

@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import CopyButton from "../CopyButton";
+import { runListReturn } from "../workspace-navigation";
 import {
   Link,
   useNavigate,
@@ -163,7 +164,7 @@ export default function Run({
   const query = Object.fromEntries(params);
   const detailScope = new URLSearchParams(
     Object.entries(query).filter(([key]) =>
-      ["trial", "from", "to"].includes(key),
+      ["trial", "from", "to", "return_to"].includes(key),
     ),
   );
   useEffect(() => {
@@ -578,7 +579,7 @@ export default function Run({
       <header className="desk-header">
         <div className="desk-identity">
           <div className="run-breadcrumb">
-            <Link to="/runs">测试中心</Link>
+            <Link to={runListReturn(params)}>测试中心</Link>
             <RunSwitcher id={id} name={row ? text(row.name) : undefined} />
           </div>
           <div className="desk-title">
@@ -614,7 +615,9 @@ export default function Run({
             <div className="run-task-menu">
               <span className="identity">{id}</span>
               <CopyButton key={id} value={id} label="复制任务编号" />
-              <Link to={`/compare?${new URLSearchParams({ baseline: id })}`}>
+              <Link
+                to={`/compare?${new URLSearchParams({ baseline: id, return_to: runListReturn(params) })}`}
+              >
                 比较结果 ↗
               </Link>
             </div>

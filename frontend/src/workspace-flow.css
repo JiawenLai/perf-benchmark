@@ -1,0 +1,288 @@
+/* Hallmark · theme: Cobalt (kept brand) · shape: app screen · scope: app · redesign: full · signature: continuous task workspace */
+/* Critique: secondary controls and navigation yield to the active task; explicit scope and feedback keep each operation recoverable. */
+/* Hallmark · finish-review: subagent · ship · desktop, laptop, phone and setup full-page screenshots checked. */
+/* Hallmark · waive 49b · real task names wrap to at most two lines at 320px · readable source identities are preserved instead of truncating their meaning. */
+/* Hallmark · dismissed 56 · the flagged th cells are adjacent columns in one independently scrolling table; inspected cells do not overlap vertically. */
+/* Hallmark · dropped /settings · the upload link now opens the same settings route directly at tab=scenarios, as approved. */
+/* Hallmark · dropped /runs/, /compare? · existing task and compare links retain their destinations and add the approved return_to query context. */
+/* Hallmark · dropped onChange=, onAllowed=, onClose= · approved URL state, explicit filter application and keyboard focus replace these source handler expressions; behavior remains covered by regression tests. */
+/* Hallmark · dropped onClick=, onSelect= · list reset and task selection use the approved URL context and focus handoff; their original user actions remain available and tested. */
+/* Hallmark · dropped 比较设置, 99%, 0.05, 5% · the initial comparison step now collapses the complete rule form and its examples until rounds are selected; all fields remain available. */
+/* Hallmark · answered F7 · shared controls deliberately retain the homepage palette while work pages use a flatter hierarchy. */
+.workbench-page.menu-workspace {
+  --wb-control-line: var(--cobalt-muted);
+}
+
+.workbench-page.menu-workspace :is(h1, h2, h3) {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.workbench-page.menu-workspace .function-heading {
+  min-height: 56px;
+  gap: 16px;
+  padding-block: 8px;
+}
+
+.workbench-page.menu-workspace .function-heading .page-back {
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  color: var(--wb-muted);
+  font-family: var(--wb-font-body);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.workbench-page.menu-workspace .function-heading .page-back:hover {
+  color: var(--wb-accent);
+}
+
+.workbench-page.menu-workspace .function-name {
+  padding-left: 16px;
+  border-left: 1px solid var(--wb-line);
+  font: 400 13px/20px var(--wb-font-body);
+}
+
+.workbench-page .workspace-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.workbench-page .workspace-shortcuts a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--wb-muted);
+  font: 500 13px/20px var(--wb-font-body);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.workbench-page .workspace-shortcuts a:is(:hover, [aria-current="page"]) {
+  color: var(--wb-accent);
+}
+
+.workbench-page .workspace-link-compact {
+  display: none;
+}
+
+.workbench-page.menu-workspace
+  :is(button, .button):not(.primary):not([aria-pressed="true"]):not(
+    [aria-selected="true"]
+  ) {
+  box-shadow: none;
+  transform: none;
+  font-family: var(--wb-font-body);
+}
+
+.workbench-page.menu-workspace
+  :is(button, .button):not(.primary):hover:not(:disabled) {
+  background: var(--wb-surface-muted);
+  transform: none;
+  box-shadow: none;
+}
+
+.workbench-page.menu-workspace :is(button, .button):active:not(:disabled) {
+  transform: none;
+}
+
+.workbench-page.menu-workspace :is(button, .button):disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.workbench-page.menu-workspace .workbench-main :is(input, select, textarea),
+.workbench-page.menu-workspace .workbench-main select {
+  border-color: var(--wb-control-line);
+  box-shadow: none;
+  font-family: var(--wb-font-body);
+  font-weight: 400;
+}
+
+.workbench-page.menu-workspace .task-search {
+  border-color: var(--wb-control-line);
+}
+
+.workbench-page.menu-workspace .workbench-main select:hover:not(:disabled) {
+  background-color: var(--wb-surface-muted);
+  box-shadow: none;
+}
+
+.workbench-page.menu-workspace
+  :is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 3px;
+}
+
+.workbench-page.menu-workspace .task-page-nav {
+  gap: 24px;
+  margin-block: 0 8px;
+  padding: 0;
+  border-bottom: 1px solid var(--wb-line);
+  overflow-y: clip;
+}
+
+.workbench-page.menu-workspace .task-page-nav a {
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  font-family: var(--wb-font-body);
+}
+
+.workbench-page.menu-workspace .task-page-nav a[aria-current="page"] {
+  border-bottom-color: var(--wb-accent);
+  color: var(--wb-accent);
+}
+
+.workbench-page.menu-workspace .run-desk .desk-header {
+  padding: 4px 0 16px;
+  border: 0;
+  border-bottom: 1px solid var(--wb-line);
+  border-radius: 0;
+}
+
+.workbench-page.menu-workspace .desk-title h1 {
+  text-wrap: balance;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.workbench-page.menu-workspace .run-desk .desk-run-totals strong {
+  font-size: 20px;
+}
+
+.workbench-page.menu-workspace .request-filter-workspace {
+  background: var(--wb-surface);
+}
+
+.workbench-page.menu-workspace .desk-detail-filter {
+  background: var(--wb-surface);
+}
+
+@media (max-width: 700px) {
+  .workbench-page.menu-workspace .function-heading {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .workbench-page .workspace-shortcuts {
+    gap: 4px;
+    margin-left: auto;
+  }
+
+  .workbench-page .workspace-shortcuts a {
+    min-height: 44px;
+    min-width: 40px;
+    justify-content: center;
+    padding-inline: 4px;
+  }
+
+  .workbench-page .workspace-link-compact {
+    display: inline;
+  }
+
+  .workbench-page .workspace-link-full,
+  .workbench-page.menu-workspace .function-name {
+    display: none;
+  }
+
+  .workbench-page.menu-workspace .task-page-nav {
+    gap: 20px;
+  }
+
+  .workbench-page.menu-workspace .desk-header .desk-identity {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .workbench-page.menu-workspace .run-desk .desk-run-totals strong {
+    font-size: 18px;
+  }
+
+  .workbench-page.menu-workspace .task-list .table-scroll {
+    max-height: none;
+    overflow: visible;
+    border: 0;
+  }
+
+  .workbench-page.menu-workspace .task-table,
+  .workbench-page.menu-workspace .task-table tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .workbench-page.menu-workspace .task-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: clip;
+    clip-path: inset(50%);
+  }
+
+  .workbench-page.menu-workspace .task-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 12px;
+    padding-block: 16px;
+    border-bottom: 1px solid var(--wb-line);
+  }
+
+  .workbench-page.menu-workspace .task-table tbody td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+
+  .workbench-page.menu-workspace .task-table td:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .workbench-page.menu-workspace .task-table td:nth-child(3) {
+    grid-column: span 2;
+    align-self: center;
+    text-align: right;
+  }
+
+  .workbench-page.menu-workspace .task-table td:nth-child(n + 4)::before {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--wb-muted);
+    font: 400 12px/20px var(--wb-font-body);
+  }
+
+  .workbench-page.menu-workspace .task-table td:nth-child(4)::before {
+    content: "成功请求";
+  }
+
+  .workbench-page.menu-workspace .task-table td:nth-child(5)::before {
+    content: "失败请求";
+  }
+
+  .workbench-page.menu-workspace .task-table td:nth-child(6)::before {
+    content: "取消请求";
+  }
+
+  .workbench-page.menu-workspace .task-table td[colspan] {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench-page.menu-workspace :is(button, .button, .task-page-nav a) {
+    transition: none;
+  }
+}

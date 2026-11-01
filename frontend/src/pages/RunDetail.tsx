@@ -20,6 +20,7 @@ import RunSwitcher from "../RunSwitcher";
 import TimeRangeForm from "../TimeRangeForm";
 import { trialLabel } from "../labels";
 import TracePane from "../TracePane";
+import { runListReturn } from "../workspace-navigation";
 import "../run-desk.css";
 import "../task-detail.css";
 
@@ -32,6 +33,13 @@ const SECTIONS = [
   ["nsight", "Nsight"],
 ] as const;
 const PANELS: Record<string, number> = { logs: 95, profiling: 96, nsight: 85 };
+const RESOURCE_GUIDANCE: Record<string, string> = {
+  service:
+    "查看看板「2 · 推理服务」及服务补充分区，结合等待队列、缓存和采集状态排查。",
+  gpu: "查看看板「3 · GPU 与互联」分区，结合利用率、显存和互联观测排查；资源观测可能包含其他业务。",
+  client:
+    "查看看板「5 · 压测客户端」及生命周期分区，结合工具资源、持久化和采集状态排查。",
+};
 
 export default function RunDetail({
   kind,
@@ -85,6 +93,7 @@ export default function RunDetail({
   sceneScope.set("panel", "scene");
   const section =
     SECTIONS.find(([key]) => key === query.section)?.[0] || "service";
+  const resourceDirection = !query.source && RESOURCE_GUIDANCE[section];
   let relative = query.source || row?.run_url;
   if (!query.source && typeof relative === "string" && PANELS[section]) {
     const selected = new URL(relative, "http://workbench.invalid");
@@ -101,6 +110,39 @@ export default function RunDetail({
         params,
         id,
       );
+  const fullDashboardUrl = expired
+    ? undefined
+    : grafanaLink(
+        settings?.grafana_url,
+        row?.run_url,
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        params,
+        id,
+      );
+  const selectedTrial = trials.data?.items?.find(
+    (trial) => trial.trial_id === query.trial,
+  );
+  let diagnosticRange:
+    { from?: string | number; to?: string | number } | undefined;
+  if (kind === "diagnostics" && diagnosticUrl) {
+    const effectiveUrl = new URL(diagnosticUrl, window.location.href);
+    // grafanaLink has validated Explore panes and applied explicit time overrides.
+    diagnosticRange = effectiveUrl.pathname.endsWith("/explore")
+      ? (JSON.parse(effectiveUrl.searchParams.get("panes")!).workbench.range ??
+        {})
+      : {
+          from: effectiveUrl.searchParams.get("from") ?? undefined,
+          to: effectiveUrl.searchParams.get("to") ?? undefined,
+        };
+  }
+  const scopeFrom = diagnosticRange
+    ? (diagnosticRange.from ?? "看板默认开始")
+    : query.from || (numeric(row?.start_ms) ?? "测试开始（时间未记录）");
+  const scopeTo = diagnosticRange
+    ? (diagnosticRange.to ?? "看板默认结束")
+    : query.to ||
+      (numeric(row?.end_ms) ??
+        (row && !terminal(row.status) ? "now" : "测试结束（时间未记录）"));
   return (
     <div className="run-desk desk-detail-page">
       <header className="desk-header">
@@ -113,6 +155,7 @@ export default function RunDetail({
             <Link to={`/runs/${encodeURIComponent(id)}?${back}`}>
               ← 返回工作台
             </Link>
+            <Link to={runListReturn(params)}>返回测试列表</Link>
             <small className="muted">{row ? text(row.name) : id}</small>
           </div>
         </div>
@@ -142,6 +185,24 @@ export default function RunDetail({
       </nav>
       <ErrorMessage error={run.error} />
       <ErrorMessage error={trials.error} />
+      <section className="desk-diagnostic-scope" aria-label="当前排查范围">
+        <p>
+          <strong>{row ? text(row.name) : id}</strong>
+          {" · "}
+          {query.trial
+            ? text(selectedTrial?.name ?? query.trial)
+            : "全部测试轮次"}
+          {" · "}
+          {scopeFrom} → {scopeTo === "now" ? "当前时间" : scopeTo}
+        </p>
+        <small className="identity">
+          Run：{id}
+          {query.trial ? ` · Trial：${query.trial}` : " · Trial：全部"} ·
+          {diagnosticRange
+            ? "时段跟随当前诊断入口；数字为毫秒时间戳"
+            : "时间为毫秒时间戳"}
+        </small>
+      </section>
       <details className="desk-detail-filter">
         <summary>轮次与精确时段</summary>
         <TimeRangeForm
@@ -199,10 +260,35 @@ export default function RunDetail({
               );
             })}
           </nav>
-          <p className="muted">
-            完整看板保留服务、缓存、投机、GPU、客户端与链路诊断。服务、GPU
-            和工具自身位于看板的对应分区；日志和性能分析可单独展开。
-          </p>
+          <section
+            className="desk-diagnostic-direction"
+            aria-label="排查方向说明"
+            aria-live="polite"
+          >
+            <div>
+              <h2>
+                {query.source
+                  ? "所选诊断入口"
+                  : `${SECTIONS.find(([key]) => key === section)?.[1]}${resourceDirection ? "排查方向" : "诊断"}`}
+              </h2>
+              <p className="muted">
+                {query.source
+                  ? "下方保留从请求或趋势进入的诊断入口。可打开完整看板继续查看其他诊断。"
+                  : resourceDirection ||
+                    "下方单独展开所选诊断面板，数据可用性以采集状态为准。"}
+              </p>
+              {resourceDirection && (
+                <p className="muted">
+                  下方显示完整看板。当前看板未提供整段分区的独立入口，选择排查方向会更新此处指引；请在完整看板中查看上述分区。
+                </p>
+              )}
+            </div>
+            {fullDashboardUrl && (
+              <a href={fullDashboardUrl} target="_blank" rel="noreferrer">
+                打开完整 Grafana 看板 ↗
+              </a>
+            )}
+          </section>
           <DiagnosticScopeNote sessionId={query.session_id || undefined} />
           <DiagnosticFrame
             url={diagnosticUrl}

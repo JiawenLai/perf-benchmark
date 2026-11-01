@@ -11,6 +11,7 @@ import {
 import { metricLabel, statisticLabel, windowLabel } from "./labels";
 import { LOAD_AXES, formatResultNumber } from "./result-dashboard-model";
 import { axisValue, metricOptions, trialLoadAxis } from "./metric-options";
+import { notify } from "./operation-feedback";
 import "./workbench-analysis.css";
 
 export default function MetricExplorer({
@@ -133,34 +134,47 @@ export default function MetricExplorer({
     ...new Set([...choices.map((o) => o.statistic), ...stats]),
   ];
   const exportTable = () => {
-    const keys = ["load:" + axis, ...columns];
-    const header = ["Trial", "状态", chartTitle, ...columns];
-    const records = visible.map((t) => [
-      String(t.name ?? t.trial_id),
-      String(t.status),
-      ...keys.map((key) => {
-        const v = axisValue(rows, t, key);
-        return v.value === null
-          ? "不可用：" + v.reason
-          : String(v.value) + " " + v.unit;
-      }),
-    ]);
-    const quote = (value: string) =>
-      '"' +
-      (/^[=+@-]/.test(value) ? "'" : "") +
-      value.replaceAll('"', '""') +
-      '"';
-    const csv = [header, ...records]
-      .map((row) => row.map(quote).join(","))
-      .join("\r\n");
-    const url = URL.createObjectURL(
-      new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "trial-results.csv";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    let url: string | undefined;
+    try {
+      const keys = ["load:" + axis, ...columns];
+      const header = ["Trial", "状态", chartTitle, ...columns];
+      const records = visible.map((t) => [
+        String(t.name ?? t.trial_id),
+        String(t.status),
+        ...keys.map((key) => {
+          const v = axisValue(rows, t, key);
+          return v.value === null
+            ? "不可用：" + v.reason
+            : String(v.value) + " " + v.unit;
+        }),
+      ]);
+      const quote = (value: string) =>
+        '"' +
+        (/^[=+@-]/.test(value) ? "'" : "") +
+        value.replaceAll('"', '""') +
+        '"';
+      const csv = [header, ...records]
+        .map((row) => row.map(quote).join(","))
+        .join("\r\n");
+      url = URL.createObjectURL(
+        new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "trial-results.csv";
+      link.click();
+      notify.success("已发起表格下载");
+    } catch {
+      notify.error("表格导出失败", {
+        description:
+          "请在当前表格中重新点击导出；若仍无法下载，请检查浏览器的下载权限。",
+      });
+    } finally {
+      if (url) {
+        const downloadUrl = url;
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      }
+    }
   };
   const toggle = (key: string, list: string[], name: string) =>
     onChange({

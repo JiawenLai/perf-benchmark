@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import "@testing-library/jest-dom/vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -205,6 +207,7 @@ function setup(
   options: {
     catalog?: (query: URLSearchParams) => Document;
     status?: string;
+    beforeResponse?: (url: URL) => Promise<void>;
   } = {},
 ) {
   const calls: string[] = [];
@@ -214,6 +217,7 @@ function setup(
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input));
       calls.push(url.pathname + url.search);
+      if (options.beforeResponse) await options.beforeResponse(url);
       if (url.pathname === "/api/compare") {
         posts.push(JSON.parse(String(init?.body)));
         return new Response(
@@ -301,6 +305,154 @@ function setup(
 }
 
 describe("comparison workspace", () => {
+  for (const delayedEndpoint of ["trials", "metrics"]) {
+    it(`waits for delayed ${delayedEndpoint} before handing focus to usable trial choices`, async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      setup("/compare", "", {
+        beforeResponse: (url) =>
+          url.pathname.endsWith("/" + delayedEndpoint)
+            ? gate
+            : Promise.resolve(),
+      });
+      fireEvent.click(
+        await screen.findByRole("button", { name: "选用 模型 A (a)" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "选用 模型 B (b)" }),
+      );
+      await screen.findByText("模型 B", { selector: ".compare-run strong" });
+      const baselineTrial = screen.getByLabelText("基准结果测试轮次");
+      const focusedWhileLoading = document.activeElement === baselineTrial;
+      await act(async () => {
+        release();
+        await gate;
+      });
+      expect(focusedWhileLoading).toBe(false);
+      await waitFor(() => expect(baselineTrial).toHaveFocus());
+      expect(baselineTrial).toBeRequired();
+      expect(within(baselineTrial).getAllByRole("option")).toHaveLength(3);
+    });
+  }
+
+  it("does not move focus after the user continues elsewhere while trial choices load", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setup("/compare", "", {
+      beforeResponse: (url) =>
+        url.pathname.endsWith("/trials") ? gate : Promise.resolve(),
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "选用 模型 A (a)" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "选用 模型 B (b)" }),
+    );
+    await screen.findByText("模型 B", { selector: ".compare-run strong" });
+    const chosen = screen.getByRole("button", { name: "更换候选任务" });
+    act(() => chosen.focus());
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() =>
+      expect(
+        within(screen.getByLabelText("基准结果测试轮次")).getAllByRole(
+          "option",
+        ),
+      ).toHaveLength(3),
+    );
+    expect(chosen).toHaveFocus();
+  });
+  it("keeps rules folded until both required trials are chosen and preserves manual access", async () => {
+    const { posts } = setup("/compare?baseline=a&candidate=b");
+    await screen.findByText("模型 A", { selector: ".compare-run strong" });
+    const summary = await screen.findByText("选齐两侧轮次后设置比较规则");
+    const disclosure = summary.closest("details")!;
+    await waitFor(() => expect(disclosure).not.toHaveAttribute("open"));
+    expect(screen.getByRole("group", { name: "比较指标 1" })).not.toBeVisible();
+    expect(
+      screen.getByRole("status", { name: "比较准备状态" }),
+    ).toHaveTextContent("选择基准轮次");
+    fireEvent.click(summary);
+    expect(disclosure).toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "比较结果" })).toBeDisabled();
+    fireEvent.click(summary);
+    expect(disclosure).not.toHaveAttribute("open");
+    fireEvent.change(screen.getByLabelText("基准结果测试轮次"), {
+      target: { value: "a1" },
+    });
+    expect(disclosure).not.toHaveAttribute("open");
+    fireEvent.change(screen.getByLabelText("待比较结果测试轮次"), {
+      target: { value: "b1" },
+    });
+    await waitFor(() => expect(disclosure).toHaveAttribute("open"));
+    expect(screen.getByRole("group", { name: "比较指标 1" })).toBeVisible();
+    expect(posts).toEqual([]);
+  });
+  it("hands focus from task selection to the candidate, trials, and back to its opener", async () => {
+    setup("/compare?return_to=%2Fruns%3Fstatus%3Dfailed%26page%3D2");
+    expect(screen.getByRole("link", { name: "返回任务列表" })).toHaveAttribute(
+      "href",
+      "/runs?status=failed&page=2",
+    );
+    expect(
+      screen.getByRole("status", { name: "比较准备状态" }),
+    ).toHaveTextContent("选择基准任务");
+    const search = screen.getByRole("searchbox", { name: "查找任务" });
+    expect(search).toHaveFocus();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "选用 模型 A (a)" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("searchbox", { name: "查找任务" })).toHaveFocus(),
+    );
+    expect(
+      screen.getByRole("region", { name: "选择候选任务" }),
+    ).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "选用 模型 B (b)" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("基准结果测试轮次")).toHaveFocus(),
+    );
+    expect(
+      screen.getByRole("status", { name: "比较准备状态" }),
+    ).toHaveTextContent("选择基准轮次");
+    fireEvent.click(screen.getByRole("button", { name: "更换候选任务" }));
+    fireEvent.keyDown(screen.getByRole("region", { name: "选择候选任务" }), {
+      key: "Escape",
+    });
+    expect(
+      screen.queryByRole("region", { name: "选择候选任务" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "更换候选任务" })).toHaveFocus();
+  });
+
+  it("focuses the comparison conclusion and clears it after rule inputs change", async () => {
+    const { posts } = setup(
+      "/compare?baseline=a&candidate=b&baseline_trial=a1&candidate_trial=b1",
+    );
+    const compare = screen.getByRole("button", { name: "比较结果" });
+    await waitFor(() => expect(compare).toBeEnabled());
+    expect(
+      screen.getByRole("status", { name: "比较准备状态" }),
+    ).toHaveTextContent("可以比较");
+    fireEvent.click(compare);
+    const conclusion = await screen.findByRole("region", { name: "比较结论" });
+    await waitFor(() => expect(conclusion).toHaveFocus());
+    expect(posts).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "添加比较指标" }));
+    expect(
+      screen.queryByRole("region", { name: "比较结论" }),
+    ).not.toBeInTheDocument();
+    expect(posts).toHaveLength(1);
+  });
+
   it("loads official names on a direct link and requires a Trial when no Run aggregate exists", async () => {
     const { calls, posts } = setup("/compare?runs=a,b");
     await screen.findByText("模型 A", { selector: ".compare-run strong" });
@@ -309,7 +461,11 @@ describe("comparison workspace", () => {
     ).toBeTruthy();
     expect(calls).toContain("/api/runs/a");
     expect(calls).toContain("/api/runs/b");
-    await screen.findByText(/此测试按轮次保存结果/);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("status", { name: "比较准备状态" }),
+      ).toHaveTextContent("选择基准轮次"),
+    );
     const compareForm = (
       screen.getByRole("button", { name: "比较结果" }) as HTMLButtonElement
     ).form;
@@ -495,7 +651,11 @@ describe("comparison workspace", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "选用 模型 C (c)" }),
     );
-    await screen.findByText(/此测试按轮次保存结果/);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("status", { name: "比较准备状态" }),
+      ).toHaveTextContent("选择候选轮次"),
+    );
     expect(
       (screen.getByLabelText("基准结果测试轮次") as HTMLSelectElement).value,
     ).toBe("a1");

@@ -1,0 +1,276 @@
+import { afterEach, expect, it, vi } from "vitest";
+import "@testing-library/jest-dom/vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MemoryRouter,
+  Routes,
+  Route,
+  Link,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+import Preferences from "../src/pages/Preferences";
+import {
+  DEFAULT_DISPLAY,
+  useDisplayPreferences,
+} from "../src/display-preferences";
+
+const { notify } = vi.hoisted(() => ({
+  notify: {
+    loading: vi.fn(() => "settings-upload"),
+    success: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+  },
+}));
+vi.mock("../src/operation-feedback", () => ({ notify }));
+
+const clients: QueryClient[] = [];
+afterEach(() => {
+  cleanup();
+  clients.forEach((client) => client.clear());
+  clients.length = 0;
+  localStorage.clear();
+  sessionStorage.clear();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function Context() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { preferences } = useDisplayPreferences();
+  return (
+    <>
+      <output aria-label="页面地址">
+        {location.pathname + location.search}
+      </output>
+      <output aria-label="正式现场行数">{preferences.scene.rows}</output>
+      <button onClick={() => navigate(-1)}>返回上一页</button>
+      <Link to="/other">离开设置</Link>
+    </>
+  );
+}
+
+function setup(path = "/settings") {
+  const fetch = vi.fn(
+    async (url: URL) =>
+      new Response(
+        JSON.stringify(
+          url.pathname.endsWith("/upload")
+            ? { config: "uploaded.yaml" }
+            : { configs: [] },
+        ),
+        { headers: { "Content-Type": "application/json" } },
+      ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  clients.push(client);
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <Context />
+        <Routes>
+          <Route
+            path="/settings"
+            element={
+              <Preferences
+                settings={{ control_enabled: true, grafana_url: null }}
+              />
+            }
+          />
+          <Route path="/other" element={<Link to="/settings">回到设置</Link>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return fetch;
+}
+
+it("opens the requested category and returns from upload with the imported configuration", async () => {
+  setup("/settings?tab=scenarios");
+  expect(screen.getByRole("tab", { name: "场景" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const file = new File(["name: sample"], "uploaded.yaml", {
+    type: "text/yaml",
+  });
+  Object.defineProperty(file, "text", { value: async () => "name: sample" });
+  fireEvent.change(screen.getByLabelText("场景 YAML"), {
+    target: { files: [file] },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "校验并上传" }));
+  expect(
+    await screen.findByRole("link", { name: "使用此场景开始测试" }),
+  ).toHaveAttribute("href", "/control?config=uploaded.yaml");
+});
+
+it("keeps view and category in history and makes pending changes available across categories", () => {
+  setup("/settings?tab=charts&view=results");
+  expect(screen.getByRole("combobox", { name: "配置视图" })).toHaveValue(
+    "results",
+  );
+  fireEvent.change(screen.getByRole("combobox", { name: "每页行数" }), {
+    target: { value: "2" },
+  });
+  fireEvent.click(screen.getByRole("tab", { name: "场景" }));
+  expect(screen.getByLabelText("页面地址")).toHaveTextContent("tab=scenarios");
+  expect(screen.getByText("有未保存的调整")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "返回上一页" }));
+  expect(screen.getByRole("combobox", { name: "配置视图" })).toHaveValue(
+    "results",
+  );
+  expect(screen.getByRole("combobox", { name: "每页行数" })).toHaveValue("2");
+});
+
+it("recovers drafts after leaving and reloading without applying them until explicit save", async () => {
+  setup();
+  fireEvent.change(screen.getByRole("combobox", { name: "每页行数" }), {
+    target: { value: "1" },
+  });
+  expect(screen.getByLabelText("正式现场行数")).toHaveTextContent(
+    String(DEFAULT_DISPLAY.scene.rows),
+  );
+  fireEvent.click(screen.getByRole("link", { name: "离开设置" }));
+  fireEvent.click(screen.getByRole("link", { name: "回到设置" }));
+  expect(screen.getByRole("combobox", { name: "每页行数" })).toHaveValue("1");
+  cleanup();
+  setup();
+  expect(screen.getByRole("combobox", { name: "每页行数" })).toHaveValue("1");
+  expect(screen.getByLabelText("正式现场行数")).toHaveTextContent(
+    String(DEFAULT_DISPLAY.scene.rows),
+  );
+  expect(notify.success).not.toHaveBeenCalled();
+  expect(notify.info).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("正式现场行数")).toHaveTextContent("1"),
+  );
+  expect(screen.getByText("当前设置已应用")).toBeInTheDocument();
+  expect(notify.success).toHaveBeenCalledWith("设置已保存", {
+    id: expect.any(String),
+    description: "压测现场与测试结果将使用此设置。",
+  });
+  expect(
+    screen.queryByText("已保存。压测现场与测试结果将使用此设置。"),
+  ).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole("combobox", { name: "每页行数" }), {
+    target: { value: "2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "放弃调整" }));
+  expect(notify.info).toHaveBeenCalledWith("已放弃调整", {
+    id: expect.any(String),
+    description: "已恢复为保存的设置。",
+  });
+  expect(screen.getByRole("combobox", { name: "每页行数" })).toHaveValue("1");
+  cleanup();
+  setup();
+  expect(screen.getByRole("combobox", { name: "每页行数" })).toHaveValue("1");
+});
+
+it("retains a recoverable draft when the formal preference save fails", async () => {
+  setup();
+  fireEvent.change(screen.getByRole("combobox", { name: "每页行数" }), {
+    target: { value: "1" },
+  });
+  const setItem = Storage.prototype.setItem;
+  const storageFailure = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(function (this: Storage, key, value) {
+      if (this === localStorage) throw new Error("blocked");
+      setItem.call(this, key, value);
+    });
+  fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("设置未保存，草稿已保留");
+  expect(screen.getByRole("alert")).not.toHaveTextContent("结果服务");
+  expect(screen.getByText(/浏览器无法保存设置/)).toBeInTheDocument();
+  expect(notify.error).toHaveBeenCalledWith("设置保存失败", {
+    id: expect.any(String),
+    description: "浏览器无法保存设置，请检查存储权限后重试。",
+  });
+  expect(notify.success).not.toHaveBeenCalled();
+  expect(screen.getByText("有未保存的调整")).toBeInTheDocument();
+  cleanup();
+  setup();
+  expect(screen.getByRole("combobox", { name: "每页行数" })).toHaveValue("1");
+  expect(screen.getByLabelText("正式现场行数")).toHaveTextContent(
+    String(DEFAULT_DISPLAY.scene.rows),
+  );
+  storageFailure.mockRestore();
+  fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+  expect(screen.getByLabelText("正式现场行数")).toHaveTextContent("1");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(notify.success).toHaveBeenCalledWith("设置已保存", {
+    id: expect.any(String),
+    description: "压测现场与测试结果将使用此设置。",
+  });
+});
+
+it("announces defaults as a draft and applies them only after an explicit save", () => {
+  localStorage.setItem(
+    "perf-benchmark.display.v1",
+    JSON.stringify({
+      ...DEFAULT_DISPLAY,
+      scene: { ...DEFAULT_DISPLAY.scene, rows: 1 },
+    }),
+  );
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: "恢复当前视图默认" }));
+  expect(screen.getByRole("combobox", { name: "每页行数" })).toHaveValue(
+    String(DEFAULT_DISPLAY.scene.rows),
+  );
+  expect(screen.getByLabelText("正式现场行数")).toHaveTextContent("1");
+  expect(notify.info).toHaveBeenCalledWith("默认设置已填入草稿", {
+    id: expect.any(String),
+    description: "保存设置后应用。",
+  });
+  expect(notify.success).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
+});
+
+it("replaces the existing notification when preferences are saved again", () => {
+  setup();
+  for (const rows of ["1", "2"]) {
+    fireEvent.change(screen.getByRole("combobox", { name: "每页行数" }), {
+      target: { value: rows },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    expect(screen.getByLabelText("正式现场行数")).toHaveTextContent(rows);
+  }
+  const ids = notify.success.mock.calls.map(([, options]) => options?.id);
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toBe(ids[0]);
+});
+
+it("identifies page-only recovery when both formal and draft storage are unavailable", () => {
+  setup();
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  fireEvent.change(screen.getByRole("combobox", { name: "每页行数" }), {
+    target: { value: "1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "设置未保存，当前调整仍保留在本页",
+  );
+  expect(screen.getByRole("alert")).not.toHaveTextContent("草稿已保留");
+  expect(screen.getByRole("combobox", { name: "每页行数" })).toHaveValue("1");
+  expect(
+    screen.getByText("浏览器无法保留草稿，离开或刷新前请保存设置。"),
+  ).toBeInTheDocument();
+});

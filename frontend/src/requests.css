@@ -165,3 +165,38 @@
 .request-list [hidden] {
   display: none;
 }
+
+.workbench-page .request-applied-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 12px 0;
+  border-top: 1px solid var(--wb-line-soft);
+  color: var(--wb-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.workbench-page .requests-page > .panel {
+  margin-block: 0;
+}
+
+.workbench-page .request-applied-scope p {
+  flex: 1;
+  min-width: 200px;
+  margin: 0;
+}
+
+.workbench-page .request-applied-scope strong {
+  color: var(--wb-ink);
+}
+
+.workbench-page .request-filter-actions {
+  margin-block: 12px;
+}
+
+.workbench-page .request-empty-actions {
+  justify-content: center;
+  padding-bottom: 16px;
+}
