@@ -1,6 +1,6 @@
 # Real-serving open-issues map — RS-1, RS-3, RS-9, RS-10, RS-11, and RS-12, plus LR-1 and LR-2
 
-The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. RS-11 is recorded against tip `26cfc87866c68aaf0d750c4b033c8b7178be7448`. RS-12 is recorded against tip `aa0f3921536e8834b426470cfd47f1604abaf594`. Sibling rows are not copied and are not work on these cards. LR-1 / W3-1 is recorded against tip `04b636e9ca760876d954e43559edc5a907bc995e`. That row points at live causal evidence. It does not reopen the Wave-2 rows above as undone. LR-2 / W3-2 is recorded against tip `9c42871c99cf1050087ef9ed73ff84684ad323ae`. That row points at `obs_on_off_overhead`: a same-condition Observation on/off overhead number or honest blocked_on_host. It does not reopen RS-9 Soft-OK.
+The full map was not on tip `66ad6fa01e5378553bfb7492b08beba7beebaa4d`. RS-1 was recorded from that tip. RS-3 is recorded against tip `da0e3f72b77d1f03179a37a02fe354baee0aa446`. RS-9 is recorded against tip `df982c9e1b1400d7c39b7e5b19f18f6a0a635c74`. RS-10 is recorded against tip `b8825c850ca8a8cbedb569dd06d878216de4c72d`. RS-11 is recorded against tip `26cfc87866c68aaf0d750c4b033c8b7178be7448`. RS-12 is recorded against tip `aa0f3921536e8834b426470cfd47f1604abaf594`. Sibling rows are not copied and are not work on these cards. LR-1 / W3-1 is recorded against tip `04b636e9ca760876d954e43559edc5a907bc995e`. That row points at live causal evidence. It does not reopen the Wave-2 rows above as undone. LR-2 / W3-2 is recorded against tip `9c42871c99cf1050087ef9ed73ff84684ad323ae`. That row points at `obs_on_off_overhead`: a same-condition Observation on/off overhead number or honest blocked_on_host. It does not reopen RS-9 Soft-OK. W4-3 is recorded against tip `8d511c8c5304fcc7543f3a3420bcb76a463c0aa6`. That row points at `obs_on_off_remeasure`: a live same-condition Observation on/off remeasure with metrics on and new Wave-4 run ids, or honest blocked_on_host with formal_done false. It does not reopen LR-2 / #116 or RS-9 Soft-OK. Formal stamp tip `0f3df1030814ebb73d1fb91023fa666712b03531` moved by docs-only #111 and #113.
 
 ## RS-1 — cross-tool TTFT
 
@@ -133,3 +133,21 @@ RS-12 Soft-OK stays closed and is not reopened. It labels the published main com
 | Wave-3 | W3-3 only. dig HOLD. No W3-4 through W3-7. No Cobalt. Observation re-measure PARK |
 
 CLEAR for this row is the live residual contract (`fail_cancel_itl_live`). `clear_means` is `dedicated non-zero fail/cancel contrast evidence + per-interval ITL persistence/rebuild evidence a reviewer can run and inspect against the live host (new run id(s)), or an Eng-scoped Soft-OK path only when Eng explicitly allows`. `clear_does_not_mean` is `invent fail/cancel rates from all-success runs; invent ITL percentiles without persistence/rebuild; treat Event-ITL vs token-ITL mismatch as a product bug; redo of RS-12 Soft-OK; Soft-OK blocked_on_host alone closes Formal LR-3`. This kick does not allow Soft-OK `blocked_on_host` as Done. When the host is unreachable, rates and ITL stay empty and `required_live_contrast` stays `required_not_measured`. Wave-2 rows above stay recorded and are not reopened as undone. RS-12 Soft-OK stays closed and is not reopened.
+
+## W4-3 — live Observation on/off remeasure with metrics on
+
+LR-2 / #116 stays closed and is not reopened. RS-9 Soft-OK stays closed and is not reopened. Those rows label an earlier on/off contract and DCP honesty. They do not record a Wave-4 metrics-on remeasure with new `run-w4-` run ids on image prefix `f832b5c39559`, so they do not close W4-3. The open row is still 「Observation 深度与开销」. This card does not invent an overhead and does not rewrite that table. Formal stamp tip `0f3df1030814ebb73d1fb91023fa666712b03531` moved by docs-only #111 and #113. Tip pin is `8d511c8c5304fcc7543f3a3420bcb76a463c0aa6`.
+
+| Item | Published source |
+| --- | --- |
+| Gap statement | `benchmarks/real_serving_validation_2026_10_28/comparison_tables_and_open_issues.md` (open row “Observation 深度与开销”) |
+| Prior Observation / LR-2 | `researchy/ac-lock-2026-10-30-lr2-obs-overhead.md`, `benchmarks/observation_live_overhead.py`, `docs/research/observation-live-overhead-2026-10-30.md`, `docs/observation.md` |
+| Lock | `researchy/ac-lock-2026-11-01-w4-3-obs-on-off-remeasure.md` |
+| Notion | https://app.notion.com/p/40a91aaf20ca81e187d1e3569044bdbf |
+| Tip | `8d511c8c5304fcc7543f3a3420bcb76a463c0aa6` |
+| Formal stamp tip | `0f3df1030814ebb73d1fb91023fa666712b03531` |
+| Live host | `http://100.113.93.11:30000` |
+| Image | `docker.xuanyuan.run/lmsysorg/sglang:latest` prefix `f832b5c39559` |
+| Wave-4 | W4-3 only. dig HOLD. No W4-1, W4-2, or W4-4. No #111/#113 docs creep |
+
+CLEAR for this row is the live metrics-on remeasure contract (`obs_on_off_remeasure`). `clear_means` is `live same-condition Observation on/off remeasure with metrics on (new Wave-4 run ids), or honest blocked_on_host with formal_done false`. `clear_does_not_mean` is `Soft-OK blocked_on_host closes Formal; overhead is zero; redo of LR-2 or RS-9; docs #111/#113 creep`. When this host cannot run the contrast, Soft-OK is `blocked_on_host` / `not_yet_accepted`, with `formal_done` false and no invented overhead. An open `/metrics` port does not start a run. LR-2 and RS-9 stay closed and are not reopened. Soft-OK does not close Formal W4-3.
