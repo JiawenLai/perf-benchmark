@@ -57,7 +57,7 @@ module-name = "perf_benchmark._native"
 features = ["extension-module"]
 locked = true
 exclude = [{ path = "perf_benchmark/**/*.rs", format = "wheel" }, { path = "perf_benchmark/**/Cargo.toml", format = "wheel" }, { path = "perf_benchmark/Cargo.lock", format = "wheel" }, { path = "perf_benchmark/target/**", format = "wheel" }]
-include = ["perf_benchmark/app/workbench/**/*", "perf_benchmark/plugins/exporter/html/*.html", "third_party/agentx-harness/**/*", { path = "rust-toolchain.toml", format = "sdist" }]
+include = ["perf_benchmark/app/workbench/**/*", "perf_benchmark/plugins/exporter/html/*.html", { path = "rust-toolchain.toml", format = "sdist" }]
 
 [tool.pytest.ini_options]
 addopts = "-ra --import-mode=importlib -m 'not slow'"

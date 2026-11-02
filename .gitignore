@@ -50,6 +50,8 @@ archify/
 /qa-artifacts/
 # Local rendered QA reports.
 /qa-artifacts-pr*/
+# Local AgentX harness checkout stays on the operator machine, not on GitHub.
+/third_party/agentx-harness/
 /perf_benchmark/app/workbench/
 
 # Rust build outputs

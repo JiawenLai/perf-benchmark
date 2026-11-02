@@ -129,7 +129,7 @@ offered/admitted/completed 的 Attempt 计数均为 150，Session 计数均为 4
   官方命名/正文等价；不同祖先复用同一个 agent_id 时，深层 partial-tail namespace 仍可能复用。
 - 过短自定义语料会明确拒绝；官方在部分尾部路径会直接截短。这一差异不隐藏，也不声称该输入边界等价。
   固定官方 Shakespeare 与此次公开数据检查未触发此限制。
-- 来源版权与原实现归属见[第三方声明](../../third_party/agentx-harness/NOTICE.md)。
+- 来源版权与原实现归属见本地 `third_party/agentx-harness/NOTICE.md`（本地、不上仓）。
 
 ## 本机证据
 
