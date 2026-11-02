@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
+import pytest
+
 from benchmarks.competitor_random_shared import (
     CARD,
     CLEAR,
@@ -41,6 +43,15 @@ EVIDENCE = ROOT / "qa/w4-1-competitor-random-shared"
 W4_3_LOCK = ROOT / "researchy/ac-lock-2026-11-01-w4-3-obs-on-off-remeasure.md"
 W4_4_LOCK = ROOT / "researchy/ac-lock-2026-11-01-w4-4-cache-salt-prefix.md"
 W4_4_MODULE = ROOT / "benchmarks/cache_salt_prefix_dual_run.py"
+
+
+def _require_local_evidence(*names: str) -> None:
+    missing = [name for name in names if not (EVIDENCE / name).is_file()]
+    if not missing:
+        return
+    rel = EVIDENCE.relative_to(ROOT).as_posix()
+    listed = ", ".join(f"{rel}/{name}" for name in missing)
+    pytest.skip(f"local QA evidence is not in this checkout: {listed}")
 
 
 def _rid(number):
@@ -264,8 +275,6 @@ def test_citations_name_w4_1_and_leave_history_in_place():
         W4_4_MODULE,
         COMPARISON,
         RESULTS,
-        EVIDENCE / "README.md",
-        EVIDENCE / "run-id-minting.md",
     ):
         assert path.is_file()
     assert report["history_present"] is False
@@ -862,6 +871,10 @@ def test_lock_narrative_and_map_record_the_same_contract():
     assert "competitor_random_shared" not in w4_4
     assert "competitor_random_shared" not in W4_4_LOCK.read_text(encoding="utf-8")
     assert "competitor_random_shared" not in W4_3_LOCK.read_text(encoding="utf-8")
+
+
+def test_local_evidence_notes_record_soft_ok_when_present():
+    _require_local_evidence("README.md", "run-id-minting.md")
     minting = (EVIDENCE / "run-id-minting.md").read_text(encoding="utf-8")
     assert "run-w4-" in minting
     assert "token_hex" in minting
@@ -869,6 +882,7 @@ def test_lock_narrative_and_map_record_the_same_contract():
 
 
 def test_committed_soft_ok_evidence_matches_no_probe():
+    _require_local_evidence("soft-ok-no-host.json")
     comparison, results = _texts()
     report = build_report(comparison, results)
     payload = json.loads((EVIDENCE / "soft-ok-no-host.json").read_text(encoding="utf-8"))

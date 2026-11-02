@@ -45,6 +45,9 @@ archify/
 /frontend/test-results-demo/
 /frontend/playwright-report/
 /frontend/.vitest/
+# Formal and local QA evidence stays on the operator machine.
+/qa/
+/qa-artifacts/
 # Local rendered QA reports.
 /qa-artifacts-pr*/
 /perf_benchmark/app/workbench/

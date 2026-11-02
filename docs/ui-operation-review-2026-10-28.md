@@ -25,12 +25,12 @@
 
 验证：权限拒绝、失败后重试、API 不可用、实际传递的任务编号、切换请求后的状态隔离，以及手机错误文本不溢出。
 
-证据：
+证据留在操作者机器，不在 tip / GitHub 上跟踪：
 
-- [修复前截图](../qa-artifacts/ui-2026-10-28/screenshots/clipboard-before.png)
-- [修复前录像](../qa-artifacts/ui-2026-10-28/videos/clipboard-before.webm)
-- [修复后截图](../qa-artifacts/ui-2026-10-28/screenshots/clipboard-after.png)
-- [修复后录像](../qa-artifacts/ui-2026-10-28/videos/clipboard-after.webm)
+- 修复前截图：`qa-artifacts/ui-2026-10-28/screenshots/clipboard-before.png`
+- 修复前录像：`qa-artifacts/ui-2026-10-28/videos/clipboard-before.webm`
+- 修复后截图：`qa-artifacts/ui-2026-10-28/screenshots/clipboard-after.png`
+- 修复后录像：`qa-artifacts/ui-2026-10-28/videos/clipboard-after.webm`
 
 复制成功路径核对交给 Clipboard API 的编号；权限拒绝及 API 不可用由测试注入。未读取用户个人剪贴板。
 
@@ -48,7 +48,7 @@
 
 验证：带有搜索、取消状态、第二页和已选任务的 URL，清除后返回未筛选的历史记录，勾选状态保持。
 
-[清除后截图](../qa-artifacts/ui-2026-10-28/screenshots/history-filters-cleared.png)
+清除后截图留在操作者机器的 `qa-artifacts/ui-2026-10-28/screenshots/history-filters-cleared.png`，不在 tip / GitHub 上跟踪。
 
 ## 页面操作覆盖
 

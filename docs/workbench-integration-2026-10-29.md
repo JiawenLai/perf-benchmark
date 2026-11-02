@@ -16,7 +16,7 @@
 - 上游同步后的首轮全量为 3056 通过、10 失败、51 跳过、2 未选中。失败来自旧测试未适配 `GoodputScore` 返回类型和新增三个 Normalization 插件；修正仅涉及测试，保持失败请求的分母与 token 断言，插件数量仍严格检查为 72。24 项相关测试通过，最终全量另行重跑。
 - 格式检查、改动 Python 文件的 Ruff、`git diff --check` 与 `uv lock --check` 通过。
 - 正式本地服务 `8088` 人工检查：显示新首页与八个 Stage，未注入模拟标记或工具栏。正式入口使用真实结果路径，演示服务继续独立运行在 `8097`。
-- 正式首页证据：[8088 全页](../qa-artifacts/integration-8088-dashboard.png)。
+- 正式本地服务 8088 的全页截图留在操作者机器 `qa-artifacts/integration-8088-dashboard.png`，不在 tip / GitHub 上跟踪。
 - PR 当前没有返回托管检查项；上述结果来自本地验证。真实模型性能、GPU 及外部诊断平台没有作为本次界面合入重新验收。
 
 ## Standards
