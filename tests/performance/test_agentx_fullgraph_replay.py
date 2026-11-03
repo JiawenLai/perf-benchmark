@@ -1,5 +1,6 @@
 """RS-10: full-graph peaks stay unsupported; mismatched replay tok/s are not a ranking."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -11,15 +12,27 @@ from benchmarks.agentx_fullgraph_replay import (
     CLEAR_FORBIDS,
     CLEAR_MEANS,
     CONTEXT_WINDOW,
+    FORMAL_CLEAR,
+    FORMAL_CLEAR_DOES_NOT_MEAN,
+    FORMAL_CLEAR_MEANS,
+    FORMAL_INEQUALITIES,
+    FORMAL_LOCK_SHA256,
+    FORMAL_TIP,
+    FORMAL_TIP_SHA,
     KEPT_PHRASE,
     NOT_CLOSED_BY,
     PARENT,
+    PREFERRED_IMAGE,
     PUBLISHED_PEAKS,
+    SOT_IMAGES,
     STILL_MISSING,
     TIP,
+    assess_formal_context,
+    build_formal_report,
     build_report,
     classify_full_graph,
     classify_replay,
+    main,
 )
 
 
@@ -475,3 +488,499 @@ def test_lock_narrative_and_map_record_the_same_contract():
     assert "RS-1, RS-3, and RS-9 being done does not close RS-10" in mapped
     assert "Not in this file: dig, homepage, #91, RS-2, RS-4, RS-5, RS-6, RS-7, RS-8, embedding/rerank." in mapped
     assert ROW in COMPARISON.read_text(encoding="utf-8")
+
+
+def _policy(**overrides):
+    record = {
+        "sampling_matches": False,
+        "cutoff_cancel_matches": False,
+        "drain_matches": False,
+    }
+    record.update(overrides)
+    return record
+
+
+def _live_capture(**overrides):
+    capture = {
+        "source": "live",
+        "run_id": "run-w3-agentx-context-001",
+        "image": PREFERRED_IMAGE,
+        "host": "windows_docker",
+        "engine": "sglang",
+        "context_tokens": CONTEXT_WINDOW,
+        **_policy(),
+    }
+    capture.update(overrides)
+    return capture
+
+
+def test_formal_default_does_not_launch_or_rewrite_published_agentx_facts():
+    report = build_formal_report(None)
+    assert report["clear"] == FORMAL_CLEAR == "agentx_fullgraph_context_live"
+    assert report["card"] == "W3-6"
+    assert report["outcome"] == "live_contrast_not_executed"
+    assert report["formal_done"] is False
+    assert report["live_remeasure_recorded"] is False
+    assert report["run_id"] is None
+    assert report["acceptance"] == "not_yet_accepted"
+    assert report["full_graph_passed"] is False
+    assert report["comparable_continuous_tok_s"] is False
+    assert report["ranked"] is False
+    assert report["history_rewritten"] is False
+    assert report["soft_ok_closes_formal"] is False
+    assert report["soft_ok_is_formal"] is False
+    assert report["rs10_soft_ok_redone"] is False
+    assert report["pr108_redone"] is False
+    assert report["dig_hold"] is True
+    assert report["w3_5_reopened"] is False
+    assert report["w3_7_parked"] is True
+    assert report["w3_7_locked"] is False
+    assert report["tip"] == FORMAL_TIP == "a18f6d31"
+    assert report["tip_sha"] == FORMAL_TIP_SHA
+    assert report["lock_sha256"] == FORMAL_LOCK_SHA256
+    assert report["lock"].endswith(
+        "ac-lock-2026-11-03-w3-6-agentx-fullgraph-context-live.md"
+    )
+    assert report["notion"].endswith("40991aaf20ca81688494f377d0a993f8")
+    assert tuple(report["inequalities"]) == FORMAL_INEQUALITIES
+    assert report["clear_means"] == FORMAL_CLEAR_MEANS
+    assert report["clear_does_not_mean"] == FORMAL_CLEAR_DOES_NOT_MEAN
+    assert "short-chain = full-graph" in report["clear_does_not_mean"]
+    graph = report["historical_graph"]
+    assert graph["context_window"] == 32768
+    assert graph["peaks_input_plus_output"] == [149837, 252709]
+    assert graph["verdict"] == "unsupported_context"
+    assert graph["full_graph_passed"] is False
+    assert graph["rewritten"] is False
+    assert graph["role"] == "published_history_not_this_remeasure"
+    replay = report["historical_replay"]
+    assert replay["official_success_cancel"] == "4/1"
+    assert replay["ours_success_cancel"] == "8/0"
+    assert replay["official_output_tokens"] == "293"
+    assert replay["ours_output_tokens"] == "602"
+    assert replay["comparable"] is False
+    assert replay["ranked"] is False
+    assert replay["rewritten"] is False
+    assert report["historical_limited_chain"]["full_graph"] is False
+    assert report["historical_limited_chain"]["counts_as_formal"] is False
+    assert report["history"]["sources_match_published_case"] is True
+    assert report["citations"]["open_row"] == "AgentX 完整图与持续 replay"
+    assert report["citations"]["rs10_role"] == "prior_soft_ok_history_only"
+    assert report["citations"]["rs10_pr"] == "#108"
+    assert report["citations"]["kept_phrase"] == KEPT_PHRASE
+    assert report["preferred_image"] == PREFERRED_IMAGE
+    assert report["preferred_image"].endswith("lmsysorg/sglang:latest")
+    assert report["preferred_family"] == "sglang"
+    assert report["image_order"] == list(SOT_IMAGES)
+    assert report["image_order"][1].endswith("vllm/vllm-openai:latest")
+    assert report["required_host"]["executed"] is False
+    assert report["required_host"]["kind"] == "windows_docker"
+    assert report["required_host"]["provider"] == "xuanyuan"
+    assert report["required_host"]["formal_done"] is False
+    assert report["required_host"]["context_window_published"] == 32768
+    assert report["recipe"]["launches"] is False
+    assert report["recipe"]["live_remeasure_recorded_required"] is True
+    assert report["recipe"]["dated"] == "2026-11-03"
+    assert "service" not in report
+    assert report["context_tokens"] is None
+    assert report["tok_s"] is None
+
+
+def test_live_ceiling_32768_and_policy_mismatch_are_recorded_without_closing_formal():
+    report = build_formal_report(_live_capture())
+    assert report["outcome"] == "unsupported_context_policy_mismatch"
+    assert report["live_remeasure_recorded"] is True
+    assert report["formal_done"] is False
+    assert report["acceptance"] == "not_yet_accepted"
+    assert report["run_id"] == "run-w3-agentx-context-001"
+    assert report["context_verdict"] == "unsupported_context"
+    assert report["replay_verdict"] == "policy_mismatch"
+    assert report["context_tokens"] == 32768
+    assert report["ceiling_stayed_published"] is True
+    assert report["eng_deployed_context"] is False
+    assert report["measured_larger_context"] is False
+    stayed = build_formal_report(_live_capture(eng_deployed_context=True, measured=True))
+    assert stayed["context_verdict"] == "unsupported_context"
+    assert stayed["eng_deployed_context"] is False
+    assert stayed["measured_larger_context"] is False
+    assert stayed["context_tokens"] == 32768
+    assert report["peaks_still_exceed"] is True
+    assert report["full_graph_passed"] is False
+    assert report["incomparable"] is True
+    assert report["comparable_continuous_tok_s"] is False
+    assert report["ranked"] is False
+    assert report["tok_s"] is None
+    assert report["published_populations_comparable"] is False
+    assert report["historical_graph"]["peaks_input_plus_output"] == [149837, 252709]
+    assert report["historical_graph"]["rewritten"] is False
+    assert report["historical_replay"]["official_success_cancel"] == "4/1"
+    assert report["historical_replay"]["ours_success_cancel"] == "8/0"
+    assert report["historical_replay"]["ranked"] is False
+    assert report["required_host"]["executed"] is True
+    assert report["required_host"]["formal_done"] is False
+    assert report["image"] == PREFERRED_IMAGE
+    assert report["engine"] == "sglang"
+    assert report["soft_ok_closes_formal"] is False
+
+
+def test_measured_larger_context_needs_eng_deploy_and_does_not_pass_the_graph():
+    partial = build_formal_report(_live_capture(
+        context_tokens=65536,
+        eng_deployed_context=True,
+        measured=True,
+    ))
+    assert partial["outcome"] == "measured_larger_context_policy_mismatch"
+    assert partial["live_remeasure_recorded"] is True
+    assert partial["formal_done"] is False
+    assert partial["context_verdict"] == "measured_larger_context"
+    assert partial["context_tokens"] == 65536
+    assert partial["eng_deployed_context"] is True
+    assert partial["measured_larger_context"] is True
+    assert partial["peaks_still_exceed"] is True
+    assert partial["carries_archived_peaks"] is False
+    assert partial["full_graph_passed"] is False
+    assert partial["historical_graph"]["context_window"] == 32768
+    carried = build_formal_report(_live_capture(
+        context_tokens=252709,
+        eng_deployed_context=True,
+        measured=True,
+        sampling_matches=True,
+        cutoff_cancel_matches=True,
+        drain_matches=True,
+        same_policy=True,
+        official_tok_s="10",
+        ours_tok_s="11",
+    ))
+    assert carried["outcome"] == "measured_larger_context_same_policy"
+    assert carried["carries_archived_peaks"] is True
+    assert carried["peaks_still_exceed"] is False
+    assert carried["full_graph_passed"] is False
+    assert carried["ranked"] is False
+    assert carried["comparable_continuous_tok_s"] is True
+    assert carried["official_tok_s"] == "10"
+    assert carried["ours_tok_s"] == "11"
+    assert carried["published_populations_comparable"] is False
+    assert carried["historical_replay"]["ranked"] is False
+    invented = assess_formal_context(_live_capture(context_tokens=65536))
+    assert invented["reason"] == "invented_context_raise"
+    assert invented["invented_context_raise"] is False
+    assert invented["context_tokens"] is None
+    assert invented["live_remeasure_recorded"] is False
+    assert invented["full_graph_passed"] is False
+    pointer = assess_formal_context(_live_capture(
+        context_tokens=252709, eng_deployed_context=True, measured=False,
+    ))
+    assert pointer["reason"] == "larger_context_unmeasured"
+    assert pointer["measured_larger_context"] is False
+    assert pointer["run_id"] is None
+    raised = assess_formal_context(_live_capture(raised_context=True))
+    assert raised["reason"] == "invented_context_raise"
+    assert assess_formal_context(_live_capture(
+        context_window=131072,
+    ))["reason"] == "invented_context_raise"
+
+
+def test_same_policy_can_keep_exact_tok_s_and_mismatch_drops_a_ranking():
+    same = build_formal_report(_live_capture(
+        **_policy(sampling_matches=True, cutoff_cancel_matches=True, drain_matches=True),
+        same_policy=True,
+    ))
+    assert same["outcome"] == "unsupported_context_same_policy"
+    assert same["replay_verdict"] == "same_policy"
+    assert same["same_policy"] is True
+    assert same["incomparable"] is False
+    assert same["comparable_continuous_tok_s"] is False
+    assert same["official_tok_s"] is None
+    assert same["ranked"] is False
+    assert same["live_remeasure_recorded"] is True
+    assert same["formal_done"] is False
+    ranked = assess_formal_context(_live_capture(
+        sampling_matches=True,
+        cutoff_cancel_matches=True,
+        drain_matches=True,
+        official_tok_s="14.6",
+        ours_tok_s="25.3",
+        conclusion="本工具更快",
+    ))
+    assert ranked["reason"] == "ranking_not_claimed"
+    assert ranked["ranked"] is False
+    assert ranked["official_tok_s"] is None
+    assert ranked["ours_tok_s"] is None
+    assert ranked["live_remeasure_recorded"] is False
+    mismatched = assess_formal_context(_live_capture(
+        official_tok_s="14.65", ours_tok_s="25.35", comparable=True,
+    ))
+    assert mismatched["reason"] == "mismatched_tok_s_not_comparable"
+    assert mismatched["tok_s"] is None
+    assert mismatched["official_tok_s"] is None
+    assert mismatched["comparable_continuous_tok_s"] is False
+    refused = assess_formal_context(_live_capture(official_tok_s="14.65"))
+    assert refused["reason"] == "mismatched_tok_s_not_comparable"
+    fuzzy = assess_formal_context(_live_capture(
+        sampling_matches=True,
+        cutoff_cancel_matches=True,
+        drain_matches=True,
+        official_tok_s=14.6,
+    ))
+    assert fuzzy["reason"] == "tok_s_not_exact"
+    assert fuzzy["official_tok_s"] is None
+    unproven = assess_formal_context(_live_capture(
+        sampling_matches=True, same_policy=True,
+    ))
+    assert unproven["reason"] == "same_policy_unproven"
+    missing = assess_formal_context(_live_capture(
+        sampling_matches=None, cutoff_cancel_matches=None, drain_matches=None,
+    ))
+    assert missing["reason"] == "replay_policy_unproven"
+
+
+def test_rs10_short_chain_history_and_scope_are_refused():
+    rs10 = assess_formal_context(_live_capture(source="rs10_soft_ok"))
+    assert rs10["reason"] == "rs10_soft_ok_is_not_formal_remeasure"
+    assert rs10["rs10_soft_ok_redone"] is False
+    assert rs10["live_remeasure_recorded"] is False
+    assert rs10["formal_done"] is False
+    pr108 = assess_formal_context({"claim_basis": "#108", "run_id": "run-w3-reused"})
+    assert pr108["reason"] == "rs10_soft_ok_is_not_formal_remeasure"
+    assert pr108["pr108_redone"] is False
+    observe = assess_formal_context({"source": "full_graph_and_replay"})
+    assert observe["reason"] == "rs10_soft_ok_is_not_formal_remeasure"
+    short = assess_formal_context(_live_capture(
+        full_graph_passed=True, evidence="limited_chain",
+    ))
+    assert short["reason"] == "short_chain_is_not_full_graph"
+    assert short["full_graph_passed"] is False
+    assert short["short_chain_is_full_graph"] is False
+    invented = assess_formal_context(_live_capture(full_graph_passed=True))
+    assert invented["reason"] == "invented_full_graph_pass"
+    assert invented["full_graph_passed"] is False
+    executed = assess_formal_context(_live_capture(
+        full_graph_executed=True, evidence="short_chain",
+    ))
+    assert executed["reason"] == "short_chain_is_not_full_graph"
+    done = assess_formal_context(_live_capture(formal_done=True))
+    assert done["reason"] == "formal_done_refused"
+    assert done["formal_done"] is False
+    assert done["run_id"] is None
+    peaks = assess_formal_context({"peaks": [1, 2]})
+    assert peaks["reason"] == "history_stays"
+    assert peaks["history_rewritten"] is False
+    counts = assess_formal_context({"historical_official_success_cancel": "8/0"})
+    assert counts["reason"] == "history_stays"
+    ours = assess_formal_context({"rewrite_official4_tool8": True})
+    assert ours["reason"] == "history_stays"
+    window = assess_formal_context({"historical_context_window": 131072})
+    assert window["reason"] == "history_stays"
+    assert assess_formal_context({"source": "w3-7"})["reason"] == "out_of_scope"
+    assert assess_formal_context({"source": "w3-5"})["reason"] == "out_of_scope"
+    assert assess_formal_context({"source": "dig"})["reason"] == "out_of_scope"
+    assert assess_formal_context({"reopen_dig": True})["reason"] == "out_of_scope"
+    pushed = assess_formal_context({"push_qa": True, "push_harness": True})
+    assert pushed["reason"] == "local_only_tree"
+    assert pushed["live_remeasure_recorded"] is False
+
+
+def test_soft_ok_paths_do_not_close_formal_or_invent_a_run():
+    blocked = assess_formal_context({
+        "soft_ok": "blocked_on_host",
+        "eng_accepts_soft_ok_formal": True,
+        "run_id": "run-w3-should-not-stick",
+        "source": "live",
+        "official_tok_s": "25",
+        "ours_tok_s": "14",
+    })
+    assert blocked["outcome"] == "blocked_on_host"
+    assert blocked["formal_done"] is False
+    assert blocked["soft_ok_closes_formal"] is False
+    assert blocked["blocked_on_host_closes_formal"] is False
+    assert blocked["eng_accepts_soft_ok_formal"] is True
+    assert blocked["live_remeasure_recorded"] is False
+    assert blocked["run_id"] is None
+    assert blocked["context_tokens"] is None
+    assert blocked["official_tok_s"] is None
+    launder = assess_formal_context({
+        "soft_ok": "blocked_on_host",
+        "source": "live",
+        "context_tokens": 65536,
+    })
+    assert launder["reason"] == "invented_context_raise"
+    assert launder["live_remeasure_recorded"] is False
+    assert launder["context_tokens"] is None
+    bare = assess_formal_context({"soft_ok": "host_unavailable"})
+    assert bare["reason"] == "host_unavailable_requires_probe"
+    probed = assess_formal_context({
+        "soft_ok": "host_unavailable",
+        "probed_at": "2026-11-03T04:10:00+08:00",
+        "target": "windows-docker",
+        "probe_result": "connection refused",
+    })
+    assert probed["outcome"] == "host_unavailable"
+    assert probed["probe"]["target"] == "windows-docker"
+    assert probed["run_id"] is None
+    assert probed["formal_done"] is False
+    assert probed["live_remeasure_recorded"] is False
+    no_host = assess_formal_context({
+        "soft_ok": "no_host_requested",
+        "outcome": "host_unavailable",
+        "probed_at": "2026-11-03T04:10:00+08:00",
+        "target": "windows-docker",
+        "probe_result": "connection refused",
+    })
+    assert no_host["outcome"] == "no_host_requested"
+    assert no_host["outcome"] != "host_unavailable"
+    assert "probe" not in no_host
+    assert no_host["no_host_requested_is_formal"] is False
+    assert no_host["no_host_requested_is_host_unavailable"] is False
+    offline = assess_formal_context({"soft_ok": "not_reproduced", "run_id": "run-w3-offline"})
+    assert offline["reason"] == "not_reproduced_requires_live_provenance"
+    assert offline["run_id"] is None
+    assert offline["live_remeasure_recorded"] is False
+    down = assess_formal_context({"soft_ok": "service_down"})
+    assert down["outcome"] == "service_down"
+    assert down["run_id"] is None
+    assert down["formal_done"] is False
+    quiet = assess_formal_context(_live_capture(
+        outcome="not_reproduced",
+        official_tok_s="1",
+        sampling_matches=True,
+        cutoff_cancel_matches=True,
+        drain_matches=True,
+    ))
+    assert quiet["reason"] == "not_reproduced_invents_metrics"
+    assert quiet["tok_s"] is None
+    honest = build_formal_report(_live_capture(outcome="not_reproduced", reproduced=False))
+    assert honest["outcome"] == "not_reproduced"
+    assert honest["live_remeasure_recorded"] is True
+    assert honest["formal_done"] is False
+    assert honest["context_verdict"] == "unsupported_context"
+    assert honest["replay_verdict"] == "policy_mismatch"
+    assert honest["tok_s"] is None
+    assert honest["full_graph_passed"] is False
+
+
+def test_live_provenance_run_id_image_and_ceiling_are_checked():
+    assert assess_formal_context(
+        _live_capture(run_id="agentx-safe-chain-sonnet-ready")
+    )["reason"] == "new_formal_run_id_required"
+    assert assess_formal_context(
+        _live_capture(run_id="run-rs10-again")
+    )["reason"] == "new_formal_run_id_required"
+    assert assess_formal_context(
+        _live_capture(run_id="finite6")
+    )["reason"] == "new_formal_run_id_required"
+    named = assess_formal_context(_live_capture(
+        run_id="run-eng-agentx-context",
+        eng_named_run_id=True,
+        image=SOT_IMAGES[1],
+        engine="vllm",
+    ))
+    assert named["live_remeasure_recorded"] is True
+    assert named["run_id"] == "run-eng-agentx-context"
+    assert named["image"] == SOT_IMAGES[1]
+    assert named["engine"] == "vllm"
+    assert named["formal_done"] is False
+    unnamed = assess_formal_context(_live_capture(run_id="run-eng-agentx-context"))
+    assert unnamed["reason"] == "new_formal_run_id_required"
+    assert assess_formal_context(
+        _live_capture(image="lmsysorg/sglang:latest")
+    )["reason"] == "image_not_sot"
+    assert assess_formal_context(
+        _live_capture(host="linux_ci")
+    )["reason"] == "host_provenance_missing"
+    assert assess_formal_context(
+        _live_capture(context_tokens="32768")
+    )["reason"] == "context_ceiling_not_exact"
+    assert assess_formal_context(
+        _live_capture(context_tokens=True)
+    )["reason"] == "context_ceiling_not_exact"
+    assert assess_formal_context(
+        _live_capture(context_tokens=None)
+    )["reason"] == "context_ceiling_unproven"
+    host = assess_formal_context(_live_capture(host={"kind": "windows_docker"}))
+    assert host["host"] == "windows_docker"
+    assert host["live_remeasure_recorded"] is True
+    smuggled = assess_formal_context({
+        "context_tokens": 131072,
+        "eng_deployed_context": True,
+        "measured": True,
+        "official_tok_s": "99",
+        "sampling_matches": False,
+        "cutoff_cancel_matches": False,
+        "drain_matches": False,
+    })
+    assert smuggled["reason"] == "live_provenance_required"
+    assert smuggled["official_tok_s"] is None
+    assert smuggled["context_tokens"] is None
+
+
+def test_formal_cli_writes_a_claim_and_refuses_local_only_paths(tmp_path, capsys):
+    main(["--formal"])
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["clear"] == "agentx_fullgraph_context_live"
+    assert printed["outcome"] == "live_contrast_not_executed"
+    assert printed["formal_done"] is False
+    assert printed["live_remeasure_recorded"] is False
+    assert printed["run_id"] is None
+    assert printed["historical_graph"]["context_window"] == 32768
+    assert printed["historical_replay"]["ours_success_cancel"] == "8/0"
+    capture = tmp_path / "capture.json"
+    capture.write_text(json.dumps(_live_capture()), encoding="utf-8")
+    output = tmp_path / "nested" / "formal-agentx.json"
+    main(["--formal", "--capture", str(capture), "--output", str(output)])
+    stored = json.loads(output.read_text(encoding="utf-8"))
+    summary = json.loads(capsys.readouterr().out)
+    assert stored["outcome"] == "unsupported_context_policy_mismatch"
+    assert stored["formal_done"] is False
+    assert stored["live_remeasure_recorded"] is True
+    assert summary["run_id"] == "run-w3-agentx-context-001"
+    assert summary["history_rewritten"] is False
+    assert summary["ranked"] is False
+    with pytest.raises(SystemExit, match="2026-10-28"):
+        main(["--formal", "--output", str(VALIDATION / "formal-agentx.json")])
+    with pytest.raises(SystemExit, match="researchy"):
+        main(["--formal", "--output", str(ROOT / "researchy" / "formal-agentx.json")])
+    with pytest.raises(SystemExit, match="qa evidence"):
+        main(["--formal", "--output", str(ROOT / "qa" / "formal-agentx.json")])
+    with pytest.raises(SystemExit, match="qa-artifacts"):
+        main(["--formal", "--output", str(ROOT / "qa-artifacts" / "formal-agentx.json")])
+    with pytest.raises(SystemExit, match="harness"):
+        main([
+            "--formal",
+            "--output",
+            str(ROOT / "third_party" / "agentx-harness" / "formal-agentx.json"),
+        ])
+    with pytest.raises(SystemExit, match="does not probe"):
+        main(["--formal", "--base-url", "http://127.0.0.1:30000"])
+    with pytest.raises(SystemExit, match="--formal"):
+        main(["--capture", str(capture)])
+
+
+def test_default_cli_stays_on_the_rs10_label(capsys):
+    main([])
+    report = json.loads(capsys.readouterr().out)
+    assert report["clear"] == "full_graph_and_replay"
+    assert report["card"] == "RS-10"
+    assert report["full_graph"]["verdict"] == "unsupported_context"
+    assert report["replay"]["verdict"] == "policy_mismatch"
+    assert report["full_graph_passed"] is False
+    assert "historical_graph" not in report
+
+
+def test_formal_narrative_cites_the_lock_and_does_not_invent_a_live_run():
+    narrative = (ROOT / "docs/research/agentx-fullgraph-context-live-2026-11-03.md").read_text(
+        encoding="utf-8",
+    )
+    assert FORMAL_TIP_SHA in narrative
+    assert FORMAL_CLEAR in narrative
+    assert FORMAL_LOCK_SHA256 in narrative
+    assert "ac-lock-2026-11-03-w3-6-agentx-fullgraph-context-live.md" in narrative
+    assert "40991aaf20ca81688494f377d0a993f8" in narrative
+    assert "docker.xuanyuan.run/lmsysorg/sglang:latest" in narrative
+    assert "docker.xuanyuan.run/vllm/vllm-openai:latest" in narrative
+    assert "live_remeasure_recorded" in narrative
+    assert "没有新的 Formal run id" in narrative
+    assert "本环境没有跑 Windows Docker" in narrative
+    prior = NARRATIVE.read_text(encoding="utf-8")
+    assert "W3-6 不在这页" in prior
+    assert "agentx-fullgraph-context-live-2026-11-03.md" in prior
+    assert "full_graph_and_replay" in prior

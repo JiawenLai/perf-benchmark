@@ -6,6 +6,10 @@ chain is a limited chain. Official and local continuous replay differ in
 sampling, cutoff-cancel, and drain, so those tok/s populations are not ranked.
 Historical tables are read, not rewritten. One limited chain is not a fleet
 full-graph result. Normalization 43/43 is not a claim this card can make.
+
+``--formal`` records a W3-6 claim. It does not start Windows Docker and does
+not reuse the RS-10 / #108 Soft-OK label as Formal proof. With no capture the
+outcome is ``live_contrast_not_executed``. ``formal_done`` stays false.
 """
 
 from __future__ import annotations
@@ -140,6 +144,85 @@ _ANCHORS = {
         "根请求协议 diagnostic 成功不代替完整图验收",
         "这不是重新执行的一轮 43 项 v13 测试",
     ),
+}
+FORMAL_CARD = "W3-6"
+FORMAL_CLEAR = "agentx_fullgraph_context_live"
+FORMAL_TIP = "a18f6d31"
+FORMAL_TIP_SHA = "a18f6d311a8954fea9b7a70af8c3f6edce08f01f"
+FORMAL_LOCK = "researchy/ac-lock-2026-11-03-w3-6-agentx-fullgraph-context-live.md"
+FORMAL_LOCK_SHA256 = "dceab78fdb8821efda09fc26429669b5d6f4827b28f7d960abf8395752aca9f9"
+FORMAL_NOTION = "https://app.notion.com/p/40991aaf20ca81688494f377d0a993f8"
+FORMAL_NARRATIVE = "docs/research/agentx-fullgraph-context-live-2026-11-03.md"
+FORMAL_CLEAR_MEANS = (
+    "measured larger-context path OR Soft-OK unsupported_context with provenance "
+    "when the ceiling stays 32768; continuous-replay same sample/cutoff/drain OR "
+    "Soft-OK policy_mismatch / incomparable; live_remeasure_recorded with new run ids "
+    "on xuanyuan Windows Docker (SGLang image first); Soft-OK blocked_on_host is "
+    "honesty only unless Eng accepts Formal Soft-OK"
+)
+FORMAL_CLEAR_DOES_NOT_MEAN = (
+    "RS-10 Soft-OK / #108 observe-only reuse alone; short-chain = full-graph; "
+    "invent tok/s ranking across mismatched populations; invent context raise "
+    "without Eng deploy; rewrite history peaks 149837/252709 or official4 vs tool8; "
+    "push third_party/agentx-harness or qa/qa-artifacts; W3-7; dig unlock"
+)
+FORMAL_INEQUALITIES = (
+    "CLEAR≠RS-10/#108 Soft-OK reuse",
+    "CLEAR≠short-chain=full-graph",
+    "CLEAR≠mismatched tok/s ranking",
+    "CLEAR≠invented context raise",
+    "CLEAR≠rewrite history peaks / official4 vs tool8",
+)
+SOT_IMAGES = (
+    "docker.xuanyuan.run/lmsysorg/sglang:latest",
+    "docker.xuanyuan.run/vllm/vllm-openai:latest",
+)
+PREFERRED_IMAGE = SOT_IMAGES[0]
+RUN_PREFIX = "run-w3-"
+OFFICIAL_SUCCESS_CANCEL = "4/1"
+OURS_SUCCESS_CANCEL = "8/0"
+_RS10_LABELS = frozenset({
+    "rs10", "rs-10", "rs10_soft_ok", "pr108", "#108", "108",
+    "full_graph_and_replay", "observe_only", "offline_soft_ok",
+})
+_FORMAL_OUT_OF_SCOPE = frozenset({
+    "w3-4", "w3-5", "w3-7", "w3_4", "w3_5", "w3_7",
+    "dig", "homepage", "qa", "qa-artifacts",
+    "third_party/agentx-harness", "agentx-harness",
+})
+_ENV_SOFT = frozenset({
+    "service_down", "host_unavailable", "blocked_on_host", "live_contrast_not_executed",
+})
+_SOFT_ORDER = (
+    "host_unavailable", "service_down", "blocked_on_host", "live_contrast_not_executed",
+)
+_DENY_RUN = frozenset({
+    "", "rs10", "rs-10", "#108", "108", "pr108", "full_graph_and_replay",
+    *(item.lower() for item in PUBLISHED_RUN_IDS),
+})
+_FORMAL_LABEL_KEYS = ("source", "claim_basis", "outcome", "soft_ok")
+FORMAL_CITATIONS = {
+    "tip": FORMAL_TIP,
+    "tip_sha": FORMAL_TIP_SHA,
+    "lock": FORMAL_LOCK,
+    "lock_sha256": FORMAL_LOCK_SHA256,
+    "notion": FORMAL_NOTION,
+    "clear": FORMAL_CLEAR,
+    "comparison": CITATIONS["comparison"],
+    "open_row": "AgentX 完整图与持续 replay",
+    "kept_phrase": KEPT_PHRASE,
+    "results": CITATIONS["results"],
+    "narrative": FORMAL_NARRATIVE,
+    "harness": "benchmarks/agentx_fullgraph_replay.py",
+    "rs10_lock": CITATIONS["lock"],
+    "rs10_pr": "#108",
+    "rs10_clear": CLEAR,
+    "rs10_narrative": CITATIONS["narrative"],
+    "rs10_role": "prior_soft_ok_history_only",
+    "images": list(SOT_IMAGES),
+    "preferred_image": PREFERRED_IMAGE,
+    "preferred_family": "sglang",
+    "dated": "2026-11-03",
 }
 
 
@@ -695,14 +778,601 @@ def build_report(
     }
 
 
+def _formal_shell() -> dict[str, Any]:
+    """Honesty flags for one W3-6 claim. ``formal_done`` stays false."""
+    return {
+        "card": FORMAL_CARD,
+        "clear": FORMAL_CLEAR,
+        "clear_means": FORMAL_CLEAR_MEANS,
+        "clear_does_not_mean": FORMAL_CLEAR_DOES_NOT_MEAN,
+        "inequalities": list(FORMAL_INEQUALITIES),
+        "tip": FORMAL_TIP,
+        "tip_sha": FORMAL_TIP_SHA,
+        "lock": FORMAL_LOCK,
+        "lock_sha256": FORMAL_LOCK_SHA256,
+        "notion": FORMAL_NOTION,
+        "acceptance": "not_yet_accepted",
+        "formal_done": False,
+        "live_remeasure_recorded": False,
+        "outcome": None,
+        "reason": None,
+        "reasons": [],
+        "run_id": None,
+        "context_verdict": None,
+        "replay_verdict": None,
+        "context_tokens": None,
+        "context_window": None,
+        "ceiling_stayed_published": None,
+        "eng_deployed_context": False,
+        "measured_larger_context": False,
+        "peaks_still_exceed": None,
+        "carries_archived_peaks": False,
+        "full_graph_passed": False,
+        "short_chain_is_full_graph": False,
+        "sampling_matches": None,
+        "cutoff_cancel_matches": None,
+        "drain_matches": None,
+        "same_policy": None,
+        "incomparable": None,
+        "comparable_continuous_tok_s": False,
+        "ranked": False,
+        "published_populations_comparable": False,
+        "tok_s": None,
+        "official_tok_s": None,
+        "ours_tok_s": None,
+        "continuous_tok_s": None,
+        "history_rewritten": False,
+        "rs10_soft_ok_is_formal": False,
+        "rs10_soft_ok_redone": False,
+        "pr108_redone": False,
+        "invented_context_raise": False,
+        "soft_ok_closes_formal": False,
+        "no_host_requested_is_formal": False,
+        "no_host_requested_is_host_unavailable": False,
+        "blocked_on_host_closes_formal": False,
+        "eng_accepts_soft_ok_formal": False,
+        "image": None,
+        "host": None,
+        "engine": None,
+        "dig_hold": True,
+        "w3_5_reopened": False,
+        "w3_7_parked": True,
+        "w3_7_locked": False,
+        "scope": FORMAL_CARD,
+        "preferred_family": "sglang",
+        "recipe": {
+            "host": "windows_docker",
+            "provider": "xuanyuan",
+            "image_order": list(SOT_IMAGES),
+            "preferred_image": PREFERRED_IMAGE,
+            "preferred_family": "sglang",
+            "context": (
+                "measured_larger_context or unsupported_context when the ceiling stays 32768"
+            ),
+            "replay": "same sampling, cutoff-cancel, and drain, or policy_mismatch",
+            "run_id_prefix": RUN_PREFIX,
+            "live_remeasure_recorded_required": True,
+            "launches": False,
+            "dated": "2026-11-03",
+        },
+    }
+
+
+def _reject_formal(result: dict[str, Any], reason: str) -> dict[str, Any]:
+    result.update(
+        outcome="rejected",
+        reason=reason,
+        reasons=[reason],
+        formal_done=False,
+        live_remeasure_recorded=False,
+        run_id=None,
+        context_verdict=None,
+        replay_verdict=None,
+        context_tokens=None,
+        context_window=None,
+        ceiling_stayed_published=None,
+        eng_deployed_context=False,
+        measured_larger_context=False,
+        peaks_still_exceed=None,
+        carries_archived_peaks=False,
+        full_graph_passed=False,
+        short_chain_is_full_graph=False,
+        sampling_matches=None,
+        cutoff_cancel_matches=None,
+        drain_matches=None,
+        same_policy=None,
+        incomparable=None,
+        comparable_continuous_tok_s=False,
+        ranked=False,
+        published_populations_comparable=False,
+        tok_s=None,
+        official_tok_s=None,
+        ours_tok_s=None,
+        continuous_tok_s=None,
+        history_rewritten=False,
+        invented_context_raise=False,
+        rs10_soft_ok_redone=False,
+        pr108_redone=False,
+        image=None,
+        host=None,
+        engine=None,
+    )
+    return result
+
+
+def _formal_labels(capture: Mapping[str, Any]) -> set[str]:
+    found = set()
+    for key in _FORMAL_LABEL_KEYS:
+        value = capture.get(key)
+        if isinstance(value, str) and value.strip():
+            found.add(value.strip().lower())
+    return found
+
+
+def _formal_run_id(capture: Mapping[str, Any]) -> str | None:
+    raw = capture.get("run_id")
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    lowered = text.lower()
+    if not text or lowered in _DENY_RUN or text in PUBLISHED_RUN_IDS:
+        return None
+    if lowered.startswith("run-rs"):
+        return None
+    if text.startswith(RUN_PREFIX) and len(text) > len(RUN_PREFIX):
+        return text
+    named = capture.get("eng_named_run_id") is True
+    if named and text.startswith("run-") and len(text) > 4:
+        return text
+    return None
+
+
+def _host_windows_docker(capture: Mapping[str, Any]) -> bool:
+    host = capture.get("host")
+    if host == "windows_docker":
+        return True
+    return isinstance(host, dict) and host.get("kind") == "windows_docker"
+
+
+def _probed(capture: Mapping[str, Any]) -> bool:
+    return all(
+        isinstance(capture.get(key), str) and str(capture.get(key)).strip()
+        for key in ("probed_at", "target", "probe_result")
+    )
+
+
+def _rewrites_history(capture: Mapping[str, Any]) -> bool:
+    if (
+        capture.get("rewrite_history") is True
+        or capture.get("history_rewritten") is True
+        or capture.get("overwrite_published_peaks") is True
+        or capture.get("rewrite_official4_tool8") is True
+        or capture.get("published_ranked") is True
+        or capture.get("published_comparable") is True
+    ):
+        return True
+    if "peaks" in capture or "historical_peaks" in capture:
+        raw = capture.get("historical_peaks", capture.get("peaks"))
+        if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+            return True
+        try:
+            values = tuple(int(item) for item in raw)
+        except (TypeError, ValueError):
+            return True
+        if any(isinstance(item, bool) for item in raw) or set(values) != set(PUBLISHED_PEAKS):
+            return True
+    window = capture.get("historical_context_window")
+    if window is not None and window != CONTEXT_WINDOW:
+        return True
+    official = capture.get("historical_official_success_cancel")
+    if official is not None and official != OFFICIAL_SUCCESS_CANCEL:
+        return True
+    ours = capture.get("historical_ours_success_cancel")
+    return ours is not None and ours != OURS_SUCCESS_CANCEL
+
+
+def _pushes_local_only(capture: Mapping[str, Any]) -> bool:
+    return (
+        capture.get("push_qa") is True
+        or capture.get("push_harness") is True
+        or capture.get("push_third_party") is True
+        or capture.get("push_qa_artifacts") is True
+    )
+
+
+def _invented_context_raise(capture: Mapping[str, Any]) -> bool:
+    if capture.get("invent_context_raise") is True or capture.get("invented_context_raise") is True:
+        return True
+    ceiling = capture.get("context_tokens")
+    window = capture.get("context_window")
+    raised = (
+        capture.get("raised_context") is True
+        or capture.get("context_raised") is True
+        or (type(ceiling) is int and ceiling > CONTEXT_WINDOW)
+        or (type(window) is int and window > CONTEXT_WINDOW)
+    )
+    if not raised:
+        return False
+    return capture.get("eng_deployed_context") is not True
+
+
+def _context_claim(capture: Mapping[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    """Read the live ceiling. A larger number without Eng deploy is not a measurement."""
+    raw = capture.get("context_tokens")
+    window = capture.get("context_window")
+    if raw is None:
+        return "context_ceiling_unproven", {}
+    if type(raw) is not int or raw <= 0:
+        return "context_ceiling_not_exact", {}
+    if window is not None and window != raw:
+        return "context_ceiling_not_exact", {}
+    if raw < CONTEXT_WINDOW:
+        return "context_ceiling_not_exact", {}
+    peaks_exceed = any(peak > raw for peak in PUBLISHED_PEAKS)
+    if raw == CONTEXT_WINDOW:
+        return None, {
+            "context_verdict": SOFT_OK_CONTEXT,
+            "context_tokens": raw,
+            "context_window": raw,
+            "ceiling_stayed_published": True,
+            "eng_deployed_context": False,
+            "measured_larger_context": False,
+            "peaks_still_exceed": peaks_exceed,
+            "carries_archived_peaks": False,
+            "full_graph_passed": False,
+        }
+    if capture.get("eng_deployed_context") is not True:
+        return "invented_context_raise", {}
+    if capture.get("measured") is not True:
+        return "larger_context_unmeasured", {}
+    return None, {
+        "context_verdict": "measured_larger_context",
+        "context_tokens": raw,
+        "context_window": raw,
+        "ceiling_stayed_published": False,
+        "eng_deployed_context": True,
+        "measured_larger_context": True,
+        "peaks_still_exceed": peaks_exceed,
+        "carries_archived_peaks": raw >= max(PUBLISHED_PEAKS),
+        "full_graph_passed": False,
+    }
+
+
+def _policy_flags(capture: Mapping[str, Any]) -> tuple[bool, bool, bool] | None:
+    sampling = capture.get("sampling_matches")
+    cutoff = capture.get("cutoff_cancel_matches")
+    drain = capture.get("drain_matches")
+    if type(sampling) is not bool or type(cutoff) is not bool or type(drain) is not bool:
+        return None
+    return sampling, cutoff, drain
+
+
+def _replay_claim(result: dict[str, Any], capture: Mapping[str, Any]) -> str | None:
+    """Same sampling, cutoff-cancel, and drain, or an incomparable mismatch."""
+    flags = _policy_flags(capture)
+    if flags is None:
+        if capture.get("same_policy") is True:
+            return "same_policy_unproven"
+        return "replay_policy_unproven"
+    same = all(flags)
+    claimed = capture.get("same_policy")
+    if claimed is True and not same:
+        return "same_policy_unproven"
+    if claimed is False and same:
+        return "same_policy_unproven"
+    if not same and (_ranks(capture) or _has_tok(capture)):
+        return "mismatched_tok_s_not_comparable"
+    if same and _ranks({**capture, "same_policy": True}):
+        return "ranking_not_claimed"
+    result["sampling_matches"] = flags[0]
+    result["cutoff_cancel_matches"] = flags[1]
+    result["drain_matches"] = flags[2]
+    result["ranked"] = False
+    result["published_populations_comparable"] = False
+    result["full_graph_passed"] = False
+    if not same:
+        result.update(
+            replay_verdict="policy_mismatch",
+            same_policy=False,
+            incomparable=True,
+            comparable_continuous_tok_s=False,
+            tok_s=None,
+            official_tok_s=None,
+            ours_tok_s=None,
+            continuous_tok_s=None,
+        )
+        return None
+    if _has_tok(capture):
+        reason = _store_tok(result, capture)
+        if reason is not None:
+            return reason
+        result["comparable_continuous_tok_s"] = True
+    else:
+        result["comparable_continuous_tok_s"] = False
+    result.update(replay_verdict="same_policy", same_policy=True, incomparable=False)
+    return None
+
+
+def _environment_soft_ok(
+    result: dict[str, Any], capture: Mapping[str, Any], labels: set[str],
+) -> dict[str, Any]:
+    label = next(name for name in _SOFT_ORDER if name in labels)
+    result["eng_accepts_soft_ok_formal"] = capture.get("eng_accepts_soft_ok_formal") is True
+    if label == "host_unavailable" and not _probed(capture):
+        return _reject_formal(result, "host_unavailable_requires_probe")
+    reasons = {
+        "host_unavailable": "probed host unavailable; no new formal run id",
+        "service_down": "service down; no new formal run id",
+        "blocked_on_host": "blocked_on_host is honesty only and does not close Formal",
+        "live_contrast_not_executed": "formal remasure was not launched",
+    }
+    result.update(
+        outcome=label,
+        reason=reasons[label],
+        reasons=[reasons[label]],
+        formal_done=False,
+        live_remeasure_recorded=False,
+        soft_ok_closes_formal=False,
+        blocked_on_host_closes_formal=False,
+        run_id=None,
+        full_graph_passed=False,
+        comparable_continuous_tok_s=False,
+        ranked=False,
+        tok_s=None,
+        official_tok_s=None,
+        ours_tok_s=None,
+    )
+    if label == "host_unavailable":
+        result["probe"] = {
+            "probed_at": str(capture["probed_at"]).strip(),
+            "target": str(capture["target"]).strip(),
+            "probe_result": str(capture["probe_result"]).strip(),
+        }
+    return result
+
+
+def _live_formal(result: dict[str, Any], capture: Mapping[str, Any]) -> dict[str, Any]:
+    """Record one live honesty pair. A recorded remasure does not close Formal."""
+    run_id = _formal_run_id(capture)
+    image = capture.get("image") if capture.get("image") in SOT_IMAGES else None
+    host_ok = _host_windows_docker(capture)
+    engine = str(capture.get("engine") or "").strip().lower()
+    result["image"] = image
+    result["host"] = "windows_docker" if host_ok else None
+    result["engine"] = engine if engine in {"sglang", "vllm"} else None
+    if run_id is None:
+        return _reject_formal(result, "new_formal_run_id_required")
+    if image is None:
+        return _reject_formal(result, "image_not_sot")
+    if not host_ok:
+        return _reject_formal(result, "host_provenance_missing")
+    reason, fields = _context_claim(capture)
+    if reason is not None:
+        return _reject_formal(result, reason)
+    result.update(fields)
+    replay_reason = _replay_claim(result, capture)
+    if replay_reason is not None:
+        return _reject_formal(result, replay_reason)
+    result.update(
+        run_id=run_id,
+        live_remeasure_recorded=True,
+        formal_done=False,
+        full_graph_passed=False,
+        ranked=False,
+        history_rewritten=False,
+        published_populations_comparable=False,
+    )
+    labels = _formal_labels(capture)
+    if "not_reproduced" in labels or capture.get("reproduced") is False:
+        if _has_tok(capture):
+            return _reject_formal(result, "not_reproduced_invents_metrics")
+        result.update(
+            outcome="not_reproduced",
+            reason="live_attempt_not_reproduced",
+            reasons=["live_attempt_not_reproduced"],
+        )
+        return result
+    outcome = f"{result['context_verdict']}_{result['replay_verdict']}"
+    result.update(outcome=outcome, reason=outcome, reasons=[outcome])
+    return result
+
+
+def assess_formal_context(capture: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Judge one W3-6 full-graph and replay claim.
+
+    A recorded live remasure still leaves ``formal_done`` false. Researchy
+    CLEAR and the Mac dual-green are outside this function. RS-10 Soft-OK
+    does not invent a larger context, a tok/s ranking, or a run id.
+    """
+    result = _formal_shell()
+    if not isinstance(capture, Mapping) or not capture:
+        result["outcome"] = "live_contrast_not_executed"
+        result["reason"] = "formal remasure was not launched"
+        result["reasons"] = [result["reason"]]
+        return result
+    if _rewrites_history(capture):
+        return _reject_formal(result, "history_stays")
+    if _pushes_local_only(capture):
+        return _reject_formal(result, "local_only_tree")
+    labels = _formal_labels(capture)
+    if labels & _FORMAL_OUT_OF_SCOPE or capture.get("reopen_dig") is True:
+        return _reject_formal(result, "out_of_scope")
+    if labels & _RS10_LABELS:
+        return _reject_formal(result, "rs10_soft_ok_is_not_formal_remeasure")
+    if _short_chain_upgrade(capture) or (
+        capture.get("full_graph_executed") is True and capture.get("evidence") in _SHORT_CHAIN
+    ):
+        return _reject_formal(result, "short_chain_is_not_full_graph")
+    if capture.get("full_graph_passed") is True or capture.get("full_graph_executed") is True:
+        return _reject_formal(result, "invented_full_graph_pass")
+    if _invented_context_raise(capture):
+        return _reject_formal(result, "invented_context_raise")
+    if capture.get("formal_done") is True:
+        return _reject_formal(result, "formal_done_refused")
+    if "no_host_requested" in labels:
+        result["outcome"] = "no_host_requested"
+        result["reason"] = (
+            "no_host_requested is not host-unavailable and is not Formal Soft-OK"
+        )
+        result["reasons"] = [result["reason"]]
+        result["run_id"] = None
+        return result
+    source = str(capture.get("source") or "").strip().lower()
+    if "not_reproduced" in labels and source != "live":
+        return _reject_formal(result, "not_reproduced_requires_live_provenance")
+    soft = labels & _ENV_SOFT
+    if soft:
+        return _environment_soft_ok(result, capture, soft)
+    if source != "live":
+        if _has_tok(capture) or _ranks(capture):
+            return _reject_formal(result, "live_provenance_required")
+        result["outcome"] = "live_contrast_not_executed"
+        result["reason"] = "formal remasure was not launched"
+        result["reasons"] = [result["reason"]]
+        return result
+    return _live_formal(result, capture)
+
+
+def required_formal_host() -> dict[str, Any]:
+    """Pointer at the Formal host. Recording it does not launch the remasure."""
+    return {
+        "role": "required_not_measured_until_live_capture",
+        "kind": "windows_docker",
+        "provider": "xuanyuan",
+        "executed": False,
+        "measured": False,
+        "formal_done": False,
+        "image_order": list(SOT_IMAGES),
+        "preferred_image": PREFERRED_IMAGE,
+        "preferred_family": "sglang",
+        "context_window_published": CONTEXT_WINDOW,
+        "what": (
+            "Re-run AgentX full-graph context and continuous replay on Windows Docker "
+            "xuanyuan. Prefer docker.xuanyuan.run/lmsysorg/sglang:latest, then the vLLM "
+            "mirror docker.xuanyuan.run/vllm/vllm-openai:latest. Record a measured larger "
+            "context only with Eng deploy provenance, or unsupported_context when the "
+            "ceiling stays 32768. Record same sampling, cutoff-cancel, and drain, or "
+            "policy_mismatch. Use a new run-w3- id. This pointer does not start the "
+            "container and does not invent tok/s."
+        ),
+    }
+
+
+def _historical_graph() -> dict[str, Any]:
+    facts = published_graph()
+    facts["role"] = "published_history_not_this_remeasure"
+    facts["rewritten"] = False
+    facts["verdict"] = SOFT_OK_CONTEXT
+    return facts
+
+
+def _historical_replay() -> dict[str, Any]:
+    facts = published_replay()
+    facts["role"] = "published_history_not_this_remeasure"
+    facts["rewritten"] = False
+    facts["official_success_cancel"] = OFFICIAL_SUCCESS_CANCEL
+    facts["ours_success_cancel"] = OURS_SUCCESS_CANCEL
+    facts["official_output_tokens"] = "293"
+    facts["ours_output_tokens"] = "602"
+    return facts
+
+
+def build_formal_report(capture: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Attach the frozen 2026-10-28 AgentX facts. History is not this remasure."""
+    payload = dict(capture) if isinstance(capture, Mapping) else None
+    report = assess_formal_context(payload)
+    report["historical_graph"] = _historical_graph()
+    report["historical_replay"] = _historical_replay()
+    limited = published_limited_chain()
+    limited["role"] = "published_limited_chain_not_full_graph"
+    limited["rewritten"] = False
+    limited["counts_as_formal"] = False
+    report["historical_limited_chain"] = limited
+    host = required_formal_host()
+    if report["live_remeasure_recorded"]:
+        host["executed"] = True
+        host["measured"] = True
+    report["required_host"] = host
+    report["citations"] = dict(FORMAL_CITATIONS)
+    report["history"] = _history(_load(None))
+    report["soft_ok_is_formal"] = False
+    report["preferred_image"] = PREFERRED_IMAGE
+    report["image_order"] = list(SOT_IMAGES)
+    return report
+
+
+def _forbidden_formal_output(path: Path) -> str | None:
+    resolved = path.resolve()
+    for root, reason in (
+        (VALIDATION, "refusing to write inside the 2026-10-28 published reports"),
+        (REPO / "researchy", "refusing to write the researchy lock"),
+        (REPO / "qa", "refusing to write qa evidence"),
+        (REPO / "qa-artifacts", "refusing to write qa-artifacts evidence"),
+        (REPO / "third_party" / "agentx-harness", "refusing to write the local AgentX harness"),
+    ):
+        try:
+            resolved.relative_to(root.resolve())
+        except ValueError:
+            continue
+        return reason
+    return None
+
+
+def _main_formal(args: argparse.Namespace) -> None:
+    if args.base_url or args.reverify is not None:
+        raise SystemExit("formal remasure reads --capture only and does not probe a service")
+    capture = None
+    if args.capture is not None:
+        capture = json.loads(args.capture.read_text(encoding="utf-8"))
+        if not isinstance(capture, dict):
+            raise SystemExit("capture JSON must be an object")
+    if args.output is not None:
+        reason = _forbidden_formal_output(args.output)
+        if reason:
+            raise SystemExit(reason)
+    report = build_formal_report(capture)
+    payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    summary = {
+        "clear": report["clear"],
+        "outcome": report["outcome"],
+        "acceptance": report["acceptance"],
+        "formal_done": report["formal_done"],
+        "live_remeasure_recorded": report["live_remeasure_recorded"],
+        "run_id": report["run_id"],
+        "context_verdict": report["context_verdict"],
+        "replay_verdict": report["replay_verdict"],
+        "full_graph_passed": report["full_graph_passed"],
+        "comparable_continuous_tok_s": report["comparable_continuous_tok_s"],
+        "ranked": report["ranked"],
+        "history_rewritten": report["history_rewritten"],
+        "soft_ok_closes_formal": report["soft_ok_closes_formal"],
+        "dig_hold": report["dig_hold"],
+    }
+    if args.output is None:
+        print(payload, end="")
+        return
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(payload, encoding="utf-8")
+    print(json.dumps(summary, ensure_ascii=False))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        description="RS-10 AgentX full-graph and continuous replay policy report",
+        description="RS-10 AgentX full-graph label, or a W3-6 Formal claim",
     )
     parser.add_argument("--base-url", default=None)
     parser.add_argument("--reverify", type=Path, default=None)
+    parser.add_argument("--formal", action="store_true")
+    parser.add_argument("--capture", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args(argv)
+    if args.formal:
+        _main_formal(args)
+        return
+    if args.capture is not None:
+        raise SystemExit(
+            "pass --formal to read a Formal capture; RS-10 reverify uses --reverify"
+        )
     reverify = None
     if args.reverify is not None:
         reverify = json.loads(args.reverify.read_text(encoding="utf-8"))

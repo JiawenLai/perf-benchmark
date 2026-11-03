@@ -86,3 +86,7 @@ uv lock --check
 ```
 
 报告里的 `clear` 是 `full_graph_and_replay`。`clear_means` 是 `full-graph honesty + continuous replay policy honesty`。`clear_does_not_mean` 是 `short-chain=full-graph or 43/43`。`full_graph.verdict` 是 `unsupported_context`。`replay.verdict` 是 `policy_mismatch`。`full_graph_passed` 为 false。`claim_43_of_43` 为 false。`comparable_continuous_tok_s` 为 false。
+
+## W3-6 不在这页
+
+2026-11-03 的 Formal 重测是另一张卡，写在 `docs/research/agentx-fullgraph-context-live-2026-11-03.md`。这页仍是 RS-10 Soft-OK。它不是那张 Formal 的证明，也不改上面的已发表事实。
