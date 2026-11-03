@@ -10,7 +10,8 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import DeskDiagnostics, { type MonitorDocument } from "../src/DeskDiagnostics";
+import DeskDiagnostics from "../src/DeskDiagnostics";
+import { type MonitorDocument } from "../src/ResourceMonitor";
 
 let visibility: (visible: boolean) => void;
 const clients: QueryClient[] = [];

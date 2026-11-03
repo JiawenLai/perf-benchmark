@@ -1,23 +1,15 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import { api, path, text, terminal, type Row, type Document } from "../api";
+import { ErrorMessage, Pager, State } from "../components";
+import ComparisonResult, { type Comparison } from "../ComparisonResult";
 import {
-  ChartBoundary,
-  ErrorMessage,
-  Json,
-  Panel,
-  Pager,
-  State,
-  Table,
-} from "../components";
+  conditionLabel,
+  metricLabel,
+  statisticLabel,
+  windowLabel,
+} from "../labels";
 import MultiRunCharts from "../MultiRunCharts";
 import { comparisonPair } from "../multi-run-model";
 import { runListReturn } from "../workspace-navigation";
@@ -27,28 +19,6 @@ import ComparisonRules, {
   type Rule,
   type ComparisonOptions,
 } from "../ComparisonRules";
-const Plot = lazy(() => import("../Plot"));
-interface Comparison {
-  conditions: Row[];
-  metrics: Row[];
-  load_qualified: boolean[];
-  repetitions: Row[];
-  quality: Row[];
-  source_content: string;
-  directly_comparable: boolean;
-}
-
-function unitGroups(rows: Row[]) {
-  const groups = new Map<string, Row[]>();
-  for (const row of rows) {
-    if (row.reason != null) continue;
-    const key = text(row.unit);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(row);
-  }
-  return [...groups];
-}
-
 function ComparisonTaskChooser({
   side,
   selectedIds,
@@ -315,6 +285,50 @@ export default function Compare() {
       !metrics.some((row) => row.scope === "run" && row.scope_id === id)
     );
   };
+  const invalidTrials = (["baseline", "candidate"] as const).filter((side) => {
+    const id = side === "baseline" ? baseline : candidate;
+    const selected = params.get(side + "_trial");
+    const trials = sources[ids.indexOf(id) * 2];
+    return (
+      !!selected &&
+      !!trials?.data &&
+      !trials.data.items?.some((trial) => trial.trial_id === selected)
+    );
+  });
+  const invalidTrial = invalidTrials.length > 0;
+  useEffect(() => {
+    if (sourcesPending || sourceError || invalidTask) return;
+    const next = new URLSearchParams(params);
+    for (const side of ["baseline", "candidate"] as const) {
+      const id = side === "baseline" ? baseline : candidate;
+      const trials = sources[ids.indexOf(id) * 2]?.data?.items;
+      if (
+        id &&
+        needsTrial(id) &&
+        !params.get(side + "_trial") &&
+        trials?.length === 1
+      ) {
+        const trialId = trials[0].trial_id;
+        if (typeof trialId === "string" && trialId)
+          next.set(side + "_trial", trialId);
+      }
+    }
+    if (next.toString() !== identity) {
+      if (focusTrials === identity) setFocusTrials(next.toString());
+      setParams(next, { replace: true });
+    }
+  }, [
+    identity,
+    sourcesPending,
+    sourceError,
+    invalidTask,
+    sources,
+    params,
+    baseline,
+    candidate,
+    focusTrials,
+    setParams,
+  ]);
   const missingTrial =
     (needsTrial(baseline) && !params.get("baseline_trial")) ||
     (needsTrial(candidate) && !params.get("candidate_trial"));
@@ -339,6 +353,12 @@ export default function Compare() {
       : [];
   const optionQueries = useQueries({
     queries: optionRequests.map(({ url }) => ({
+      enabled:
+        !sourcesPending &&
+        !sourceError &&
+        !invalidTask &&
+        !missingTrial &&
+        !invalidTrial,
       queryKey: ["api", url],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         api<ComparisonOptions>(url, signal),
@@ -435,15 +455,17 @@ export default function Compare() {
                 ? "对照数据读取失败，请重新加载对照数据。"
                 : sourcesPending
                   ? "正在读取任务与轮次…"
-                  : needsTrial(baseline) && !params.get("baseline_trial")
-                    ? "请选择基准轮次，再核对候选轮次。"
-                    : needsTrial(candidate) && !params.get("candidate_trial")
-                      ? "请选择候选轮次。"
-                      : optionsError
-                        ? "比较指标读取失败，请重新读取比较设置。"
-                        : optionsPending
-                          ? "正在读取可比较的指标与条件…"
-                          : "任务与轮次已就绪，可以比较；结论以条件和负载证据为准。";
+                  : invalidTrial
+                    ? "所选轮次不属于当前任务，请重新选择无效轮次。"
+                    : needsTrial(baseline) && !params.get("baseline_trial")
+                      ? "请选择基准轮次，再核对候选轮次。"
+                      : needsTrial(candidate) && !params.get("candidate_trial")
+                        ? "请选择候选轮次。"
+                        : optionsError
+                          ? "比较指标读取失败，请重新读取比较设置。"
+                          : optionsPending
+                            ? "正在读取可比较的指标与条件…"
+                            : "任务与轮次已就绪，可以比较；结论以条件和负载证据为准。";
   const change = (key: string, value: string) => {
     comparison.reset();
     const next = new URLSearchParams(params);
@@ -503,7 +525,7 @@ export default function Compare() {
           },
         )}
       </ol>
-      {(ids.length < 2 || missingTrial) && readiness}
+      {ids.length < 2 && readiness}
       <section
         className="compare-roster"
         aria-label="对比任务"
@@ -575,6 +597,7 @@ export default function Compare() {
                         : "待比较结果测试轮次"
                     }
                     required={needsTrial(id)}
+                    aria-invalid={invalidTrials.includes(side)}
                     value={params.get(side + "_trial") || ""}
                     onChange={(event) =>
                       change(side + "_trial", event.target.value)
@@ -585,6 +608,11 @@ export default function Compare() {
                         ? "请选择要比较的轮次"
                         : "整个测试任务的汇总"}
                     </option>
+                    {invalidTrials.includes(side) && (
+                      <option value={params.get(side + "_trial")!}>
+                        所选轮次无效 · {params.get(side + "_trial")}
+                      </option>
+                    )}
                     {trialResult?.data?.items?.map((trial) => (
                       <option
                         key={text(trial.trial_id)}
@@ -637,6 +665,14 @@ export default function Compare() {
           仅可比较已结束且身份明确的任务，请更换未结束或无法确认的任务。
         </p>
       )}
+      {invalidTrial && (
+        <p role="alert" aria-label="轮次选择无效" className="notice">
+          {invalidTrials
+            .map((side) => (side === "baseline" ? "基准" : "候选"))
+            .join("、")}
+          所选轮次不属于当前任务，请重新选择；URL 中的选择已保留。
+        </p>
+      )}
       {baseline && baseline === candidate && (
         <p role="alert" className="notice">
           基准与候选必须是两个不同任务，请更换候选任务。
@@ -680,70 +716,114 @@ export default function Compare() {
               交换基准与候选
             </button>
           </div>
-          <details className="compare-rules-disclosure" open={!missingTrial}>
-            <summary>
-              {missingTrial ? "选齐两侧轮次后设置比较规则" : "比较规则"}
-              <span>指标与允许变化的条件</span>
-            </summary>
-            <ErrorMessage error={rulesError} />
-            <ErrorMessage error={optionsError} />
-            {optionsError && (
-              <button
-                type="button"
-                onClick={() =>
-                  void Promise.all(
-                    optionQueries.map((query) => query.refetch()),
+          <form
+            id="comparison-rules"
+            aria-busy={pending}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (
+                rulesError ||
+                invalidTask ||
+                invalidTrial ||
+                sourceError ||
+                sourcesPending ||
+                optionsError ||
+                optionsPending ||
+                missingTrial ||
+                !baseline ||
+                !candidate ||
+                baseline === candidate
+              )
+                return;
+              comparison.mutate({
+                identity,
+                payload: {
+                  baseline,
+                  candidate,
+                  specification: {
+                    allowed_changes: (params.get("allowed_changes") || "")
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                    ...(params.get("baseline_trial")
+                      ? { baseline_trial: params.get("baseline_trial") }
+                      : {}),
+                    ...(params.get("candidate_trial")
+                      ? { candidate_trial: params.get("candidate_trial") }
+                      : {}),
+                    metrics: rules.map(({ threshold, ...r }) => ({
+                      ...r,
+                      ...(threshold === ""
+                        ? {}
+                        : { max_regression_ratio: Number(threshold) }),
+                    })),
+                  },
+                },
+              });
+            }}
+          >
+            <div className="compare-default-rules" aria-label="当前比较规则">
+              <p>
+                {rules
+                  .map(
+                    (rule) =>
+                      `${metricLabel(rule.metric)} / ${statisticLabel(rule.statistic)} · ${windowLabel(rule.window)}`,
                   )
-                }
-              >
-                重新读取比较设置
-              </button>
-            )}
-            <form
-              id="comparison-rules"
-              aria-busy={pending}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (
-                  rulesError ||
-                  invalidTask ||
-                  sourceError ||
-                  sourcesPending ||
-                  optionsError ||
-                  optionsPending ||
-                  missingTrial ||
+                  .join("；") || "请设置比较指标"}
+              </p>
+              <p className="muted">
+                {params.get("allowed_changes")
+                  ? `允许变化的条件：${params.get("allowed_changes")!.split(",").filter(Boolean).map(conditionLabel).join("、")}`
+                  : "要求测试条件一致"}{" "}
+                ·{" "}
+                {rules.some((rule) => rule.threshold !== "")
+                  ? "已设置退化上限，详情见高级规则"
+                  : "未设退化上限，仅展示差异"}
+              </p>
+            </div>
+            <div className="toolbar compare-submit">
+              {readiness}
+              <button
+                className="primary"
+                aria-describedby="comparison-readiness"
+                aria-busy={pending}
+                disabled={
+                  pending ||
+                  !!rulesError ||
                   !baseline ||
                   !candidate ||
-                  baseline === candidate
-                )
-                  return;
-                comparison.mutate({
-                  identity,
-                  payload: {
-                    baseline,
-                    candidate,
-                    specification: {
-                      allowed_changes: (params.get("allowed_changes") || "")
-                        .split(",")
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                      ...(params.get("baseline_trial")
-                        ? { baseline_trial: params.get("baseline_trial") }
-                        : {}),
-                      ...(params.get("candidate_trial")
-                        ? { candidate_trial: params.get("candidate_trial") }
-                        : {}),
-                      metrics: rules.map(({ threshold, ...r }) => ({
-                        ...r,
-                        ...(threshold === ""
-                          ? {}
-                          : { max_regression_ratio: Number(threshold) }),
-                      })),
-                    },
-                  },
-                });
-              }}
-            >
+                  baseline === candidate ||
+                  !!sourceError ||
+                  invalidTask ||
+                  invalidTrial ||
+                  sourcesPending ||
+                  !!optionsError ||
+                  optionsPending ||
+                  missingTrial
+                }
+              >
+                比较结果
+              </button>
+            </div>
+            <details className="compare-rules-disclosure">
+              <summary>
+                高级比较规则
+                <span>指标与允许变化的条件</span>
+              </summary>
+              <ErrorMessage error={rulesError} />
+              <ErrorMessage error={optionsError} />
+              {optionsError && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void Promise.all(
+                      optionQueries.map((query) => query.refetch()),
+                    )
+                  }
+                >
+                  重新读取比较设置
+                </button>
+              )}
               <ComparisonRules
                 rules={rules}
                 catalogs={catalogs}
@@ -771,7 +851,6 @@ export default function Compare() {
                   表示 5%；留空只展示差异。
                 </p>
                 <div className="toolbar">
-                  {!missingTrial && readiness}
                   <button
                     type="button"
                     disabled={rules.length >= 4}
@@ -795,30 +874,10 @@ export default function Compare() {
                   >
                     添加比较指标
                   </button>
-                  <button
-                    className="primary"
-                    aria-describedby="comparison-readiness"
-                    aria-busy={pending}
-                    disabled={
-                      pending ||
-                      !!rulesError ||
-                      !baseline ||
-                      !candidate ||
-                      baseline === candidate ||
-                      !!sourceError ||
-                      invalidTask ||
-                      sourcesPending ||
-                      !!optionsError ||
-                      optionsPending ||
-                      missingTrial
-                    }
-                  >
-                    比较结果
-                  </button>
                 </div>
               </ComparisonRules>
-            </form>
-          </details>
+            </details>
+          </form>
         </section>
       )}
       {pending && (
@@ -828,122 +887,15 @@ export default function Compare() {
       )}
       <ErrorMessage error={error} />
       {data && (
-        <>
-          <div
-            ref={conclusion}
-            role="region"
-            aria-label="比较结论"
-            tabIndex={-1}
-            className={`notice ${data.directly_comparable ? "success" : "warning"}`}
-          >
-            <h2>比较结论</h2>
-            {data.directly_comparable
-              ? "测试条件满足比较要求，可以直接比较。"
-              : "测试条件尚未满足直接比较要求，请先查看下方的条件差异。"}{" "}
-            {data.source_content === "已核实固定来源身份"
-              ? "两组测试的数据来源已确认"
-              : data.source_content}
-            。
-          </div>
-          <Panel title="测试条件与负载有效性">
-            <Table
-              rows={data.conditions}
-              columns={["condition", "changed", "allowed_change", "verified"]}
-            />
-            <p>
-              基准结果：
-              {data.load_qualified[0]
-                ? "负载有效性检查通过"
-                : "尚未满足负载有效性要求"}
-              ；待比较结果：
-              {data.load_qualified[1]
-                ? "负载有效性检查通过"
-                : "尚未满足负载有效性要求"}
-              。
-            </p>
-            <p className="muted">
-              所选测试轮次需要执行成功，并具备有效的负载证据。未启用检查、证据不足或执行失败都可能尚未满足要求，此时不能据此确认服务容量或判定是否超过退化上限。
-            </p>
-            <details>
-              <summary>查看比较依据与原始判定</summary>
-              <Json value={data} />
-            </details>
-          </Panel>
-          <Panel title="指标差异与结论">
-            <p className="muted">
-              差异按“待比较结果 −
-              基准结果”计算。未设置上限时只报告差异，不判定是否退化。已设置上限时，“退化未超过上限”表示仍在允许范围内，不能据此认定性能已经改善；指标、条件或负载证据不足时，结论会显示“无法确定”。
-            </p>
-            {[
-              {
-                title: "时延",
-                rows: data.metrics.filter((row) =>
-                  ["ttft", "itl", "tpot", "e2e"].includes(text(row.metric)),
-                ),
-              },
-              {
-                title: "吞吐与速率",
-                rows: data.metrics.filter((row) =>
-                  /throughput|_rate$/.test(text(row.metric)),
-                ),
-              },
-              {
-                title: "其他指标",
-                rows: data.metrics.filter(
-                  (row) =>
-                    !["ttft", "itl", "tpot", "e2e"].includes(
-                      text(row.metric),
-                    ) && !/throughput|_rate$/.test(text(row.metric)),
-                ),
-              },
-            ]
-              .filter((group) => group.rows.length)
-              .map((group) => (
-                <section
-                  className="compare-metric-group"
-                  key={group.title}
-                  aria-label={group.title}
-                >
-                  <h3>{group.title}</h3>
-                  <Table
-                    rows={group.rows}
-                    label={group.title + "对比"}
-                    columns={[
-                      "metric",
-                      "statistic",
-                      "window",
-                      "baseline",
-                      "candidate",
-                      "delta",
-                      "relative_delta",
-                      "unit",
-                      "decision",
-                      "reason",
-                      "max_regression_ratio",
-                    ]}
-                  />
-                </section>
-              ))}
-            {!data.metrics.length && (
-              <p className="empty">
-                此比较尚无指标记录。请调整比较指标后重试。
-              </p>
-            )}
-            <ChartBoundary>
-              <Suspense fallback={<p>加载图表…</p>}>
-                {unitGroups(data.metrics).map(([unit, rows]) => (
-                  <Plot
-                    key={unit}
-                    rows={rows}
-                    title={"指标变化 · " + unit}
-                    identity={baseline + "-" + candidate + "-" + unit}
-                    comparison
-                  />
-                ))}
-              </Suspense>
-            </ChartBoundary>
-          </Panel>
-        </>
+        <ComparisonResult
+          data={data}
+          baseline={baseline}
+          candidate={candidate}
+          baselineTrial={params.get("baseline_trial")}
+          candidateTrial={params.get("candidate_trial")}
+          returnTo={runListReturn(params)}
+          conclusionRef={conclusion}
+        />
       )}
       {ids.length === 2 && !sourceError && !invalidTask && (
         <details className="compare-explore">

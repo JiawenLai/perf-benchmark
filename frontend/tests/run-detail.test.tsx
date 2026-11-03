@@ -94,7 +94,7 @@ describe("diagnostic workflow", () => {
     expect(scope).not.toHaveTextContent("100 → 400");
   });
 
-  it("shows dashboard source bounds and leaves an unspecified dashboard range explicit", async () => {
+  it("shows explicit dashboard bounds and uses the Run range for default native resources", async () => {
     const view = app("&source=%2Fd%2Fperf-run%3Ffrom%3D160%26to%3D180", "");
     await screen.findByRole("link", { name: "打开完整 Grafana 看板 ↗" });
     expect(
@@ -104,8 +104,11 @@ describe("diagnostic workflow", () => {
     app("", "");
     await screen.findByRole("link", { name: "打开完整 Grafana 看板 ↗" });
     const scope = screen.getByRole("region", { name: "当前排查范围" });
-    expect(scope).toHaveTextContent("看板默认开始 → 看板默认结束");
-    expect(scope).not.toHaveTextContent("100 → 400");
+    expect(scope).toHaveTextContent("100 → 400");
+    expect(scope).not.toHaveTextContent("看板默认开始 → 看板默认结束");
+    expect(
+      screen.getByRole("region", { name: "资源监控说明" }),
+    ).toHaveTextContent("推理服务资源趋势");
   });
 
   it("preserves a supplied diagnostic source without presenting it as the complete dashboard", async () => {
@@ -133,22 +136,29 @@ describe("diagnostic workflow", () => {
 
   it("explains the selected resource direction while keeping a truthful complete dashboard and all scoped entries", async () => {
     const view = app();
-    await waitFor(() =>
-      expect(view.container.querySelector("iframe")).not.toBeNull(),
-    );
+    await screen.findByRole("link", { name: "打开完整 Grafana 看板 ↗" });
+    expect(view.container.querySelector("iframe")).toBeNull();
     const scope = screen.getByRole("region", { name: "当前排查范围" });
     expect(scope).toHaveTextContent("测试一");
     expect(scope).toHaveTextContent("轮次一");
     expect(scope).toHaveTextContent("100 → 300");
     expect(scope).toHaveTextContent("Run：run");
     expect(scope).toHaveTextContent("Trial：trial-a");
-    const direction = screen.getByRole("region", { name: "排查方向说明" });
+    const direction = screen.getByRole("region", { name: "资源监控说明" });
     expect(direction).toHaveTextContent("推理服务");
+    fireEvent.click(screen.getByText("高级诊断：完整 Grafana 看板"));
+    await waitFor(() =>
+      expect(view.container.querySelector("iframe")).not.toBeNull(),
+    );
     const initial = new URL(view.container.querySelector("iframe")!.src);
     const categories = screen.getByRole("navigation", { name: "诊断分类" });
     fireEvent.click(within(categories).getByRole("link", { name: "GPU" }));
-    expect(direction).toHaveTextContent("GPU");
-    expect(direction).toHaveTextContent("完整看板");
+    expect(direction).toHaveTextContent("GPU资源趋势");
+    expect(view.container.querySelector("iframe")).toBeNull();
+    fireEvent.click(screen.getByText("高级诊断：完整 Grafana 看板"));
+    await waitFor(() =>
+      expect(view.container.querySelector("iframe")).not.toBeNull(),
+    );
     const gpu = new URL(view.container.querySelector("iframe")!.src);
     expect(gpu.href).toBe(initial.href);
     expect(gpu.searchParams.has("viewPanel")).toBe(false);

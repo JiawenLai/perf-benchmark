@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { MonitorDocument } from "../../src/DeskDiagnostics";
+import type { MonitorDocument } from "../../src/ResourceMonitor";
 
 test("resource monitoring preserves source identity, gaps and stale evidence", async ({
   page,
@@ -118,6 +118,80 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
       path: testInfo.outputPath(`resource-monitor-${name}.png`),
     });
   }
+  await gpu.getByRole("link", { name: "展开 ↗" }).click();
+  await expect(
+    page.getByRole("heading", { name: "GPU资源趋势" }),
+  ).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0);
+  const nativeGpu = page.getByRole("region", { name: "GPU监控", exact: true });
+  await expect(nativeGpu.locator(".desk-resource-row")).toHaveCount(2);
+  await expect(
+    nativeGpu.locator(".desk-resource-row").nth(0).locator("strong"),
+  ).toHaveText("0 %");
+  await expect(nativeGpu.locator(".desk-resource-row").nth(1)).toContainText(
+    "样本已过期；上次观测 80 %",
+  );
+  await expect(page.getByLabel("资源实际查询范围")).toContainText(
+    `${from} → ${times[6]}`,
+  );
+  await page
+    .getByRole("navigation", { name: "诊断分类" })
+    .getByRole("link", { name: "推理服务", exact: true })
+    .click();
+  await expect(
+    page.getByRole("region", { name: "GPU监控", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "推理服务监控", exact: true }),
+  ).toContainText("所选时段无样本");
+  await page
+    .getByRole("navigation", { name: "诊断分类" })
+    .getByRole("link", { name: "GPU", exact: true })
+    .click();
+  await expect(
+    page.getByRole("region", { name: "GPU监控", exact: true }).locator("svg"),
+  ).toHaveCount(2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const navigation = page.getByRole("navigation", { name: "任务页面" });
+  for (const name of ["概览", "请求", "诊断"])
+    await expect(
+      navigation.getByRole("group", { name, exact: true }),
+    ).toBeVisible();
+  for (const name of [
+    "压测现场",
+    "测试结果",
+    "请求明细",
+    "请求 Trace",
+    "资源诊断",
+  ]) {
+    const link = navigation.getByRole("link", { name, exact: true });
+    await expect(link).toBeVisible();
+    const bounds = await link.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  }
+  await expect(navigation.locator('[aria-current="page"]')).toHaveCount(1);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      ),
+    )
+    .toBeLessThanOrEqual(1);
+  await page.screenshot({
+    path: testInfo.outputPath("resource-native-mobile.png"),
+    fullPage: true,
+  });
+  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const disclosure = page.getByText("请求与资源诊断", { exact: true });
+  if (
+    !(await disclosure.evaluate((element) =>
+      element.parentElement?.hasAttribute("open"),
+    ))
+  )
+    await disclosure.click();
+  await gpu.scrollIntoViewIfNeeded();
   failed = true;
   const refresh = page.getByRole("button", { name: "刷新", exact: true });
   await refresh.focus();

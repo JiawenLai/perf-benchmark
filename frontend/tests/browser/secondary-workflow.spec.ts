@@ -1,5 +1,84 @@
 import { expect, test } from "@playwright/test";
 
+test("Secondary workflow: sole trials enter the URL, invalid choices survive history and comparisons stay explicit on mobile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route(
+    /\/api\/runs\/demo-(baseline|candidate)\/trials(?:\?|$)/,
+    async (route) => {
+      const response = await route.fetch();
+      const document = await response.json();
+      await route.fulfill({
+        json: {
+          ...document,
+          items: document.items.filter((trial: { trial_id: string }) =>
+            trial.trial_id.endsWith(":c8"),
+          ),
+        },
+      });
+    },
+  );
+  const comparisons: unknown[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/api/compare")
+    )
+      comparisons.push(request.postDataJSON());
+  });
+  await page.goto("/#/compare?baseline=demo-baseline&candidate=demo-candidate");
+  const baseline = page.getByRole("combobox", {
+    name: "基准结果测试轮次",
+    exact: true,
+  });
+  const candidate = page.getByRole("combobox", {
+    name: "待比较结果测试轮次",
+    exact: true,
+  });
+  await expect(baseline).toHaveValue("demo-baseline:c8");
+  await expect(candidate).toHaveValue("demo-candidate:c8");
+  await expect(page).toHaveURL(/baseline_trial=demo-baseline%3Ac8/);
+  await expect(page).toHaveURL(/candidate_trial=demo-candidate%3Ac8/);
+  const compare = page.getByRole("button", { name: "比较结果", exact: true });
+  await expect(compare).toBeEnabled();
+  await expect(page.locator(".compare-rules-disclosure")).not.toHaveAttribute(
+    "open",
+  );
+  expect(comparisons).toHaveLength(0);
+  await page.evaluate(() => {
+    const [path, query] = window.location.hash.split("?");
+    const params = new URLSearchParams(query);
+    params.set("baseline_trial", "missing-trial");
+    window.location.hash = `${path}?${params}`;
+  });
+  await expect(page.getByRole("alert", { name: "轮次选择无效" })).toContainText(
+    "所选轮次不属于当前任务",
+  );
+  await expect(compare).toBeDisabled();
+  await expect(page).toHaveURL(/baseline_trial=missing-trial/);
+  await page.goBack();
+  await expect(baseline).toHaveValue("demo-baseline:c8");
+  await expect(compare).toBeEnabled();
+  await page.goForward();
+  await expect(compare).toBeDisabled();
+  await page.goBack();
+  await expect(compare).toBeEnabled();
+  expect(comparisons).toHaveLength(0);
+  await compare.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("region", { name: "比较结论", exact: true }),
+  ).toBeFocused();
+  expect(comparisons).toHaveLength(1);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
 test("Secondary workflow: a task returns to its original list after request navigation", async ({
   page,
 }) => {
@@ -25,7 +104,7 @@ test("Secondary workflow: a task returns to its original list after request navi
   );
 });
 
-test("Secondary workflow: configuration survives reload and upload opens the correct settings category", async ({
+test("Secondary workflow: configuration survives reload, inline upload is ready and scene management stays reachable", async ({
   page,
 }) => {
   await page.goto("/#/control");
@@ -39,7 +118,9 @@ test("Secondary workflow: configuration survives reload and upload opens the cor
   await expect(
     page.getByRole("button", { name: "启动测试", exact: true }),
   ).toBeEnabled();
-  await page.getByRole("link", { name: "上传场景", exact: true }).click();
+  await expect(page.getByLabel("场景 YAML", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/control\?config=/);
+  await page.getByRole("link", { name: "管理场景", exact: true }).click();
   await expect(
     page.getByRole("tab", { name: "场景", exact: true }),
   ).toHaveAttribute("aria-selected", "true");

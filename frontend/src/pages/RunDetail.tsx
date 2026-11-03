@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Link,
   useNavigate,
@@ -17,6 +18,8 @@ import {
 import { ErrorMessage, State } from "../components";
 import DiagnosticFrame, { DiagnosticScopeNote } from "../DiagnosticFrame";
 import RunSwitcher from "../RunSwitcher";
+import TaskNavigation from "../TaskNavigation";
+import ResourceMonitor from "../ResourceMonitor";
 import TimeRangeForm from "../TimeRangeForm";
 import { trialLabel } from "../labels";
 import TracePane from "../TracePane";
@@ -33,13 +36,34 @@ const SECTIONS = [
   ["nsight", "Nsight"],
 ] as const;
 const PANELS: Record<string, number> = { logs: 95, profiling: 96, nsight: 85 };
-const RESOURCE_GUIDANCE: Record<string, string> = {
-  service:
-    "查看看板「2 · 推理服务」及服务补充分区，结合等待队列、缓存和采集状态排查。",
-  gpu: "查看看板「3 · GPU 与互联」分区，结合利用率、显存和互联观测排查；资源观测可能包含其他业务。",
-  client:
-    "查看看板「5 · 压测客户端」及生命周期分区，结合工具资源、持久化和采集状态排查。",
-};
+
+function AdvancedDiagnostics({
+  url,
+  sessionId,
+}: {
+  url?: string;
+  sessionId?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="desk-advanced-diagnostics"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>高级诊断：完整 Grafana 看板</summary>
+      {open && (
+        <>
+          <DiagnosticScopeNote sessionId={sessionId} />
+          <DiagnosticFrame
+            url={url}
+            title="运行监控"
+            unavailable="未配置 Grafana 地址。已保存的结果与请求证据仍可在工作台查看。"
+          />
+        </>
+      )}
+    </details>
+  );
+}
 
 export default function RunDetail({
   kind,
@@ -93,7 +117,11 @@ export default function RunDetail({
   sceneScope.set("panel", "scene");
   const section =
     SECTIONS.find(([key]) => key === query.section)?.[0] || "service";
-  const resourceDirection = !query.source && RESOURCE_GUIDANCE[section];
+  const nativeGroup =
+    !query.source &&
+    (section === "service" || section === "gpu" || section === "client")
+      ? section
+      : undefined;
   let relative = query.source || row?.run_url;
   if (!query.source && typeof relative === "string" && PANELS[section]) {
     const selected = new URL(relative, "http://workbench.invalid");
@@ -124,7 +152,7 @@ export default function RunDetail({
   );
   let diagnosticRange:
     { from?: string | number; to?: string | number } | undefined;
-  if (kind === "diagnostics" && diagnosticUrl) {
+  if (kind === "diagnostics" && !nativeGroup && diagnosticUrl) {
     const effectiveUrl = new URL(diagnosticUrl, window.location.href);
     // grafanaLink has validated Explore panes and applied explicit time overrides.
     diagnosticRange = effectiveUrl.pathname.endsWith("/explore")
@@ -166,23 +194,16 @@ export default function RunDetail({
           )}
         </div>
       </header>
-      <nav className="task-page-nav" aria-label="任务页面">
-        {[
-          ["", "压测现场", sceneScope],
-          ["/results", "测试结果", back],
-          ["/requests", "请求明细", back],
-          ["/trace", "请求 Trace", back],
-          ["/diagnostics", "资源诊断", back],
-        ].map(([suffix, label, scope]) => (
-          <Link
-            key={String(suffix)}
-            to={`/runs/${encodeURIComponent(id)}${suffix}?${scope}`}
-            aria-current={suffix === `/${kind}` ? "page" : undefined}
-          >
-            {String(label)}
-          </Link>
-        ))}
-      </nav>
+      <TaskNavigation
+        active={kind}
+        hrefs={{
+          scene: `/runs/${encodeURIComponent(id)}?${sceneScope}`,
+          results: `/runs/${encodeURIComponent(id)}/results?${back}`,
+          requests: `/runs/${encodeURIComponent(id)}/requests?${back}`,
+          trace: `/runs/${encodeURIComponent(id)}/trace?${back}`,
+          diagnostics: `/runs/${encodeURIComponent(id)}/diagnostics?${back}`,
+        }}
+      />
       <ErrorMessage error={run.error} />
       <ErrorMessage error={trials.error} />
       <section className="desk-diagnostic-scope" aria-label="当前排查范围">
@@ -260,45 +281,75 @@ export default function RunDetail({
               );
             })}
           </nav>
-          <section
-            className="desk-diagnostic-direction"
-            aria-label="排查方向说明"
-            aria-live="polite"
-          >
-            <div>
-              <h2>
-                {query.source
-                  ? "所选诊断入口"
-                  : `${SECTIONS.find(([key]) => key === section)?.[1]}${resourceDirection ? "排查方向" : "诊断"}`}
-              </h2>
-              <p className="muted">
-                {query.source
-                  ? "下方保留从请求或趋势进入的诊断入口。可打开完整看板继续查看其他诊断。"
-                  : resourceDirection ||
-                    "下方单独展开所选诊断面板，数据可用性以采集状态为准。"}
-              </p>
-              {resourceDirection && (
+          {nativeGroup ? (
+            <>
+              <section
+                className="desk-diagnostic-direction"
+                aria-label="资源监控说明"
+              >
+                <div>
+                  <h2>
+                    {SECTIONS.find(([key]) => key === section)?.[1]}资源趋势
+                  </h2>
+                  <p className="muted">
+                    核心趋势与采集状态。空白表示没有可用查询点，不代表零；每条趋势使用独立纵轴。
+                  </p>
+                </div>
+                {fullDashboardUrl && (
+                  <a href={fullDashboardUrl} target="_blank" rel="noreferrer">
+                    打开完整 Grafana 看板 ↗
+                  </a>
+                )}
+              </section>
+              <ResourceMonitor id={id} params={params} group={nativeGroup} />
+              {expired ? (
                 <p className="muted">
-                  下方显示完整看板。当前看板未提供整段分区的独立入口，选择排查方向会更新此处指引；请在完整看板中查看上述分区。
+                  已超出七天诊断保留期，正式汇总仍可查看。
                 </p>
+              ) : (
+                <AdvancedDiagnostics
+                  key={nativeGroup}
+                  url={diagnosticUrl}
+                  sessionId={query.session_id || undefined}
+                />
               )}
-            </div>
-            {fullDashboardUrl && (
-              <a href={fullDashboardUrl} target="_blank" rel="noreferrer">
-                打开完整 Grafana 看板 ↗
-              </a>
-            )}
-          </section>
-          <DiagnosticScopeNote sessionId={query.session_id || undefined} />
-          <DiagnosticFrame
-            url={diagnosticUrl}
-            title="运行监控"
-            unavailable={
-              expired
-                ? "已超出七天诊断保留期，正式汇总仍可查看。"
-                : "未配置 Grafana 地址。已保存的结果与请求证据仍可在工作台查看。"
-            }
-          />
+            </>
+          ) : (
+            <>
+              <section
+                className="desk-diagnostic-direction"
+                aria-label="排查方向说明"
+              >
+                <div>
+                  <h2>
+                    {query.source
+                      ? "所选诊断入口"
+                      : `${SECTIONS.find(([key]) => key === section)?.[1]}诊断`}
+                  </h2>
+                  <p className="muted">
+                    {query.source
+                      ? "下方保留从请求或趋势进入的诊断入口。可打开完整看板继续查看其他诊断。"
+                      : "下方单独展开所选诊断面板，数据可用性以采集状态为准。"}
+                  </p>
+                </div>
+                {fullDashboardUrl && (
+                  <a href={fullDashboardUrl} target="_blank" rel="noreferrer">
+                    打开完整 Grafana 看板 ↗
+                  </a>
+                )}
+              </section>
+              <DiagnosticScopeNote sessionId={query.session_id || undefined} />
+              <DiagnosticFrame
+                url={diagnosticUrl}
+                title="运行监控"
+                unavailable={
+                  expired
+                    ? "已超出七天诊断保留期，正式汇总仍可查看。"
+                    : "未配置 Grafana 地址。已保存的结果与请求证据仍可在工作台查看。"
+                }
+              />
+            </>
+          )}
         </section>
       )}
     </div>

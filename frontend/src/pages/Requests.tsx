@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import CopyButton from "../CopyButton";
+import TaskNavigation from "../TaskNavigation";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -571,23 +572,16 @@ export default function Requests({ settings }: { settings?: Settings }) {
           </div>
         </details>
       </header>
-      <nav className="task-page-nav" aria-label="任务页面">
-        {[
-          ["", "压测现场", sceneScope],
-          ["/results", "测试结果", navigationScope],
-          ["/requests", "请求明细", params],
-          ["/trace", "请求 Trace", navigationScope],
-          ["/diagnostics", "资源诊断", navigationScope],
-        ].map(([suffix, label, scope]) => (
-          <Link
-            key={String(suffix)}
-            to={`/runs/${encodeURIComponent(id)}${suffix}?${scope}`}
-            aria-current={suffix === "/requests" ? "page" : undefined}
-          >
-            {String(label)}
-          </Link>
-        ))}
-      </nav>
+      <TaskNavigation
+        active="requests"
+        hrefs={{
+          scene: `/runs/${encodeURIComponent(id)}?${sceneScope}`,
+          results: `/runs/${encodeURIComponent(id)}/results?${navigationScope}`,
+          requests: `/runs/${encodeURIComponent(id)}/requests?${params}`,
+          trace: `/runs/${encodeURIComponent(id)}/trace?${navigationScope}`,
+          diagnostics: `/runs/${encodeURIComponent(id)}/diagnostics?${navigationScope}`,
+        }}
+      />
       <section className="request-filter-workspace" aria-label="请求筛选">
         <div className="toolbar request-primary-filters">
           <h2>筛选请求</h2>

@@ -1,5 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import {
   useMutation,
   useMutationState,
@@ -9,6 +14,7 @@ import {
 import { api, text, useRefresh, type Row, type Settings } from "../api";
 import { Json, Panel } from "../components";
 import ControlPreview, { type ConfigSummary } from "../ControlPreview";
+import ScenarioImport from "../ScenarioImport";
 import { notify } from "../operation-feedback";
 import "../control.css";
 import "../platform/setup-pages.css";
@@ -58,6 +64,39 @@ export default function Control({ settings }: { settings?: Settings }) {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const config = params.get("config") || "";
+  const location = useLocation();
+  const navigate = useNavigate();
+  const scope = useRef({ config, path: location.pathname, version: 0 });
+  // Abandon this visit's follow-up even if the user later returns to the same config.
+  if (
+    scope.current.config !== config ||
+    scope.current.path !== location.pathname
+  ) {
+    scope.current = {
+      config,
+      path: location.pathname,
+      version: scope.current.version + 1,
+    };
+  }
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const startScope = useRef<number | null>(null);
+  const [following, setFollowing] = useState<{
+    id: string;
+    version: number;
+    stopped?: boolean;
+  } | null>(null);
+  function selectConfig(value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set("config", value);
+    else next.delete("config");
+    setParams(next);
+  }
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
   const cancelButtons = useRef(new Map<string, HTMLButtonElement>());
   const cancellationReturn = useRef<string | null>(null);
@@ -89,6 +128,7 @@ export default function Control({ settings }: { settings?: Settings }) {
   });
   const action = useMutation({
     mutationKey: CONTROL_ACTION_KEY,
+    retry: false,
     mutationFn: ({ endpoint, body }: ControlAction) =>
       api<Record<string, unknown>>("/api/control/" + endpoint, undefined, body),
     onMutate: (request) => ({
@@ -100,6 +140,15 @@ export default function Control({ settings }: { settings?: Settings }) {
       ),
     }),
     onSuccess: (data, request, context) => {
+      if (
+        request.endpoint === "start" &&
+        mounted.current &&
+        startScope.current === scope.current.version &&
+        typeof data.id === "string" &&
+        data.id
+      ) {
+        setFollowing({ id: data.id, version: scope.current.version });
+      }
       notify.success(
         request.endpoint === "start" ? "启动请求已受理" : "取消请求已提交",
         {
@@ -141,6 +190,10 @@ export default function Control({ settings }: { settings?: Settings }) {
     )
       return;
     actionInFlight.current = true;
+    if (request.endpoint === "start") {
+      startScope.current = scope.current.version;
+      setFollowing(null);
+    }
     action.mutate(request);
   }
   useEffect(() => {
@@ -150,11 +203,27 @@ export default function Control({ settings }: { settings?: Settings }) {
     cancellationReturn.current = null;
   }, [actionPending]);
   useRefresh(enabled, "control");
+  const accepted = !!following && following.version === scope.current.version;
+  const currentJob = accepted
+    ? jobs.data?.jobs.find((job) => job.id === following.id)
+    : undefined;
+  useEffect(() => {
+    if (!accepted || following.stopped) return;
+    if (currentJob?.process_state === "exited" && !currentJob.run_id) {
+      setFollowing({ ...following, stopped: true });
+      return;
+    }
+    if (typeof currentJob?.run_id !== "string" || !currentJob.run_id) return;
+    setFollowing(null);
+    navigate(`/runs/${encodeURIComponent(currentJob.run_id)}`);
+  }, [
+    accepted,
+    following,
+    currentJob?.process_state,
+    currentJob?.run_id,
+    navigate,
+  ]);
   const summaryReady = !!preview.data && !preview.error && !preview.isFetching;
-  const accepted =
-    action.isSuccess &&
-    action.variables?.endpoint === "start" &&
-    (action.variables.body as { config?: string }).config === config;
   const currentStep = !enabled ? -1 : accepted ? 2 : summaryReady ? 1 : 0;
   const steps = [
     {
@@ -233,12 +302,31 @@ export default function Control({ settings }: { settings?: Settings }) {
             {action.isSuccess && action.data && (
               <div className="notice">
                 <Link to="/runs">浏览测试结果</Link>
-                <p>下方启动记录持续显示状态与对应结果入口。</p>
                 <details>
                   <summary>查看操作详情</summary>
                   <p>{action.variables?.target}</p>
                   <Json value={action.data} />
                 </details>
+              </div>
+            )}
+            {accepted && (
+              <div
+                role={following.stopped ? "alert" : "status"}
+                className="notice control-preparing"
+              >
+                <strong>
+                  {following.stopped
+                    ? currentJob?.run_id
+                      ? "准备已停止，可手动查看已产生的结果。"
+                      : "准备已停止，未产生可读取的结果。"
+                    : "启动已受理，正在准备测试…"}
+                </strong>
+                <p>
+                  进程：{following.id}。
+                  {following.stopped
+                    ? "请查看下方启动记录后，再决定是否重新启动。"
+                    : "正式结果可读取后，将进入本次测试详情。"}
+                </p>
               </div>
             )}
           </div>
@@ -263,13 +351,11 @@ export default function Control({ settings }: { settings?: Settings }) {
               }
             >
               <p className="muted">
-                选择已保存的场景，或
-                <Link to="/settings?tab=scenarios">上传场景</Link>导入 YAML。
+                选择已有场景，或在下方导入 YAML。
+                <Link to="/settings?tab=scenarios">管理场景</Link>
               </p>
               {configs.data?.configs.length === 0 && (
-                <p className="notice">
-                  暂无可用配置，可在设置的场景页上传 YAML。
-                </p>
+                <p className="notice">暂无可用配置，可在下方导入 YAML。</p>
               )}
               <form
                 className="control-start-form"
@@ -295,14 +381,12 @@ export default function Control({ settings }: { settings?: Settings }) {
                   <select
                     required
                     value={config}
-                    onChange={(e) => {
-                      const next = new URLSearchParams(params);
-                      if (e.target.value) next.set("config", e.target.value);
-                      else next.delete("config");
-                      setParams(next);
-                    }}
+                    onChange={(e) => selectConfig(e.target.value)}
                   >
                     <option value="">请选择测试配置</option>
+                    {config && !configs.data?.configs.includes(config) && (
+                      <option value={config}>{config}</option>
+                    )}
                     {configs.data?.configs.map((c) => (
                       <option key={c}>{c}</option>
                     ))}
@@ -343,6 +427,11 @@ export default function Control({ settings }: { settings?: Settings }) {
                   </button>
                 </div>
               </form>
+              <ScenarioImport
+                key={config}
+                enabled={enabled}
+                onImported={selectConfig}
+              />
             </Panel>
             <Panel
               title="已启动的测试"

@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import Compare from "../src/pages/Compare";
 import MultiRunCharts from "../src/MultiRunCharts";
 import {
@@ -201,12 +201,29 @@ describe("multi Run final statistics", () => {
   });
 });
 
+function ComparisonHistory() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output aria-label="当前比较地址">{location.search}</output>
+      <button onClick={() => navigate("/compare?baseline=a&candidate=c")}>
+        跳到另一对任务
+      </button>
+      <button onClick={() => navigate(-1)}>返回上一对任务</button>
+    </>
+  );
+}
+
 function setup(
   url: string,
   rejectRun = "",
   options: {
     catalog?: (query: URLSearchParams) => Document;
     status?: string;
+    trials?: Record<string, Row[]>;
+    metrics?: Record<string, Row[]>;
+    comparison?: Row;
     beforeResponse?: (url: URL) => Promise<void>;
   } = {},
 ) {
@@ -221,15 +238,17 @@ function setup(
       if (url.pathname === "/api/compare") {
         posts.push(JSON.parse(String(init?.body)));
         return new Response(
-          JSON.stringify({
-            conditions: [],
-            metrics: [],
-            load_qualified: [false, false],
-            repetitions: [],
-            quality: [],
-            source_content: "未知来源",
-            directly_comparable: false,
-          }),
+          JSON.stringify(
+            options.comparison ?? {
+              conditions: [],
+              metrics: [],
+              load_qualified: [false, false],
+              repetitions: [],
+              quality: [],
+              source_content: "未知来源",
+              directly_comparable: false,
+            },
+          ),
           { status: 200 },
         );
       }
@@ -281,7 +300,10 @@ function setup(
         );
       return new Response(
         JSON.stringify({
-          items: match[2] === "trials" ? run.trials : run.metrics,
+          items:
+            match[2] === "trials"
+              ? (options.trials?.[run.id] ?? run.trials)
+              : (options.metrics?.[run.id] ?? run.metrics),
           state: "final",
         }),
         { status: 200 },
@@ -298,6 +320,7 @@ function setup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
         <Compare />
+        <ComparisonHistory />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -305,6 +328,256 @@ function setup(
 }
 
 describe("comparison workspace", () => {
+  it.each([
+    {
+      returnTo: "/runs?search=model%20A&status=failed&page=2",
+      expected: "/runs?search=model%20A&status=failed&page=2",
+    },
+    { returnTo: "https://external.invalid/runs", expected: "/runs" },
+    { returnTo: "//external.invalid/runs", expected: "/runs" },
+    { returnTo: "/runs?status=failed#section", expected: "/runs" },
+  ])(
+    "keeps both result Trial scopes and a safe list return target from $returnTo",
+    async ({ returnTo, expected }) => {
+      setup(
+        `/compare?baseline=a&candidate=b&baseline_trial=a1&candidate_trial=b1&return_to=${encodeURIComponent(returnTo)}`,
+      );
+      const compare = screen.getByRole("button", { name: "比较结果" });
+      await waitFor(() => expect(compare).toBeEnabled());
+      fireEvent.click(compare);
+      const conclusion = await screen.findByRole("region", {
+        name: "比较结论",
+      });
+      for (const [name, pathname, trial] of [
+        ["查看基准结果", "/runs/a", "a1"],
+        ["查看候选结果", "/runs/b", "b1"],
+      ]) {
+        const link = within(conclusion).getByRole("link", { name });
+        const destination = new URL(
+          link.getAttribute("href")!,
+          "https://workbench.invalid",
+        );
+        expect(destination.pathname).toBe(pathname);
+        expect(destination.searchParams.get("trial")).toBe(trial);
+        expect(destination.searchParams.get("return_to")).toBe(expected);
+      }
+    },
+  );
+  it("defaults both sole required Trials in the URL and only posts on explicit comparison", async () => {
+    const { posts } = setup("/compare?baseline=a&candidate=b", "", {
+      trials: { a: [runs[0].trials[0]] },
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("当前比较地址")).toHaveTextContent(
+        "baseline_trial=a1",
+      ),
+    );
+    expect(screen.getByLabelText("当前比较地址")).toHaveTextContent(
+      "candidate_trial=b1",
+    );
+    expect(screen.getByLabelText("基准结果测试轮次")).toHaveValue("a1");
+    expect(screen.getByLabelText("待比较结果测试轮次")).toHaveValue("b1");
+    const button = screen.getByRole("button", { name: "比较结果" });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(button).toBeVisible();
+    expect(posts).toEqual([]);
+    fireEvent.click(button);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({
+      specification: { baseline_trial: "a1", candidate_trial: "b1" },
+    });
+  });
+  it("keeps multiple Trials unselected while defaulting the other sole Trial", async () => {
+    const { posts } = setup("/compare?baseline=a&candidate=b");
+    await waitFor(() =>
+      expect(screen.getByLabelText("待比较结果测试轮次")).toHaveValue("b1"),
+    );
+    expect(screen.getByLabelText("基准结果测试轮次")).toHaveValue("");
+    expect(screen.getByLabelText("当前比较地址").textContent).not.toContain(
+      "baseline_trial",
+    );
+    expect(screen.getByRole("button", { name: "比较结果" })).toBeDisabled();
+    expect(posts).toEqual([]);
+  });
+  it("preserves an explicit valid Trial when the other side receives its sole default", async () => {
+    const { posts } = setup(
+      "/compare?baseline=a&candidate=b&baseline_trial=a2",
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("待比较结果测试轮次")).toHaveValue("b1"),
+    );
+    expect(screen.getByLabelText("基准结果测试轮次")).toHaveValue("a2");
+    expect(screen.getByLabelText("当前比较地址")).toHaveTextContent(
+      "baseline_trial=a2",
+    );
+    expect(posts).toEqual([]);
+  });
+  it("keeps Run scope when aggregate metrics exist even with sole Trials", async () => {
+    setup("/compare?baseline=a&candidate=b", "", {
+      trials: { a: [runs[0].trials[0]] },
+      metrics: {
+        a: [metric("a", 1, { scope: "run" })],
+        b: [metric("b", 2, { scope: "run" })],
+      },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "比较结果" })).toBeEnabled(),
+    );
+    expect(screen.getByLabelText("基准结果测试轮次")).toHaveValue("");
+    expect(screen.getByLabelText("待比较结果测试轮次")).toHaveValue("");
+    expect(screen.getByLabelText("当前比较地址").textContent).not.toContain(
+      "_trial",
+    );
+  });
+  it("preserves and explicitly blocks an invalid URL Trial instead of replacing it", async () => {
+    const { posts } = setup(
+      "/compare?baseline=a&candidate=b&baseline_trial=deleted",
+      "",
+      {
+        trials: { a: [runs[0].trials[0]] },
+      },
+    );
+    await screen.findByRole("alert", { name: "轮次选择无效" });
+    expect(screen.getByLabelText("当前比较地址")).toHaveTextContent(
+      "baseline_trial=deleted",
+    );
+    expect(screen.getByLabelText("基准结果测试轮次")).toHaveValue("deleted");
+    expect(screen.getByRole("button", { name: "比较结果" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("基准结果测试轮次"), {
+      target: { value: "a1" },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "比较结果" })).toBeEnabled(),
+    );
+    expect(posts).toEqual([]);
+  });
+  it("never writes a late sole Trial into another pair and restores defaults on history return", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { posts } = setup("/compare?baseline=a&candidate=b", "", {
+      trials: {
+        a: [runs[0].trials[0]],
+        c: [{ trial_id: "c1", name: "C 唯一轮次" }],
+      },
+      beforeResponse: (url) =>
+        url.pathname === "/api/runs/b/trials" ? gate : Promise.resolve(),
+    });
+    await screen.findByText("模型 B", { selector: ".compare-run strong" });
+    fireEvent.click(screen.getByRole("button", { name: "跳到另一对任务" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("待比较结果测试轮次")).toHaveValue("c1"),
+    );
+    await act(async () => {
+      release();
+      await gate;
+    });
+    expect(screen.getByLabelText("当前比较地址")).toHaveTextContent(
+      "candidate=c",
+    );
+    expect(screen.getByLabelText("当前比较地址")).not.toHaveTextContent(
+      "candidate_trial=b1",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "返回上一对任务" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("待比较结果测试轮次")).toHaveValue("b1"),
+    );
+    expect(screen.getByLabelText("当前比较地址")).toHaveTextContent(
+      "candidate=b",
+    );
+    expect(posts).toEqual([]);
+  });
+  it("shows concrete server blockers before folded evidence and preserves numeric precision", async () => {
+    const { posts } = setup(
+      "/compare?baseline=a&candidate=b&baseline_trial=a1&candidate_trial=b1",
+      "",
+      {
+        comparison: {
+          conditions: [
+            {
+              condition: "model",
+              verified: true,
+              changed: true,
+              allowed_change: false,
+            },
+            {
+              condition: "source_identity",
+              verified: false,
+              changed: false,
+              allowed_change: false,
+            },
+          ],
+          metrics: [
+            {
+              metric: "ttft",
+              statistic: "p99",
+              window: "overall",
+              unit: "s",
+              baseline: 0.12212499992708331,
+              candidate: 0,
+              delta: -0.12212499992708331,
+              relative_delta: -1,
+              decision: "indeterminate",
+              reason: null,
+              max_regression_ratio: 0.05,
+            },
+            {
+              metric: "e2e",
+              statistic: "p99",
+              window: "overall",
+              unit: "s",
+              baseline: null,
+              candidate: 0,
+              delta: null,
+              relative_delta: null,
+              decision: "indeterminate",
+              reason: "metric_unavailable",
+              max_regression_ratio: null,
+            },
+          ],
+          load_qualified: [true, false],
+          repetitions: [
+            { selected: 1, valid: 1, invalid: 0 },
+            { selected: 1, valid: 0, invalid: 1 },
+          ],
+          quality: [],
+          source_content: "原始数据内容一致性未验证",
+          directly_comparable: false,
+        },
+      },
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "比较结果" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "比较结果" }));
+    const conclusion = await screen.findByRole("region", { name: "比较结论" });
+    expect(conclusion).toHaveTextContent("模型：已变化，未允许此变化");
+    expect(conclusion).toHaveTextContent("数据来源：未核实");
+    expect(conclusion).toHaveTextContent("候选负载检查未通过");
+    expect(
+      within(conclusion).getByRole("link", { name: "查看候选结果" }),
+    ).toHaveAttribute("href", "/runs/b?trial=b1&return_to=%2Fruns");
+    const evidence = screen
+      .getByText("测试条件与完整比较依据")
+      .closest("details")!;
+    expect(evidence).not.toHaveAttribute("open");
+    const table = screen.getByRole("table", { name: "时延对比" });
+    expect(table).toHaveTextContent("122.12");
+    expect(table).toHaveTextContent("ms");
+    expect(table).toHaveTextContent("未记录");
+    expect(table).toHaveTextContent("未知");
+    expect(within(table).getByTitle("0.12212499992708331 s")).toHaveTextContent(
+      "122.12",
+    );
+    expect(within(table).getAllByTitle("0 s")[0]).toHaveTextContent("0");
+    fireEvent.click(screen.getByText("测试条件与完整比较依据"));
+    expect(evidence).toHaveAttribute("open");
+    fireEvent.click(screen.getByText("查看比较依据与原始判定"));
+    expect(screen.getByText(/"baseline": 0.12212499992708331/)).toBeVisible();
+    expect(posts).toHaveLength(1);
+  });
+
   for (const delayedEndpoint of ["trials", "metrics"]) {
     it(`waits for delayed ${delayedEndpoint} before handing focus to usable trial choices`, async () => {
       let release!: () => void;
@@ -368,10 +641,10 @@ describe("comparison workspace", () => {
     );
     expect(chosen).toHaveFocus();
   });
-  it("keeps rules folded until both required trials are chosen and preserves manual access", async () => {
+  it("keeps advanced rules folded after trials are ready and preserves manual access", async () => {
     const { posts } = setup("/compare?baseline=a&candidate=b");
     await screen.findByText("模型 A", { selector: ".compare-run strong" });
-    const summary = await screen.findByText("选齐两侧轮次后设置比较规则");
+    const summary = await screen.findByText("高级比较规则");
     const disclosure = summary.closest("details")!;
     await waitFor(() => expect(disclosure).not.toHaveAttribute("open"));
     expect(screen.getByRole("group", { name: "比较指标 1" })).not.toBeVisible();
@@ -390,7 +663,12 @@ describe("comparison workspace", () => {
     fireEvent.change(screen.getByLabelText("待比较结果测试轮次"), {
       target: { value: "b1" },
     });
-    await waitFor(() => expect(disclosure).toHaveAttribute("open"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "比较结果" })).toBeEnabled(),
+    );
+    expect(disclosure).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "比较结果" })).toBeVisible();
+    fireEvent.click(summary);
     expect(screen.getByRole("group", { name: "比较指标 1" })).toBeVisible();
     expect(posts).toEqual([]);
   });

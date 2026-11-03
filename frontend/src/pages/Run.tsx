@@ -35,6 +35,7 @@ import {
 } from "../components";
 import TimeRangeForm from "../TimeRangeForm";
 import DeskDiagnostics from "../DeskDiagnostics";
+import TaskNavigation from "../TaskNavigation";
 import "../run-desk.css";
 import "../workbench-analysis.css";
 import RunScene from "../RunScene";
@@ -624,29 +625,16 @@ export default function Run({
           </details>
         </div>
       </header>
-      <nav className="task-page-nav" aria-label="任务页面">
-        <Link
-          to={`/runs/${encodeURIComponent(id)}?${new URLSearchParams({ ...query, panel: "scene" })}`}
-          aria-current={view === "scene" ? "page" : undefined}
-        >
-          压测现场
-        </Link>
-        <Link
-          to={`/runs/${encodeURIComponent(id)}/results?${params}`}
-          aria-current={view === "results" ? "page" : undefined}
-        >
-          测试结果
-        </Link>
-        <Link to={`/runs/${encodeURIComponent(id)}/requests?${detailScope}`}>
-          请求明细
-        </Link>
-        <Link to={`/runs/${encodeURIComponent(id)}/trace?${detailScope}`}>
-          请求 Trace
-        </Link>
-        <Link to={`/runs/${encodeURIComponent(id)}/diagnostics?${detailScope}`}>
-          资源诊断
-        </Link>
-      </nav>
+      <TaskNavigation
+        active={view}
+        hrefs={{
+          scene: `/runs/${encodeURIComponent(id)}?${new URLSearchParams({ ...query, panel: "scene" })}`,
+          results: `/runs/${encodeURIComponent(id)}/results?${params}`,
+          requests: `/runs/${encodeURIComponent(id)}/requests?${detailScope}`,
+          trace: `/runs/${encodeURIComponent(id)}/trace?${detailScope}`,
+          diagnostics: `/runs/${encodeURIComponent(id)}/diagnostics?${detailScope}`,
+        }}
+      />
       <ErrorMessage error={run.error} />
       <ErrorMessage error={trials.error} />
       <ErrorMessage error={values.error} />

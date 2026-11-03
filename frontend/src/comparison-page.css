@@ -1,6 +1,5 @@
 /* Hallmark · theme: Cobalt · scope: app · screen: compact comparison workspace */
 /* Critique: each task owns its trial control; one continuous workspace connects identity, selection and evidence. */
-/* Hallmark · dismissed 11 · Cobalt keycaps retain their existing lift and press feedback as requested. */
 .compare-workspace {
   max-width: 1440px;
   min-width: 0;
@@ -39,46 +38,43 @@
   border-radius: 6px;
   background: var(--cobalt-key-face);
   color: var(--cobalt-ink);
-  box-shadow: var(--cobalt-shadow-key);
+  box-shadow: none;
   font: 500 14px/1 var(--cobalt-font-display);
   text-decoration: none;
   cursor: pointer;
-  transition:
-    transform 120ms var(--ease-out),
-    box-shadow 120ms var(--ease-out),
-    background-color 220ms var(--ease-out);
+  transition: background-color 120ms var(--ease-out);
 }
 .compare-workspace :is(button, .compare-back-link):hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: var(--cobalt-shadow-key-hover);
+  transform: none;
+  box-shadow: none;
 }
 .compare-workspace :is(button, .compare-back-link):active:not(:disabled) {
-  transform: translateY(3px);
-  box-shadow: var(--cobalt-shadow-key-press);
+  transform: none;
+  box-shadow: none;
 }
-.compare-workspace button.primary {
+.workbench-page .compare-workspace button.primary {
   background: var(--cobalt-accent);
   border-color: var(--cobalt-accent-edge);
   color: var(--cobalt-accent-ink);
-  box-shadow: var(--cobalt-shadow-key-accent);
+  box-shadow: none;
 }
-.compare-workspace button.primary:hover:not(:disabled) {
+.workbench-page .compare-workspace button.primary:hover:not(:disabled) {
   background: var(--cobalt-accent-hover);
-  box-shadow: var(--cobalt-shadow-key-accent-hover);
+  box-shadow: none;
 }
-.compare-workspace button.primary:active:not(:disabled) {
-  box-shadow: var(--cobalt-shadow-key-accent-press);
+.workbench-page .compare-workspace button.primary:active:not(:disabled) {
+  box-shadow: none;
 }
-.compare-workspace button:disabled {
+.workbench-page .compare-workspace button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
   transform: none;
-  box-shadow: var(--cobalt-shadow-key-press);
+  box-shadow: none;
 }
 .compare-workspace button[aria-pressed="true"] {
-  transform: translateY(3px);
+  transform: none;
   background: var(--cobalt-paper-2);
-  box-shadow: var(--cobalt-shadow-key-press);
+  box-shadow: none;
   color: var(--cobalt-accent);
 }
 .compare-back-link {
@@ -312,14 +308,14 @@
 .compare-section-heading > button {
   flex-shrink: 0;
 }
-.compare-form-section form > .panel {
+.compare-form-section form > details > .panel {
   padding: 0;
   margin: 0;
   background: transparent;
   border: 0;
   box-shadow: none;
 }
-.compare-form-section form > .panel > .panel-head {
+.compare-form-section form > details > .panel > .panel-head {
   display: none;
 }
 .compare-workspace .comparison-rule {
@@ -408,7 +404,7 @@
 .compare-workspace .comparison-metric-evidence p {
   margin-top: 8px;
 }
-.compare-form-section form > .panel > .toolbar {
+.compare-form-section form > details > .panel > .toolbar {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
@@ -437,6 +433,14 @@
 }
 .compare-workspace > .notice {
   margin: 0;
+  font-size: 14px;
+}
+.compare-condition-blockers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  column-gap: 32px;
+  row-gap: 4px;
+  padding-left: 20px;
 }
 .compare-metric-group h3 {
   font: 500 14px/1.4 var(--cobalt-font-display);
@@ -555,7 +559,7 @@
   flex: 1;
   margin-right: auto;
 }
-.workbench-page .compare-form-section form > .panel > .toolbar {
+.workbench-page .compare-form-section form > details > .panel > .toolbar {
   align-items: center;
   flex-wrap: wrap;
 }
@@ -627,10 +631,10 @@
     min-width: 0;
     width: 100%;
   }
-  .compare-form-section form > .panel > .toolbar {
+  .compare-form-section form > details > .panel > .toolbar {
     justify-content: stretch;
   }
-  .compare-form-section form > .panel > .toolbar button {
+  .compare-form-section form > details > .panel > .toolbar button {
     flex: 1;
   }
   .compare-workspace :is(button, .compare-back-link) {
@@ -649,5 +653,47 @@
   .compare-workspace :is(button, .compare-back-link):hover:not(:disabled),
   .compare-workspace :is(button, .compare-back-link):active:not(:disabled) {
     transform: none;
+  }
+}
+
+.compare-default-rules {
+  padding-block: 4px 12px;
+  overflow-wrap: anywhere;
+}
+.compare-default-rules p {
+  margin: 0 0 4px;
+}
+.compare-submit {
+  align-items: center;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.compare-result-actions {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.compare-result-evidence > summary {
+  min-height: 44px;
+  padding-block: 12px;
+  cursor: pointer;
+}
+.compare-result-evidence .panel {
+  margin: 0;
+}
+.compare-workspace .compare-metric-group small {
+  color: var(--wb-muted);
+}
+@media (max-width: 600px) {
+  .compare-submit > .compare-readiness {
+    flex-basis: 100%;
+  }
+  .compare-submit > button {
+    width: 100%;
+  }
+  .compare-result-actions a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
   }
 }

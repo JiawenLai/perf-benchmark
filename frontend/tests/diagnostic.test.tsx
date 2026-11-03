@@ -93,12 +93,56 @@ function LocationProbe() {
   );
 }
 
+const nativeMonitor = {
+  scope: "run_resource",
+  from_ms: 600000,
+  to_ms: 900000,
+  selected_from_ms: 0,
+  selected_to_ms: 900000,
+  step_ms: 300000,
+  evaluation_count: 2,
+  items: ["service", "gpu", "client"].map((group) => ({
+    group,
+    name: group,
+    state: "available",
+    series: (group === "gpu" ? ["exporter-a", "exporter-b"] : [group]).map(
+      (source) => ({
+        series_id: `${group}-${source}`,
+        metric: `${group}_utilization`,
+        name: `${group}核心指标`,
+        unit: "%",
+        identity: { instance: source, gpu: "0" },
+        labels: { instance: source, gpu: "0" },
+        value: 0,
+        state: "fresh",
+        reason: null,
+        sample_time_basis: "collector_sample",
+        max_age_ms: 4000,
+        last_observation: {
+          value: 0,
+          sample_at_ms: 900000,
+          evaluated_at_ms: 900000,
+        },
+        points: [600000, 900000].map((time) => ({
+          evaluated_at_ms: time,
+          value: 0,
+          sample_at_ms: time,
+          availability: "available",
+          reason: null,
+          state: "fresh",
+        })),
+      }),
+    ),
+  })),
+};
+
 function app(
   route: string,
   _requests = false,
   expired = false,
   runTimes = { start_ms: 100, end_ms: null as number | null },
   grafanaUrl: string | null = "https://host/grafana",
+  monitor: object = nativeMonitor,
 ) {
   const fetch = vi.fn(async (input: URL) => {
     const path = input.pathname;
@@ -143,6 +187,7 @@ function app(
           },
         ],
       };
+    if (path.endsWith("/monitor")) data = monitor;
     if (path.endsWith("/windows")) data = { items: [{ window: "last30s" }] };
     if (path.endsWith("/metrics"))
       data = {
@@ -271,6 +316,10 @@ async function openMonitor(container: HTMLElement) {
   if (summary)
     fireEvent.click(within(summary).getByRole("link", { name: "展开 ↗" }));
   else fireEvent.click(screen.getByRole("button", { name: "监控与排查" }));
+  await screen.findByRole("region", { name: "推理服务监控" });
+  fireEvent.click(
+    screen.getByText("高级诊断：完整 Grafana 看板", { exact: true }),
+  );
   await waitFor(() => expect(container.querySelector("iframe")).not.toBeNull());
 }
 
@@ -279,6 +328,228 @@ function openRange() {
 }
 
 describe("desk diagnostics and detail routes", () => {
+  it("filters native resource charts without Grafana and keeps sources and actual range", async () => {
+    const view = app(
+      "/runs/run/diagnostics?trial=trial&from=0&to=900000&return_to=%2Fruns%3Fstatus%3Dfailed",
+      false,
+      false,
+      { start_ms: 0, end_ms: 900000 },
+      null,
+    );
+    expect(
+      await screen.findByRole("img", { name: /service核心指标/ }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /gpu核心指标/ })).toBeNull();
+    expect(
+      screen.queryByRole("region", { name: "请求与资源诊断摘要" }),
+    ).toBeNull();
+    expect(view.container.querySelector("iframe")).toBeNull();
+    const range = screen.getByLabelText("资源实际查询范围");
+    expect(range.textContent).toContain("600000 → 900000");
+    expect(range.textContent).toContain("末 5 分钟");
+    expect(range.textContent).toContain("run_resource");
+    expect(range.textContent).toContain("不代表所选轮次独占");
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "诊断分类" })).getByRole(
+        "link",
+        { name: "GPU" },
+      ),
+    );
+    expect(
+      await screen.findByRole("img", { name: /gpu核心指标 · exporter-a/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: /gpu核心指标 · exporter-b/ }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /service核心指标/ })).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "GPU监控" })).getAllByText(
+        "0 %",
+      ),
+    ).toHaveLength(2);
+    expect(
+      view.fetch.mock.calls
+        .filter(([url]) => url.pathname.endsWith("/monitor"))
+        .map(([url]) => Object.fromEntries(url.searchParams)),
+    ).toEqual([{ trial: "trial", from: "0", to: "900000" }]);
+    expect(
+      view.fetch.mock.calls.some(([url]) =>
+        url.pathname.endsWith("/request-top"),
+      ),
+    ).toBe(false);
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "诊断分类" })).getByRole(
+        "link",
+        { name: "工具自身" },
+      ),
+    );
+    expect(
+      await screen.findByRole("img", { name: /client核心指标/ }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /gpu核心指标/ })).toBeNull();
+    view.unmount();
+    view.client.clear();
+  });
+
+  it("clears native charts immediately while a new resource scope is loading", async () => {
+    const view = app("/runs/run/diagnostics?trial=trial&from=100&to=200");
+    await screen.findByRole("img", { name: /service核心指标/ });
+    const original = view.fetch.getMockImplementation()!;
+    view.fetch.mockImplementation((url) =>
+      url.pathname.endsWith("/monitor") &&
+      url.searchParams.get("from") === "150"
+        ? new Promise<Response>(() => {})
+        : original(url),
+    );
+    openRange();
+    fireEvent.change(screen.getByRole("textbox", { name: "开始时间" }), {
+      target: { value: "150" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "应用时段" }));
+    await screen.findByText("正在读取资源样本…");
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByLabelText("资源实际查询范围")).toBeNull();
+    view.unmount();
+    view.client.clear();
+  });
+
+  it("unloads advanced Grafana when returning from a dedicated diagnostic panel", async () => {
+    const view = app("/runs/run/diagnostics?trial=trial&from=100&to=200");
+    await screen.findByRole("img", { name: /service核心指标/ });
+    fireEvent.click(
+      screen.getByText("高级诊断：完整 Grafana 看板", { exact: true }),
+    );
+    await waitFor(() =>
+      expect(view.container.querySelector("iframe")).not.toBeNull(),
+    );
+    const nav = screen.getByRole("navigation", { name: "诊断分类" });
+    fireEvent.click(within(nav).getByRole("link", { name: "日志" }));
+    await waitFor(() =>
+      expect(
+        new URL(view.container.querySelector("iframe")!.src).searchParams.get(
+          "viewPanel",
+        ),
+      ).toBe("95"),
+    );
+    fireEvent.click(within(nav).getByRole("link", { name: "推理服务" }));
+    await screen.findByRole("img", { name: /service核心指标/ });
+    expect(view.container.querySelector("iframe")).toBeNull();
+    view.unmount();
+    view.client.clear();
+  });
+
+  it("keeps all core metric sources visible and expands remaining metrics and coverage without inventing time truncation", async () => {
+    const base = nativeMonitor.items[0].series[0];
+    const monitor = {
+      ...nativeMonitor,
+      selected_from_ms: 600000,
+      items: [
+        {
+          group: "service",
+          state: "available",
+          truncated: true,
+          series: [
+            {
+              ...base,
+              series_id: "a-1",
+              metric: "a",
+              name: "核心 A",
+              labels: { instance: "host-a", gpu: "0" },
+              identity: { instance: "host-a", gpu: "0" },
+            },
+            {
+              ...base,
+              series_id: "a-2",
+              metric: "a",
+              name: "核心 A",
+              labels: { instance: "host-b", gpu: "0" },
+              identity: { instance: "host-b", gpu: "0" },
+            },
+            { ...base, series_id: "b", metric: "b", name: "核心 B" },
+            { ...base, series_id: "c", metric: "c", name: "补充 C" },
+          ],
+        },
+      ],
+    };
+    const view = app(
+      "/runs/run/diagnostics",
+      false,
+      false,
+      undefined,
+      null,
+      monitor,
+    );
+    expect(
+      await screen.findByRole("img", { name: /核心 A · host-a/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole("img", { name: /核心 A · host-b/ })).toBeTruthy();
+    expect(screen.getByRole("img", { name: /核心 B/ })).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /补充 C/ })).toBeNull();
+    expect(screen.getByLabelText("资源实际查询范围").textContent).not.toContain(
+      "所选范围较长",
+    );
+    expect(screen.getByText(/截至所选结束时刻 · 部分系列/)).toBeTruthy();
+    fireEvent.click(screen.getByText(/更多指标与覆盖详情/));
+    expect(await screen.findByRole("img", { name: /补充 C/ })).toBeTruthy();
+    expect(
+      screen.getAllByText(/不是原始采样覆盖率；时效门槛 4 秒/),
+    ).toHaveLength(4);
+    view.unmount();
+    view.client.clear();
+  });
+
+  it.each([
+    ["logs", "95"],
+    ["profiling", "96"],
+    ["nsight", "85"],
+  ])("keeps %s on its dedicated iframe path", async (section, panel) => {
+    const view = app(
+      `/runs/run/diagnostics?section=${section}&trial=trial&from=100&to=200`,
+    );
+    await waitFor(() =>
+      expect(view.container.querySelector("iframe")).not.toBeNull(),
+    );
+    const url = new URL(view.container.querySelector("iframe")!.src);
+    expect(url.searchParams.get("viewPanel")).toBe(panel);
+    expect(url.searchParams.get("var-trial")).toBe("trial");
+    expect(url.searchParams.get("from")).toBe("100");
+    expect(url.searchParams.get("to")).toBe("200");
+    expect(
+      view.fetch.mock.calls.some(([url]) =>
+        /\/(monitor|request-top)$/.test(url.pathname),
+      ),
+    ).toBe(false);
+    view.unmount();
+    view.client.clear();
+  });
+
+  it("groups the five exact task destinations and marks only the active route", async () => {
+    const view = app(
+      "/runs/run/requests?trial=trial&from=100&to=200&return_to=%2Fruns%3Fstatus%3Dfailed",
+    );
+    const nav = screen.getByRole("navigation", { name: "任务页面" });
+    for (const name of ["概览", "请求", "诊断"])
+      expect(within(nav).getByRole("group", { name })).toBeTruthy();
+    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    for (const label of [
+      "压测现场",
+      "测试结果",
+      "请求明细",
+      "请求 Trace",
+      "资源诊断",
+    ]) {
+      const href = within(nav)
+        .getByRole("link", { name: label })
+        .getAttribute("href")!;
+      const params = new URL(href, "http://workbench").searchParams;
+      expect(params.get("trial")).toBe("trial");
+      expect(params.get("from")).toBe("100");
+      expect(params.get("to")).toBe("200");
+      expect(params.get("return_to")).toBe("/runs?status=failed");
+    }
+    view.unmount();
+    view.client.clear();
+  });
   it("opens grouped full results without timeline reads and preserves the statistics query across diagnostics", async () => {
     const view = app("/runs/run/results?trial=trial&window=last30s&view=means");
     await screen.findByTestId("result-dashboard");
@@ -700,7 +971,7 @@ describe("desk diagnostics and detail routes", () => {
     ["current end", "100", "now"],
     ["default bounds", "", ""],
   ])("accepts %s in a single application", async (_name, from, to) => {
-    const view = app("/runs/run/diagnostics?from=100&to=200");
+    const view = app("/runs/run/diagnostics?section=logs&from=100&to=200");
     await waitFor(() =>
       expect(view.container.querySelector("iframe")).not.toBeNull(),
     );
@@ -857,7 +1128,7 @@ describe("desk diagnostics and detail routes", () => {
 
   it("opens all-trial monitoring on the selected range and does not invent a session variable", async () => {
     const view = app(
-      "/runs/run/diagnostics?from=100&to=200&session_id=session-9",
+      "/runs/run/diagnostics?section=logs&from=100&to=200&session_id=session-9",
     );
     await waitFor(() =>
       expect(view.container.querySelector("iframe")).not.toBeNull(),
@@ -887,6 +1158,13 @@ describe("desk diagnostics and detail routes", () => {
       false,
       { start_ms: 100, end_ms: null },
       null,
+    );
+    expect(
+      await screen.findByRole("img", { name: /service核心指标/ }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Session 不是 Grafana 变量/)).toBeNull();
+    fireEvent.click(
+      screen.getByText("高级诊断：完整 Grafana 看板", { exact: true }),
     );
     expect(
       await screen.findByText(

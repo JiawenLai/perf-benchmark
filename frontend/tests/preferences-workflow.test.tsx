@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -17,6 +18,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 import Preferences from "../src/pages/Preferences";
+import Control from "../src/pages/Control";
 import {
   DEFAULT_DISPLAY,
   useDisplayPreferences,
@@ -56,22 +58,37 @@ function Context() {
       <output aria-label="正式现场行数">{preferences.scene.rows}</output>
       <button onClick={() => navigate(-1)}>返回上一页</button>
       <Link to="/other">离开设置</Link>
+      <Link to="/control?config=existing.yaml">进入启动页</Link>
+      <Link to="/settings?tab=scenarios">进入场景设置</Link>
     </>
   );
 }
 
-function setup(path = "/settings") {
-  const fetch = vi.fn(
-    async (url: URL) =>
-      new Response(
-        JSON.stringify(
-          url.pathname.endsWith("/upload")
-            ? { config: "uploaded.yaml" }
-            : { configs: [] },
-        ),
-        { headers: { "Content-Type": "application/json" } },
+function setup(
+  path = "/settings",
+  reply?: (url: URL) => Response | Promise<Response> | undefined,
+) {
+  const fetch = vi.fn(async (url: URL) => {
+    const custom = reply?.(url);
+    if (custom) return custom;
+    if (url.pathname === "/api/control/jobs")
+      return new Response(JSON.stringify({ jobs: [] }));
+    if (url.pathname === "/api/control/config")
+      return new Response(
+        JSON.stringify({
+          config: url.searchParams.get("name"),
+          items: [{ field: "model", value: "preview-model" }],
+        }),
+      );
+    return new Response(
+      JSON.stringify(
+        url.pathname.endsWith("/upload")
+          ? { config: "uploaded.yaml" }
+          : { configs: [] },
       ),
-  );
+      { headers: { "Content-Type": "application/json" } },
+    );
+  });
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -86,6 +103,14 @@ function setup(path = "/settings") {
             path="/settings"
             element={
               <Preferences
+                settings={{ control_enabled: true, grafana_url: null }}
+              />
+            }
+          />
+          <Route
+            path="/control"
+            element={
+              <Control
                 settings={{ control_enabled: true, grafana_url: null }}
               />
             }
@@ -274,3 +299,77 @@ it("identifies page-only recovery when both formal and draft storage are unavail
     screen.getByText("浏览器无法保留草稿，离开或刷新前请保存设置。"),
   ).toBeInTheDocument();
 });
+
+it.each(["/settings?tab=scenarios", "/control?config=existing.yaml"])(
+  "shares a pending upload across settings and start routes from %s without stale selection",
+  async (path) => {
+    let complete!: (response: Response) => void;
+    const fetch = setup(path, (url) =>
+      url.pathname === "/api/control/upload"
+        ? new Promise<Response>((resolve) => {
+            complete = resolve;
+          })
+        : undefined,
+    );
+    const file = new File(["name: sample"], "uploaded.yaml");
+    Object.defineProperty(file, "text", { value: async () => "name: sample" });
+    fireEvent.change(screen.getByLabelText("场景 YAML"), {
+      target: { files: [file] },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "校验并上传" }).closest("form")!,
+    );
+    await waitFor(() =>
+      expect(
+        fetch.mock.calls.filter(
+          ([url]) => url.pathname === "/api/control/upload",
+        ),
+      ).toHaveLength(1),
+    );
+    const toControl = path.startsWith("/settings");
+    fireEvent.click(
+      screen.getByRole("link", {
+        name: toControl ? "进入启动页" : "进入场景设置",
+      }),
+    );
+    expect(screen.getByLabelText("场景 YAML")).toBeDisabled();
+    expect(screen.getByText(/正在等待场景导入确认/)).toHaveTextContent(
+      "uploaded.yaml",
+    );
+    fireEvent.submit(
+      screen.getByRole("button", { name: "正在校验并上传…" }).closest("form")!,
+    );
+    await act(async () =>
+      complete(new Response(JSON.stringify({ config: "uploaded.yaml" }))),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("场景 YAML")).toBeEnabled(),
+    );
+    expect(
+      fetch.mock.calls.filter(
+        ([url]) => url.pathname === "/api/control/upload",
+      ),
+    ).toHaveLength(1);
+    expect(
+      fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
+    ).toHaveLength(0);
+    if (toControl) {
+      expect(screen.getByRole("combobox", { name: "测试配置" })).toHaveValue(
+        "existing.yaml",
+      );
+      expect(screen.getByLabelText("页面地址")).toHaveTextContent(
+        "/control?config=existing.yaml",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "使用此场景" }));
+      await waitFor(() =>
+        expect(screen.getByRole("combobox", { name: "测试配置" })).toHaveValue(
+          "uploaded.yaml",
+        ),
+      );
+    } else {
+      expect(
+        screen.getByRole("link", { name: "使用此场景开始测试" }),
+      ).toHaveAttribute("href", "/control?config=uploaded.yaml");
+    }
+  },
+);

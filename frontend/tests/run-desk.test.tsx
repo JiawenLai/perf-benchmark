@@ -654,6 +654,10 @@ describe("benchmark task page navigation", () => {
     expect(screen.getByLabelText("页面地址").textContent).toBe(
       "/runs/run/diagnostics?trial=trial-2&from=100&to=200&section=service",
     );
+    await screen.findByRole("region", { name: "推理服务监控" });
+    fireEvent.click(
+      screen.getByText("高级诊断：完整 Grafana 看板", { exact: true }),
+    );
     await screen.findByText(
       "未配置 Grafana 地址。已保存的结果与请求证据仍可在工作台查看。",
     );

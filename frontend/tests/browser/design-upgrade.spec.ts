@@ -166,10 +166,16 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
     for (const name of ["基准结果测试轮次", "待比较结果测试轮次"]) {
       const selector = page.getByRole("combobox", { name, exact: true });
       await expect(selector.locator("option")).toHaveCount(2);
-      await selector.selectOption({ index: 1 });
+      await expect(selector).toHaveValue(
+        (await selector.locator("option").nth(1).getAttribute("value"))!,
+      );
     }
     await expect(compare).toBeEnabled();
     const rule = page.getByRole("group", { name: "比较指标 1" });
+    await expect(page.locator(".compare-rules-disclosure")).not.toHaveAttribute(
+      "open",
+    );
+    await page.getByText("高级比较规则", { exact: false }).click();
     await expect(
       rule.getByRole("combobox", { name: "指标", exact: true }),
     ).toBeVisible();

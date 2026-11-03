@@ -322,7 +322,7 @@
   padding: 8px;
   font: 400 14px/1.5 var(--cobalt-font-body);
 }
-.scenario-upload-row #upload-help {
+.scenario-upload-row .scenario-upload-help {
   margin-top: 8px;
 }
 .settings-page .scenario-list li {

@@ -118,6 +118,7 @@ it("shows read-only copy and does not call the control API without config-root",
     screen.queryByRole("button", { name: "启动测试" }),
   ).not.toBeInTheDocument();
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("场景 YAML")).not.toBeInTheDocument();
   expect(screen.queryByText(/关闭网页仍会继续运行/)).not.toBeInTheDocument();
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -177,9 +178,9 @@ it("posts the selected YAML and links #/runs only after run_id exists", async ()
   });
 });
 
-it("links directly to scenario upload and restores configuration from navigation", async () => {
+it("keeps scenario management reachable and restores configuration from navigation", async () => {
   renderControl({ control_enabled: true, grafana_url: null });
-  expect(screen.getByRole("link", { name: "上传场景" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "管理场景" })).toHaveAttribute(
     "href",
     "#/settings?tab=scenarios",
   );
@@ -341,7 +342,7 @@ it("updates one start notification and blocks duplicate submissions while awaiti
     ),
   );
   expect(screen.queryByText("测试已成功完成")).not.toBeInTheDocument();
-  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("准备");
 });
 
 it("keeps cancellation error identity readable and permits a fresh confirmed retry", async () => {
@@ -584,3 +585,453 @@ function posted(fetch: ReturnType<typeof vi.fn>, path: string) {
   expect(init?.headers).toMatchObject({ "Content-Type": "application/json" });
   return JSON.parse(String(init?.body));
 }
+
+it("imports inline, selects the new scenario and waits for an explicit start", async () => {
+  let uploaded = false;
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) => {
+      if (url.pathname === "/api/control/upload") {
+        uploaded = true;
+        return new Response(JSON.stringify({ config: "fresh.yaml" }));
+      }
+      if (url.pathname === "/api/control/configs")
+        return new Response(
+          JSON.stringify({
+            configs: uploaded
+              ? ["nested/run.yaml", "fresh.yaml"]
+              : ["nested/run.yaml"],
+          }),
+        );
+    },
+  );
+  const file = new File(["name: imported"], "fresh.yaml");
+  Object.defineProperty(file, "text", { value: async () => "name: imported" });
+  fireEvent.change(screen.getByLabelText("场景 YAML"), {
+    target: { files: [file] },
+  });
+  fireEvent.submit(
+    screen.getByRole("button", { name: "校验并上传" }).closest("form")!,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "测试配置" })).toHaveValue(
+      "fresh.yaml",
+    ),
+  );
+  await screen.findByText("preview-model");
+  expect(window.location.hash).toContain("config=fresh.yaml");
+  expect(posted(fetch, "/api/control/upload")).toEqual({
+    name: "fresh.yaml",
+    content: "name: imported",
+  });
+  expect(
+    fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
+  ).toHaveLength(0);
+});
+
+it("follows only this accepted job when its registered run becomes readable, once", async () => {
+  window.location.hash = "#/control?config=nested%2Frun.yaml";
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  renderControl(
+    { control_enabled: true, grafana_url: null },
+    undefined,
+    client,
+  );
+  await screen.findByText("preview-model");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await waitFor(() =>
+    expect(screen.getByRole("status")).toHaveTextContent("准备"),
+  );
+  expect(window.location.hash).toContain("/control");
+  await act(async () =>
+    client.setQueryData(["api", "/api/control/jobs"], {
+      jobs: [
+        {
+          id: "handle-old",
+          config: "nested/run.yaml",
+          process_state: "running",
+          run_id: "old-run",
+        },
+        {
+          id: "handle-new",
+          config: "nested/run.yaml",
+          process_state: "running",
+          run_id: "formal-run",
+        },
+      ],
+    }),
+  );
+  await waitFor(() => expect(window.location.hash).toBe("#/runs/formal-run"));
+  await act(async () => {
+    window.history.pushState(null, "", "#/control?config=nested%2Frun.yaml");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(window.location.hash).toContain("/control");
+});
+
+it.each(["selection", "leave"])(
+  "abandons accepted follow-up permanently after %s changes",
+  async (change) => {
+    window.location.hash = "#/control?config=nested%2Frun.yaml";
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    renderControl(
+      { control_enabled: true, grafana_url: null },
+      undefined,
+      client,
+    );
+    await screen.findByText("preview-model");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent("准备"),
+    );
+    await act(async () => {
+      window.history.pushState(
+        null,
+        "",
+        change === "selection" ? "#/control" : "#/settings",
+      );
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await act(async () => {
+      window.history.pushState(null, "", "#/control?config=nested%2Frun.yaml");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await act(async () =>
+      client.setQueryData(["api", "/api/control/jobs"], {
+        jobs: [
+          {
+            id: "handle-new",
+            config: "nested/run.yaml",
+            process_state: "running",
+            run_id: "abandoned-run",
+          },
+        ],
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("link", { name: "查看测试结果" }),
+      ).toHaveAttribute("href", "#/runs/abandoned-run"),
+    );
+    expect(window.location.hash).toContain("/control");
+  },
+);
+
+it("keeps a preparation failure on the start page without retrying", async () => {
+  window.location.hash = "#/control?config=nested%2Frun.yaml";
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    undefined,
+    client,
+  );
+  await screen.findByText("preview-model");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await waitFor(() =>
+    expect(screen.getByRole("status")).toHaveTextContent("准备"),
+  );
+  await act(async () =>
+    client.setQueryData(["api", "/api/control/jobs"], {
+      jobs: [
+        {
+          id: "handle-new",
+          config: "nested/run.yaml",
+          process_state: "exited",
+          run_id: null,
+          exit_code: 1,
+        },
+      ],
+    }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "未产生可读取的结果",
+  );
+  await act(async () =>
+    client.setQueryData(["api", "/api/control/jobs"], {
+      jobs: [
+        {
+          id: "handle-new",
+          config: "nested/run.yaml",
+          process_state: "exited",
+          run_id: "late-partial",
+          exit_code: 1,
+        },
+      ],
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("link", { name: "查看测试结果" })).toHaveAttribute(
+      "href",
+      "#/runs/late-partial",
+    ),
+  );
+  expect(window.location.hash).toContain("/control");
+  expect(
+    fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
+  ).toHaveLength(1);
+});
+
+it.each([
+  ["wrong.txt", "name: sample"],
+  ["empty.yaml", ""],
+  ["large.yml", "x".repeat(262145)],
+])(
+  "rejects invalid inline scenario %s without uploading",
+  async (name, content) => {
+    const fetch = renderControl({ control_enabled: true, grafana_url: null });
+    fireEvent.change(screen.getByLabelText("场景 YAML"), {
+      target: { files: [new File([content], name)] },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "校验并上传" }).closest("form")!,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("256 KB");
+    expect(
+      fetch.mock.calls.filter(
+        ([url]) => url.pathname === "/api/control/upload",
+      ),
+    ).toHaveLength(0);
+  },
+);
+
+it("deduplicates inline uploads and retains only safe metadata in the mutation cache", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  let complete!: (response: Response) => void;
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) =>
+      url.pathname === "/api/control/upload"
+        ? new Promise<Response>((resolve) => {
+            complete = resolve;
+          })
+        : undefined,
+    client,
+  );
+  const file = new File(["private-content"], "fresh.yaml");
+  Object.defineProperty(file, "text", { value: async () => "private-content" });
+  fireEvent.change(screen.getByLabelText("场景 YAML"), {
+    target: { files: [file] },
+  });
+  const form = screen
+    .getByRole("button", { name: "校验并上传" })
+    .closest("form")!;
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  await waitFor(() =>
+    expect(
+      fetch.mock.calls.filter(
+        ([url]) => url.pathname === "/api/control/upload",
+      ),
+    ).toHaveLength(1),
+  );
+  expect(screen.getByLabelText("场景 YAML")).toBeDisabled();
+  const variables = client
+    .getMutationCache()
+    .getAll()
+    .map((mutation) => mutation.state.variables);
+  expect(variables).toEqual([
+    expect.objectContaining({
+      name: "fresh.yaml",
+      operationId: expect.any(String),
+      notificationId: expect.any(String),
+    }),
+  ]);
+  expect(JSON.stringify(variables)).not.toContain("private-content");
+  expect(Object.keys(variables[0] as object).sort()).toEqual([
+    "name",
+    "notificationId",
+    "operationId",
+  ]);
+  await act(async () =>
+    complete(new Response("invalid YAML", { status: 400 })),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("invalid YAML");
+  expect(window.location.hash).not.toContain("fresh.yaml");
+});
+
+it("ignores a cached successful import when mounting with an explicit configuration", async () => {
+  window.location.hash = "#/control?config=nested%2Frun.yaml";
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  client.getMutationCache().build(
+    client,
+    { mutationKey: ["scenario-upload"] },
+    {
+      context: undefined,
+      data: { config: "old.yaml" },
+      error: null,
+      failureCount: 0,
+      failureReason: null,
+      isPaused: false,
+      status: "success",
+      variables: {
+        name: "old.yaml",
+        operationId: "old",
+        notificationId: "old",
+      },
+      submittedAt: 1,
+    },
+  );
+  renderControl(
+    { control_enabled: true, grafana_url: null },
+    undefined,
+    client,
+  );
+  await screen.findByText("preview-model");
+  expect(screen.getByRole("combobox", { name: "测试配置" })).toHaveValue(
+    "nested/run.yaml",
+  );
+  expect(window.location.hash).toContain("config=nested%2Frun.yaml");
+});
+
+it("does not revive follow-up when acceptance arrives after a configuration round trip", async () => {
+  window.location.hash = "#/control?config=nested%2Frun.yaml";
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  let accept!: (response: Response) => void;
+  renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) =>
+      url.pathname === "/api/control/start"
+        ? new Promise<Response>((resolve) => {
+            accept = resolve;
+          })
+        : undefined,
+    client,
+  );
+  await screen.findByText("preview-model");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await waitFor(() =>
+    expect(screen.getByRole("status")).toHaveTextContent("确认"),
+  );
+  for (const hash of ["#/control", "#/control?config=nested%2Frun.yaml"]) {
+    await act(async () => {
+      window.history.pushState(null, "", hash);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+  }
+  await act(async () =>
+    accept(new Response(JSON.stringify({ id: "late-handle" }))),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+  );
+  await act(async () =>
+    client.setQueryData(["api", "/api/control/jobs"], {
+      jobs: [
+        {
+          id: "late-handle",
+          config: "nested/run.yaml",
+          process_state: "running",
+          run_id: "late-run",
+        },
+      ],
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("link", { name: "查看测试结果" })).toHaveAttribute(
+      "href",
+      "#/runs/late-run",
+    ),
+  );
+  expect(window.location.hash).toContain("/control");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("never follows a job inferred from an uncertain submission or resends automatically", async () => {
+  window.location.hash = "#/control?config=nested%2Frun.yaml";
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) => {
+      if (url.pathname === "/api/control/start")
+        throw new TypeError("connection lost");
+    },
+    client,
+  );
+  await screen.findByText("preview-model");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await screen.findByRole("alert");
+  await act(async () =>
+    client.setQueryData(["api", "/api/control/jobs"], {
+      jobs: [
+        {
+          id: "unknown-handle",
+          config: "nested/run.yaml",
+          process_state: "running",
+          run_id: "maybe-run",
+        },
+      ],
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("link", { name: "查看测试结果" })).toHaveAttribute(
+      "href",
+      "#/runs/maybe-run",
+    ),
+  );
+  expect(window.location.hash).toContain("/control");
+  expect(
+    fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
+  ).toHaveLength(1);
+});
+
+it("shows the imported selection while the catalog refresh is still pending", async () => {
+  let reads = 0;
+  let release!: (response: Response) => void;
+  renderControl({ control_enabled: true, grafana_url: null }, (url) => {
+    if (url.pathname === "/api/control/configs" && ++reads > 1)
+      return new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    if (url.pathname === "/api/control/upload")
+      return new Response(JSON.stringify({ config: "new-selection.yaml" }));
+  });
+  await screen.findByRole("option", { name: "nested/run.yaml" });
+  const file = new File(["name: imported"], "new-selection.yaml");
+  Object.defineProperty(file, "text", { value: async () => "name: imported" });
+  fireEvent.change(screen.getByLabelText("场景 YAML"), {
+    target: { files: [file] },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "校验并上传" }));
+  try {
+    await waitFor(() => expect(reads).toBe(2));
+    await screen.findByText("preview-model");
+    expect(screen.getByRole("combobox", { name: "测试配置" })).toHaveValue(
+      "new-selection.yaml",
+    );
+  } finally {
+    await act(async () =>
+      release(
+        new Response(JSON.stringify({ configs: ["new-selection.yaml"] })),
+      ),
+    );
+  }
+});

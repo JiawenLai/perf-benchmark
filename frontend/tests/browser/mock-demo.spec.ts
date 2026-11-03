@@ -290,6 +290,8 @@ test("Mock demo: populated results, metric search and both comparison scopes", a
     .getByRole("combobox", { name: "待比较结果测试轮次", exact: true })
     .selectOption("demo-candidate:c8");
   const rules = page.getByRole("group", { name: "比较指标 1" });
+  await expect(rules.getByRole("searchbox")).toHaveCount(0);
+  await page.getByText("高级比较规则", { exact: false }).click();
   await expect(rules.getByRole("searchbox")).toBeVisible();
   await rules.getByRole("searchbox").fill("不存在");
   await expect(rules.getByRole("status")).toContainText("保留当前选择");
@@ -390,6 +392,13 @@ for (const width of [1440]) {
         ).toBeVisible();
       }
       if (route.endsWith("/diagnostics")) {
+        await expect(page.locator("iframe")).toHaveCount(0);
+        await expect(
+          page.getByRole("region", { name: "推理服务监控", exact: true }),
+        ).toBeVisible();
+        await page
+          .getByText("高级诊断：完整 Grafana 看板", { exact: true })
+          .click();
         await expect(
           page.getByRole("button", { name: "重新加载监控页面" }),
         ).toBeVisible();
@@ -419,8 +428,16 @@ test("Mock demo: actual local start, completion, cancellation and failure", asyn
     ["02-运行与取消.yaml", "cancelled"],
     ["03-模拟服务失败.yaml", "failed"],
   ]) {
+    await page.goto("/#/control");
     await page.getByRole("combobox", { name: "测试配置" }).selectOption(config);
     await page.getByRole("button", { name: "启动测试", exact: true }).click();
+    await expect(page).toHaveURL(/#\/runs\/[^/?]+(?:\?.*)?$/, {
+      timeout: 40_000,
+    });
+    const runId = decodeURIComponent(
+      page.url().split("/runs/")[1].split("?")[0],
+    );
+    await page.goBack();
     const job = page
       .locator(".control-jobs li")
       .filter({ hasText: config })
@@ -433,10 +450,9 @@ test("Mock demo: actual local start, completion, cancellation and failure", asyn
       await expect(job.getByRole("button", { name: "继续运行" })).toBeFocused();
       await job.getByRole("button", { name: "确认取消", exact: true }).click();
     }
-    const href = await job
-      .getByRole("link", { name: "查看测试结果" })
-      .getAttribute("href");
-    const runId = href!.split("/").pop();
+    await expect(
+      job.getByRole("link", { name: "查看测试结果" }),
+    ).toHaveAttribute("href", `#/runs/${encodeURIComponent(runId)}`);
     await expect
       .poll(
         async () => {

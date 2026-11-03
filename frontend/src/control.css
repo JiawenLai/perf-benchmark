@@ -48,3 +48,42 @@
 .control-jobs p {
   margin: 4px 0 0;
 }
+
+.control-workspace .scenario-upload-row {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--cobalt-rule);
+}
+.control-workspace .scenario-upload-row h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.control-workspace .scenario-upload-row p {
+  margin-block: 8px;
+  overflow-wrap: anywhere;
+}
+.control-workspace .scenario-upload-steps {
+  display: none;
+}
+.control-workspace .scenario-upload-row .settings-save {
+  margin-top: 12px;
+}
+.control-workspace .control-preparing p {
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+.workbench-page .setup-page.control-workspace :is(button, .button),
+.workbench-page
+  .setup-page.control-workspace
+  :is(button, .button):is(:hover, :active):not(:disabled) {
+  box-shadow: none;
+  transform: none;
+}
+.workbench-page
+  .setup-page.control-workspace
+  :is(button, select, input):focus-visible {
+  outline: 2px solid var(--cobalt-accent);
+  outline-offset: 3px;
+}
