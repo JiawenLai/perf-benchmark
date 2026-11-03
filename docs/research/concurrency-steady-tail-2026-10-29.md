@@ -75,3 +75,7 @@ uv lock --check
 ```
 
 报告里的 `clear` 是 `concurrency_steady_tail`。`clear_means` 是 `scheduled same-condition acceptance honesty`。`clear_does_not_mean` 是 `small-sample=C1000/p99 or invent rankings`。`batch.verdict` 是 `small_sample_not_fleet`。`scheduled_acceptance_status` 是 `scheduled_acceptance_pending`。`acceptance` 是 `not_yet_accepted`。`c1000_passed`、`gpu_saturated`、`stable_p99`、`ranked` 都为 false。`p99` 为 null。
+
+## W3-7 不在这页
+
+2026-11-03 的 Formal 重测是另一张卡，写在 `docs/research/concurrency-steady-tail-live-2026-11-03.md`。这页仍是 RS-11 Soft-OK。它不是那张 Formal 的证明，也不改上面的已发表事实。

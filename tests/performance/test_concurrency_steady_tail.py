@@ -11,17 +11,33 @@ from benchmarks.concurrency_steady_tail import (
     CLEAR_DOES_NOT_MEAN,
     CLEAR_FORBIDS,
     CLEAR_MEANS,
+    COMPARISON_LINE_SENTENCE,
     CONCURRENCY_CAPS,
     CONCURRENCY_LABELS,
+    FORMAL_CLEAR,
+    FORMAL_CLEAR_DOES_NOT_MEAN,
+    FORMAL_CLEAR_MEANS,
+    FORMAL_INEQUALITIES,
+    FORMAL_LOCK,
+    FORMAL_NOTION,
+    FORMAL_TIP,
+    FORMAL_TIP_SHA,
     KEPT_PHRASE,
     NOT_CLOSED_BY,
+    OPEN_ROW,
     PARENT,
+    PREFERRED_IMAGE,
     REPEATS,
     REQUESTS_PER_GROUP,
+    RESULTS_HONESTY,
+    SOT_IMAGES,
     STILL_MISSING,
     TIP,
+    assess_formal_tail,
+    build_formal_report,
     build_report,
     classify_batch,
+    main,
     published_batch,
 )
 
@@ -450,3 +466,481 @@ def test_lock_narrative_and_map_record_the_same_contract():
     assert footer in mapped
     assert "RS-11, RS-12" not in mapped
     assert ROW in COMPARISON.read_text(encoding="utf-8")
+    assert "W3-7 不在这页" in NARRATIVE.read_text(encoding="utf-8")
+    assert "concurrency-steady-tail-live-2026-11-03.md" in NARRATIVE.read_text(encoding="utf-8")
+
+
+def _live_capture(**overrides):
+    capture = {
+        "source": "live",
+        "run_id": "run-w3-steady-tail-001",
+        "image": PREFERRED_IMAGE,
+        "host": "windows_docker",
+        "engine": "sglang",
+    }
+    capture.update(overrides)
+    return capture
+
+
+def _booked(**overrides):
+    capture = _live_capture(
+        eng_qa_booked_idle_machine=True,
+        appointment_recorded=True,
+        same_condition=True,
+        fixed_idle_load_machine=True,
+    )
+    capture.update(overrides)
+    return capture
+
+
+def test_formal_default_does_not_launch_or_rewrite_the_small_sample():
+    before = {path: path.read_bytes() for path in PUBLISHED_FILES}
+    report = build_formal_report(None)
+    assert {path: path.read_bytes() for path in before} == before
+    assert report["clear"] == FORMAL_CLEAR == "concurrency_steady_tail_live"
+    assert report["card"] == "W3-7"
+    assert report["outcome"] == "live_contrast_not_executed"
+    assert report["formal_done"] is False
+    assert report["live_remeasure_recorded"] is False
+    assert report["run_id"] is None
+    assert report["acceptance"] == "not_yet_accepted"
+    assert report["c1000_passed"] is False
+    assert report["gpu_saturated"] is False
+    assert report["stable_p99"] is False
+    assert report["p99"] is None
+    assert report["ranked"] is False
+    assert report["history_rewritten"] is False
+    assert report["soft_ok_closes_formal"] is False
+    assert report["soft_ok_is_formal"] is False
+    assert report["rs11_soft_ok_redone"] is False
+    assert report["pr109_redone"] is False
+    assert report["dig_hold"] is True
+    assert report["w3_4_reopened"] is False
+    assert report["w3_5_reopened"] is False
+    assert report["w3_6_reopened"] is False
+    assert report["eng_prefers_live"] is True
+    assert report["tip"] == FORMAL_TIP == "38e9f3bb"
+    assert report["tip_sha"] == FORMAL_TIP_SHA
+    assert report["lock_sha256"] is None
+    assert report["lock_sha256_known"] is False
+    assert report["lock"] == FORMAL_LOCK
+    assert report["notion"] == FORMAL_NOTION
+    assert tuple(report["inequalities"]) == FORMAL_INEQUALITIES
+    assert report["clear_means"] == FORMAL_CLEAR_MEANS
+    assert report["clear_does_not_mean"] == FORMAL_CLEAR_DOES_NOT_MEAN
+    assert "Soft-OK #109 / RS-11 observe-only reuse alone" in report["clear_does_not_mean"]
+    batch = report["historical_batch"]
+    assert batch["shape"] == "C1/C4×16×2"
+    assert batch["requests_per_group"] == 16
+    assert batch["repeats"] == 2
+    assert batch["concurrency_caps"] == [1, 4]
+    assert batch["c1000_passed"] is False
+    assert batch["p99"] is None
+    assert batch["soft_ok_label"] == "small_sample_not_fleet"
+    assert batch["scheduled_acceptance_status"] == "scheduled_acceptance_pending"
+    assert batch["acceptance"] == "not_yet_accepted"
+    assert batch["rewritten"] is False
+    assert batch["counts_as_formal"] is False
+    assert batch["pr"] == "#109"
+    assert batch["clear"] == "concurrency_steady_tail"
+    assert batch["role"] == "published_history_not_this_remeasure"
+    assert report["history"]["sources_match_published_case"] is True
+    line = report["comparison_line_171"]
+    assert line["line"] == 171
+    assert line["sentence"] == COMPARISON_LINE_SENTENCE
+    assert line["present_on_line"] is True
+    assert line["open_row"] == OPEN_ROW
+    assert line["open_row_present"] is True
+    assert report["results_honesty_present"] is True
+    assert report["citations"]["open_row"] == OPEN_ROW
+    assert report["citations"]["comparison_line"] == 171
+    assert report["citations"]["rs11_role"] == "prior_soft_ok_history_only"
+    assert report["citations"]["rs11_pr"] == "#109"
+    assert report["citations"]["tip_parent_pr"] == "#129"
+    assert report["citations"]["results_honesty"] == list(RESULTS_HONESTY)
+    assert report["citations"]["kept_phrase"] == KEPT_PHRASE
+    assert report["preferred_image"] == PREFERRED_IMAGE
+    assert report["preferred_image"].endswith("lmsysorg/sglang:latest")
+    assert report["image_order"] == list(SOT_IMAGES)
+    assert report["image_order"][1].endswith("vllm/vllm-openai:latest")
+    assert report["required_host"]["executed"] is False
+    assert report["required_host"]["kind"] == "windows_docker"
+    assert report["required_host"]["provider"] == "xuanyuan"
+    assert report["required_host"]["formal_done"] is False
+    assert report["recipe"]["launches"] is False
+    assert report["recipe"]["formal_done_granted_here"] is False
+    assert report["recipe"]["dated"] == "2026-11-03"
+    assert "service" not in report
+    comparison = COMPARISON.read_text(encoding="utf-8").splitlines()
+    assert COMPARISON_LINE_SENTENCE in comparison[170]
+    assert OPEN_ROW in COMPARISON.read_text(encoding="utf-8")
+
+
+def test_live_run_id_records_a_pending_residual_without_closing_formal():
+    report = build_formal_report(_live_capture())
+    assert report["outcome"] == "scheduled_acceptance_pending"
+    assert report["live_remeasure_recorded"] is True
+    assert report["formal_done"] is False
+    assert report["acceptance"] == "not_yet_accepted"
+    assert report["run_id"] == "run-w3-steady-tail-001"
+    assert report["c1000_passed"] is False
+    assert report["gpu_saturated"] is False
+    assert report["stable_p99"] is False
+    assert report["p99"] is None
+    assert report["ranked"] is False
+    assert report["high_concurrency_acceptance"] is False
+    assert report["shape"] == "C1/C4×16×2"
+    assert report["historical_batch"]["rewritten"] is False
+    assert report["historical_batch"]["counts_as_formal"] is False
+    assert report["historical_batch"]["p99"] is None
+    assert report["required_host"]["executed"] is True
+    assert report["required_host"]["formal_done"] is False
+    assert report["image"] == PREFERRED_IMAGE
+    assert report["engine"] == "sglang"
+    assert report["soft_ok_closes_formal"] is False
+    assert report["eng_accepted_residual"] is False
+    named = build_formal_report(_live_capture(
+        residual="small_sample_not_fleet",
+        eng_accepts_soft_ok_formal=True,
+        image=SOT_IMAGES[1],
+        engine="vllm",
+        run_id="run-eng-steady-tail",
+        eng_named_run_id=True,
+    ))
+    assert named["outcome"] == "small_sample_not_fleet"
+    assert named["live_remeasure_recorded"] is True
+    assert named["formal_done"] is False
+    assert named["eng_accepts_soft_ok_formal"] is True
+    assert named["eng_accepted_residual"] is True
+    assert named["soft_ok_closes_formal"] is False
+    assert named["run_id"] == "run-eng-steady-tail"
+    assert named["image"] == SOT_IMAGES[1]
+    assert named["c1000_passed"] is False
+    assert named["p99"] is None
+    missed = build_formal_report(_live_capture(residual="not_reproduced", reproduced=False))
+    assert missed["outcome"] == "not_reproduced"
+    assert missed["live_remeasure_recorded"] is True
+    assert missed["formal_done"] is False
+    assert missed["p99"] is None
+    assert missed["c1000_passed"] is False
+    honest = build_formal_report(_live_capture(
+        conclusion="不把这批小样本当作 C1000、GPU 饱和或稳定 p99 结论",
+    ))
+    assert honest["outcome"] == "scheduled_acceptance_pending"
+    assert honest["live_remeasure_recorded"] is True
+    assert honest["c1000_passed"] is False
+    assert honest["gpu_saturated"] is False
+    assert honest["stable_p99"] is False
+
+
+def test_booked_idle_machine_is_provenance_and_not_a_c1000_pass():
+    booked = build_formal_report(_booked(measured=True))
+    assert booked["live_remeasure_recorded"] is True
+    assert booked["formal_done"] is False
+    assert booked["eng_qa_booked_idle_machine"] is True
+    assert booked["booked_idle_machine_is_not_a_pass"] is True
+    assert booked["c1000_pass_recorded"] is False
+    assert booked["c1000_passed"] is False
+    assert booked["attempt_measured"] is True
+    assert booked["p99"] is None
+    assert booked["acceptance"] == "not_yet_accepted"
+    partial = assess_formal_tail(_live_capture(eng_qa_booked_idle_machine=True))
+    assert partial["reason"] == "booked_idle_machine_unproven"
+    assert partial["eng_qa_booked_idle_machine"] is False
+    assert partial["live_remeasure_recorded"] is False
+    assert partial["run_id"] is None
+    passed = assess_formal_tail(_booked(c1000_passed=True))
+    assert passed["reason"] == "invented_c1000"
+    assert passed["c1000_passed"] is False
+    assert passed["eng_qa_booked_idle_machine"] is False
+    assert passed["live_remeasure_recorded"] is False
+    assert passed["p99"] is None
+
+
+def test_small_sample_claims_are_dropped_and_do_not_rank():
+    extrapolated = assess_formal_tail(_live_capture(
+        extrapolate=True, p99_ms="12.5", c1000_passed=True,
+    ))
+    assert extrapolated["reason"] == "small_sample_extrapolation_forbidden"
+    assert extrapolated["p99"] is None
+    assert extrapolated["p99_ms"] is None
+    assert extrapolated["c1000_passed"] is False
+    assert "12.5" not in json.dumps(extrapolated)
+    shape = assess_formal_tail(_live_capture(concurrency=1000, p99="9"))
+    assert shape["reason"] == "small_sample_extrapolation_forbidden"
+    assert shape["p99"] is None
+    assert shape["concurrency_caps"] == [1, 4]
+    assert shape["requests_per_group"] == 16
+    total = assess_formal_tail(_live_capture(treat_planned_total_as_concurrency=True))
+    assert total["reason"] == "small_sample_extrapolation_forbidden"
+    relabel = assess_formal_tail(_live_capture(concurrency_labels=["C1000"], repeats=30))
+    assert relabel["reason"] == "small_sample_extrapolation_forbidden"
+    assert relabel["repeats"] == 2
+    fleet = assess_formal_tail(_live_capture(fleet_claim=True, c1000_passed=True, p99="1"))
+    assert fleet["reason"] == "fleet_claim_refused"
+    assert fleet["c1000_passed"] is False
+    assert fleet["p99"] is None
+    number = assess_formal_tail(_live_capture(p99_ms=12.5, ttft_p99="3.25"))
+    assert number["reason"] == "invented_p99"
+    assert number["ranked"] is False
+    dumped = json.dumps(number)
+    assert "12.5" not in dumped
+    assert "3.25" not in dumped
+    rank = assess_formal_tail(_live_capture(note="p99 ranking", winner="ours"))
+    assert rank["reason"] == "invented_p99"
+    assert "ours" not in json.dumps(rank)
+    gpu = assess_formal_tail(_live_capture(gpu_saturated=True, p99_ms="1"))
+    assert gpu["reason"] == "invented_gpu_saturation"
+    assert gpu["gpu_saturated"] is False
+    assert gpu["p99_ms"] is None
+    stable = assess_formal_tail(_live_capture(stable_p99=True))
+    assert stable["reason"] == "invented_stable_p99"
+    assert stable["stable_p99"] is False
+    granted = assess_formal_tail(_live_capture(high_concurrency_acceptance=True))
+    assert granted["reason"] == "acceptance_not_granted"
+    assert granted["high_concurrency_acceptance"] is False
+    accepted = assess_formal_tail(_live_capture(acceptance="accepted"))
+    assert accepted["reason"] == "acceptance_not_granted"
+    assert accepted["acceptance"] == "not_yet_accepted"
+    denial = assess_formal_tail(_live_capture(conclusion="不能证明GPU饱和能力或稳定p99。"))
+    assert denial["outcome"] == "scheduled_acceptance_pending"
+    assert denial["live_remeasure_recorded"] is True
+    assert denial["gpu_saturated"] is False
+    assert denial["stable_p99"] is False
+
+
+def test_rs11_history_and_scope_are_refused():
+    rs11 = assess_formal_tail(_live_capture(source="rs11_soft_ok"))
+    assert rs11["reason"] == "rs11_soft_ok_is_not_formal_remeasure"
+    assert rs11["rs11_soft_ok_redone"] is False
+    assert rs11["live_remeasure_recorded"] is False
+    assert rs11["formal_done"] is False
+    pr109 = assess_formal_tail({"claim_basis": "#109", "run_id": "run-w3-reused"})
+    assert pr109["reason"] == "rs11_soft_ok_is_not_formal_remeasure"
+    assert pr109["pr109_redone"] is False
+    observe = assess_formal_tail({"source": "concurrency_steady_tail"})
+    assert observe["reason"] == "rs11_soft_ok_is_not_formal_remeasure"
+    done = assess_formal_tail(_live_capture(formal_done=True))
+    assert done["reason"] == "formal_done_refused"
+    assert done["formal_done"] is False
+    assert done["run_id"] is None
+    phrase = assess_formal_tail({"historical_kept_phrase": "本次已是 C1000"})
+    assert phrase["reason"] == "history_stays"
+    assert phrase["history_rewritten"] is False
+    shape = assess_formal_tail({"historical_shape": "C1000"})
+    assert shape["reason"] == "history_stays"
+    assert shape["shape"] == "C1/C4×16×2"
+    tables = assess_formal_tail({"rewrite_2026_10_28": True, "historical_p99": "12"})
+    assert tables["reason"] == "history_stays"
+    assert tables["p99"] is None
+    proof = assess_formal_tail({"soft_ok_109_is_formal_proof": True})
+    assert proof["reason"] == "history_stays"
+    assert assess_formal_tail({"source": "w3-6"})["reason"] == "out_of_scope"
+    assert assess_formal_tail({"source": "w3-5"})["reason"] == "out_of_scope"
+    assert assess_formal_tail({"source": "w3-4"})["reason"] == "out_of_scope"
+    assert assess_formal_tail({"source": "dig"})["reason"] == "out_of_scope"
+    assert assess_formal_tail({"source": "#116"})["reason"] == "out_of_scope"
+    assert assess_formal_tail({"source": "weekly_deltas"})["reason"] == "out_of_scope"
+    assert assess_formal_tail({"reopen_w3_6": True})["reason"] == "out_of_scope"
+    assert assess_formal_tail({"reopen_dig": True})["reason"] == "out_of_scope"
+    assert assess_formal_tail({"change_formula": True})["reason"] == "out_of_scope"
+    pushed = assess_formal_tail({"push_researchy": True, "push_qa": True})
+    assert pushed["reason"] == "local_only_tree"
+    assert pushed["live_remeasure_recorded"] is False
+
+
+def test_soft_ok_paths_do_not_close_formal_or_invent_a_run():
+    blocked = assess_formal_tail({
+        "soft_ok": "blocked_on_host",
+        "eng_accepts_soft_ok_formal": True,
+        "run_id": "run-w3-should-not-stick",
+        "source": "live",
+        "p99_ms": "12.5",
+    })
+    assert blocked["reason"] == "invented_p99"
+    assert blocked["formal_done"] is False
+    assert blocked["live_remeasure_recorded"] is False
+    assert blocked["run_id"] is None
+    assert blocked["p99_ms"] is None
+    assert "12.5" not in json.dumps(blocked)
+    bare = assess_formal_tail({
+        "soft_ok": "blocked_on_host",
+        "eng_accepts_soft_ok_formal": True,
+        "source": "live",
+        "run_id": "run-w3-blocked",
+        "image": PREFERRED_IMAGE,
+        "host": "windows_docker",
+    })
+    assert bare["outcome"] == "blocked_on_host"
+    assert bare["formal_done"] is False
+    assert bare["soft_ok_closes_formal"] is False
+    assert bare["blocked_on_host_closes_formal"] is False
+    assert bare["eng_accepts_soft_ok_formal"] is True
+    assert bare["live_remeasure_recorded"] is False
+    assert bare["run_id"] is None
+    assert bare["c1000_passed"] is False
+    missing = assess_formal_tail({"soft_ok": "host_unavailable"})
+    assert missing["reason"] == "host_unavailable_requires_probe"
+    probed = assess_formal_tail({
+        "soft_ok": "host_unavailable",
+        "probed_at": "2026-11-03T05:10:00+08:00",
+        "target": "windows-docker",
+        "probe_result": "connection refused",
+    })
+    assert probed["outcome"] == "host_unavailable"
+    assert probed["probe"]["target"] == "windows-docker"
+    assert probed["run_id"] is None
+    assert probed["formal_done"] is False
+    assert probed["live_remeasure_recorded"] is False
+    no_host = assess_formal_tail({
+        "soft_ok": "no_host_requested",
+        "outcome": "host_unavailable",
+        "eng_accepts_soft_ok_formal": True,
+        "probed_at": "2026-11-03T05:10:00+08:00",
+        "target": "windows-docker",
+        "probe_result": "connection refused",
+        "run_id": "run-w3-no-host",
+    })
+    assert no_host["outcome"] == "no_host_requested"
+    assert no_host["outcome"] != "host_unavailable"
+    assert "probe" not in no_host
+    assert no_host["no_host_requested_is_formal"] is False
+    assert no_host["no_host_requested_is_host_unavailable"] is False
+    assert no_host["eng_accepts_soft_ok_formal"] is True
+    assert no_host["soft_ok_closes_formal"] is False
+    assert no_host["run_id"] is None
+    assert no_host["formal_done"] is False
+    offline = assess_formal_tail({"soft_ok": "not_reproduced", "run_id": "run-w3-offline"})
+    assert offline["reason"] == "not_reproduced_requires_live_provenance"
+    assert offline["run_id"] is None
+    assert offline["live_remeasure_recorded"] is False
+    residual = assess_formal_tail({
+        "soft_ok": "small_sample_not_fleet",
+        "eng_accepted_residual": True,
+    })
+    assert residual["reason"] == "residual_requires_live_provenance"
+    assert residual["live_remeasure_recorded"] is False
+    assert residual["formal_done"] is False
+    down = assess_formal_tail({"soft_ok": "service_down"})
+    assert down["outcome"] == "service_down"
+    assert down["run_id"] is None
+    assert down["formal_done"] is False
+    assert down["p99"] is None
+
+
+def test_live_provenance_run_id_image_and_host_are_checked():
+    assert assess_formal_tail(
+        _live_capture(run_id="concurrency_steady_tail")
+    )["reason"] == "new_formal_run_id_required"
+    assert assess_formal_tail(
+        _live_capture(run_id="run-rs11-again")
+    )["reason"] == "new_formal_run_id_required"
+    assert assess_formal_tail(
+        _live_capture(run_id="#109")
+    )["reason"] == "new_formal_run_id_required"
+    assert assess_formal_tail(
+        _live_capture(run_id="run-eng-steady")
+    )["reason"] == "new_formal_run_id_required"
+    assert assess_formal_tail(
+        _live_capture(image="lmsysorg/sglang:latest")
+    )["reason"] == "image_not_sot"
+    assert assess_formal_tail(
+        _live_capture(host="linux_ci")
+    )["reason"] == "host_provenance_missing"
+    host = assess_formal_tail(_live_capture(host={"kind": "windows_docker"}))
+    assert host["host"] == "windows_docker"
+    assert host["live_remeasure_recorded"] is True
+    assert host["formal_done"] is False
+    smuggled = assess_formal_tail({
+        "p99_ms": "99",
+        "c1000_passed": True,
+        "concurrency": 1000,
+    })
+    assert smuggled["reason"] == "small_sample_extrapolation_forbidden"
+    assert smuggled["p99_ms"] is None
+    assert smuggled["c1000_passed"] is False
+    assert smuggled["run_id"] is None
+
+
+def test_formal_cli_writes_a_claim_and_refuses_local_only_paths(tmp_path, capsys):
+    main(["--formal"])
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["clear"] == "concurrency_steady_tail_live"
+    assert printed["outcome"] == "live_contrast_not_executed"
+    assert printed["formal_done"] is False
+    assert printed["live_remeasure_recorded"] is False
+    assert printed["run_id"] is None
+    assert printed["historical_batch"]["shape"] == "C1/C4×16×2"
+    assert printed["historical_batch"]["counts_as_formal"] is False
+    assert printed["comparison_line_171"]["present_on_line"] is True
+    assert printed["p99"] is None
+    capture = tmp_path / "capture.json"
+    capture.write_text(json.dumps(_live_capture()), encoding="utf-8")
+    output = tmp_path / "nested" / "formal-steady.json"
+    main(["--formal", "--capture", str(capture), "--output", str(output)])
+    stored = json.loads(output.read_text(encoding="utf-8"))
+    summary = json.loads(capsys.readouterr().out)
+    assert stored["outcome"] == "scheduled_acceptance_pending"
+    assert stored["formal_done"] is False
+    assert stored["live_remeasure_recorded"] is True
+    assert summary["run_id"] == "run-w3-steady-tail-001"
+    assert summary["history_rewritten"] is False
+    assert summary["c1000_passed"] is False
+    assert summary["p99"] is None
+    with pytest.raises(SystemExit, match="2026-10-28"):
+        main(["--formal", "--output", str(VALIDATION / "formal-steady.json")])
+    with pytest.raises(SystemExit, match="researchy"):
+        main(["--formal", "--output", str(ROOT / "researchy" / "formal-steady.json")])
+    with pytest.raises(SystemExit, match="qa evidence"):
+        main(["--formal", "--output", str(ROOT / "qa" / "formal-steady.json")])
+    with pytest.raises(SystemExit, match="qa-artifacts"):
+        main(["--formal", "--output", str(ROOT / "qa-artifacts" / "formal-steady.json")])
+    with pytest.raises(SystemExit, match="harness"):
+        main([
+            "--formal",
+            "--output",
+            str(ROOT / "third_party" / "agentx-harness" / "formal-steady.json"),
+        ])
+    with pytest.raises(SystemExit, match="does not probe"):
+        main(["--formal", "--base-url", "http://127.0.0.1:30000"])
+    with pytest.raises(SystemExit, match="--formal"):
+        main(["--capture", str(capture)])
+
+
+def test_default_cli_stays_on_the_rs11_label(capsys):
+    main([])
+    report = json.loads(capsys.readouterr().out)
+    assert report["clear"] == "concurrency_steady_tail"
+    assert report["card"] == "RS-11"
+    assert report["batch"]["verdict"] == "small_sample_not_fleet"
+    assert report["c1000_passed"] is False
+    assert report["p99"] is None
+    assert "historical_batch" not in report
+
+
+def test_formal_narrative_cites_the_lock_and_does_not_invent_a_live_run():
+    narrative = (ROOT / "docs/research/concurrency-steady-tail-live-2026-11-03.md").read_text(
+        encoding="utf-8",
+    )
+    assert FORMAL_TIP_SHA in narrative
+    assert FORMAL_CLEAR in narrative
+    assert FORMAL_LOCK in narrative
+    assert "40991aaf20ca819bb9e9c407c4a436c1" in narrative
+    assert "不写 sha256" in narrative
+    assert "docker.xuanyuan.run/lmsysorg/sglang:latest" in narrative
+    assert "docker.xuanyuan.run/vllm/vllm-openai:latest" in narrative
+    assert OPEN_ROW in narrative
+    assert COMPARISON_LINE_SENTENCE in narrative
+    assert "第 171 行" in narrative
+    assert "样本量适合验证互操作及计算事实，不足以建立稳定性能排名" in narrative
+    assert "#109" in narrative
+    assert "prior Soft-OK" not in narrative or "已发表 Soft-OK" in narrative
+    assert "live_remeasure_recorded" in narrative
+    assert "没有新的 Formal run id" in narrative
+    assert "本环境没有跑 Windows Docker" in narrative
+    assert "formal_done" in narrative
+    assert "dig HOLD" in narrative
+    prior = NARRATIVE.read_text(encoding="utf-8")
+    assert "W3-7 不在这页" in prior
+    assert "concurrency_steady_tail" in prior
+    assert "C1000 已通过" not in prior
