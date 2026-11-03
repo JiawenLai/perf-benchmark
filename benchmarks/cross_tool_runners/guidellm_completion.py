@@ -9,6 +9,10 @@ after the upstream generator returns. It does not invent a request or a token
 count. Trace stamps are ``time.monotonic_ns`` only; the cited ~5.53 s
 cross-machine skew is not a latency.
 
+The in-process handoff replay is prior RS-2 / #97 history. W3-4 Formal
+remasure claims go through ``assess_formal_timing_claim``. HTTP 200 stream
+starts, process exit 0, and that handoff pair do not close Formal.
+
 Evidence: ``benchmarks/real_serving_validation_2026_10_28/RESULTS.md``,
 ``comparison_tables_and_open_issues.md``, ``guidellm_final_update_review.md``.
 """
@@ -38,6 +42,56 @@ REASON_TRACE = (
 )
 _DRAIN_WAIT_ENV = "PERF_BENCHMARK_GUIDELLM_DRAIN_WAIT_SECONDS"
 _DEFAULT_DRAIN_WAIT_S = 5.0
+_FORMAL_CARD_ENV = "PERF_BENCHMARK_GUIDELLM_FORMAL_CARD"
+_FORMAL_CLEAR_ENV = "PERF_BENCHMARK_GUIDELLM_CLEAR"
+
+CARD = "W3-4"
+CLEAR = "guidellm_15_16_timing_live"
+TIP = "ad5bb36a"
+TIP_SHA = "ad5bb36a0e04f19af633f43c3a8dddc9150916b2"
+LOCK_PATH = "researchy/ac-lock-2026-11-03-w3-4-guidellm-15-16-timing-live.md"
+NOTION_URL = "https://app.notion.com/p/40991aaf20ca8111835ef3889ec7fb36"
+CLEAR_MEANS = (
+    "measured GuideLLM 15→16 (or honest incomplete) with live timing evidence "
+    "+ new run ids (host UP preferred); Soft-OK blocked_on_host is honesty only "
+    "unless Eng accepts Formal Soft-OK"
+)
+CLEAR_DOES_NOT_MEAN = (
+    "RS-2 Soft-OK / #97 handoff alone; invent 16th request; "
+    "HTTP200 starts = complete; exit0 = 16/16; "
+    "Soft-OK blocked_on_host / no_host_requested alone while Eng prefers live; "
+    "W3-5/6/7; dig unlock"
+)
+FORMAL_INEQUALITIES = (
+    "CLEAR≠RS-2 Soft-OK reuse",
+    "CLEAR≠HTTP200-start-complete",
+    "CLEAR≠exit0-complete",
+    "CLEAR≠handoff-only",
+)
+SOT_IMAGES = (
+    "docker.xuanyuan.run/lmsysorg/sglang:latest",
+    "docker.xuanyuan.run/vllm/vllm-openai:latest",
+)
+PREFERRED_IMAGE = "docker.xuanyuan.run/vllm/vllm-openai:latest"
+RUN_PREFIX = "run-w3-"
+_HANDOFF_LABELS = frozenset({"handoff", "handoff_only", "soft_ok_handoff"})
+_RS2_LABELS = frozenset({"rs2", "rs-2", "rs2_soft_ok", "pr97", "#97", "97"})
+_OUT_OF_SCOPE = frozenset({
+    "p1-g2", "p1_g2", "iteration_fallback", "w3-5", "w3-6", "w3-7", "dig",
+})
+_ENV_SOFT = frozenset({
+    "service_down", "host_unavailable", "blocked_on_host",
+    "not_reproduced", "live_contrast_not_executed",
+})
+_SOFT_ORDER = (
+    "host_unavailable", "service_down", "blocked_on_host",
+    "not_reproduced", "live_contrast_not_executed",
+)
+_DENY_RUN = frozenset({
+    "", "rs2", "rs-2", "#97", "97", "pr97", "handoff", "handoff_only", "15/16", "run-rs2",
+})
+_LABEL_KEYS = ("source", "claim_basis", "outcome", "soft_ok")
+_DRAIN_REASON = "drain_wait_expired; not an invented success"
 
 
 class OrderTrace:
@@ -224,6 +278,10 @@ def reproduce_shutdown_handoff(output_dir: Path, *, request_count: int = 16,
         "drain": drain,
         "clock": "monotonic_ns",
         "trace": trace.events,
+        "clear": CLEAR,
+        "formal_done": False,
+        "live_remeasure_recorded": False,
+        "handoff_only_is_formal": False,
     })
     trace_path = output_dir / "completion-order-trace.jsonl"
     trace_path.write_text("".join(json.dumps(row) + "\n" for row in trace.events), encoding="utf-8")
@@ -317,14 +375,43 @@ def wrap_received_callback(original, trace: OrderTrace):
     return received_callback
 
 
+_STATE_CLASS_NAMES = ("WorkerGroupState", "WorkerProcessState")
+
+
+def _bind_worker_state(module) -> list:
+    """Alias whichever state class this GuideLLM import exported.
+
+    Joseph's install names the class ``WorkerGroupState``. The earlier patch
+    read only ``WorkerProcessState`` and raised ``AttributeError`` before the
+    drain could run. Missing name points at the class that exists. Distinct
+    classes are both returned so each callback is wrapped once.
+    """
+    present = [name for name in _STATE_CLASS_NAMES if hasattr(module, name)]
+    if not present:
+        raise AttributeError(
+            "worker group module exposes neither WorkerGroupState nor WorkerProcessState"
+        )
+    primary = getattr(module, present[0])
+    for name in _STATE_CLASS_NAMES:
+        if not hasattr(module, name):
+            setattr(module, name, primary)
+    states: list = []
+    for name in _STATE_CLASS_NAMES:
+        state = getattr(module, name)
+        if all(state is not item for item in states):
+            states.append(state)
+    return states
+
+
 def patch_worker_group_module(module, trace: OrderTrace | None = None) -> OrderTrace:
     trace = trace or OrderTrace()
     updates = module.WorkerProcessGroup.request_updates
     if not getattr(updates, "_completion_wrapped", False):
         module.WorkerProcessGroup.request_updates = wrap_request_updates(updates, trace)
-        module.WorkerProcessState.received_callback = wrap_received_callback(
-            module.WorkerProcessState.received_callback, trace)
-        trace.record("worker_group_patched")
+        present = [name for name in _STATE_CLASS_NAMES if hasattr(module, name)]
+        for state in _bind_worker_state(module):
+            state.received_callback = wrap_received_callback(state.received_callback, trace)
+        trace.record("worker_group_patched", state="+".join(present))
     return trace
 
 
@@ -361,6 +448,10 @@ def install_runtime_coordination() -> OrderTrace:
         path.parent.mkdir(parents=True, exist_ok=True)
     trace = OrderTrace(path)
     trace.record("coordination_installed")
+    card = os.environ.get(_FORMAL_CARD_ENV)
+    clear = os.environ.get(_FORMAL_CLEAR_ENV)
+    if card or clear:
+        trace.record("formal_card", card=card, clear=clear)
     if not any(isinstance(finder, _WorkerGroupPatch) for finder in sys.meta_path):
         sys.meta_path.insert(0, _WorkerGroupPatch(trace))
     return trace
@@ -374,6 +465,8 @@ def completion_subprocess_env(environment: dict, output_dir: Path) -> dict:
     env["PERF_BENCHMARK_GUIDELLM_COMPLETION_TRACE"] = str(
         output_dir / "completion-order-trace.jsonl")
     env[_DRAIN_WAIT_ENV] = environment.get(_DRAIN_WAIT_ENV, str(_DEFAULT_DRAIN_WAIT_S))
+    env[_FORMAL_CARD_ENV] = environment.get(_FORMAL_CARD_ENV, CARD)
+    env[_FORMAL_CLEAR_ENV] = environment.get(_FORMAL_CLEAR_ENV, CLEAR)
     previous = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = str(site) if not previous else os.pathsep.join((str(site), previous))
     return env
@@ -446,9 +539,330 @@ def write_launch_verdict(output_dir: Path, expected_requests: int = 16) -> dict:
         verdict["measurement_complete"] = False
         verdict["reasons"] = [*verdict["reasons"], REASON_TRACE]
     verdict["native_report_rewritten"] = False
+    verdict["clear"] = CLEAR
+    verdict["card"] = CARD
+    verdict["formal_done"] = False
+    verdict["live_remeasure_recorded"] = False
+    verdict["handoff_only_is_formal"] = False
+    verdict["rs2_soft_ok_is_formal"] = False
+    verdict["http200_start_is_complete"] = False
+    verdict["exit0_is_16_of_16"] = False
     (output_dir / "completion-verdict.json").write_text(
         json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
     return verdict
+
+
+def _formal_shell() -> dict:
+    """Honesty flags for one W3-4 claim. ``formal_done`` stays false."""
+    return {
+        "card": CARD,
+        "clear": CLEAR,
+        "clear_means": CLEAR_MEANS,
+        "clear_does_not_mean": CLEAR_DOES_NOT_MEAN,
+        "inequalities": list(FORMAL_INEQUALITIES),
+        "tip": TIP,
+        "tip_sha": TIP_SHA,
+        "lock": LOCK_PATH,
+        "notion": NOTION_URL,
+        "acceptance": "not_yet_accepted",
+        "formal_done": False,
+        "live_remeasure_recorded": False,
+        "outcome": None,
+        "reason": None,
+        "reasons": [],
+        "run_id": None,
+        "expected_requests": 16,
+        "exported_successes": None,
+        "processing_requests": None,
+        "process_exit_code": None,
+        "http200_stream_starts": None,
+        "measurement_complete": False,
+        "http200_start_is_complete": False,
+        "exit0_is_16_of_16": False,
+        "http200_stream_start_is_not_full_collect": True,
+        "process_exit_0_is_not_full_collect": True,
+        "handoff_only_is_formal": False,
+        "rs2_soft_ok_is_formal": False,
+        "rs2_soft_ok_redone": False,
+        "pr97_redone": False,
+        "invented_sixteenth": False,
+        "token_counts": None,
+        "soft_ok_closes_formal": False,
+        "no_host_requested_is_formal": False,
+        "no_host_requested_is_host_unavailable": False,
+        "blocked_on_host_closes_formal": False,
+        "eng_accepts_soft_ok_formal": False,
+        "history_rewritten": False,
+        "native_report_rewritten": False,
+        "timing_evidence": False,
+        "image": None,
+        "host": None,
+        "engine": None,
+        "dig_hold": True,
+        "w3_5_locked": False,
+        "scope": CARD,
+        "recipe": {
+            "max_requests": 16,
+            "stream": True,
+            "natural_eos": True,
+            "ignore_eos": False,
+        },
+    }
+
+
+def _reject_formal(result: dict, reason: str) -> dict:
+    result.update(
+        outcome="rejected",
+        reason=reason,
+        reasons=[reason],
+        formal_done=False,
+        live_remeasure_recorded=False,
+        measurement_complete=False,
+        run_id=None,
+        token_counts=None,
+        invented_sixteenth=False,
+        history_rewritten=False,
+        native_report_rewritten=False,
+        rs2_soft_ok_redone=False,
+        pr97_redone=False,
+        timing_evidence=False,
+        image=None,
+        host=None,
+        engine=None,
+    )
+    return result
+
+
+def _labels(capture: dict) -> set[str]:
+    found = set()
+    for key in _LABEL_KEYS:
+        value = capture.get(key)
+        if isinstance(value, str) and value.strip():
+            found.add(value.strip().lower())
+    return found
+
+
+def _new_run_id(capture: dict) -> str | None:
+    raw = capture.get("run_id")
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    lowered = text.lower()
+    if not text or lowered in _DENY_RUN or text in _DENY_RUN:
+        return None
+    if lowered.startswith("run-rs"):
+        return None
+    if text.startswith(RUN_PREFIX) and len(text) > len(RUN_PREFIX):
+        return text
+    if capture.get("eng_named_run_id") is True and text.startswith("run-"):
+        return text
+    return None
+
+
+def _formal_timing(events: object) -> tuple[bool, str | None]:
+    """Live process order only. The synthetic handoff pair is not this trace."""
+    if not isinstance(events, list) or not events:
+        return False, "runtime timing evidence missing"
+    monos: list[int] = []
+    names: list[object] = []
+    for event in events:
+        if not isinstance(event, dict):
+            return False, "runtime timing evidence missing"
+        if any("wall" in key or "unix" in key for key in event):
+            return False, "completion traces must not store wall-clock stamps"
+        mono = event.get("mono_ns")
+        if type(mono) is not int:
+            return False, "runtime timing evidence missing"
+        monos.append(mono)
+        names.append(event.get("event"))
+    if monos != sorted(monos):
+        return False, "runtime timing evidence is not monotonic"
+    if "worker_group_patched" in names and "request_updates_return" in names:
+        return True, None
+    if "shutdown_set_before_enqueue" in names or "legacy_break_on_shutdown_without_drain" in names:
+        return False, "handoff_only_is_not_formal"
+    return False, REASON_TRACE
+
+
+def _host_windows_docker(capture: dict) -> bool:
+    host = capture.get("host")
+    if host == "windows_docker":
+        return True
+    return isinstance(host, dict) and host.get("kind") == "windows_docker"
+
+
+def _probed(capture: dict) -> bool:
+    return all(
+        isinstance(capture.get(key), str) and capture[key].strip()
+        for key in ("probed_at", "target", "probe_result")
+    )
+
+
+def _environment_soft_ok(result: dict, capture: dict, labels: set[str]) -> dict:
+    label = next(name for name in _SOFT_ORDER if name in labels)
+    result["eng_accepts_soft_ok_formal"] = capture.get("eng_accepts_soft_ok_formal") is True
+    if label == "host_unavailable" and not _probed(capture):
+        return _reject_formal(result, "host_unavailable_requires_probe")
+    result["outcome"] = label
+    result["formal_done"] = False
+    result["live_remeasure_recorded"] = False
+    result["soft_ok_closes_formal"] = False
+    result["blocked_on_host_closes_formal"] = False
+    result["run_id"] = None
+    result["token_counts"] = None
+    result["exported_successes"] = None
+    reasons = {
+        "host_unavailable": "probed host unavailable; no new formal run id",
+        "service_down": "service down; no new formal run id",
+        "blocked_on_host": "blocked_on_host is honesty only and does not close Formal",
+        "not_reproduced": "remasure attempted; no invented isolation",
+        "live_contrast_not_executed": "formal remasure was not launched",
+    }
+    result["reason"] = reasons[label]
+    result["reasons"] = [reasons[label]]
+    if label == "host_unavailable":
+        result["probe"] = {
+            "probed_at": capture["probed_at"].strip(),
+            "target": capture["target"].strip(),
+            "probe_result": capture["probe_result"].strip(),
+        }
+    return result
+
+
+def _live_formal(result: dict, capture: dict) -> dict:
+    """Record 16/16 or an honest incomplete. Do not promote exit 0 or HTTP 200."""
+    if "expected_requests" in capture:
+        expected = capture["expected_requests"]
+        if type(expected) is not int or expected != 16:
+            return _reject_formal(result, "recipe_is_not_max_requests_16")
+    if (
+        capture.get("stream") is False
+        or capture.get("natural_eos") is False
+        or capture.get("ignore_eos") is True
+    ):
+        return _reject_formal(result, "recipe_is_not_stream_natural_eos")
+    run_id = _new_run_id(capture)
+    image = capture.get("image") if capture.get("image") in SOT_IMAGES else None
+    host_ok = _host_windows_docker(capture)
+    timing_ok, timing_reason = _formal_timing(capture.get("order_trace"))
+    result["image"] = image
+    result["host"] = "windows_docker" if host_ok else None
+    result["timing_evidence"] = timing_ok
+    engine = capture.get("engine")
+    result["engine"] = engine if engine in {"vllm", "sglang"} else None
+    if run_id is None:
+        return _reject_formal(result, "new_formal_run_id_required")
+    if image is None:
+        return _reject_formal(result, "image_not_sot")
+    if not host_ok:
+        return _reject_formal(result, "host_provenance_missing")
+    if not timing_ok:
+        return _reject_formal(result, timing_reason or "runtime timing evidence missing")
+    exported = capture.get("exported_successes")
+    processing = capture.get("processing_requests")
+    exit_code = capture.get("process_exit_code")
+    starts = capture.get("http200_stream_starts")
+    verdict = classify_guidellm_completion(
+        expected_requests=16,
+        exported_successes=exported if type(exported) is int else None,
+        processing_requests=processing if type(processing) is int else None,
+        process_exit_code=exit_code if type(exit_code) is int else None,
+        http200_stream_starts=starts if type(starts) is int else None,
+    )
+    expired = (
+        capture.get("drain_wait_expired") is True
+        or capture.get("outcome") == "drain_wait_expired"
+        or any(
+            isinstance(event, dict) and event.get("event") == "drain_wait_expired"
+            for event in capture.get("order_trace") or ()
+        )
+    )
+    result.update(
+        run_id=run_id,
+        exported_successes=verdict["exported_successes"],
+        processing_requests=verdict["processing_requests"],
+        process_exit_code=verdict["process_exit_code"],
+        http200_stream_starts=verdict["http200_stream_starts"],
+        measurement_complete=False if expired else verdict["measurement_complete"],
+        reasons=list(verdict["reasons"]),
+        live_remeasure_recorded=True,
+        formal_done=False,
+        token_counts=None,
+    )
+    if expired:
+        if _DRAIN_REASON not in result["reasons"]:
+            result["reasons"].append(_DRAIN_REASON)
+        result["outcome"] = "drain_wait_expired"
+        result["reason"] = "drain_wait_expired"
+        return result
+    if result["measurement_complete"]:
+        result["outcome"] = "measured_16_of_16"
+        result["reason"] = None
+        if "token_counts" in capture:
+            result["token_counts"] = capture["token_counts"]
+        return result
+    result["outcome"] = "honest_incomplete"
+    result["reason"] = "measurement incomplete"
+    return result
+
+
+def assess_formal_timing_claim(capture: dict | None) -> dict:
+    """Judge one W3-4 timing claim.
+
+    A recorded live remasure still leaves ``formal_done`` false. Researchy
+    CLEAR and the Mac dual-green are outside this function. Soft-OK labels
+    do not invent the 16th request or a run id.
+    """
+    result = _formal_shell()
+    if not isinstance(capture, dict) or not capture:
+        result["outcome"] = "live_contrast_not_executed"
+        result["reason"] = "formal remasure was not launched"
+        result["reasons"] = [result["reason"]]
+        return result
+    if (
+        capture.get("rewrite_history") is True
+        or capture.get("overwrite_native_reports") is True
+        or capture.get("native_report_rewritten") is True
+    ):
+        return _reject_formal(result, "history_stays")
+    labels = _labels(capture)
+    if labels & _OUT_OF_SCOPE:
+        return _reject_formal(result, "out_of_scope")
+    if labels & _HANDOFF_LABELS:
+        return _reject_formal(result, "handoff_only_is_not_formal")
+    if labels & _RS2_LABELS:
+        return _reject_formal(result, "rs2_soft_ok_is_not_formal_remeasure")
+    if (
+        capture.get("invented_request") is True
+        or capture.get("synthesized_sixteenth") is True
+        or capture.get("tokens_invented") is True
+    ):
+        return _reject_formal(result, "invented_sixteenth_request")
+    if capture.get("formal_done") is True:
+        return _reject_formal(result, "formal_done_refused")
+    if "no_host_requested" in labels:
+        result["outcome"] = "no_host_requested"
+        result["reason"] = (
+            "no_host_requested is not host-unavailable and is not Formal Soft-OK"
+        )
+        result["reasons"] = [result["reason"]]
+        return result
+    source = str(capture.get("source") or "").strip().lower()
+    if "drain_wait_expired" in labels and source != "live":
+        result["outcome"] = "drain_wait_expired"
+        result["reason"] = "drain wait expired without a live remasure record"
+        result["reasons"] = [result["reason"]]
+        result["measurement_complete"] = False
+        return result
+    soft = labels & _ENV_SOFT
+    if source != "live" and soft:
+        return _environment_soft_ok(result, capture, soft)
+    if source != "live":
+        result["outcome"] = "live_contrast_not_executed"
+        result["reason"] = "formal remasure was not launched"
+        result["reasons"] = [result["reason"]]
+        return result
+    return _live_formal(result, capture)
 
 
 def main() -> None:

@@ -17,6 +17,14 @@ import time
 
 
 ENV_ROOT = Path("/tmp/perf-benchmark-cross-tools-2026-10-13")
+_LAUNCH_ENV_KEYS = (
+    "HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE",
+    "TOKENIZERS_PARALLELISM", "NO_COLOR",
+    "GUIDELLM__MAX_WORKER_PROCESSES", "GUIDELLM__MP_POLL_INTERVAL",
+    "PERF_BENCHMARK_GUIDELLM_COMPLETION", "PERF_BENCHMARK_GUIDELLM_COMPLETION_TRACE",
+    "PERF_BENCHMARK_GUIDELLM_DRAIN_WAIT_SECONDS",
+    "PERF_BENCHMARK_GUIDELLM_FORMAL_CARD", "PERF_BENCHMARK_GUIDELLM_CLEAR",
+)
 SOURCE_ROOTS = {
     "guidellm": Path("/Users/zcw/Desktop/workspace/guidellm-main"),
     "aiperf": Path("/Users/zcw/Desktop/workspace/aiperf-main"),
@@ -230,11 +238,8 @@ def run_cli(command: list[str], tool: str, output_dir: Path, timeout: float = 24
         "source_identity": "git revision" if source_commit else "snapshot, git metadata unavailable",
         "source_files": source_files,
         "source_manifest_sha256": hashlib.sha256(json.dumps(source_files, sort_keys=True).encode()).hexdigest(),
-        "environment": {key: environment.get(key) for key in (
-            "HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE", "TOKENIZERS_PARALLELISM", "NO_COLOR",
-            "GUIDELLM__MAX_WORKER_PROCESSES", "GUIDELLM__MP_POLL_INTERVAL",
-            "PERF_BENCHMARK_GUIDELLM_COMPLETION", "PERF_BENCHMARK_GUIDELLM_COMPLETION_TRACE",
-        )}, "dependencies": json.loads(versions),
+        "environment": {key: environment.get(key) for key in _LAUNCH_ENV_KEYS},
+        "dependencies": json.loads(versions),
         "warmup_requests": 0, "backend_validation": False if tool == "guidellm" else "tool default",
     })
     started = time.monotonic()
