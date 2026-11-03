@@ -1,9 +1,14 @@
-"""Label one AISBench stall. This does not run a benchmark or rank engines.
+"""Label one AISBench stall, and record a W3-5 Formal remasure claim.
 
-The 2026-10-28 SGLang random C1 R1 case stopped without a final report.
-Published facts stay as recorded. A wait site that was not captured stays
-unlocalized. One case is not a fleet incompatibility finding. Historical
-tables are read, not rewritten.
+The RS-3 path does not run a benchmark or rank engines. The 2026-10-28
+SGLang random C1 R1 case stopped without a final report. Published facts
+stay as recorded. A wait site that was not captured stays unlocalized.
+One case is not a fleet incompatibility finding. Historical tables are
+read, not rewritten.
+
+``--formal`` does not start Windows Docker and does not reuse the RS-3
+Soft-OK label as Formal proof. With no capture the outcome is
+``live_contrast_not_executed``. ``formal_done`` stays false.
 """
 
 from __future__ import annotations
@@ -95,6 +100,92 @@ _ANCHORS = {
 }
 _FLEET_MARKERS = ("普遍不兼容", "generally incompatible", "general incompatibility")
 _FLEET_FIELDS = ("verdict", "cause", "conclusion", "note")
+FORMAL_CARD = "W3-5"
+FORMAL_CLEAR = "aisbench_stall_waitpoint_live"
+FORMAL_TIP = "699f8660"
+FORMAL_TIP_SHA = "699f8660275dd8fdfc13a34783c8a557cbc69262"
+FORMAL_LOCK = "researchy/ac-lock-2026-11-03-w3-5-aisbench-stall-waitpoint-live.md"
+FORMAL_LOCK_SHA256 = "4a353a6f34726f381164246937d78a0e6cdbd45d35d0284ae2c439d651aebf1d"
+FORMAL_NOTION = "https://app.notion.com/p/40991aaf20ca81c38982e13409062d94"
+FORMAL_NARRATIVE = "docs/research/aisbench-stall-waitpoint-live-2026-11-03.md"
+FORMAL_ENV_ARM = "PERF_BENCHMARK_AISBENCH_FORMAL"
+FORMAL_ENV_CARD = "PERF_BENCHMARK_AISBENCH_FORMAL_CARD"
+FORMAL_ENV_CLEAR = "PERF_BENCHMARK_AISBENCH_CLEAR"
+CLEAR_MEANS = (
+    "measured wait-point / root-cause honesty (or honest not_reproduced) "
+    "with live evidence + new run ids (host UP preferred; SGLang preferred); "
+    "Soft-OK blocked_on_host is honesty only unless Eng accepts Formal Soft-OK"
+)
+CLEAR_DOES_NOT_MEAN = (
+    "RS-3 Soft-OK / #105 observe-only reuse alone; claim 普遍不兼容; "
+    "invent root-cause; rewrite POST12/RECV11/~660s/无终报; "
+    "Soft-OK blocked_on_host / no_host_requested alone while Eng prefers live; "
+    "W3-6/7; dig unlock"
+)
+FORMAL_INEQUALITIES = (
+    "CLEAR≠RS-3 Soft-OK reuse",
+    "CLEAR≠普遍不兼容",
+    "CLEAR≠invent-root-cause",
+    "CLEAR≠rewrite-history",
+)
+SOT_IMAGES = (
+    "docker.xuanyuan.run/lmsysorg/sglang:latest",
+    "docker.xuanyuan.run/vllm/vllm-openai:latest",
+)
+PREFERRED_IMAGE = SOT_IMAGES[0]
+RUN_PREFIX = "run-w3-"
+OBSERVATION_SITES = frozenset({
+    "client_wait",
+    "adapter_timeout",
+    "harness_hang",
+    "server_recv_gap",
+    "operator_cancel_boundary",
+    "unlocalized",
+})
+_RS3_LABELS = frozenset({
+    "rs3", "rs-3", "rs3_soft_ok", "pr105", "#105", "105",
+    "observe_only", "offline_soft_ok", "wait_point",
+})
+_OUT_OF_SCOPE = frozenset({
+    "w3-4", "w3-6", "w3-7", "w3_4", "w3_6", "w3_7",
+    "dig", "homepage", "guidellm", "fleet_ranking", "rs-2", "rs2", "#97", "#116",
+})
+_ENV_SOFT = frozenset({
+    "service_down", "host_unavailable", "blocked_on_host", "live_contrast_not_executed",
+})
+_SOFT_ORDER = (
+    "host_unavailable", "service_down", "blocked_on_host", "live_contrast_not_executed",
+)
+_DENY_RUN = frozenset({
+    "", "rs3", "rs-3", "#105", "105", "pr105", "wait_point", *PUBLISHED_CASE_IDS,
+})
+_LABEL_KEYS = ("source", "claim_basis", "outcome", "soft_ok")
+_COUNT_KEYS = ("native_success_partial", "post", "recv")
+FORMAL_CITATIONS = {
+    "tip": FORMAL_TIP,
+    "tip_sha": FORMAL_TIP_SHA,
+    "lock": FORMAL_LOCK,
+    "lock_sha256": FORMAL_LOCK_SHA256,
+    "notion": FORMAL_NOTION,
+    "clear": FORMAL_CLEAR,
+    "comparison": CITATIONS["comparison"],
+    "open_row": "AISBench 一次停滞",
+    "matrix_cell": "— / 16",
+    "matrix_note": "R1 取消、无终报；R2 通过",
+    "results": CITATIONS["results"],
+    "results_note": "不能据此归因为整个平台不可用",
+    "sglang_results": "benchmarks/real_serving_validation_2026_10_28/sglang_seven_tool_results.md",
+    "narrative": FORMAL_NARRATIVE,
+    "harness": CITATIONS["labeler"],
+    "runner": CITATIONS["harness"],
+    "rs3_lock": CITATIONS["lock"],
+    "rs3_clear": "researchy/clear-2026-10-29-pr105-rs3-aisbench-stall.md",
+    "rs3_narrative": CITATIONS["narrative"],
+    "rs3_role": "prior_soft_ok_history_only",
+    "images": list(SOT_IMAGES),
+    "preferred_image": PREFERRED_IMAGE,
+    "preferred_family": "sglang",
+}
 
 
 def _published_case() -> dict[str, Any]:
@@ -406,12 +497,470 @@ def build_report(
     }
 
 
+def _formal_shell() -> dict[str, Any]:
+    """Honesty flags for one W3-5 claim. ``formal_done`` stays false."""
+    return {
+        "card": FORMAL_CARD,
+        "clear": FORMAL_CLEAR,
+        "clear_means": CLEAR_MEANS,
+        "clear_does_not_mean": CLEAR_DOES_NOT_MEAN,
+        "inequalities": list(FORMAL_INEQUALITIES),
+        "tip": FORMAL_TIP,
+        "tip_sha": FORMAL_TIP_SHA,
+        "lock": FORMAL_LOCK,
+        "lock_sha256": FORMAL_LOCK_SHA256,
+        "notion": FORMAL_NOTION,
+        "acceptance": "not_yet_accepted",
+        "formal_done": False,
+        "live_remeasure_recorded": False,
+        "outcome": None,
+        "reason": None,
+        "reasons": [],
+        "run_id": None,
+        "cause": "unproven",
+        "wait_point": "unlocalized",
+        "stall_site": None,
+        "proves_cause": False,
+        "general_incompatibility": False,
+        "fleet_ranking": False,
+        "history_rewritten": False,
+        "filled_to_16": False,
+        "counts_filled": False,
+        "counts": None,
+        "native_success_partial": None,
+        "post": None,
+        "recv": None,
+        "final_report": None,
+        "elapsed_s": None,
+        "stall_reproduced": None,
+        "rs3_soft_ok_is_formal": False,
+        "rs3_soft_ok_redone": False,
+        "pr105_redone": False,
+        "invented_root_cause": False,
+        "soft_ok_closes_formal": False,
+        "no_host_requested_is_formal": False,
+        "no_host_requested_is_host_unavailable": False,
+        "blocked_on_host_closes_formal": False,
+        "eng_accepts_soft_ok_formal": False,
+        "image": None,
+        "host": None,
+        "engine": None,
+        "dig_hold": True,
+        "w3_4_reopened": False,
+        "w3_6_locked": False,
+        "w3_7_locked": False,
+        "scope": FORMAL_CARD,
+        "preferred_family": "sglang",
+        "recipe": {
+            "engine_preference": "sglang",
+            "workload": "random",
+            "concurrency": "C1",
+            "repetition": "R1",
+            "tool": "AISBench",
+            "historical_case_id": HISTORICAL_CASE_ID,
+            "launches": False,
+        },
+    }
+
+
+def _reject_formal(result: dict[str, Any], reason: str) -> dict[str, Any]:
+    result.update(
+        outcome="rejected",
+        reason=reason,
+        reasons=[reason],
+        formal_done=False,
+        live_remeasure_recorded=False,
+        run_id=None,
+        stall_reproduced=None,
+        stall_site=None,
+        wait_point="unlocalized",
+        cause="unproven",
+        proves_cause=False,
+        general_incompatibility=False,
+        fleet_ranking=False,
+        final_report=None,
+        native_success_partial=None,
+        post=None,
+        recv=None,
+        counts=None,
+        counts_filled=False,
+        elapsed_s=None,
+        filled_to_16=False,
+        history_rewritten=False,
+        invented_root_cause=False,
+        rs3_soft_ok_redone=False,
+        pr105_redone=False,
+        image=None,
+        host=None,
+        engine=None,
+    )
+    return result
+
+
+def _formal_labels(capture: Mapping[str, Any]) -> set[str]:
+    found = set()
+    for key in _LABEL_KEYS:
+        value = capture.get(key)
+        if isinstance(value, str) and value.strip():
+            found.add(value.strip().lower())
+    return found
+
+
+def _formal_run_id(capture: Mapping[str, Any]) -> str | None:
+    raw = capture.get("run_id")
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    lowered = text.lower()
+    if not text or lowered in _DENY_RUN or text in PUBLISHED_CASE_IDS:
+        return None
+    if lowered.startswith("run-rs"):
+        return None
+    if text.startswith(RUN_PREFIX) and len(text) > len(RUN_PREFIX):
+        return text
+    if capture.get("eng_named_run_id") is True and text.startswith("run-") and len(text) > 4:
+        return text
+    return None
+
+
+def _host_windows_docker(capture: Mapping[str, Any]) -> bool:
+    host = capture.get("host")
+    if host == "windows_docker":
+        return True
+    return isinstance(host, dict) and host.get("kind") == "windows_docker"
+
+
+def _probed(capture: Mapping[str, Any]) -> bool:
+    return all(
+        isinstance(capture.get(key), str) and str(capture.get(key)).strip()
+        for key in ("probed_at", "target", "probe_result")
+    )
+
+
+def _rewrites_history(capture: Mapping[str, Any]) -> bool:
+    if (
+        capture.get("rewrite_history") is True
+        or capture.get("history_rewritten") is True
+        or capture.get("filled_to_16") is True
+        or capture.get("overwrite_published_case") is True
+    ):
+        return True
+    if "cancel_elapsed_s" in capture and str(capture.get("cancel_elapsed_s")) != PUBLISHED_ELAPSED_S:
+        return True
+    expected = {
+        "historical_native_success_partial": 11,
+        "historical_post": 12,
+        "historical_recv": 11,
+    }
+    if any(key in capture and capture.get(key) != value for key, value in expected.items()):
+        return True
+    return capture.get("historical_final_report") is True
+
+
+def _invented_cause(capture: Mapping[str, Any]) -> bool:
+    if capture.get("proves_cause") is True:
+        return True
+    return capture.get("cause") not in (None, "unproven")
+
+
+def _environment_soft_ok(
+    result: dict[str, Any], capture: Mapping[str, Any], labels: set[str],
+) -> dict[str, Any]:
+    label = next(name for name in _SOFT_ORDER if name in labels)
+    result["eng_accepts_soft_ok_formal"] = capture.get("eng_accepts_soft_ok_formal") is True
+    if label == "host_unavailable" and not _probed(capture):
+        return _reject_formal(result, "host_unavailable_requires_probe")
+    reasons = {
+        "host_unavailable": "probed host unavailable; no new formal run id",
+        "service_down": "service down; no new formal run id",
+        "blocked_on_host": "blocked_on_host is honesty only and does not close Formal",
+        "live_contrast_not_executed": "formal remasure was not launched",
+    }
+    result.update(
+        outcome=label,
+        reason=reasons[label],
+        reasons=[reasons[label]],
+        formal_done=False,
+        live_remeasure_recorded=False,
+        soft_ok_closes_formal=False,
+        blocked_on_host_closes_formal=False,
+        run_id=None,
+    )
+    if label == "host_unavailable":
+        result["probe"] = {
+            "probed_at": str(capture["probed_at"]).strip(),
+            "target": str(capture["target"]).strip(),
+            "probe_result": str(capture["probe_result"]).strip(),
+        }
+    return result
+
+
+def _apply_elapsed(result: dict[str, Any], capture: Mapping[str, Any]) -> str | None:
+    if "elapsed_s" not in capture or capture.get("elapsed_s") is None:
+        return None
+    if capture.get("elapsed_measured") is not True:
+        return "elapsed_not_measured"
+    elapsed = _exact_elapsed(capture.get("elapsed_s"))
+    if elapsed is None:
+        return "elapsed_not_exact"
+    result["elapsed_s"] = elapsed
+    return None
+
+
+def _count_state(capture: Mapping[str, Any]) -> tuple[str, dict[str, int] | None]:
+    values = [capture.get(key) for key in _COUNT_KEYS]
+    if any(value is not None and (type(value) is not int or value < 0) for value in values):
+        return "invalid", None
+    if any(value is None for value in values):
+        return "absent", None
+    return "exact", {key: value for key, value in zip(_COUNT_KEYS, values)}
+
+
+def _record_site(result: dict[str, Any], site: str) -> None:
+    result["stall_site"] = site
+    result["wait_point"] = site
+    result["proves_cause"] = False
+    result["cause"] = "unproven"
+
+
+def _live_formal(result: dict[str, Any], capture: Mapping[str, Any]) -> dict[str, Any]:
+    """Record one live observation. A named site is not a proven cause."""
+    run_id = _formal_run_id(capture)
+    image = capture.get("image") if capture.get("image") in SOT_IMAGES else None
+    host_ok = _host_windows_docker(capture)
+    engine = str(capture.get("engine") or "").strip().lower()
+    result["image"] = image
+    result["host"] = "windows_docker" if host_ok else None
+    result["engine"] = engine if engine in {"sglang", "vllm"} else None
+    if run_id is None:
+        return _reject_formal(result, "new_formal_run_id_required")
+    if image is None:
+        return _reject_formal(result, "image_not_sot")
+    if not host_ok:
+        return _reject_formal(result, "host_provenance_missing")
+    elapsed_reason = _apply_elapsed(result, capture)
+    if elapsed_reason:
+        return _reject_formal(result, elapsed_reason)
+    site = capture.get("stall_site", "unlocalized")
+    if site not in OBSERVATION_SITES:
+        return _reject_formal(result, "stall_site_not_an_observation")
+    final_report = capture.get("final_report")
+    result.update(
+        run_id=run_id,
+        live_remeasure_recorded=True,
+        formal_done=False,
+        counts_filled=False,
+        history_rewritten=False,
+        general_incompatibility=False,
+    )
+    if final_report is True:
+        if site != "unlocalized":
+            return _reject_formal(result, "stall_site_conflicts_with_final_report")
+        _record_site(result, "unlocalized")
+        result.update(
+            outcome="not_reproduced",
+            final_report=True,
+            stall_reproduced=False,
+            reason="new_run_completed_with_final_report",
+            reasons=["new_run_completed_with_final_report"],
+        )
+        return result
+    if final_report is False:
+        state, counts = _count_state(capture)
+        if state == "invalid":
+            return _reject_formal(result, "counts_not_exact")
+        _record_site(result, str(site))
+        result["final_report"] = False
+        if state == "absent" or counts is None:
+            result.update(
+                outcome="honest_residual",
+                stall_reproduced=None,
+                reason="incomplete_observation_not_filled",
+                reasons=["incomplete_observation_not_filled"],
+            )
+            return result
+        same = counts == {"native_success_partial": 11, "post": 12, "recv": 11}
+        result.update(
+            counts=counts,
+            native_success_partial=counts["native_success_partial"],
+            post=counts["post"],
+            recv=counts["recv"],
+            stall_reproduced=True if same else None,
+            outcome="live_same_pattern" if same else "different_incomplete_case",
+            reason="single_case_pattern" if same else "counts_differ_from_published_case",
+            reasons=["single_case_pattern" if same else "counts_differ_from_published_case"],
+        )
+        return result
+    if final_report is not None:
+        return _reject_formal(result, "final_report_not_bool")
+    _record_site(result, str(site))
+    result.update(
+        outcome="honest_residual",
+        final_report=None,
+        stall_reproduced=None,
+        reason="final_report_unspecified",
+        reasons=["final_report_unspecified"],
+    )
+    return result
+
+
+def assess_formal_wait_point(capture: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Judge one W3-5 wait-point claim.
+
+    A recorded live remasure still leaves ``formal_done`` false. Researchy
+    CLEAR and the Mac dual-green are outside this function. Soft-OK labels
+    do not invent a wait-point, a root cause, or a run id.
+    """
+    result = _formal_shell()
+    if not isinstance(capture, Mapping) or not capture:
+        result["outcome"] = "live_contrast_not_executed"
+        result["reason"] = "formal remasure was not launched"
+        result["reasons"] = [result["reason"]]
+        return result
+    if _rewrites_history(capture):
+        return _reject_formal(result, "history_stays")
+    labels = _formal_labels(capture)
+    if labels & _OUT_OF_SCOPE:
+        return _reject_formal(result, "out_of_scope")
+    if labels & _RS3_LABELS:
+        return _reject_formal(result, "rs3_soft_ok_is_not_formal_remeasure")
+    if _fleet_refusal(capture):
+        return _reject_formal(result, "fleet_claim_refused")
+    if _invented_cause(capture):
+        return _reject_formal(result, "invented_root_cause")
+    if capture.get("formal_done") is True:
+        return _reject_formal(result, "formal_done_refused")
+    source = str(capture.get("source") or "").strip().lower()
+    if "no_host_requested" in labels:
+        result["outcome"] = "no_host_requested"
+        result["reason"] = (
+            "no_host_requested is not host-unavailable and is not Formal Soft-OK"
+        )
+        result["reasons"] = [result["reason"]]
+        result["run_id"] = None
+        return result
+    if "not_reproduced" in labels and source != "live":
+        return _reject_formal(result, "not_reproduced_requires_live_provenance")
+    soft = labels & _ENV_SOFT
+    if soft:
+        return _environment_soft_ok(result, capture, soft)
+    if source != "live":
+        result["outcome"] = "live_contrast_not_executed"
+        result["reason"] = "formal remasure was not launched"
+        result["reasons"] = [result["reason"]]
+        return result
+    return _live_formal(result, capture)
+
+
+def required_formal_host() -> dict[str, Any]:
+    """Pointer at the Formal host. Recording it does not launch the remasure."""
+    return {
+        "role": "required_not_measured_until_live_capture",
+        "kind": "windows_docker",
+        "provider": "xuanyuan",
+        "executed": False,
+        "measured": False,
+        "formal_done": False,
+        "image_order": list(SOT_IMAGES),
+        "preferred_image": PREFERRED_IMAGE,
+        "preferred_family": "sglang",
+        "single_engine_ok": True,
+        "what": (
+            "Re-run the SGLang random C1 R1 AISBench comparison on Windows Docker "
+            "xuanyuan. Prefer docker.xuanyuan.run/lmsysorg/sglang:latest. The vLLM "
+            "image is next only when Eng scopes it. A new run-w3- id and a named "
+            "observation site, or an honest not-reproduced final report, are required. "
+            "This pointer does not start the container and does not invent a cause."
+        ),
+    }
+
+
+def build_formal_report(capture: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Attach the frozen 2026-10-28 case to one claim. History is not the claim."""
+    payload = dict(capture) if isinstance(capture, Mapping) else None
+    report = assess_formal_wait_point(payload)
+    historical = _published_case()
+    historical["role"] = "published_history_not_this_remeasure"
+    historical["rewritten"] = False
+    report["historical_case"] = historical
+    report["later_groups"] = _later_groups()
+    host = required_formal_host()
+    if report["live_remeasure_recorded"]:
+        host["executed"] = True
+        host["measured"] = True
+    report["required_host"] = host
+    report["citations"] = dict(FORMAL_CITATIONS)
+    report["history"] = _history(_load(None))
+    report["soft_ok_is_formal"] = False
+    report["preferred_image"] = PREFERRED_IMAGE
+    report["image_order"] = list(SOT_IMAGES)
+    return report
+
+
+def _forbidden_formal_output(path: Path) -> str | None:
+    resolved = path.resolve()
+    for root, reason in (
+        (VALIDATION, "refusing to write inside the 2026-10-28 published reports"),
+        (REPO / "researchy", "refusing to write the researchy lock"),
+    ):
+        try:
+            resolved.relative_to(root.resolve())
+        except ValueError:
+            continue
+        return reason
+    return None
+
+
+def _main_formal(args: argparse.Namespace) -> None:
+    if args.base_url or args.reverify is not None:
+        raise SystemExit("formal remasure reads --capture only and does not probe a service")
+    capture = None
+    if args.capture is not None:
+        capture = json.loads(args.capture.read_text(encoding="utf-8"))
+        if not isinstance(capture, dict):
+            raise SystemExit("capture JSON must be an object")
+    if args.output is not None:
+        reason = _forbidden_formal_output(args.output)
+        if reason:
+            raise SystemExit(reason)
+    report = build_formal_report(capture)
+    payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    summary = {
+        "clear": report["clear"],
+        "outcome": report["outcome"],
+        "acceptance": report["acceptance"],
+        "formal_done": report["formal_done"],
+        "live_remeasure_recorded": report["live_remeasure_recorded"],
+        "run_id": report["run_id"],
+        "cause": report["cause"],
+        "wait_point": report["wait_point"],
+        "history_rewritten": report["history_rewritten"],
+        "soft_ok_closes_formal": report["soft_ok_closes_formal"],
+        "dig_hold": report["dig_hold"],
+    }
+    if args.output is None:
+        print(payload, end="")
+        return
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(payload, encoding="utf-8")
+    print(json.dumps(summary, ensure_ascii=False))
+
+
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="RS-3 single-case AISBench wait-point report")
+    parser = argparse.ArgumentParser(
+        description="RS-3 AISBench wait-point label, or a W3-5 Formal claim",
+    )
     parser.add_argument("--base-url", default=None)
     parser.add_argument("--reverify", type=Path, default=None)
+    parser.add_argument("--formal", action="store_true")
+    parser.add_argument("--capture", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args(argv)
+    if args.formal:
+        _main_formal(args)
+        return
+    if args.capture is not None:
+        raise SystemExit("pass --formal to read a Formal capture; RS-3 reverify uses --reverify")
     reverify = None
     if args.reverify is not None:
         reverify = json.loads(args.reverify.read_text(encoding="utf-8"))

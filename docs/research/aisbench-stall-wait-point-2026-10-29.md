@@ -70,3 +70,7 @@ uv run pytest tests/performance/test_aisbench_stall_wait_point.py tests/core/tes
 ```
 
 报告里的 `clear` 是 `wait_point`，`general_incompatibility` 是 false，`cause` 是 `unproven`，`formula_changed` 是 false，`history_rewritten` 是 false。软核心应保持 tip 上的约 10963，不超过 11000。Researchy 与 QA Mac 的双绿用这份契约重跑；本变更不代替那两次审查。
+
+## W3-5 不在这页
+
+2026-11-03 的 Formal 重测是另一张卡，写在 `docs/research/aisbench-stall-waitpoint-live-2026-11-03.md`。这页仍是 RS-3 Soft-OK。它不是那张 Formal 的证明，也不改上面的已发表事实。

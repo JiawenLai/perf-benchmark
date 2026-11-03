@@ -22,10 +22,15 @@ import sqlite3
 import struct
 import sys
 import types
-from typing import Any
+from typing import Any, Mapping
 
 
 PROMPT = "A " * 32
+FORMAL_ENV_ARM = "PERF_BENCHMARK_AISBENCH_FORMAL"
+FORMAL_ENV_CARD = "PERF_BENCHMARK_AISBENCH_FORMAL_CARD"
+FORMAL_ENV_CLEAR = "PERF_BENCHMARK_AISBENCH_CLEAR"
+FORMAL_CARD = "W3-5"
+FORMAL_CLEAR = "aisbench_stall_waitpoint_live"
 
 
 def _json_default(value: Any) -> Any:
@@ -226,6 +231,32 @@ def install_aisbench_platform() -> None:
     openicl_api_infer.create_message_share_memory = _initialize_aisbench_progress_ipc
 
 
+def formal_wait_point_hook(environment: Mapping[str, str] | None = None) -> dict[str, Any] | None:
+    """Stamp this Formal card. The stamp does not launch AISBench or prove a cause."""
+    env = os.environ if environment is None else environment
+    if env.get(FORMAL_ENV_ARM) != "1":
+        return None
+    return {
+        "armed": True,
+        "card": FORMAL_CARD,
+        "clear": FORMAL_CLEAR,
+        "launches_benchmark": False,
+        "changes_timeout_default": False,
+        "proves_cause": False,
+        "formal_done": False,
+        "live_result": False,
+    }
+
+
+def attach_formal_stamp(
+    result: dict[str, Any], environment: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    stamp = formal_wait_point_hook(environment)
+    if stamp is not None and result.get("tool") == "aisbench":
+        result["formal_wait_point"] = stamp
+    return result
+
+
 def aisbench_main() -> None:
     install_aisbench_platform()
     from ais_bench.benchmark.cli.main import main
@@ -263,6 +294,10 @@ def run_aisbench(args: argparse.Namespace) -> dict[str, Any]:
     env["TOKENIZERS_PARALLELISM"] = "false"
     env["PERF_BENCHMARK_AIS_PLATFORM"] = "1"
     env["PERF_BENCHMARK_PLATFORM_PROVENANCE"] = str(args.output / "platform-provenance.json")
+    if env.get(FORMAL_ENV_ARM) == "1":
+        env[FORMAL_ENV_ARM] = "1"
+        env[FORMAL_ENV_CARD] = FORMAL_CARD
+        env[FORMAL_ENV_CLEAR] = FORMAL_CLEAR
     _write_json(args.output / "command.json", command)
     with (args.output / "native_cli.log").open("w", encoding="utf-8") as log:
         completed = subprocess.run(
@@ -449,6 +484,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "native_process_timeout_s": args.timeout if args.tool == "aisbench" else None,
         "artifacts": [str(p) for p in sorted(args.output.rglob("*")) if p.is_file()],
     })
+    attach_formal_stamp(result)
     _write_json(args.output / "adapter_result.json", result)
     extract(args.tool, args.output)
     return result

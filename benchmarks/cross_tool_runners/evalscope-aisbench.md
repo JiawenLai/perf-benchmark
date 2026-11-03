@@ -72,3 +72,11 @@ AISBench 使用原生 CLI 和原生配置类型，关闭 warmup，使用 `--debu
 已发表的 SGLang 随机 C1 R1 不是这颗默认计时器的记录：11 条原生成功、POST 12、RECV 11、659.75 秒后按授权取消进程组、没有最终报告。659.75 小于默认的 1860 秒等待，也不是 240 秒。请求级 timeout 在当时的计划里没有出现。`--debug` 下 monitor 退出是预期行为，不是这次停滞的原因。客户端在服务 decode 之后仍等待 TCP 是已记录的现象；本仓库没有线程或套接字现场，所以等待点保持未定位。
 
 标签入口是 `benchmarks/aisbench_stall_wait_point.py`。它不发请求。服务不在 `:30000` 时记离线 Soft-OK。新的 run id 若正常写出最终报告，记 not-reproduced，卡片不因此失败。后续完成的组只作对照。一次案例不能写成 AISBench 与 SGLang 普遍不兼容。缺终报时不把 11 条补成 16，不补失败数，不补延迟。
+
+## W3-5：Formal 重测只加记录钩子
+
+2026-11-03。这节不改 `--timeout` 的默认 240 秒，也不从适配器启动 Windows Docker。RS-3 那一节仍是 Soft-OK 历史。它不是这张 Formal 卡的证明。
+
+父进程设置 `PERF_BENCHMARK_AISBENCH_FORMAL=1` 时，`adapter_result.json` 增加 `formal_wait_point`。戳固定为 card `W3-5`、clear `aisbench_stall_waitpoint_live`。`proves_cause`、`formal_done`、`launches_benchmark`、`changes_timeout_default` 和 `live_result` 都是 false。环境里如果写成别的 card，戳仍改回 W3-5。未设置这个变量时，适配器结果与以前相同。
+
+判定在同一个标签器的 `--formal`。没有捕获时 `outcome` 是 `live_contrast_not_executed`，没有新的 run id。CLEAR≠RS-3 Soft-OK reuse，CLEAR≠普遍不兼容，CLEAR≠invent-root-cause，CLEAR≠rewrite-history。镜像先用 `docker.xuanyuan.run/lmsysorg/sglang:latest`，Eng 限定范围时才用 `docker.xuanyuan.run/vllm/vllm-openai:latest`。主机是 Windows Docker xuanyuan。说明见 `docs/research/aisbench-stall-waitpoint-live-2026-11-03.md`。
