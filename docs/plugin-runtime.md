@@ -160,6 +160,21 @@ Chat 是否把该帧记为 streamed output 由 openai_chat decoder 按 vLLM #623
 公式、结束点和与 vLLM / SGLang bench 的差异见 [架构测量合同](architecture.md#响应测量合同)
 和 [服务压测指标对照](serving-benchmark-metrics.md)。
 
+Completions 的协议完成与可观测输出分开：合法单 choice 的 `text` 可以为空；只在非空
+`text` 上建立输出样本。合法 finish、完整 `[DONE]` 及固定输出 usage 校验都通过时，
+零字符流式响应与零字符非流式响应一样成功；零输出事件不生成首末输出时钟，TTFT 保持
+`no_output_events`，TPOT/ITL 保持 `insufficient_output_events`。usage 不用于反推帧或样本。
+空 choices/usage-only 不满足已见合法 choice 的要求，缺失或非法 text 仍是协议错误；流式缺少
+finish 或 `[DONE]` 仍不完整。纠正旧流式零字符误判会增加此类新请求的成功人口，不回填旧失败。
+
+Rerank 接受两种原生非流式 JSON 结构：vLLM/Cohere 对象的
+`results: [{index, relevance_score}]`，以及 SGLang 的 `[{index, score}]` 数组。
+两者共用预期 top_n 数量、唯一且在原文档范围内的 index、有限且非递增的分数校验，
+客户端不重排或补结果。每条结果和对象中的非 null usage 必须是 JSON 对象；元数据允许存在，
+重复协议字段、混用两种分数字段或位置数组均拒绝。仅对象结构里显式报告的非负 usage
+参与 token 事实；SGLang 数组没有 usage，保持 `usage_not_reported`，不填零。
+这些响应是 `non_text`，不产生文字字符、输出事件或首末输出时钟。
+
 ### Rust HTTP 执行
 
 五个 HTTP 协议的 Python Plugin 继承 `HttpRequestPlugin`，构造 `HttpRequestSpec`，返回
@@ -460,7 +475,7 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
 Turn，也不重新实现后台队列。当前 artifact 是 schema 22，measurement contract 是
-`standard-window-v13`；旧 schema/contract 立即拒绝，不执行 migration。v13 明确预算终态的成功人口和空成功人口 token 均值的 unavailable/no_samples，
+`standard-window-v14`；旧 schema/contract（包括 v13）立即拒绝，不执行 migration。v14 将合法 choice/text、finish、完整 DONE 和固定 usage 都通过的零输出 Completions 流纳入成功人口，不生成输出事件或首末输出时钟；缺终态仍失败。v13 的预算终态成功人口和空成功人口 token 均值的 unavailable/no_samples 保留，
 三个终态标量复用既有 extension_json，不增加物理列。v12 的冻结负载计划、可靠调度起点、精确 hold 窗口和客户端流量/输出边界占用及既有传输延迟公式不变。窗口和不可用语义见
 [sweep SLO](sweep-slo.md)。v9 增加
 Effective/Active 时间加权吞吐和 `effective_latency`。v10 不改这些代数，也不改

@@ -17,12 +17,12 @@ def datasource_filename(profile):
 
 
 def render_supervisor(template, profile):
-    """Return supervisord.conf for this profile. full is the template unchanged."""
+    """Select programs; full also gives only Alloy a soft Go memory budget."""
     selected = parse(profile)
     if "[program:loki]" not in template or "[program:pyroscope]" not in template:
         raise ValueError("full profile requires loki and pyroscope programs")
     if selected == "full":
-        return template
+        return template.replace("[program:alloy]\n", '[program:alloy]\nenvironment=GOMEMLIMIT="768MiB"\n', 1)
     return _without_programs(template, ("loki", "pyroscope"))
 
 

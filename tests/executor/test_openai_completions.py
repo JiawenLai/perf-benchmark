@@ -1,4 +1,6 @@
+import asyncio
 import json
+from pathlib import Path
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -6,7 +8,9 @@ import pytest
 
 from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan, ExecutorTrial
+from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.executor.openai_completions import OpenAICompletionsExecutor, validate
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 from perf_benchmark.runtime.attempt import AttemptSignal
 from perf_benchmark.runtime.http.request import PreparedBody
 
@@ -124,3 +128,104 @@ async def test_first_turn_prefix_rejects_integer_prompt_without_stringifying(tri
         assert str(sentinel) not in repr(failure.value)
     finally:
         ctx.payloads.close()
+
+
+@pytest.mark.parametrize('include_done', [True, False])
+async def test_empty_stream_persists_status_usage_and_output_availability(tmp_path, private_sealing_root, include_done):
+    source = tmp_path / 'source.jsonl'
+    source.write_text(json.dumps({'id': 'empty', 'prompt': [11, 12], 'requested_output_tokens': 532}) + '\n')
+
+    async def complete(request):
+        body = await request.json()
+        assert body['prompt'] == [11, 12]
+        assert body['max_tokens'] == 532 and body['ignore_eos'] is True
+        assert body['stream_options'] == {'include_usage': True}
+        chunks = [
+            {'choices': [{'index': 0, 'text': '', 'finish_reason': None}]},
+            {'choices': [{'index': 0, 'text': '', 'finish_reason': 'length'}]},
+            {'choices': [], 'usage': {'prompt_tokens': 2, 'completion_tokens': 532, 'total_tokens': 534}},
+        ]
+        data = ''.join('data: ' + json.dumps(chunk) + '\n\n' for chunk in chunks)
+        data = (data + ('data: [DONE]\n\n' if include_done else '')).encode()
+        response = web.StreamResponse(headers={'Content-Type': 'text/event-stream'})
+        await response.prepare(request)
+        for offset in range(0, len(data), 7):
+            await response.write(data[offset:offset + 7])
+        await response.write_eof()
+        return response
+
+    app = web.Application()
+    app.router.add_post('/v1/completions', complete)
+    async with TestServer(app) as server:
+        config = {'pipeline': {
+            'loader': {'plugin': 'hf-datasets', 'settings': {
+                'dataset': 'json', 'split': 'train', 'data_files': str(source),
+                'cache_dir': str(tmp_path / 'loader-cache'),
+            }},
+            'normalization': {'plugin': 'tokenize-prompt', 'settings': {}},
+            'selector': {'plugin': 'all', 'settings': {}},
+            'executor': {'plugin': 'openai-completions', 'settings': {
+                'base_url': str(server.make_url('')).rstrip('/'), 'model': 'target', 'stream': True,
+            }},
+            'scheduler': {'plugin': 'turn-closed-loop', 'settings': {'max_concurrency': 1}},
+            'metrics': {'plugin': 'standard', 'settings': {}},
+            'saver': {'plugin': 'sqlite', 'settings': {'path': str(tmp_path / 'empty.sqlite')}},
+            'exporter': {},
+        }}
+        run = await Coordinator().execute(config, base_dir=tmp_path)
+
+    expected_status = 'succeeded' if include_done else 'failed'
+    assert run.status == expected_status
+
+    def read_results():
+        reader = SQLiteResultReader(Path(run.artifacts['database']))
+        turns = tuple(reader.iter_turn_records(run.id))
+        aggregate_names = ('success_rate', 'succeeded', 'failed', 'total_prompt_tokens',
+                           'total_completion_tokens', 'mean_output_tokens', 'output_tokens')
+        population = reader.metric_points(run.id, scope='trial', scope_id=turns[0]['trial_id'],
+                                          window='overall', names=aggregate_names)
+        return (reader.run_record(run.id), turns, tuple(reader.iter_attempt_records(run.id)),
+                population, reader.read_updates().measurement_contract)
+
+    stored_run, turns, attempts, population, contract = await asyncio.to_thread(read_results)
+    assert contract == 'standard-window-v14'
+    assert stored_run.status == expected_status
+    assert stored_run.counts['turns'] == 1
+    assert stored_run.counts['succeeded_turns'] == (1 if include_done else 0)
+    assert stored_run.counts['failed_turns'] == (0 if include_done else 1)
+    assert len(turns) == len(attempts) == 1
+    assert turns[0]['status'] == attempts[0]['status'] == expected_status
+    assert turns[0]['error'] == attempts[0]['error'] == (None if include_done else 'IncompleteResponse')
+    assert turns[0]['usage']['completion_tokens'] == attempts[0]['usage']['completion_tokens'] == 532
+    request = turns[0]['measurements']['request']
+    assert request['http_status'] == 200 and request['finish_reason'] == 'length'
+    assert request['response_completed_ns'] >= request['started_ns']
+    assert request['output_event_count'] == request['output_chars'] == 0
+    assert request['first_output_ns'] is request['last_output_ns'] is None
+    metrics = turns[0]['metrics']
+    assert metrics['e2e']['availability'] == 'available'
+    assert metrics['ttft']['availability'] == 'unavailable'
+    assert metrics['ttft']['unavailable_reason'] == 'no_output_events'
+    assert all(value is None for value in metrics['ttft']['statistics'].values())
+    for name in ('tpot', 'itl'):
+        assert metrics[name]['availability'] == 'unavailable'
+        assert metrics[name]['unavailable_reason'] == 'insufficient_output_events'
+        assert all(value is None for value in metrics[name]['statistics'].values())
+    assert all(metric['formula_version'] == 'standard-window-v14' for metric in population.values())
+    assert population['success_rate']['statistics']['value'] == (1.0 if include_done else 0.0)
+    assert population['succeeded']['statistics']['value'] == (1 if include_done else 0)
+    assert population['failed']['statistics']['value'] == (0 if include_done else 1)
+    assert population['total_prompt_tokens']['statistics']['value'] == (2 if include_done else 0)
+    assert population['total_completion_tokens']['statistics']['value'] == (532 if include_done else 0)
+    if include_done:
+        assert population['mean_output_tokens']['statistics']['value'] == 532
+        assert population['output_tokens']['statistics']['am'] == 532
+    else:
+        assert population['mean_output_tokens']['availability'] == 'unavailable'
+        assert population['mean_output_tokens']['unavailable_reason'] == 'no_samples'
+        assert population['mean_output_tokens']['statistics']['value'] is None
+        tokens = population['output_tokens']
+        assert tokens['statistics']['n'] == tokens['statistics']['eligible_n'] == 0
+        assert tokens['statistics']['am'] is None
+        assert tokens['statistic_metadata']['am']['availability'] == 'unavailable'
+        assert tokens['statistic_metadata']['am']['unavailable_reason'] == 'no_samples'

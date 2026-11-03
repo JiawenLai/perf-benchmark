@@ -83,8 +83,9 @@ otelcol.receiver.otlp "local" {
 
 otelcol.processor.memory_limiter "local" {
   check_interval = "1s"
-  limit          = "256MiB"
-  spike_limit    = "64MiB"
+  // Full metrics/logs/profiles share this heap; soft refusal starts at 768MiB.
+  limit          = "1GiB"
+  spike_limit    = "256MiB"
   output {
     traces = [otelcol.processor.batch.local.input]
     logs   = [otelcol.processor.batch.local.input]

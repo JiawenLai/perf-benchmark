@@ -13888,7 +13888,7 @@
       "fieldConfig": {
         "defaults": {
           "noValue": "无可用数据",
-          "unit": "decmbytes",
+          "unit": "mbytes",
           "min": 0,
           "custom": {
             "drawStyle": "line",
@@ -14380,12 +14380,12 @@
                 },
                 {
                   "selector": "start_ms",
-                  "text": "采集开始",
+                  "text": "诊断开始",
                   "type": "timestamp_epoch"
                 },
                 {
                   "selector": "end_ms",
-                  "text": "采集结束",
+                  "text": "诊断结束",
                   "type": "timestamp_epoch"
                 },
                 {
@@ -14438,8 +14438,8 @@
                   "Capture ID": 1,
                   "诊断 Run": 2,
                   "报告": 3,
-                  "采集开始": 4,
-                  "采集结束": 5,
+                  "诊断开始": 4,
+                  "诊断结束": 5,
                   "可用性": 6,
                   "原因": 7,
                   "原始报告": 8,

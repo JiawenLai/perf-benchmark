@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from collections import Counter
 from time import time, monotonic
 
 from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector, web
@@ -108,14 +109,14 @@ async def coverage(request):
     return web.json_response({"items": items, "diagnostic_summary": observation.get("coverage_summary")})
 
 
-def _span_id(value):
+def _otel_id(value, size=8):
     if not value:
         return None
     try:
         raw = base64.b64decode(value, validate=True)
     except (ValueError, base64.binascii.Error):
         return None
-    return raw.hex() if len(raw) == 8 else None
+    return raw.hex() if len(raw) == size else None
 
 
 async def server_trace_evidence(request):
@@ -132,6 +133,8 @@ async def server_trace_evidence(request):
         return run, observation, page
     run, observation, page = await service.read(read)
     state = {"turn_id": turn_id, "trace_id": None, "server_spans": None,
+             "service_internal_spans": None, "service_other_spans": None,
+             "linked_service_spans_by_kind": None, "unattributed_linked_spans": None,
              "services": None, "scope": "Tempo 诊断，不改变 SQLite 正式结果"}
     if page["total"] == 0:
         state["state"] = "未找到已提交 Attempt"
@@ -170,33 +173,62 @@ async def server_trace_evidence(request):
         state["state"] = "Tempo 不可达或响应无效"
         return web.json_response({"items": [state]})
     try:
-        spans = []
+        spans = {}
+        kind_names = ("SPAN_KIND_UNSPECIFIED", "SPAN_KIND_INTERNAL", "SPAN_KIND_SERVER",
+                      "SPAN_KIND_CLIENT", "SPAN_KIND_PRODUCER", "SPAN_KIND_CONSUMER")
         for resource in payload["trace"]["resourceSpans"]:
             attributes = {item["key"]: item["value"].get("stringValue") for item in resource["resource"]["attributes"]}
+            name = attributes.get("service.name")
+            if name is not None and not isinstance(name, str):
+                raise ValueError("invalid service identity")
             for scope in resource["scopeSpans"]:
                 for span in scope["spans"]:
-                    spans.append((_span_id(span["spanId"]), _span_id(span.get("parentSpanId")),
-                                  attributes.get("service.name"), span.get("kind")))
+                    if not isinstance(span, dict):
+                        raise ValueError("invalid Span")
+                    kind = span.get("kind", 0)
+                    if type(kind) is int and 0 <= kind < len(kind_names):
+                        kind = kind_names[kind]
+                    elif not isinstance(kind, str) or kind not in kind_names:
+                        raise ValueError("invalid SpanKind")
+                    if _otel_id(span.get("traceId"), 16) != trace_id:
+                        continue
+                    span_id = _otel_id(span["spanId"])
+                    value = (_otel_id(span.get("parentSpanId")), name, kind)
+                    if span_id in spans and spans[span_id] != value:
+                        raise ValueError("conflicting Span identity")
+                    if span_id is not None:
+                        spans[span_id] = value
         linked = {value["span_id"] for value in contexts}
-        remaining = spans
+        remaining = [(identity, *value) for identity, value in spans.items()]
         found = []
+        unattributed = 0
         while remaining:
             next_remaining = []
             for span_id, parent_id, name, kind in remaining:
                 if span_id is not None and parent_id is not None and parent_id in linked:
                     linked.add(span_id)
-                    if name != "perf-benchmark" and kind in {"SPAN_KIND_SERVER", 2}:
-                        found.append(name or "未命名服务")
+                    if name is None or not name.strip():
+                        unattributed += 1
+                    elif name != "perf-benchmark":
+                        found.append((name, kind))
                 else:
                     next_remaining.append((span_id, parent_id, name, kind))
             if len(next_remaining) == len(remaining):
                 break
             remaining = next_remaining
-    except (KeyError, TypeError, ValueError, IndexError):
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
         state["state"] = "Tempo Trace 响应无效"
         return web.json_response({"items": [state]})
-    state.update(state="已取得服务端 Span" if found else "未取得服务端证据",
-                 server_spans=len(found), services=", ".join(sorted(set(found))) if found else None)
+    kinds = Counter(kind for _, kind in found)
+    servers, internal = kinds["SPAN_KIND_SERVER"], kinds["SPAN_KIND_INTERNAL"]
+    state.update(state="已取得服务端 Span" if servers else
+                 "已取得关联服务内部 Span，未取得 SERVER Span" if internal else
+                 "已取得关联外部服务 Span，未取得 SERVER 或 INTERNAL Span" if found else
+                 "关联 Span 的服务身份未知" if unattributed else "未取得服务端证据",
+                 server_spans=servers, service_internal_spans=internal,
+                 service_other_spans=len(found) - servers - internal,
+                 linked_service_spans_by_kind=dict(kinds), unattributed_linked_spans=unattributed,
+                 services=", ".join(sorted({name for name, _ in found})) if found else None)
     return web.json_response({"items": [state]})
 
 
@@ -346,7 +378,7 @@ async def enrich_timeline(request, result):
                 for row in by_trace[identity]:
                     row['output_evidence'] = error or '未获得或已过期'
                     for span in spans:
-                        if span.get('name') != 'benchmark.output_events' or _span_id(span.get('parentSpanId')) != row['attempt_span_id']:
+                        if span.get('name') != 'benchmark.output_events' or _otel_id(span.get('parentSpanId')) != row['attempt_span_id']:
                             continue
                         try:
                             attrs = {a['key']: next(iter(a['value'].values())) for a in span['attributes']}

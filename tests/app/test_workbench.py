@@ -1,4 +1,5 @@
 from pathlib import Path
+import asyncio
 import signal
 import sys
 
@@ -79,7 +80,12 @@ async def test_unreadable_job_identity_preserves_handles_and_cancellation(tmp_pa
     app = create_app(tmp_path, config_root=tmp_path)
     control = app[CONTROL]
     for name in ('broken', 'valid'):
-        control.jobs[name] = {'process': Process(), 'config': name + '.yaml', 'sqlite': name}
+        capture = asyncio.get_running_loop().create_future()
+        capture.set_result(None)
+        control.jobs[name] = {'process': Process(), 'config': name + '.yaml', 'sqlite': name,
+                              'capture': capture, 'log': str(tmp_path / (name + '.log')),
+                              'diagnostic_state': 'complete', 'diagnostic_error': None,
+                              'diagnostic_truncated': False, 'diagnostic_omitted_lines': 0}
     def reader(path):
         if path == 'broken':
             raise sqlite3.DatabaseError('not a database')
@@ -111,6 +117,9 @@ async def test_control_start_keeps_process_handle_until_run_id_and_cleans_up(tmp
     class Process:
         returncode = None
         signal = None
+        def __init__(self):
+            self.stdout = asyncio.StreamReader()
+            self.stdout.feed_eof()
         def send_signal(self, sig): self.signal = sig
         async def wait(self): return 0
 
@@ -149,14 +158,17 @@ async def test_control_start_keeps_process_handle_until_run_id_and_cleans_up(tmp
         handle = body['id']
         jobs = (await (await client.get('/api/control/jobs')).json())['jobs']
         database = str(results.resolve() / (handle + '.sqlite'))
-        assert jobs == [{'id': handle, 'config': 'run.yaml', 'sqlite': database,
-                         'process_state': 'running', 'exit_code': None, 'run_id': None}]
+        assert [{key: value for key, value in job.items() if key != 'diagnostics'} for job in jobs] == [
+            {'id': handle, 'config': 'run.yaml', 'sqlite': database,
+             'process_state': 'running', 'exit_code': None, 'run_id': None}]
+        assert jobs[0]['diagnostics']['tail'] == ''
         assert processes[0].signal is None and processes[0].returncode is None
         command, options = commands[0]
         assert command == (sys.executable, '-m', 'perf_benchmark', 'run',
                            str((config / 'run.yaml').resolve()), '--output-database', database)
         assert 'original.sqlite' not in ' '.join(command)
-        assert options['stdout'] is module.asyncio.subprocess.DEVNULL
+        assert options['stdout'] is module.asyncio.subprocess.PIPE
+        assert options['stderr'] is module.asyncio.subprocess.STDOUT
         for _ in range(7):
             assert (await client.post('/api/control/start', json={'config': 'run.yaml'})).status == 200
         full = await client.post('/api/control/start', json={'config': 'run.yaml'})

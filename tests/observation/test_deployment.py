@@ -5,6 +5,7 @@ import configparser
 import importlib.util
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -79,6 +80,7 @@ def test_toolbox_observer_is_reachable_from_the_single_platform_container():
     assert not any(":3000:3000" in port for port in observation["services"]["observation"]["ports"])
     assert grafana["GF_SECURITY_ALLOW_EMBEDDING"] == "true"
     assert grafana["GF_SERVER_SERVE_FROM_SUB_PATH"] == "true"
+    assert grafana["WORKBENCH_INTERNAL_URL"] == "${WORKBENCH_INTERNAL_URL:-http://results:8088}"
     assert "GF_AUTH_ANONYMOUS_ENABLED" not in grafana
     assert "GF_SECURITY_COOKIE_SAMESITE" not in grafana
     assert "GRAFANA_PUBLIC_URL" not in benchmark["services"]["results"]["command"][-1]
@@ -122,11 +124,12 @@ def test_embedded_dashboards_preserve_queries_and_keep_deep_navigation_in_the_fr
     for name in ("runs.json", "overview.json"):
         value = json.loads((DEPLOY / "observation" / name).read_text())
         original[name] = value
-        (tmp_path / name).write_text(json.dumps(value))
-    module.update(tmp_path, "https://example.test/")
-    first = {name: (tmp_path / name).read_text() for name in original}
-    module.update(tmp_path, "https://other.example.test")
-    assert first == {name: (tmp_path / name).read_text() for name in original}
+    module.render(DEPLOY / "observation", tmp_path, "https://example.test/",
+                  datasource_filename="datasources.minimal.yaml")
+    first = {name: (tmp_path / "dashboards" / name).read_text() for name in original}
+    module.render(DEPLOY / "observation", tmp_path, "https://other.example.test",
+                  datasource_filename="datasources.minimal.yaml")
+    assert first == {name: (tmp_path / "dashboards" / name).read_text() for name in original}
 
     changed = []
 
@@ -164,7 +167,8 @@ def test_embedded_dashboards_preserve_queries_and_keep_deep_navigation_in_the_fr
                                   "http://example.test:70000"])
 def test_standard_gateway_rejects_ambiguous_public_origins_before_provisioning(tmp_path, base):
     with pytest.raises(ValueError):
-        _dashboard_navigation().update(tmp_path, base)
+        _dashboard_navigation().render(DEPLOY / "observation", tmp_path, base,
+                                       datasource_filename="datasources.minimal.yaml")
     assert not list(tmp_path.iterdir())
 
 
@@ -272,6 +276,17 @@ def test_packaged_dashboard_controls_preserve_query_boundaries():
         assert "!" + path.name in packaged
 
 
+def test_gpu_memory_dashboard_keeps_native_mib_values_with_iec_display():
+    from perf_benchmark.app.results.monitor import METRICS
+
+    dashboard = json.loads((DEPLOY / "observation/overview.json").read_text())
+    memory = next(panel for panel in dashboard["panels"] if panel["id"] == 53)
+    assert METRICS["DCGM_FI_DEV_FB_USED"][1] == "MiB"
+    assert memory["fieldConfig"]["defaults"]["unit"] == "mbytes"
+    assert len(memory["targets"]) == 1
+    assert re.fullmatch(r"DCGM_FI_DEV_FB_USED\{(?:[^{}]|\$\{[^{}]+\})*\}", memory["targets"][0]["expr"])
+
+
 def test_final_result_status_and_bucket_details_have_separate_query_scopes():
     dashboard = json.loads((DEPLOY / "observation/overview.json").read_text())
     panels = {panel["id"]: panel for top in dashboard["panels"] for panel in [top, *top.get("panels", [])]}
@@ -351,7 +366,8 @@ def test_minimal_profile_omits_loki_pyroscope_ports_processes_and_datasources():
     profile = _load(DEPLOY / "observation/observation_profile.py", "observation_profile")
     health = _load(DEPLOY / "observation/health.py", "observation_health")
     template = (DEPLOY / "observation/supervisord.conf").read_text(encoding="utf-8")
-    assert profile.render_supervisor(template, "full") == template
+    full_supervisor = profile.render_supervisor(template, "full")
+    assert "[program:loki]" in full_supervisor and "[program:pyroscope]" in full_supervisor
     minimal_supervisor = profile.render_supervisor(template, "minimal")
     assert profile.render_supervisor(template, None) == minimal_supervisor
     assert "[program:loki]" not in minimal_supervisor and "[program:pyroscope]" not in minimal_supervisor
@@ -395,6 +411,49 @@ def test_minimal_profile_omits_loki_pyroscope_ports_processes_and_datasources():
     assert "缺失" in described["Alloy CPU profile · 仅 full 档 Pyroscope"]
     assert "不是零时长" in described["所选 Capture · CUDA 摘要（累计时长，不是墙钟利用率）"]
     assert ObservationSettings().enabled is False
+
+
+def _collector_memory_budget(filename):
+    text = (DEPLOY / "observation" / filename).read_text()
+    block = re.search(r'otelcol\.processor\.memory_limiter "local" \{(.*?)\n\}', text, re.S)
+    assert block is not None
+
+    def size(name):
+        value = re.search(rf'^\s*{name}\s*=\s*"(\d+)(MiB|GiB)"\s*$', block[1], re.M)
+        assert value is not None
+        return int(value[1]) * {"MiB": 1024 ** 2, "GiB": 1024 ** 3}[value[2]]
+
+    return size("limit"), size("spike_limit")
+
+
+def test_full_collector_budget_does_not_refuse_observed_baseline_heap():
+    hard, spike = _collector_memory_budget("config.alloy")
+    # Real full collector heap at a reproduced nonempty OTLP 503, not process RSS.
+    observed_heap_alloc_bytes = 317_352_496
+    assert 0 < spike < hard
+    assert observed_heap_alloc_bytes < hard - spike
+
+
+def test_full_gc_budget_is_confined_to_alloy_and_below_trace_refusal_limit():
+    profile = _load(DEPLOY / "observation/observation_profile.py", "observation_profile")
+    template = (DEPLOY / "observation/supervisord.conf").read_text()
+    baseline, full, minimal = (configparser.ConfigParser() for _ in range(3))
+    baseline.read_string(template)
+    full.read_string(profile.render_supervisor(template, "full"))
+    minimal.read_string(profile.render_supervisor(template, "minimal"))
+    budget = re.fullmatch(r'GOMEMLIMIT="(\d+)MiB"', full["program:alloy"].get("environment", ""))
+    assert budget is not None
+    gc_bytes = int(budget[1]) * 1024 ** 2
+    hard, spike = _collector_memory_budget("config.alloy")
+    observed_go_sys_bytes = 506_616_184
+    assert observed_go_sys_bytes < gc_bytes <= hard - spike
+    full.remove_option("program:alloy", "environment")
+    assert {s: dict(full[s]) for s in full.sections()} == {s: dict(baseline[s]) for s in baseline.sections()}
+    assert dict(minimal["program:alloy"]) == dict(baseline["program:alloy"])
+
+
+def test_minimal_collector_keeps_its_original_memory_budget():
+    assert _collector_memory_budget("config.minimal.alloy") == (256 * 1024 ** 2, 64 * 1024 ** 2)
 
 
 def test_default_compose_is_read_only_and_web_start_is_opt_in():

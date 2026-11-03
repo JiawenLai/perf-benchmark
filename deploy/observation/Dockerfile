@@ -24,10 +24,9 @@ COPY --from=grafana /usr/share/grafana /usr/share/grafana
 COPY --from=grafana /etc/grafana /etc/grafana
 COPY --from=grafana /opt/grafana-plugins /opt/grafana-plugins
 COPY config.alloy tempo.yaml prometheus.yaml loki.yaml pyroscope.yaml /etc/observation/
-COPY config.alloy config.minimal.alloy datasources.yaml datasources.minimal.yaml supervisord.conf /opt/observation/
-COPY datasources.yaml /etc/grafana/provisioning/datasources/perf.yaml
+COPY config.alloy config.minimal.alloy supervisord.conf /opt/observation/
+COPY runs.json overview.json datasources.yaml datasources.minimal.yaml /opt/observation/templates/
 COPY dashboards.yaml /etc/grafana/provisioning/dashboards/perf.yaml
-COPY *.json /etc/grafana/dashboards/
 COPY start.sh health.py observation_profile.py workbench_links.py /opt/observation/
 RUN mkdir -p /etc/alloy/targets /var/log/perf-benchmark /data \
     && alloy --version && tempo -version && prometheus --version \
@@ -35,7 +34,8 @@ RUN mkdir -p /etc/alloy/targets /var/log/perf-benchmark /data \
 ENV GF_PATHS_HOME=/usr/share/grafana GF_PATHS_CONFIG=/etc/grafana/grafana.ini \
     GF_PATHS_DATA=/data/grafana GF_PATHS_LOGS=/data/grafana/logs \
     GF_PATHS_PLUGINS=/opt/grafana-plugins GF_PATHS_PROVISIONING=/etc/grafana/provisioning \
-    GF_USERS_ALLOW_SIGN_UP=false WORKBENCH_PUBLIC_URL=http://127.0.0.1:8088 PYTHONUNBUFFERED=1 \
+    GF_USERS_ALLOW_SIGN_UP=false WORKBENCH_PUBLIC_URL=http://127.0.0.1:8088 \
+    WORKBENCH_INTERNAL_URL=http://results:8088 PYTHONUNBUFFERED=1 \
     OBSERVATION_PROFILE=minimal
 # EXPOSE does not publish ports. Host ports 3100/4040/9999 come from compose.full.yaml.
 EXPOSE 3000 12345 4317 4318 9999 9090 3200 3100 4040

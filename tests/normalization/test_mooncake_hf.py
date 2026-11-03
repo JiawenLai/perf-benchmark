@@ -324,8 +324,8 @@ def test_fast25_mooncake_still_requires_512_token_completion_blocks():
 
 
 def test_formula_pins_and_neighbor_plugins_stay_put():
-    assert LATENCY_FORMULA == "standard-window-v13"
-    assert MEASUREMENT_CONTRACT == "standard-window-v13"
+    assert LATENCY_FORMULA == "standard-window-v14"
+    assert MEASUREMENT_CONTRACT == "standard-window-v14"
     assert GOODPUT_FORMULA == "serving-goodput-v2"
     assert {
         "prefix_cache_query_tokens",

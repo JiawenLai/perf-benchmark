@@ -233,13 +233,15 @@ async def test_server_evidence_requires_actual_parent_link(store):
     run.status = "succeeded"
     await sink.finalize(run)
     linked = True
+    same_trace = True
     def encoded(value):
         return base64.b64encode(bytes.fromhex(value)).decode()
     async def tempo(request):
         assert request.match_info["trace_id"] == "1" * 32
         return web.json_response({"trace": {"resourceSpans": [{
             "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "vllm"}}]},
-            "scopeSpans": [{"spans": [{"spanId": encoded("2" * 16),
+            "scopeSpans": [{"spans": [{"traceId": encoded(("1" if same_trace else "4") * 32),
+                                        "spanId": encoded("2" * 16),
                                         "parentSpanId": encoded("0000000000000001" if linked else "3" * 16),
                                         "kind": "SPAN_KIND_SERVER"}]}],
         }]}})
@@ -250,9 +252,127 @@ async def test_server_evidence_requires_actual_parent_link(store):
         connected = await (await client.get(url)).json()
         assert connected["items"][0]["state"] == "已取得服务端 Span"
         assert connected["items"][0]["services"] == "vllm"
+        same_trace = False
+        other_trace = await (await client.get(url)).json()
+        assert other_trace["items"][0]["server_spans"] == 0
+        assert other_trace["items"][0]["state"] == "未取得服务端证据"
+        same_trace = True
         linked = False
         missing = await (await client.get(url)).json()
         assert missing["items"][0]["state"] == "未取得服务端证据"
+
+
+async def test_server_evidence_keeps_linked_sglang_internal_and_other_kinds_separate(store):
+    """Real SGLang Req -> worker INTERNAL ancestry must not become a SERVER Span."""
+    root, _, sink, run, _ = store
+    await sink.write_run_measurement("observation", {
+        "settings": {"enabled": True, "trace_mode": "debug", "sample_rate": 1},
+    })
+    sink.write_results(ComputedResultBatch(attempts=(compute(attempt(True, count=3)),)))
+    run.status = "succeeded"
+    await sink.finalize(run)
+
+    def encoded(value):
+        return base64.b64encode(bytes.fromhex(value)).decode()
+
+    def span(identity, parent, kind, trace="1" * 32):
+        return {"traceId": encoded(trace), "spanId": encoded(identity),
+                "parentSpanId": encoded(parent), "kind": kind}
+
+    request = span("2" * 16, "0000000000000001", "SPAN_KIND_INTERNAL")
+    spans = [
+        span("3" * 16, "2" * 16, 1),
+        request,
+        dict(request),
+        span("4" * 16, "3" * 16, "SPAN_KIND_CLIENT"),
+        span("5" * 16, "2" * 16, "SPAN_KIND_SERVER", trace="4" * 32),
+        span("6" * 16, "f" * 16, "SPAN_KIND_INTERNAL"),
+    ]
+
+    async def tempo(request):
+        return web.json_response({"trace": {"resourceSpans": [{
+            "resource": {"attributes": [{"key": "service.name", "value": {
+                "stringValue": "perf-validation-sglang-20261102"}}]},
+            "scopeSpans": [{"spans": spans}],
+        }]}})
+
+    backend = web.Application()
+    backend.router.add_get("/api/v2/traces/{trace_id}", tempo)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(
+            root, tempo_url=str(server.make_url(""))))) as client:
+        response = await client.get(f"/api/runs/{run.id}/server-evidence?turn_id=turn-001")
+        row = (await response.json())["items"][0]
+    assert row["server_spans"] == 0
+    assert row["service_internal_spans"] == 2
+    assert row["service_other_spans"] == 1
+    assert row["linked_service_spans_by_kind"] == {"SPAN_KIND_INTERNAL": 2, "SPAN_KIND_CLIENT": 1}
+    assert row["services"] == "perf-validation-sglang-20261102"
+    assert row["state"] == "已取得关联服务内部 Span，未取得 SERVER Span"
+
+
+async def query_server_payload(store, resource):
+    root, _, sink, run, _ = store
+    await sink.write_run_measurement("observation", {
+        "settings": {"enabled": True, "trace_mode": "debug", "sample_rate": 1},
+    })
+    sink.write_results(ComputedResultBatch(attempts=(compute(attempt(True, count=3)),)))
+    run.status = "succeeded"
+    await sink.finalize(run)
+
+    async def tempo(request):
+        return web.json_response({"trace": {"resourceSpans": [resource]}})
+
+    backend = web.Application()
+    backend.router.add_get("/api/v2/traces/{trace_id}", tempo)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(
+            root, tempo_url=str(server.make_url(""))))) as client:
+        response = await client.get(f"/api/runs/{run.id}/server-evidence?turn_id=turn-001")
+        assert response.status == 200
+        return (await response.json())["items"][0]
+
+
+def linked_internal_resource(service_name):
+    def encoded(value):
+        return base64.b64encode(bytes.fromhex(value)).decode()
+    return {
+        "resource": {"attributes": [] if service_name is None else [{
+            "key": "service.name", "value": {"stringValue": service_name}}]},
+        "scopeSpans": [{"spans": [{"traceId": encoded("1" * 32), "spanId": encoded("2" * 16),
+            "parentSpanId": encoded("0000000000000001"), "kind": "SPAN_KIND_INTERNAL"}]}],
+    }
+
+
+@pytest.mark.parametrize("identity", [None, "", "  "])
+async def test_missing_service_identity_cannot_prove_external_internal_span(store, identity):
+    row = await query_server_payload(store, linked_internal_resource(identity))
+    assert row["server_spans"] == 0
+    assert row["service_internal_spans"] == 0
+    assert row["services"] is None
+    assert row["unattributed_linked_spans"] == 1
+    assert row["state"] == "关联 Span 的服务身份未知"
+
+
+@pytest.mark.parametrize("malformed", ["scalar_span", "scalar_resource", "attribute_value", "service_name",
+                                      "boolean_kind", "float_kind", "invalid_kind_name"])
+async def test_malformed_tempo_span_types_are_unavailable_instead_of_http_500(store, malformed):
+    resource = linked_internal_resource("sglang")
+    if malformed == "scalar_span":
+        resource["scopeSpans"][0]["spans"][0] = True
+    elif malformed == "scalar_resource":
+        resource = True
+    elif malformed == "attribute_value":
+        resource["resource"]["attributes"][0]["value"] = 7
+    elif malformed == "service_name":
+        resource["resource"]["attributes"][0]["value"]["stringValue"] = 7
+    elif malformed == "boolean_kind":
+        resource["scopeSpans"][0]["spans"][0]["kind"] = True
+    else:
+        resource["scopeSpans"][0]["spans"][0]["kind"] = 1.0 if malformed == "float_kind" else "SERVER"
+    row = await query_server_payload(store, resource)
+    assert row["state"] == "Tempo Trace 响应无效"
+    assert row["server_spans"] is None
+    assert row["service_internal_spans"] is None
+    assert row["services"] is None
 
 
 def test_tpot_is_per_token_and_not_mean_chunk_interval():

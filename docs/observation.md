@@ -121,6 +121,8 @@ Writer queued为当前等待记录，processing为正在处理的批内记录，
 
 运行期间观测进程退出不取消 Benchmark。Host 记录诊断并停止发送，不自动重启。
 OTLP 失败只影响诊断导出；请求事实、既有 Metrics/Saver 队列过载及 writer 失败语义不变。
+采集平台的 full 档为 Alloy 配置 1GiB hard / 256MiB spike（768MiB soft 拒收边界），仅该进程使用 `GOMEMLIMIT=768MiB` 的 Go 软预算；minimal 保持 256MiB / 64MiB，不注入新预算。它们是采集器资源供给，不能作为容器 RSS 硬限或压测性能门槛。详见[平台内存与数据通路验证](../deploy/observation/README.md)。
+后端健康、readiness 或空 OTLP 返回 200 不证明非空批次已被接收。验收应保存独立非空诊断 Span 的 accepted/refused/exporter 计数增量，并从 Tempo 取回同一 Trace；不得绑定已有 Run 或覆盖旧丢弃、导出失败和未知原因。
 Run 收尾先提交 Metrics/Saver；Observer 继续追赶并保留最终 endpoint 至少 10 秒，父进程总等待最多 15 秒。
 超时或未完成导出会报告 incomplete；等待均发生在请求测量区间之外。
 
@@ -248,6 +250,9 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
 Workbench 资源预览使用所选范围末五分钟，最多 60 个查询格点；最后格点恰好位于所选结束时刻。
 每个资源组的一次 PromQL 同时返回数值与来源时间投影，按完整标签和格点配对后才截短显示标签。
 CPU/RSS 使用 `collector_sample`；服务/DCGM 使用 `prometheus_sample`，后者只证明 Prometheus 保存样本的时间，不能证明硬件或 exporter 内部缓存刚更新。
+`DCGM_FI_DEV_FB_USED` 保留 exporter 原始 MiB 数值（1 MiB = 2²⁰ bytes），GPU 显存面板使用 Grafana 的 `mbytes`（IEC）显示，查询不增加数值换算。
+`decmbytes` 表示十进制 MB，不能用于该原值；例如 15065 MiB 约为 14.712 GiB，不是 15065 MB 或 bytes。
+单位依据见 [NVIDIA exporter 字段定义](https://github.com/NVIDIA/dcgm-exporter/blob/main/etc/dcp-metrics-included.csv) 与 [Grafana 11.6.11 单位定义](https://github.com/grafana/grafana/blob/v11.6.11/packages/grafana-data/src/valueFormats/categories.ts#L161-L162)。
 服务及其余预览时效为 30 秒，GPU 为 15 秒。历史各点相对于自身求值时间判断，摘要相对于所选结束时刻判断。
 曲线保留完整横轴、缺测间断和孤立有效点；零有效，最新不可用时主值为空，旧值单独标记“上次观测”。
 查询失败不会把缓存标成当前可用；序列上限仍为工具 10、服务 6、GPU 4，并显示是否截断。
@@ -265,6 +270,8 @@ DCGM 与独立 Nsight Systems 诊断的 Docker/nerdctl 部署见 [GPU 部署](..
 原始报告保留为外部 artifact；摘要按 Run/host/时间窗关联，不伪造服务端 Span 或 kernel 因果关系。
 Nsight Compute 报告不在该导入契约内。
 
+看板的“诊断开始 / 结束”来自元数据 `started_unix_ns` / `finished_unix_ns`，表示诊断生命周期，可能包含启动、初始化、采集和后处理，不能当作实际 GPU collection 区间或 Run 正式测量窗口。实际采集边界以原始报告及专用采集元数据为准，Run 时间以 SQLite 事实为准。Loki 事件时间使用 `imported_unix_ns`（导入时刻），诊断起止仍作为独立字段保留；按导入时刻查询不会改变这些边界。
+
 当前本地只有 Ollama。vLLM/SGLang 预留 `http://<ip>:<port>/metrics`，默认 targets/engines.json 为 []。
 Alloy 使用原生 Prometheus scrape，不从这些指标反推服务端 Span，不改 vLLM/SGLang Scheduler/Batch/GPU 埋点。
 引擎 scrape 显式采用 `metric_name_validation_scheme = "utf8"` 和
@@ -276,9 +283,25 @@ SGLang 需按版本启用 --enable-metrics；具体配置见[平台说明](../ex
 客户端已有 Trace Context 传播契约保留，服务端 Span 接入与 detailed tracing 验证留到后续。
 
 未来验证父子关系时，先以 sample_rate=1 做少量功能请求：Alloy 同时接收客户端和服务端 Span，
-Tempo 中 client Attempt Span ID 应为 server Span 的 parent，Trace ID 一致。
+Tempo 中关联服务 Span 的 Trace ID 必须一致，client Attempt Span ID 应为其直接或间接祖先。
 随后恢复 1% 并独立对照 vLLM tracing 开/关。没有服务端 Span 时不能声称全服务链路已验证，
 即使客户端已完整覆盖 request.start 到 result.ready。
+
+SpanKind 表示操作角色，不表示部署位置：远端推理服务也可以产生 INTERNAL Span。
+Workbench 的 `server-evidence` 只接受相同 Trace、且祖先链连接到所选已提交 Turn 的客户端 Attempt 的外部服务 Span，
+按 Span ID 去重。`server_spans` 仅计 SERVER；`service_internal_spans` 计关联外部服务的 INTERNAL，
+`service_other_spans` 计其余类型，`linked_service_spans_by_kind` 保留实际类型计数，`services` 列出实际服务身份。
+缺少或为空的服务身份只计入 `unattributed_linked_spans` 并保留未知，不据此判定为外部服务；响应类型无效则明确标记响应无效。
+只取得 INTERNAL 时明确显示“已取得关联服务内部 Span，未取得 SERVER Span”，不会将 INTERNAL 改称 SERVER。
+这些是 Tempo 诊断证据，不填补正式服务端计时或 TTFT，不改变 SQLite 的指标事实；未取回的历史 Span 仍保持缺失。
+
+## 工作台 CLI 诊断日志
+
+页面启动的 CLI 使用独立的结构化诊断日志，即使在 Saver 建立 Run 之前失败，也能查询退出码和安全的异常类型、仓内文件及行号。不保存任意 stdout、日志消息、异常正文、源代码行、数据集正文或凭据；Windows CRLF 与 POSIX LF 使用相同的安全投影。
+
+每个日志最多 1 MiB，目录最多 64 MiB、512 个文件，活动日志预留完整容量。预算耗尽时拒绝启动新任务，不删除未知历史。任务查询 API 只返回最后 4096 字节，并分别报告日志与尾部预览是否截断。
+
+诊断收集每秒检查 CLI 是否已经退出；退出后最多再排空一秒。若后代仍持有输出管道，关闭本工作台持有的读取端，记录 `state=failed`、`error=DiagnosticDrainTimeout`，保留已取得的日志。不向后代发送终止信号，不改变 CLI 退出码或改写 SQLite 请求事实。诊断磁盘错误也明确报告，不阻塞输出管道清理。
 
 ## 验收
 

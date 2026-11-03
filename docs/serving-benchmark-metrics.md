@@ -1,8 +1,8 @@
 # 服务压测指标对照
 
-本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改单位或分母。`standard-window-v9` 增加 Effective/Active 时间加权吞吐和 `effective_latency`。`standard-window-v10` 不改这些代数，只把「输出事件」收成 Chat 与 Responses 共用的组件掩码，因此带 reasoning 或工具参数的 Responses 流和 v9 结果不能混读。当前 `standard-window-v13` 明确 Responses 预算终态的成功人口，并将空成功人口 token 均值记为 unavailable/no_samples；真实失败 usage 保留。v12 的精确 hold、负载起点与流量/输出边界占用、v11 的 Session 到达滞后资格及传输延迟公式保留。SQLite schema 为22。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
+本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改单位或分母。`standard-window-v9` 增加 Effective/Active 时间加权吞吐和 `effective_latency`。`standard-window-v10` 不改这些代数，只把「输出事件」收成 Chat 与 Responses 共用的组件掩码，因此带 reasoning 或工具参数的 Responses 流和 v9 结果不能混读。当前 `standard-window-v14` 将完整合法的零输出 Completions 流纳入成功人口，保持零输出事件和 TTFT 等不可用；v13 的 Responses 预算终态成功人口、空成功人口 token 均值 unavailable/no_samples 和真实失败 usage 保留语义继续保留。v12 的精确 hold、负载起点与流量/输出边界占用、v11 的 Session 到达滞后资格及传输延迟公式保留。SQLite schema 为22。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
 
-<!-- Output-event invariants: bit values 1/2/4/8; TTFT is the first observable output event; one SSE frame is one sample; ITL 0 is not corrected; TPOT denominator stays completion_tokens-1; schema is 22; current contract is standard-window-v13. -->
+<!-- Output-event invariants: bit values 1/2/4/8; TTFT is the first observable output event; one SSE frame is one sample; ITL 0 is not corrected; TPOT denominator stays completion_tokens-1; schema is 22; current contract is standard-window-v14. -->
 
 上游阅读日期为 2026-10-18：
 
@@ -185,7 +185,7 @@ SGLang 在部分 OpenAI 后端、且提供 accept length 时，会按 chunk 重�
 
 ## `--goodput`（GuideLLM #1270，`serving-goodput-v2`）
 
-`perf-benchmark run CONFIG --goodput KEY:VALUE ...` 写 serving goodput。键只允许 `ttft`、`tpot`、`e2el`，值是毫秒，例如 `--goodput ttft:2000 tpot:100 e2el:20000`。未传该 flag、也未设置 `goodput_slos` 时，下面的指标不出现。上面的 `goodput.rules` / `goodput_rate` / `goodput_percentage` 不变。公式版本是 `serving-goodput-v2`，对照 [GuideLLM #1270](https://github.com/vllm-project/guidellm/issues/1270)，实现基线是 tip `6ca1b874b4bbf6c4f446bbc8f15d4a94bca7fda2`。它不改 `standard-window-v13` 的 TTFT、ITL、TPOT、E2E 公式、单位或分母。
+`perf-benchmark run CONFIG --goodput KEY:VALUE ...` 写 serving goodput。键只允许 `ttft`、`tpot`、`e2el`，值是毫秒，例如 `--goodput ttft:2000 tpot:100 e2el:20000`。未传该 flag、也未设置 `goodput_slos` 时，下面的指标不出现。上面的 `goodput.rules` / `goodput_rate` / `goodput_percentage` 不变。公式版本是 `serving-goodput-v2`，对照 [GuideLLM #1270](https://github.com/vllm-project/guidellm/issues/1270)，实现基线是 tip `6ca1b874b4bbf6c4f446bbc8f15d4a94bca7fda2`。它不改 `standard-window-v14` 的 TTFT、ITL、TPOT、E2E 公式、单位或分母。
 
 人口按 GuideLLM #1270，分母不再是包含取消的 `sent`：
 

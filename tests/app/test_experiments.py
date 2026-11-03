@@ -288,6 +288,9 @@ async def test_control_is_bounded_and_only_launches_existing_yaml(tmp_path, monk
     class Process:
         returncode = None
         signal = None
+        def __init__(self):
+            self.stdout = asyncio.StreamReader()
+            self.stdout.feed_eof()
         def send_signal(self, sig):
             self.signal = sig
             self.returncode = 0

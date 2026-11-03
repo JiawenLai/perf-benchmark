@@ -22,6 +22,7 @@ from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
 from perf_benchmark.plugins.saver.sqlite.archive import archive_path
 
 
+@pytest.mark.usefixtures("private_sealing_root")
 @pytest.mark.parametrize("status,finish,reason,reported,code,error", [
     ("succeeded", "incomplete", "max_output_tokens", False, None, None),
     ("failed", "incomplete", "content_filter", False, None, "ResponseIncomplete"),

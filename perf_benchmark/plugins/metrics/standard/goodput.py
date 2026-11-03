@@ -3,7 +3,7 @@
 ``serving-goodput-v2`` follows GuideLLM #1270 populations
 (https://github.com/vllm-project/guidellm/issues/1270) on tip
 ``6ca1b874b4bbf6c4f446bbc8f15d4a94bca7fda2``. It does not change the published
-TTFT, ITL, TPOT, or E2E equations (``standard-window-v13``).
+TTFT, ITL, TPOT, or E2E equations (``standard-window-v14``).
 
 Per configured objective, the denominator is errored requests plus successful
 requests that have that objective's measurement. Cancelled requests are

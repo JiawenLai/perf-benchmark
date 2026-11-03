@@ -25,9 +25,19 @@ bash deploy/observation/deploy.sh up full
 
 minimal 下 `/grafana/` 可以打开。依赖 Loki 或 Pyroscope 的面板显示缺失，不把缺失填成零。Observation 未启动或只有 minimal 时，`:8088/#/runs` 上的官方结果仍然可读。
 
+Full 的 Alloy 同时处理指标、Trace、日志及 Profile，使用 `memory_limiter` hard=1GiB、spike=256MiB，即 soft=768MiB；仅 Alloy 进程注入 `GOMEMLIMIT=768MiB`，在接近拒收边界前给 Go GC 一个软预算。Minimal 保持原 hard=256MiB、spike=64MiB、soft=192MiB，不额外注入该变量。Go 软预算不限制 RSS，也不是六进程容器的内存上限；宿主/容器仍需为其他后端与非 Go 内存预留资源。这是采集器资源供给配置，不改变压测指标或性能门槛。
+
+`/-/ready` 或空 OTLP 请求返回 200 不能证明非空遥测可写入：内存超过 soft 时，接收器仍可就绪，但实际 Trace/log 批次会被拒收。维护后使用独立诊断身份提交一个不含正文的非空 Span，保存 accepted/refused/exporter counter 增量并从 Tempo 取回同一 Trace，才验证该数据通路；不绑定已有 Run，也不补记旧的丢弃或失败为成功。依据 [Alloy 1.19 memory limiter](https://github.com/grafana/alloy/blob/v1.19.0/docs/sources/reference/components/otelcol/otelcol.processor.memory_limiter.md)、[GOMEMLIMIT](https://github.com/grafana/alloy/blob/v1.19.0/docs/sources/reference/cli/environment-variables.md#gomemlimit) 和 [Go 内存软限语义](https://pkg.go.dev/runtime/debug#SetMemoryLimit)。
+
 本目录是后端配置和看板的唯一来源，构建时复制到 Observation 镜像。
 镜像固定 Grafana 11.6.11、Infinity 4.0.0、Business Table 3.6.1 和 Business Variable 4.1.0；后两者分别提供表内标签/分页和表旁筛选控件。升级时需要重建镜像，保持这些经验证的兼容版本组合。
 模型、GPU 和应用 Profile 目标由 Run YAML 管理，不手工编辑共享 targets JSON。
+
+Grafana 使用两个独立地址：`WORKBENCH_PUBLIC_URL` 是浏览器可访问的工作台 HTTP(S) origin，默认 `http://127.0.0.1:8088`；启动时由它设置 `GF_SERVER_ROOT_URL=<PUBLIC>/grafana/`。`WORKBENCH_INTERNAL_URL` 是 Observation 容器可访问的结果 API origin，默认 `http://results:8088`；所有结果查询目标和 Infinity `allowedHosts` 同时使用这个唯一地址。反向代理、宿主机端口或独立结果服务部署需要显式设置 INTERNAL，不能用修改 PUBLIC 来切换内部查询，也没有端口探测或旧结果库 fallback。两个地址都仅允许 HTTP(S) origin，可带有效端口和末尾 `/`，不能含凭据、其他路径、query、fragment 或空白；非法值在任何生成配置写入前使启动失败。
+
+两张 dashboard 和 minimal/full datasource 模板保存在镜像 `/opt/observation/templates/`，每次容器启动都从模板重新生成 `/etc/grafana/dashboards/{runs,overview}.json` 与 `/etc/grafana/provisioning/datasources/perf.yaml`，不会把上次生成文件作为输入。切换 INTERNAL 或档位后重建容器即可生成匹配查询与白名单；不手工 `docker cp` 或编辑容器内生成文件。已有 `/data` 卷继续保留后端数据。Prometheus、Tempo、Loki、Pyroscope 的原生连接、指标公式、查询参数和字段单位不受结果 API 路由切换影响。
+
+例如已有可达的结果服务位于 `http://results.internal:9088`，在启动前设置 `export WORKBENCH_INTERNAL_URL=http://results.internal:9088`，再使用同一个 `deploy.sh up` 或 `deploy.sh up full` 入口。标准 Compose 会把该变量传给容器；未设置时使用默认值。PUBLIC 保持浏览器的原访问地址。
 
 Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录，平台内 Alloy 通过 Docker 网络采集。
 平台只有一个容器，一个后端数据卷；已启动的进程使用各自子目录。浏览器工作台由 Benchmark 部署入口的 Nginx 容器承载，Grafana 3000 只在 Docker 网络内开放。下表的观测后端地址使用宿主机 IP；工作台默认仅绑定 loopback。

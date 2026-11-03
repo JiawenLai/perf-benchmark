@@ -16,6 +16,17 @@ from perf_benchmark.runtime.cancellation import CancellationToken
 
 
 @pytest.fixture
+def private_sealing_root(tmp_path, monkeypatch):
+    """Keep immediate-archive assertions independent of other local Run writers."""
+    from perf_benchmark.plugins.saver.sqlite import archive
+
+    root = tmp_path / "sealing-coordination"
+    root.mkdir()
+    monkeypatch.setattr(archive, "_sealing_root", lambda: root)
+    return root
+
+
+@pytest.fixture
 def tokenizer_path(tmp_path: Path) -> Path:
     from transformers import PreTrainedTokenizerFast
 

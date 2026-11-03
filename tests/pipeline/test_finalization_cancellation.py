@@ -14,6 +14,7 @@ from perf_benchmark.runtime.cancellation import CancellationToken
 from tests.pipeline.test_resources import pipeline_resources
 
 
+@pytest.mark.usefixtures("private_sealing_root")
 async def test_late_close_cancellation_preserves_cancelled_sqlite_and_archive(
     tmp_path, monkeypatch
 ):

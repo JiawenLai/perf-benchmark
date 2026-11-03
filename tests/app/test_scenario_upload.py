@@ -1,4 +1,5 @@
 from pathlib import Path
+import asyncio
 from types import SimpleNamespace
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -18,7 +19,9 @@ async def test_upload_validates_catalog_preview_and_launches_same_file(tmp_path,
     async def spawn(*args, **kwargs):
         calls.append(args)
         async def wait(): return 0
-        return SimpleNamespace(returncode=0, wait=wait)
+        output = asyncio.StreamReader()
+        output.feed_eof()
+        return SimpleNamespace(returncode=0, wait=wait, stdout=output)
     monkeypatch.setattr('asyncio.create_subprocess_exec', spawn)
     async with TestClient(TestServer(create_app(tmp_path, config_root=tmp_path))) as client:
         response = await client.post('/api/control/upload', json={'name': 'my-scenario.yaml', 'content': scenario})

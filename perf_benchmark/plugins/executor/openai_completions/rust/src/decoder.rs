@@ -12,14 +12,12 @@ use std::collections::BTreeMap;
 pub fn create(cmd: &Command) -> Box<dyn Decoder> {
     Box::new(Completion {
         expected: *cmd.expectations.get("output_tokens").unwrap_or(&0),
-        stream: cmd.stream,
         ..Default::default()
     })
 }
 #[derive(Default)]
 struct Completion {
     expected: i64,
-    stream: bool,
     done: bool,
     seen: bool,
     chars: i64,
@@ -125,11 +123,7 @@ impl Decoder for Completion {
         Ok(frame(components, chars, false))
     }
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>) {
-        let error = if status == "succeeded"
-            && (!self.done
-                || !self.seen
-                || self.finish.is_empty()
-                || (self.stream && self.chars == 0))
+        let error = if status == "succeeded" && (!self.done || !self.seen || self.finish.is_empty())
         {
             Some(DecodeError::Incomplete)
         } else if status == "succeeded"

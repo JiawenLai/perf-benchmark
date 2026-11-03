@@ -6,6 +6,8 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 基准实验的原始日志、SQLite / Parquet 和工具原生报告保留在本地，不纳入版本库；Git 仅保存复现代码、研究文档和精简结果摘要。
 
+[Windows SGLang / vLLM 验证摘要](docs/windows-serving-validation-2026-11-02.md)记录七工具对照、Normalization 与缓存隔离验证、修复范围及尚未完成的验收。
+
 ## 第一次使用
 
 **从 [部署、使用与操作手册](docs/user-guide.md) 开始。** 它是新用户的唯一主入口，包含本地 Mock 首跑、真实模型接入、Run YAML、SQLite 官方结果与工作台、可选 Grafana 诊断、Docker、GPU 诊断和常见故障。
@@ -284,7 +286,7 @@ GSM8K、ShareGPT recorded 多轮和 SWE/OpenAI message snapshot 的代表性配�
 开启 Observation 的并发扫描、开环、多轮 SWE 20 分钟和长短连接 7 天配置，
 以及无需模型服务的一键 Mock 入口，见 [场景示例](examples/scenarios/README.md)。
 
-结果写入 `examples/debug/results/openqa.db`。SQLite schema 22 / `standard-window-v13` 保存四层状态、
+结果写入 `examples/debug/results/openqa.db`。SQLite schema 22 / `standard-window-v14` 保存四层状态、
 typed Trial facts、各次 Attempt、场景判定、时间和 metric points，
 不保存 prompt、response、凭据或生命周期正文。console exporter 只在终端渲染结果表格，
 不生成额外结果文件。dataset cache 是可删除的内部缓存，不属于 Run artifact。

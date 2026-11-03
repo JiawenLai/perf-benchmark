@@ -1,6 +1,6 @@
 #[path = "../src/decoder.rs"]
 mod decoder;
-use perf_rusthttp::Command;
+use perf_rusthttp::{Command, DecodeError, OUTPUT_CONTENT};
 #[test]
 fn rejects_invalid_protocol_inputs() {
     let mut command = Command::default();
@@ -128,4 +128,180 @@ fn bad_metrics_shape_does_not_fail_a_completed_completion() {
     assert!(error.is_none());
     assert!(!content.usage.contains_key("server_timing_seen"));
     assert_eq!(content.usage["completion_tokens"], 1);
+}
+
+#[test]
+fn complete_empty_stream_preserves_usage_without_inventing_output() {
+    for reason in ["stop", "length", "content_filter"] {
+        let mut command = Command {
+            stream: true,
+            ..Default::default()
+        };
+        command.expectations.insert("output_tokens".into(), 532);
+        let mut decoder = decoder::create(&command);
+        let progress = decoder
+            .feed(
+                br#"{"choices":[{"index":0,"text":"","finish_reason":null}]}"#,
+                true,
+            )
+            .unwrap();
+        assert_eq!(progress.output_components, 0);
+        assert_eq!(progress.delta_chars, 0);
+        assert!(!progress.completed);
+        let finish =
+            format!(r#"{{"choices":[{{"index":0,"text":"","finish_reason":"{reason}"}}]}}"#);
+        let final_choice = decoder.feed(finish.as_bytes(), true).unwrap();
+        assert_eq!(final_choice.output_components, 0);
+        assert_eq!(final_choice.delta_chars, 0);
+        let usage = decoder
+            .feed(
+                br#"{"choices":[],"usage":{"prompt_tokens":791,"completion_tokens":532,"total_tokens":1323}}"#,
+                true,
+            )
+            .unwrap();
+        assert_eq!(usage.output_components, 0);
+        let done = decoder.feed(b"[DONE]", true).unwrap();
+        assert!(done.completed);
+        assert_eq!(done.output_components, 0);
+        let (content, error) = decoder.finish("succeeded");
+        assert!(error.is_none(), "complete empty stream failed: {error:?}");
+        assert_eq!(content.chars, 0);
+        assert_eq!(content.usage["completion_tokens"], 532);
+        assert_eq!(content.finish, reason);
+    }
+}
+
+#[test]
+fn empty_stream_requires_done_and_finish() {
+    for (finish, done) in [(true, false), (false, true)] {
+        let command = Command {
+            stream: true,
+            ..Default::default()
+        };
+        let mut decoder = decoder::create(&command);
+        decoder.feed(br#"{"choices":[{"text":""}]}"#, true).unwrap();
+        if finish {
+            decoder
+                .feed(
+                    br#"{"choices":[{"text":"","finish_reason":"length"}]}"#,
+                    true,
+                )
+                .unwrap();
+        }
+        if done {
+            decoder.feed(b"[DONE]", true).unwrap();
+        }
+        assert!(matches!(
+            decoder.finish("succeeded").1,
+            Some(DecodeError::Incomplete)
+        ));
+    }
+}
+
+#[test]
+fn empty_choices_and_usage_only_cannot_complete_a_response() {
+    for body in [
+        br#"{"choices":[]}"#.as_slice(),
+        br#"{"choices":[],"usage":{"completion_tokens":532}}"#.as_slice(),
+    ] {
+        let command = Command {
+            stream: true,
+            ..Default::default()
+        };
+        let mut decoder = decoder::create(&command);
+        let output = decoder.feed(body, true).unwrap();
+        assert_eq!(output.output_components, 0);
+        decoder.feed(b"[DONE]", true).unwrap();
+        assert!(matches!(
+            decoder.finish("succeeded").1,
+            Some(DecodeError::Incomplete)
+        ));
+    }
+}
+
+#[test]
+fn complete_empty_stream_still_requires_exact_usage() {
+    for usage in [
+        "{}",
+        r#"{"completion_tokens":531}"#,
+        r#"{"completion_tokens":533}"#,
+    ] {
+        let mut command = Command {
+            stream: true,
+            ..Default::default()
+        };
+        command.expectations.insert("output_tokens".into(), 532);
+        let mut decoder = decoder::create(&command);
+        decoder
+            .feed(
+                br#"{"choices":[{"text":"","finish_reason":"length"}]}"#,
+                true,
+            )
+            .unwrap();
+        let summary = format!(r#"{{"choices":[],"usage":{usage}}}"#);
+        decoder.feed(summary.as_bytes(), true).unwrap();
+        decoder.feed(b"[DONE]", true).unwrap();
+        assert!(
+            matches!(decoder.finish("succeeded").1, Some(DecodeError::Protocol)),
+            "complete empty response accepted missing or mismatched usage {usage}"
+        );
+    }
+}
+
+#[test]
+fn missing_or_invalid_completion_text_is_protocol_failure() {
+    for body in [
+        r#"{"choices":[{"finish_reason":"length"}]}"#,
+        r#"{"choices":[{"text":null,"finish_reason":"length"}]}"#,
+        r#"{"choices":[{"text":7,"finish_reason":"length"}]}"#,
+        r#"{"choices":[{"text":true,"finish_reason":"length"}]}"#,
+        r#"{"choices":[{"text":[],"finish_reason":"length"}]}"#,
+        r#"{"choices":[{"text":{},"finish_reason":"length"}]}"#,
+    ] {
+        let mut decoder = decoder::create(&Command::default());
+        assert!(matches!(
+            decoder.feed(body.as_bytes(), true),
+            Err(DecodeError::Protocol)
+        ));
+    }
+}
+
+#[test]
+fn visible_stream_output_retains_its_content_component() {
+    let command = Command {
+        stream: true,
+        ..Default::default()
+    };
+    let mut decoder = decoder::create(&command);
+    let output = decoder
+        .feed(
+            br#"{"choices":[{"text":"x","finish_reason":"stop"}]}"#,
+            true,
+        )
+        .unwrap();
+    assert_eq!(output.output_components, OUTPUT_CONTENT);
+    assert_eq!(output.delta_chars, 1);
+    decoder.feed(b"[DONE]", true).unwrap();
+    let (content, error) = decoder.finish("succeeded");
+    assert!(error.is_none());
+    assert_eq!(content.chars, 1);
+}
+
+#[test]
+fn non_stream_empty_text_with_terminal_and_usage_is_already_successful() {
+    let mut command = Command::default();
+    command.expectations.insert("output_tokens".into(), 2);
+    let mut decoder = decoder::create(&command);
+    let output = decoder
+        .feed(
+            br#"{"choices":[{"text":"","finish_reason":"length"}],"usage":{"completion_tokens":2}}"#,
+            false,
+        )
+        .unwrap();
+    assert!(output.completed);
+    assert_eq!(output.output_components, 0);
+    let (content, error) = decoder.finish("succeeded");
+    assert!(error.is_none());
+    assert_eq!(content.chars, 0);
+    assert_eq!(content.usage["completion_tokens"], 2);
 }

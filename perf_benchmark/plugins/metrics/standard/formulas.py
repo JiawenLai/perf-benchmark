@@ -1,6 +1,8 @@
 """Per-request latency formulas.
 
-The measurement contract is standard-window-v13. v13 marks empty successful
+The measurement contract is standard-window-v14. v14 includes complete empty
+Completions streams in successful cohorts without inventing output events or
+timestamps. v13 marks empty successful
 token-mean cohorts unavailable. v11 adds Session arrival lag
 qualification without changing v10 Request metrics. v9 added Effective/Active
 time-weighted throughput and effective_latency. v10 keeps that and the v8
