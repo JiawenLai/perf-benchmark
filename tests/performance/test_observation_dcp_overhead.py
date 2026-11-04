@@ -416,3 +416,44 @@ def test_lock_narrative_and_map_record_the_same_contract():
     assert "## RS-9 — Observation depth / DCP profiling / overhead contrast" in mapped
     assert "RS-1 being done does not close RS-3" in mapped
     assert ROW in COMPARISON.read_text(encoding="utf-8")
+
+
+def test_codex116_residual_splits_unconfigured_from_probed_blocked():
+    """The mandated DCP file also checks the #116 honesty split."""
+    from benchmarks.observation_host_evidence import (
+        CLEAR as HONEST_CLEAR,
+        build_report as honest_report,
+    )
+
+    idle = honest_report("row")
+    assert idle["clear"] == HONEST_CLEAR == "obs_host_evidence_honest"
+    assert idle["reason"] == "no_host_requested"
+    assert idle["host_unavailable"] is None
+    assert idle["no_host_requested_is_host_unavailable"] is False
+    assert idle["overhead"] is None
+    assert idle["overhead_null_is_zero"] is False
+    assert idle["overhead_null_is_pass"] is False
+    assert idle["overhead_null_is_monitoring_pass"] is False
+    assert idle["formal_done"] is False
+    assert idle["formal_soft_ok"] is False
+    assert idle["monitoring_overhead_pass"] is False
+
+    class _Down:
+        def open(self, _url):
+            raise TimeoutError("timed out")
+
+    probed = honest_report(
+        "row",
+        base_url="http://100.113.93.11:30000",
+        transport=_Down(),
+        clock=lambda: "2026-11-04T03:00:00+00:00",
+    )
+    assert probed["reason"] == "host_unavailable"
+    assert probed["host_unavailable"] == {
+        "probed_at": "2026-11-04T03:00:00+00:00",
+        "target": "http://100.113.93.11:30000/v1/models",
+        "probe_result": "TimeoutError: timed out",
+    }
+    assert probed["overhead"] is None
+    assert probed["formal_done"] is False
+    assert probed["reason"] != "no_host_requested"
