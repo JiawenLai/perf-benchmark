@@ -174,8 +174,11 @@ describe("diagnostic workflow", () => {
       to: "300",
     });
     expect(full.searchParams.has("viewPanel")).toBe(false);
-    for (const name of ["日志", "CPU 分析", "Nsight"])
-      expect(within(categories).getByRole("link", { name })).toBeVisible();
+    expect(
+      within(categories)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["推理服务", "GPU", "工具自身", "日志", "CPU 分析"]);
     fireEvent.click(within(categories).getByRole("link", { name: "日志" }));
     expect(
       new URL(view.container.querySelector("iframe")!.src).searchParams.get(

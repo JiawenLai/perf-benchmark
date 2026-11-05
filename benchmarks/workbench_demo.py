@@ -136,8 +136,6 @@ async def create_demo_app(root, port):
                 return web.json_response({"items": [{"source": source, "state": "模拟采集缺口" if scenario == "gaps" else "模拟采集正常", "observed_targets": 1} for source in ("客户端", "推理服务", "DCGM")]})
             if run_id in by_id and operation == "annotations":
                 return web.json_response({"items": []})
-            if run_id in by_id and operation == "diagnostics":
-                return web.json_response({"items": [], "state": "模拟环境：未执行 Nsight 采集"})
         return await handler(request)
 
     app = create_app(root / "results", config_root=configs, grafana_url=f"http://127.0.0.1:{port}/mock/monitor")

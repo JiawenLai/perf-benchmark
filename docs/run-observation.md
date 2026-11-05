@@ -15,7 +15,7 @@
 ```bash
 uv run perf-benchmark results serve --root /absolute/results \
   --host 127.0.0.1 --port 8088 \
-  --prometheus-url http://127.0.0.1:9090 --loki-url http://127.0.0.1:3100 --tempo-url http://127.0.0.1:3200 \
+  --prometheus-url http://127.0.0.1:9090 --tempo-url http://127.0.0.1:3200 \
   --grafana-url http://127.0.0.1:3000
 ```
 
@@ -23,17 +23,17 @@ Grafana 中 `benchmark-results` 数据源和面板 URL 默认使用 `http://resu
 
 ## 页面和时间语义
 
-- **一个 Run 页面**：按测试结果、推理服务、GPU 与互联、Nsight 分析、压测客户端五个来源分区；请求详情与完整统计表在测试结果分区展开。默认 5 秒刷新。
+- **一个 Run 页面**：按测试结果、推理服务、GPU 与互联、压测客户端四个来源分区；请求详情与完整统计表在测试结果分区展开。默认 5 秒刷新。
 - **正式结果**：运行中时间曲线来自 SQLite 已提交固定桶，封存后来自永久 Parquet 的同一指标点；原五窗口终态统计仍可通过 Metrics API 和离线报告读取，不随框选时段重算。
 - **请求下钻**：列表按执行区间与所选时段求交，每页 50 条，按 Trial / Session / Turn 稳定排序；未完成、未提交请求不冒充已完成结果。点击 Turn 在本页选择详情，所有 Attempt 分开显示。
 
-## Trace 与 Nsight
+## 请求 Trace
 
 `observation.enabled: true` 启用基础观测，`observation.trace_mode` 默认 `benchmark`，不创建请求 TraceContext、不传播请求 Trace Header、不构造或导出 Span；SQLite、时钟锚点与基础指标继续工作。`observe` 使用 `sample_rate` 采样概要，`debug` 固定全采样并采集前 512 个输出事件。`trace_export: false` 用于关闭 OTLP 导出的开销校准。三个模式均不保存正文；已有结果无法补造当时没有的服务端 Span。
 
-页底诊断区分别显示采样 Trace 和 Nsight 记录。Nsight 在 Loki 中按最近7天的**导入时间**检索关联记录，但展示和跳转使用记录中真实的采集时间。只有 `diagnostic_run_id` 明确等于当前 Run 的采集区间才能成为其时间轴注释。关联其他 Run 时使用其独立时间范围；缺少诊断结果库或 Run 标识时明确显示缺失。原始报告仅提供外部链接并标注可达性未验证，没有链接时显示不可用；不重建 kernel 分析器。
+页底诊断区展示采样 Trace，并按其实际开始时间在时间轴上标记。
 
-Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期。平台重启后从各自数据卷恢复；查询服务重新扫描 SQLite 与完整 archive。覆盖查询和Nsight检索同步使用7天窗口；正式 Parquet 汇总和既定趋势永久保留，SQLite 与 Parquet 请求明细从 Run.finished_at 起均保留七天。到期请求返回 410/detail_expired；未发布或损坏的汇总保护唯一源副本。诊断策略独立，Trace 查询为空不等于请求未执行。
+Prometheus、Tempo、Loki、Pyroscope 配置为7天诊断保留期。平台重启后从各自数据卷恢复；查询服务重新扫描 SQLite 与完整 archive。覆盖查询使用 7 天窗口；正式 Parquet 汇总和既定趋势永久保留，SQLite 与 Parquet 请求明细从 Run.finished_at 起均保留七天。到期请求返回 410/detail_expired；未发布或损坏的汇总保护唯一源副本。诊断策略独立，Trace 查询为空不等于请求未执行。
 
 ## 只读接口
 
@@ -54,8 +54,7 @@ HTTP 参数只接受 Run ID 和固定筛选字段，不接受文件路径或 SQL
 | `/api/runs/{id}/groups` | 已持久化画像分组，`trial` 可选 |
 | `/api/runs/{id}/targets` | 已声明的关联目标 |
 | `/api/runs/{id}/coverage` | 采集覆盖；按所选时间查询外部 Prometheus |
-| `/api/runs/{id}/diagnostics` | Nsight 关联记录，`capture` 可选 |
-| `/api/runs/{id}/annotations` | Trial/准备阶段，`diagnostics=true` 增加本 Run 采集区间与最多 50 条已导出 Trace 标记 |
+| `/api/runs/{id}/annotations` | Trial/准备阶段，`diagnostics=true` 增加最多 50 条已导出 Trace 标记 |
 
 Count 与当前页在同一个 SQLite 读事务内获取，稳定排序。Reader 返回原有指标与 unavailable/reason，HTTP 层不复制公式。接口对元数据使用白名单，不返回鉴权 Header、请求/响应正文或原始错误。
 
@@ -79,9 +78,9 @@ Count 与当前页在同一个 SQLite 读事务内获取，稳定排序。Reader
 
 时间链接使用 Grafana 的 [全局时间变量](https://grafana.com/docs/grafana/latest/visualizations/dashboards/variables/global-variables/)，`__from`/`__to` 为 Unix 毫秒，`__timezone` 保持当前显示时区。
 
-## 单页五个来源分区与已提交时间桶
+## 单页四个来源分区与已提交时间桶
 
-当前只部署 `perf-runs` 列表与 `perf-run` 单页。单页按顺序包含测试结果、推理服务、GPU 与互联、Nsight 分析、压测客户端五个来源分区；桌面双列，小屏由 Grafana 自动堆叠。曲线分布统计默认 mean / p90。所有图表共用 Grafana 时间范围和 tooltip，框选一次作用于全页。页底折叠区包含请求表、画像、所有 Attempt、Trace 和 Nsight；请求链接保留 Run、Trial、筛选、页码与所选时段，不切换到另一张分析 Dashboard。
+当前只部署 `perf-runs` 列表与 `perf-run` 单页。单页按顺序包含测试结果、推理服务、GPU 与互联、压测客户端四个来源分区；桌面双列，小屏由 Grafana 自动堆叠。曲线分布统计默认 mean / p90。所有图表共用 Grafana 时间范围和 tooltip，框选一次作用于全页。页底折叠区包含请求表、画像、所有 Attempt、Trace；请求链接保留 Run、Trial、筛选、页码与所选时段，不切换到另一张分析 Dashboard。
 
 Standard Metrics 新增 `timeline:<start_ns>`：按单调时钟对齐的固定 10 秒桶。请求延迟、token 长度和请求 prefill/decode throughput 按**最终 Attempt 请求开始时间**归桶，仅统计成功 Turn；ITL 分布使用该 cohort 的每个原始输出事件间隔，不能用请求均值的分位数替代。请求 prefill throughput 仍是 prompt tokens / TTFT，包含该请求的客户端等待；不声称是 GPU 纯 prefill 速度。总体 token throughput 按响应完成时间归桶，分母固定 10 秒，首尾不满桶的空闲部分也计入；实际在途并发为桶内时间加权值。运行中尚未覆盖完整桶时并发点标记 `bucket_in_progress`，不把最近占用值外推到未来；终态仅在最后占用为 0 时将桶内剩余时间计为空闲。
 

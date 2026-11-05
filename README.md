@@ -38,7 +38,7 @@ bash deploy/benchmark/deploy.sh up
 bash deploy/benchmark/deploy.sh smoke
 ```
 
-`up` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。linux/arm64 使用 Rust `target-cpu=generic`。构建结束时核对 `perf_benchmark._native` 的 ELF 与容器架构一致。aarch64 上只有 `sve-probe` 的 `cntb` 失败才设置 `OPENSSL_armcap=0`，请求计时不使用该库。`smoke` 把 LongBench mock 写到 `/work/results`。打开 `http://127.0.0.1:8088/` 默认进入 `#/dashboard`。任务中心 `http://127.0.0.1:8088/#/runs` 的列表中应有 `02-sweep-single-longbench`。这条路径不启动 Observation。容器里直接跑场景脚本会写到 `examples/scenarios/debug/`，页面列表仍为空。验收数字在 `#/runs`，不在 `/grafana/`，也不在 `#/dashboard` 的流程示意图上。需要同页诊断时再执行 `bash deploy/observation/deploy.sh up`（minimal：Grafana、Prometheus、Tempo、Alloy）。日志、Nsight 导入和 Profile 用 `up full`。细节见手册[第 7 节](docs/user-guide.md#7-完整-docker-部署)。
+`up` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。linux/arm64 使用 Rust `target-cpu=generic`。构建结束时核对 `perf_benchmark._native` 的 ELF 与容器架构一致。aarch64 上只有 `sve-probe` 的 `cntb` 失败才设置 `OPENSSL_armcap=0`，请求计时不使用该库。`smoke` 把 LongBench mock 写到 `/work/results`。打开 `http://127.0.0.1:8088/` 默认进入 `#/dashboard`。任务中心 `http://127.0.0.1:8088/#/runs` 的列表中应有 `02-sweep-single-longbench`。这条路径不启动 Observation。容器里直接跑场景脚本会写到 `examples/scenarios/debug/`，页面列表仍为空。验收数字在 `#/runs`，不在 `/grafana/`，也不在 `#/dashboard` 的流程示意图上。需要同页诊断时再执行 `bash deploy/observation/deploy.sh up`（minimal：Grafana、Prometheus、Tempo、Alloy）。日志和 Profile 用 `up full`。细节见手册[第 7 节](docs/user-guide.md#7-完整-docker-部署)。
 
 连接真实 OpenAI-compatible 服务时，从 [最小模板](examples/quickstart-openai.yaml) 开始。[示例导航](examples/README.md) 说明每份示例的用途；[config-reference.yaml](examples/config-reference.yaml) 是全参数字典，不是建议直接复制的日常配置。
 

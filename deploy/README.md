@@ -12,7 +12,7 @@ Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchma
 
 | 组件 | 入口 | 容器 | 生命周期 |
 | --- | --- | --- | --- |
-| Observation | `bash deploy/observation/deploy.sh up`（minimal）；日志 / Nsight / Profile 用 `up full` | `perf-observation` | 按需常驻。minimal 四个进程；full 六个进程。同一个数据卷 |
+| Observation | `bash deploy/observation/deploy.sh up`（minimal），日志和 Profile 用 `up full` | `perf-observation` | 按需常驻。minimal 四个进程，full 六个进程，共用同一个数据卷 |
 | 结果查询 | 同 Benchmark 入口 | `results` 服务 | 常驻。标准 `up` 通过 ResultReader 只读共享结果卷；`up web-start` 才可写结果根并从网页启动 |
 | 工作台入口 | 同 Benchmark 入口 | `workbench` 服务 | Nginx 同源代理，默认 `127.0.0.1:8088` |
 | Benchmark | `bash deploy/benchmark/deploy.sh up` | `perf-benchmark` | 常驻工具箱，进入后手动执行测试 |
@@ -34,7 +34,7 @@ docker exec -it perf-benchmark bash
 
 打开 `http://127.0.0.1:8088/` 先进入平台概览。官方结果在 `http://127.0.0.1:8088/#/runs`。这条路径不启动 Observation。
 
-需要可选排查时再启动诊断容器。默认 **minimal** 是 Grafana、Prometheus、Tempo、Alloy，不发布 3100、4040、9999。日志、Nsight 导入或 Profile 用 **full**：
+需要排查时可启动诊断容器。默认 **minimal** 运行 Grafana、Prometheus、Tempo 和 Alloy。日志和 Profile 使用 **full**，另发布 3100、4040、9999。
 
 ```bash
 # 先把 deploy/.env 里的 GRAFANA_ADMIN_PASSWORD 换成随机长密码
@@ -57,15 +57,14 @@ tokenizer 目录，运行时只读挂载到 `/work/tokenizer`，并在 Run YAML 
 资源准备与[历史副本校验清单](../repository/resources.sha256)见[资源说明](../repository/README.md)。
 历史快照的来源与 revision 尚未核实，校验清单只确认副本一致；用于正式测量的 tokenizer
 须与被测模型匹配。
-已有示例运行结果、私有远程配置和 Nsight `.deb` 不会打进镜像。正式数据集、匹配模型的 tokenizer 和 Nsight 安装包仍需自行准备并挂载。
+镜像包含部署脚本和配置模板。运行时挂载私有远程配置、正式数据集以及匹配模型的 tokenizer。
 
 首次启动 Benchmark 时，脚本创建默认挂载目录，并把 [run.yaml](benchmark/run.yaml) 复制为
 `deploy/benchmark/config/run.yaml`；已有配置不会覆盖。数据集和 tokenizer 须由你准备，空目录不代表测试已具备条件。
 
-## SSH 部署 GPU 服务
+## SSH 部署 DCGM
 
-此入口可在宿主机运行（需要 Python 3.11+ 与 uv），也可使用 Benchmark 镜像内的脚本和 Paramiko。填写 SSH IP、端口、用户名、密码，
-以及目标兼容镜像和 Nsight CLI 安装包后，一次部署 DCGM 与 Nsight 诊断镜像：
+此入口可在宿主机运行（需要 Python 3.11+ 与 uv），也可使用 Benchmark 镜像内的脚本和 Paramiko。配置中填写 SSH IP、端口、用户名、密码，以及与 GPU 驱动兼容的 DCGM Exporter 镜像。
 
 ```bash
 cp deploy/gpu/remote.example.yaml deploy/gpu/remote.local.yaml
@@ -74,14 +73,13 @@ chmod 600 deploy/gpu/remote.local.yaml
 uv run --group gpu-deploy python deploy/gpu/remote.py deploy/gpu/remote.local.yaml
 ```
 
-在容器内运行时，将私有 YAML 放入 `/work/config/`，将 Nsight `.deb` 挂载为容器可读路径，
-并把 YAML 的 `nsight_deb` 指向该路径，然后执行：
+在容器内运行时，将私有 YAML 放入 `/work/config/` 后执行以下命令。
 
 ```bash
 python /opt/perf-benchmark/deploy/gpu/remote.py /work/config/remote.yaml
 ```
 
-首次连接核实主机指纹；具体权限、镜像前置条件与采集方式见 [GPU 部署](gpu/README.md)。
+首次连接请核实主机指纹。权限、镜像前置条件和指标验证见 [GPU 部署](gpu/README.md)。
 
 ## 容器内执行测试
 
@@ -193,7 +191,7 @@ docker cp perf-benchmark:/work/results/. deploy/results/run-001/
 Observer 监听容器内 `0.0.0.0` 的动态端口，并公布 `perf-benchmark:<port>`；不将这些动态端口发布给宿主机。
 每个 Observer 使用独立发现文件，退出时撤销自己的注册，平台 Alloy 可以同时发现多个 Run。
 
-统一工作台根地址是 `http://127.0.0.1:8088/`，默认 `#/dashboard`。官方结果入口是 `http://127.0.0.1:8088/#/runs`。Nginx 将 `/` 转给 `results:8088`，将 `/grafana/` 原样转给 `observation:3000`；Grafana 11.6.11 与 Infinity 4.0.0 固定在镜像中。Grafana 使用公开 origin 下的 `/grafana/`，保留登录认证，未启用匿名访问。网关只允许同源 iframe，并支持 Grafana Live WebSocket；固定看板的 Run、请求、Trace 和 Nsight 深导航继续在 iframe 内进行，不增加工作台回链或新标签页。Grafana 不是录取来源。公开列表是 `/grafana/d/perf-runs`，单 Run 看板是 `/grafana/d/perf-run`。
+统一工作台根地址是 `http://127.0.0.1:8088/`，默认 `#/dashboard`。官方结果入口是 `http://127.0.0.1:8088/#/runs`。Nginx 将 `/` 转给 `results:8088`，将 `/grafana/` 原样转给 `observation:3000`。Grafana 11.6.11 与 Infinity 4.0.0 固定在镜像中。Grafana 使用公开 origin 下的 `/grafana/`，通过登录认证访问。网关只允许同源 iframe，并支持 Grafana Live WebSocket。固定看板中的 Run、请求和 Trace 链接在 iframe 内打开。公开列表是 `/grafana/d/perf-runs`，单 Run 看板是 `/grafana/d/perf-run`。
 结果查询服务只对 Docker 网络暴露。标准 `up` 把结果卷以只读方式挂载，包含 SQLite/WAL，并且不会启动压测。`up web-start` 才让 `results` 写 `/work/results` 并从网页启动 Run。Benchmark 与 results 共享 `result-coordination` 卷管理租约及清理互斥；协调文件不是正式结果。Grafana 3000 仅为 Docker 网络内部端口，未发布到宿主机；管理员也从工作台公开 `/grafana/` 入口登录。其他 Observation 端口默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
 
 | 入口 | 宿主机端口 | 档位 |
@@ -221,9 +219,9 @@ bash deploy/observation/deploy.sh stop
 ```
 
 Grafana 的管理员初始密码仅在新数据目录生效，已有数据卷通过 Grafana 管理功能改密。
-Run 列表及总览、请求、客户端、服务与 GPU、诊断页面见 [Run 统一观测](../docs/run-observation.md)。日志/Trace 关联与 Nsight 导入见 [Observation 运维](observation/README.md)。
+Run 列表及总览、请求、客户端、服务与 GPU、诊断页面见 [Run 统一观测](../docs/run-observation.md)。日志与 Trace 关联见 [Observation 运维](observation/README.md)。
 Observation 的数据和资源开销独立于 Benchmark 正式事实；部署在同一主机仍需评估 CPU、内存与 I/O 竞争。
-服务端父子 Span 和请求到 kernel 的精确关联需要推理引擎真实埋点，不能用诊断摘要虚构链路。
+服务端父子 Span 需要推理引擎埋点。
 `config.alloy` 与 `config.minimal.alloy` 的推理引擎 scrape 使用 `metric_name_validation_scheme = "utf8"` 和 `metric_name_escaping_scheme = "allow-utf-8"`，保留服务原生的 `sglang:`、`vllm:` 名称，查询用原名。`up=1` 只说明抓到了目标。这些样本不是客户端 TTFT、ITL 或 SQLite 分位数。
 
 ## 推理服务的 Qwen3.5 tokenizer

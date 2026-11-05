@@ -434,59 +434,30 @@ async def test_trace_export_counts_are_aggregate_and_only_queried_after_run(stor
         assert trace["export_scope"] == "Run 聚合，不能归因单个请求"
 
 
-async def test_delayed_nsight_import_keeps_separate_diagnostic_clock(store, monkeypatch):
+async def test_removed_gpu_capture_endpoint_returns_not_found(store):
     root, _, _, run, _ = store
-    import perf_benchmark.app.results.observation as module
-    monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 50000)
-    import orjson
-    entry = {"diagnostic_id": "capture-1", "benchmark_run_id": run.id, "diagnostic_run_id": "diagnostic-run",
-             "started_unix_ns": (BASE + 100000) * 1_000_000, "finished_unix_ns": (BASE + 110000) * 1_000_000,
-             "kind": "summary", "report": "cuda_gpu_kern_sum", "artifact_url": None}
-    async def loki(request):
-        assert int(request.query["end"]) - int(request.query["start"]) == 7 * 86400 * 1_000_000_000
-        assert int(request.query["end"]) > (BASE + 110000) * 1_000_000
-        return web.json_response({"data": {"result": [{"values": [[str((BASE + 500000) * 1_000_000), orjson.dumps(entry).decode()]]}]}})
-    backend = web.Application()
-    backend.router.add_get("/loki/api/v1/query_range", loki)
-    async with TestServer(backend) as server, TestClient(TestServer(create_app(root, loki_url=str(server.make_url(""))))) as client:
-        data = await (await client.get(f"/api/runs/{run.id}/diagnostics?from={BASE}&to={BASE+1000}")).json()
-        row = data["items"][0]
-        assert row["start_ms"] == BASE + 100000
-        assert row["association"] == "关联诊断 Run（结果库未提供）"
-        assert row["artifact_status"] == "报告链接不可用" and row["diagnostic_url"] is None
-        assert f"from={BASE+100000}" in row["capture_url"]
+    async with TestClient(TestServer(create_app(root))) as client:
+        response = await client.get(f"/api/runs/{run.id}/diagnostics")
+        assert response.status == 404
 
 
-async def test_annotations_keep_only_owned_capture_and_confirmed_trace(store, monkeypatch):
+async def test_annotations_keep_confirmed_trace(store):
     root, _, sink, run, _ = store
-    import perf_benchmark.app.results.observation as module
-    import orjson
-    monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 100)
     await sink.write_run_measurement("observation", {"settings": {"enabled": True, "trace_mode": "observe"}})
     await sink.flush()
     backend = web.Application()
-    async def loki(request):
-        rows = [{"diagnostic_id": str(index), "benchmark_run_id": run.id, "diagnostic_run_id": owner,
-                 "started_unix_ns": (BASE + index * 1000) * 1_000_000,
-                 "finished_unix_ns": (BASE + index * 1000 + 500) * 1_000_000,
-                 "kind": "summary", "report": "cuda_gpu_kern_sum"}
-                for index, owner in enumerate((None, "other-run", run.id))]
-        return web.json_response({"data": {"result": [{"values": [[str(BASE), orjson.dumps(row).decode()] for row in rows]}]}})
+
     async def tempo(request):
         assert run.id in request.query["q"]
         assert request.query["limit"] == "50"
         return web.json_response({"traces": [{"traceID": "a" * 32, "startTimeUnixNano": str((BASE + 3000) * 1_000_000)}]})
-    backend.router.add_get("/loki/api/v1/query_range", loki)
+
     backend.router.add_get("/api/search", tempo)
     async with TestServer(backend) as server, TestClient(TestServer(create_app(
-        root, loki_url=str(server.make_url("")), tempo_url=str(server.make_url("")),
+        root, tempo_url=str(server.make_url("")),
     ))) as client:
         rows = (await (await client.get(f"/api/runs/{run.id}/annotations?diagnostics=true")).json())["items"]
-        assert [(row["time"], row["text"]) for row in rows if row["tags"] == "diagnostic"] == [(BASE + 2000, "Nsight 2")]
         assert [(row["time"], row["text"]) for row in rows if row["tags"] == "trace"] == [(BASE + 3000, "采样 Trace " + "a" * 32)]
-        rows = (await (await client.get(f"/api/runs/{run.id}/diagnostics")).json())["items"]
-        assert rows[0]["association"] == "诊断 Run 未标识"
-        assert rows[0]["diagnostic_url"] is None
 
 
 def test_basic_observer_does_not_import_trace_sdk():

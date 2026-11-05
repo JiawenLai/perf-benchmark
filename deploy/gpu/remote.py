@@ -1,4 +1,4 @@
-"""Password SSH deployment; no benchmark runtime dependency or automatic GPU workload."""
+"""Deploy DCGM Exporter over password SSH."""
 
 import argparse
 import base64
@@ -14,13 +14,12 @@ import paramiko
 import yaml
 
 BASE = Path(__file__).resolve().parent
-FILES = ("dcgm.sh", "dcgm-counters.csv", "nsight.sh", "nsight.Dockerfile", "capture.py", ".dockerignore")
+FILES = ("dcgm.sh", "dcgm-counters.csv")
 
 
 def load_config(path):
     value = yaml.safe_load(path.read_text())
-    required = {"ssh", "runtime", "remote_dir", "gpu_bind_ip", "dcgm_image",
-                "inference_image", "nsight_image", "nsight_deb", "nerdctl_namespace"}
+    required = {"ssh", "runtime", "remote_dir", "gpu_bind_ip", "dcgm_image", "nerdctl_namespace"}
     if not isinstance(value, dict) or set(value) != required:
         raise ValueError("Configuration must contain exactly the fields in remote.example.yaml")
     ssh = value["ssh"]
@@ -43,12 +42,6 @@ def load_config(path):
     remote = PurePosixPath(value["remote_dir"])
     if not remote.is_absolute() or ".." in remote.parts or str(remote) == "/":
         raise ValueError("remote_dir must be an absolute, non-root server directory without ..")
-    deb = Path(value["nsight_deb"]).expanduser()
-    if not deb.is_absolute():
-        deb = path.resolve().parent / deb
-    if deb.suffix != ".deb" or not deb.is_file() or deb.stat().st_size == 0:
-        raise ValueError("nsight_deb must reference an existing, nonempty local .deb")
-    value["nsight_deb"] = deb
     return value
 
 
@@ -110,16 +103,12 @@ def deploy(client, config):
         sftp.get_channel().settimeout(120)
         for name in FILES:
             sftp.put(str(BASE / name), f"{folder}/{name}")
-        sftp.put(str(config["nsight_deb"]), f"{folder}/nsight-systems-cli.deb")
     env = {"NERDCTL_NAMESPACE": config["nerdctl_namespace"],
-           "GPU_BIND_IP": config["gpu_bind_ip"], "DCGM_EXPORTER_IMAGE": config["dcgm_image"],
-           "INFERENCE_IMAGE": config["inference_image"], "NSIGHT_IMAGE": config["nsight_image"]}
-    print("Building Nsight diagnostic image (no inference workload is launched)", flush=True)
-    run(client, ["bash", f"{folder}/nsight.sh", runtime, "build"], env=env)
+           "GPU_BIND_IP": config["gpu_bind_ip"], "DCGM_EXPORTER_IMAGE": config["dcgm_image"]}
     print("Starting DCGM and waiting for actual GPU metric samples", flush=True)
     run(client, ["bash", f"{folder}/dcgm.sh", runtime, "up"], env=env, timeout=900)
     print(f"Deployment complete. DCGM: {config['gpu_bind_ip']}:9400\n"
-          f"Nsight image: {config['nsight_image']}\nRemote scripts: {folder}")
+          f"Remote scripts: {folder}")
 
 
 def main():

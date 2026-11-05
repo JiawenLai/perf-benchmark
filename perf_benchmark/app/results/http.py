@@ -59,7 +59,7 @@ async def health(request):
     return web.json_response({"status": "ready"})
 
 
-def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090", loki_url="http://127.0.0.1:3100", tempo_url="http://127.0.0.1:3200", grafana_url=None):
+def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090", tempo_url="http://127.0.0.1:3200", grafana_url=None):
     from .observation import add_routes
     from .web import add_routes as add_web
 
@@ -73,7 +73,7 @@ def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090"
     app.router.add_get("/health", health)
     app.router.add_get("/api/runs", endpoint)
     app.router.add_get("/api/runs/{run_id}", endpoint)
-    add_routes(app, prometheus_url, loki_url, tempo_url)
+    add_routes(app, prometheus_url, tempo_url)
     app.router.add_get("/api/runs/{run_id}/{operation}", endpoint)
     return app
 

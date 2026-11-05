@@ -10,7 +10,7 @@ import orjson
 
 from perf_benchmark.integrations.diagnostic_queries import get_json
 from .service import SERVICE
-from .projections import DIAGNOSTIC_RETENTION_SECONDS, choice, dashboard, time_range, unix_ms
+from .projections import DIAGNOSTIC_RETENTION_SECONDS, choice, time_range, unix_ms
 
 
 BACKENDS = web.AppKey("diagnostic_backends", dict)
@@ -232,50 +232,6 @@ async def server_trace_evidence(request):
     return web.json_response({"items": [state]})
 
 
-async def diagnostics(request):
-    run_id = request.match_info["run_id"]
-    service = request.app[SERVICE]
-    await service.read(lambda: service.catalog.reader(run_id).run_record(run_id))
-    capture = choice(request.query, "capture")
-    identity = orjson.dumps(run_id).decode()
-    query = '{service_name="perf-nsight",mode="diagnostic"} | json | (benchmark_run_id = ' + identity + ' or diagnostic_run_id = ' + identity + ')'
-    query += ' | diagnostic_id = ' + orjson.dumps(capture).decode() if capture else ' | kind = "summary"'
-    try:
-        async with asyncio.timeout(4):
-            client = request.app[CLIENT]
-            payload = await get_json(client, request.app[BACKENDS]["loki"] + "/loki/api/v1/query_range", {
-                "query": query, "start": str(int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1e9)),
-                "end": str(int(time() * 1e9)), "limit": "1000", "direction": "backward",
-            })
-        entries = [orjson.loads(line) for stream in payload["data"]["result"] for _, line in stream["values"]]
-    except (ClientError, TimeoutError, ValueError, KeyError):
-        return web.json_response({"items": [], "state": "无可用数据：Nsight 诊断后端不可达或响应无效"})
-    rows = []
-    for entry in entries:
-        own_run = entry.get("diagnostic_run_id")
-        start, end = int(entry["started_unix_ns"]) // 1_000_000, int(entry["finished_unix_ns"]) // 1_000_000
-        row = {key: entry.get(key) for key in (
-            "diagnostic_id", "benchmark_run_id", "diagnostic_run_id", "host", "nsys_version",
-            "report", "kind", "availability", "reason", "artifact_url", "rank", "name",
-            "total_ns", "count", "share_percent",
-        )}
-        row.update(start_ms=start, end_ms=end, association="诊断 Run 未标识" if not own_run else "本 Run 采集" if own_run == run_id else "关联诊断 Run")
-        row["artifact_status"] = "外部报告链接（可达性未验证）" if row["artifact_url"] else "报告链接不可用"
-        row["capture_url"] = dashboard("perf-run", own_run or run_id, start, end, capture=entry["diagnostic_id"])
-        row["diagnostic_url"] = None
-        if own_run and own_run != run_id:
-            try:
-                record = await service.read(lambda: service.catalog.reader(own_run).run_record(own_run))
-                row["diagnostic_url"] = dashboard("perf-run", own_run, unix_ms(record.started_at or record.created_at),
-                                                  unix_ms(record.finished_at) if record.finished_at else "now", trial="$__all")
-            except (web.HTTPNotFound, web.HTTPConflict):
-                # Preserve the evidence even when that diagnostic's SQLite is not mounted.
-                row["association"] = "关联诊断 Run（结果库未提供）"
-                row["capture_url"] = dashboard("perf-run", run_id, start, end, capture=entry["diagnostic_id"])
-        rows.append(row)
-    return web.json_response({"items": rows, "state": "已导入" if rows else "未找到保留期内的采集记录", "truncated": len(entries) == 1000})
-
-
 async def annotations(request):
     deadline = monotonic() + 4
     run_id = request.match_info["run_id"]
@@ -291,17 +247,7 @@ async def annotations(request):
         if start:
             items.append({"time": unix_ms(start), "timeEnd": unix_ms(end) if end else int(time() * 1000),
                           "text": name, "tags": "trial" if name != "Run preparation" else "preparation"})
-    async def external_annotations():
-        body = (await diagnostics(request)).body
-        assert isinstance(body, (bytes, bytearray))
-        captures = orjson.loads(body)
-        seen = set()
-        for row in captures["items"]:
-            key = row["diagnostic_id"], row["start_ms"], row["end_ms"]
-            if row["diagnostic_run_id"] == run_id and key not in seen:
-                seen.add(key)
-                items.append({"time": row["start_ms"], "timeEnd": row["end_ms"],
-                              "text": "Nsight " + row["diagnostic_id"], "tags": "diagnostic"})
+    async def trace_annotations():
         _, observation = await service.read(lambda: context(service, run_id))
         settings = observation.get("settings", {})
         if (settings.get("enabled") and settings.get("trace_mode", "benchmark") != "benchmark"
@@ -324,19 +270,18 @@ async def annotations(request):
     if request.query.get("diagnostics") == "true":
         try:
             async with asyncio.timeout(max(.001, deadline - monotonic())):
-                await external_annotations()
+                await trace_annotations()
         except TimeoutError:
             pass  # External diagnostics cannot erase the persisted Run/Trial boundaries.
     return web.json_response({"items": items})
 
 
-def add_routes(app, prometheus_url, loki_url, tempo_url):
+def add_routes(app, prometheus_url, tempo_url):
     from .monitor import monitor
-    app[BACKENDS] = {"prometheus": prometheus_url.rstrip("/"), "loki": loki_url.rstrip("/"), "tempo": tempo_url.rstrip("/")}
+    app[BACKENDS] = {"prometheus": prometheus_url.rstrip("/"), "tempo": tempo_url.rstrip("/")}
     app.cleanup_ctx.append(diagnostic_client)
     app.router.add_get("/api/runs/{run_id}/coverage", coverage)
     app.router.add_get("/api/runs/{run_id}/server-evidence", server_trace_evidence)
-    app.router.add_get("/api/runs/{run_id}/diagnostics", diagnostics)
     app.router.add_get("/api/runs/{run_id}/annotations", annotations)
     app.router.add_get("/api/runs/{run_id}/monitor", monitor)
 

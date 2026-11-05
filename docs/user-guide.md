@@ -12,13 +12,13 @@
 | 生成离线 HTML 报告 | [5. 查看结果](#5-查看结果) | 不需要再连模型 |
 | 在工作台看官方 / 验收数字 | 打开 `:8088` 默认是 Cobalt `#/dashboard`；验收数字在 [5. 查看结果](#5-查看结果) 的 `#/runs`。要在 `:8088` 看到 Mock，见 [7.3](#73-启动平台和工具箱) | 只有发压时需要 |
 | 可选诊断：Grafana、`/grafana/`、`deploy/observation` | [6. Observation 与 Trace](#6-observation-与-trace) | 否 |
-| 连接远程 GPU、DCGM 或 Nsight | [8. GPU 和诊断](#8-gpu-和诊断) | 是 |
+| 部署远程 GPU 的 DCGM 监控 | [8. GPU 和诊断](#8-gpu-和诊断) | 是 |
 
 工具有三个不同的运行部分：
 
 - `perf-benchmark run`：正式发压入口，读取一份 Run YAML。这次 Run 的官方事实写入 SQLite。
 - `perf-benchmark results serve`：承载 React 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`（开始测试、任务中心、结果对比、Docs 和设置，以及八 Stage 流水线）。首页不展示正式分位数；Stage 示意图是流程说明，不是实测结果。官方结果和验收数字仍从任务中心 `http://127.0.0.1:8088/#/runs` 看；单次 Run 是 `#/runs/<run_id>`，请求样本是 `#/runs/<run_id>/requests`。默认命令不发压。只有本机显式加上 `--config-root`，或 Docker 显式 `bash deploy/benchmark/deploy.sh up web-start` 时，`#/control` 才能选择已有 YAML 并启动 CLI。标准 Docker 的 results 服务没有这个参数，不能从网页开跑。见 [5.3](#53-启动只读结果服务) 与 [7.5](#75-执行正式测试)。
-- Observation 平台：可选诊断。默认 `bash deploy/observation/deploy.sh up` 是 **minimal**（Grafana、Prometheus、Tempo、Alloy）。日志、Nsight 导入和 Profile 用 `up full`（再加 Loki、Pyroscope）。浏览器路径是同源 `/grafana/`。官方结果仍是 `http://127.0.0.1:8088/#/runs`，不是 `#/dashboard`，也不是 `/grafana/`。首跑和验收都不启动它。
+- Observation 平台：可选诊断。默认 `bash deploy/observation/deploy.sh up` 是 **minimal**（Grafana、Prometheus、Tempo、Alloy）。日志和 Profile 用 `up full`（再加 Loki、Pyroscope）。浏览器路径是同源 `/grafana/`。官方结果仍是 `http://127.0.0.1:8088/#/runs`，不是 `#/dashboard`，也不是 `/grafana/`。首跑和验收都不启动它。
 
 运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久。验收数字以 SQLite 和工作台为准。Grafana、Trace 和 GPU 数据是独立诊断；没有这些数据，已经提交的官方结果仍然有效。
 
@@ -532,7 +532,7 @@ uv run perf-benchmark results serve \
 
 默认 `bash deploy/observation/deploy.sh up` 只启动 **minimal**：Grafana、Prometheus、Tempo、Alloy。它不启动 Loki、Pyroscope，也不向宿主机发布 3100、4040、9999。健康检查只等待已经启动的进程。minimal 足够查看 Prometheus 指标、Tempo Trace 和同源 `/grafana/`。
 
-日志、Nsight 摘要导入、pprof / Profile SDK 需要 **full**：
+日志、pprof 和 Profile SDK 需要 **full**：
 
 ```bash
 bash deploy/observation/deploy.sh up full
@@ -685,7 +685,7 @@ bash deploy/observation/deploy.sh status
 docker exec perf-observation supervisorctl status
 ```
 
-要看日志、把 Nsight 摘要导入 Loki，或采集 Profile 时，改用 full。它再启动 Loki、Pyroscope，并发布 3100、4040、9999：
+要查看日志或采集 Profile 时，改用 full。它再启动 Loki、Pyroscope，并发布 3100、4040、9999：
 
 ```bash
 bash deploy/observation/deploy.sh up full
@@ -805,7 +805,7 @@ cp deploy/gpu/remote.example.yaml deploy/gpu/remote.local.yaml
 chmod 600 deploy/gpu/remote.local.yaml
 ```
 
-填写 GPU 服务器的 SSH 地址、端口、用户、鉴权、容器运行时、DCGM 镜像和 Nsight 安装包，然后：
+填写 GPU 服务器的 SSH 地址、端口、用户、鉴权、容器运行时和 DCGM 镜像，然后：
 
 ```bash
 uv run --group gpu-deploy python deploy/gpu/remote.py \
@@ -814,11 +814,11 @@ uv run --group gpu-deploy python deploy/gpu/remote.py \
 
 首次连接必须核对主机指纹。密码不应出现在 shell 命令、Run YAML 或 Git 中。
 
-### 8.3 Nsight 的结果边界
+### 8.3 独立 CUDA 诊断
 
-Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTFT/TPOT/E2E 验收混用。原始 `.nsys-rep` 保留在外部 artifact；导入的摘要是诊断关联，不证明单请求到 kernel 的精确因果。
+CUDA kernel 分析使用 `nsys` 在独立诊断窗口采集，随后用 Nsight Systems 查看原始 `.nsys-rep`。正式性能验收使用工作台中的已提交指标。
 
-完成远程配置或开始采集前，再阅读 [GPU 操作细节](../deploy/gpu/README.md)。
+配置 DCGM 之前，请阅读 [GPU 操作细节](../deploy/gpu/README.md)。
 
 ## 9. 日常操作清单
 
@@ -860,7 +860,7 @@ Nsight Systems 是独立诊断 Run，会带来性能扰动，不应与正式 TTF
 
 官方 P50 / P90 / P95 / P99 在 SQLite，任务中心 `http://127.0.0.1:8088/#/runs` 经 ResultReader 显示。默认首页 `#/dashboard` 不展示这些分位数；Stage 示意图是流程说明，不是实测结果。Grafana 面板分位数是 Prometheus `histogram_quantile` 估算，可以和 SQLite 不一致。禁止用面板分位数或首页示意图做验收或门禁。
 
-没有 Docker、诊断端口冲突、没装 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。`/grafana/` 空白只说明可选诊断没起来。minimal 已启动时 `/grafana/` 应能打开；日志、Nsight、Profile 面板显示缺失时，需要 `bash deploy/observation/deploy.sh up full`，不是把缺失记成零。未配置 `grafana_url` 时工作台不挂载诊断 iframe。身份跳转参数见 [6.1](#61-工作台到-grafana-的身份跳转)。详见 [5. 查看结果](#5-查看结果)。
+没有 Docker、诊断端口冲突、没装 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。`/grafana/` 空白只说明可选诊断没起来。minimal 已启动时 `/grafana/` 应能打开；日志和 Profile 面板显示缺失时，需要 `bash deploy/observation/deploy.sh up full`，不是把缺失记成零。未配置 `grafana_url` 时工作台不挂载诊断 iframe。身份跳转参数见 [6.1](#61-工作台到-grafana-的身份跳转)。详见 [5. 查看结果](#5-查看结果)。
 
 ### 为什么 Trace 为空
 
@@ -908,7 +908,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 - 可选诊断：Grafana Run 页面与查询接口：[run-observation.md](run-observation.md)
 - Observation 内部边界：[observation.md](observation.md)
 - Docker 运维细节：[deploy/README.md](../deploy/README.md)
-- GPU/DCGM/Nsight：[deploy/gpu/README.md](../deploy/gpu/README.md)
+- GPU 与 DCGM：[deploy/gpu/README.md](../deploy/gpu/README.md)
 - 离线数据集构造示例：[`examples/corpus/`](../examples/corpus/)；string/tokenid、PrefixLen、
   顺序采样命中率与 `block_size` / `dp_size` 见 [离线负载](offline-workloads.md) 的 `tokenid.yaml`、
   `prefix-hit-rate.yaml`、`prefix-hit-rate-blocks.yaml` 与 `run-prefix.yaml`。opt-in 的

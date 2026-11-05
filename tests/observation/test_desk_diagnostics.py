@@ -303,18 +303,19 @@ async def test_annotations_remaining_deadline_preserves_formal_boundaries(monkey
 
     clock, cancelled = [100.0], asyncio.Event()
     run = SimpleNamespace(preparing_at=iso(BASE), started_at=iso(BASE + 1000), finished_at=iso(BASE + 2000))
+    reads = iter(((run, []), (run, {"settings": {"enabled": True, "trace_mode": "observe"}})))
     async def read(_operation):
-        clock[0] += 3.9
-        return run, []
-    async def slow_diagnostics(_request):
+        clock[0] = 103.9
+        return next(reads)
+    async def slow_tempo_search(_client, _url, _params):
         try:
             await asyncio.Event().wait()
         finally:
             cancelled.set()
     monkeypatch.setattr(module, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(module, "diagnostics", slow_diagnostics)
-    request = SimpleNamespace(app={SERVICE: SimpleNamespace(read=read)}, match_info={"run_id": "run"},
-                              query={"diagnostics": "true"})
+    monkeypatch.setattr(module, "get_json", slow_tempo_search)
+    app = {SERVICE: SimpleNamespace(read=read), module.CLIENT: object(), module.BACKENDS: {"tempo": "http://tempo"}}
+    request = SimpleNamespace(app=app, match_info={"run_id": "run"}, query={"diagnostics": "true"})
     response = await asyncio.wait_for(module.annotations(request), 1)
     assert cancelled.is_set()
     assert json.loads(response.body)["items"] == [{"time": BASE, "timeEnd": BASE + 1000,

@@ -202,7 +202,7 @@ def test_diagnostic_backends_and_result_queries_share_seven_day_retention():
 
 
 @pytest.mark.parametrize("runtime", ["docker", "nerdctl"])
-def test_gpu_launch_uses_selected_runtime_and_preserves_command_arguments(tmp_path, runtime):
+def test_dcgm_launch_uses_selected_runtime_and_waits_for_metrics(tmp_path, runtime):
     binary = tmp_path / runtime
     capture = tmp_path / "argv.jsonl"
     binary.write_text(f"#!{sys.executable}\nimport os,sys,json\n"
@@ -211,34 +211,27 @@ def test_gpu_launch_uses_selected_runtime_and_preserves_command_arguments(tmp_pa
     curl = tmp_path / "curl"
     curl.write_text("#!/bin/sh\nprintf 'DCGM_FI_DEV_GPU_UTIL{gpu=\"0\"} 0\\n'\n")
     curl.chmod(0o755)
-    models = tmp_path / "models with spaces"
-    models.mkdir()
-    reports = tmp_path / "reports with spaces"
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "ARGV_CAPTURE": str(capture),
            "NERDCTL_NAMESPACE": "diagnostics", "DCGM_EXPORTER_IMAGE": "exporter:pinned",
-           "GPU_BIND_IP": "192.0.2.10", "NSIGHT_IMAGE": "nsight:pinned",
-           "BENCHMARK_RUN_ID": "run-123", "MODEL_DIR": str(models), "REPORT_DIR": str(reports),
-           "GPU_DEVICES": "GPU-one,GPU-two"}
-    subprocess.run(["bash", str(DEPLOY / "gpu/dcgm.sh"), runtime, "up"], env=env,
-                   check=True, capture_output=True, text=True, timeout=10)
-    command = ["vllm", "serve", "/models/path with spaces", "--port", "8000"]
-    subprocess.run(["bash", str(DEPLOY / "gpu/nsight.sh"), runtime, "run", *command], env=env,
-                   check=True, capture_output=True, text=True, timeout=10)
-    dcgm, nsight = [json.loads(line) for line in capture.read_text().splitlines()]
+           "GPU_BIND_IP": "192.0.2.10"}
+    completed = subprocess.run(["bash", str(DEPLOY / "gpu/dcgm.sh"), runtime, "up"], env=env,
+                               check=True, capture_output=True, text=True, timeout=10)
+    dcgm = json.loads(capture.read_text())
     prefix = ["--namespace", "diagnostics"] if runtime == "nerdctl" else []
     assert dcgm[:len(prefix) + 1] == [*prefix, "run"]
-    assert nsight[:len(prefix) + 1] == [*prefix, "run"]
     assert dcgm[dcgm.index("--cap-add") + 1] == "SYS_ADMIN"
     assert dcgm[dcgm.index("--gpus") + 1] == "all"
-    assert nsight[nsight.index("--gpus") + 1] == '"device=GPU-one,GPU-two"'
-    assert nsight[-len(command):] == command
-    assert f"type=bind,src={models},dst=/models,readonly" in nsight
-    assert f"type=bind,src={reports},dst=/reports" in nsight
-    assert "--privileged" not in nsight and "--pid" not in nsight
+    assert "--privileged" not in dcgm
+    assert dcgm[dcgm.index("-p") + 1] == "192.0.2.10:9400:9400"
+    counters = DEPLOY / "gpu/dcgm-counters.csv"
+    assert dcgm[dcgm.index("--mount") + 1] == f"type=bind,src={counters},dst=/etc/dcgm-exporter/perf.csv,readonly"
+    assert "exporter:pinned" in dcgm
+    assert completed.stdout == "DCGM ready: 192.0.2.10:9400\n"
 
 
 def test_packaged_dashboard_controls_preserve_query_boundaries():
-    dashboard = json.loads((DEPLOY / "observation/overview.json").read_text())
+    dashboard_text = (DEPLOY / "observation/overview.json").read_text()
+    dashboard = json.loads(dashboard_text)
 
     def flatten(panels):
         for panel in panels:
@@ -247,6 +240,8 @@ def test_packaged_dashboard_controls_preserve_query_boundaries():
 
     panels = {panel["id"]: panel for panel in flatten(dashboard["panels"])}
     variables = {item["name"]: item for item in dashboard["templating"]["list"]}
+    linked_variables = set(re.findall(r"\$\{(\w+):queryparam\}", dashboard_text))
+    assert linked_variables <= variables.keys()
     for panel_id, prefix in ((75, "request"), (81, "attempt")):
         panel = panels[panel_id]
         pagination = panel["options"]["tables"][0]["pagination"]
@@ -266,7 +261,7 @@ def test_packaged_dashboard_controls_preserve_query_boundaries():
     assert all(table["pagination"]["mode"] == "client" for table in stats["options"]["tables"])
     assert "request_offset" not in str(stats["targets"])
     assert "attempt_offset" not in str(stats["targets"])
-    assert not {"page", "attempt_page", "result_view"}.intersection(variables)
+    assert not {"page", "attempt_page", "result_view", "capture"}.intersection(variables)
     for name in ("result_window", "result_statistic", "group_dimension", "mean_scope"):
         assert variables[name]["hide"] == 2
         assert any(panel.get("type") == "volkovlabs-variable-panel"
@@ -409,7 +404,6 @@ def test_minimal_profile_omits_loki_pyroscope_ports_processes_and_datasources():
     assert "缺失" in described["Benchmark logs · 仅 full 档 Loki"]
     assert "不把缺失填成零" in described["Benchmark logs · 仅 full 档 Loki"]
     assert "缺失" in described["Alloy CPU profile · 仅 full 档 Pyroscope"]
-    assert "不是零时长" in described["所选 Capture · CUDA 摘要（累计时长，不是墙钟利用率）"]
     assert ObservationSettings().enabled is False
 
 

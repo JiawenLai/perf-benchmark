@@ -111,7 +111,6 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8088)
     serve.add_argument("--prometheus-url", default="http://127.0.0.1:9090")
-    serve.add_argument("--loki-url", default="http://127.0.0.1:3100")
     serve.add_argument("--tempo-url", default="http://127.0.0.1:3200")
     serve.add_argument("--grafana-url", help="Browser-visible Grafana URL for diagnostic navigation")
     dataset = commands.add_parser("dataset")
@@ -248,7 +247,7 @@ def console_main(argv: list[str] | None = None) -> int:
                 return 0
             from perf_benchmark.app.results import serve
 
-            serve(args.root, args.host, args.port, config_root=args.config_root, prometheus_url=args.prometheus_url, loki_url=args.loki_url, tempo_url=args.tempo_url, grafana_url=args.grafana_url)
+            serve(args.root, args.host, args.port, config_root=args.config_root, prometheus_url=args.prometheus_url, tempo_url=args.tempo_url, grafana_url=args.grafana_url)
             return 0
         if args.command == "dataset":
             if args.dataset_command == "inspect":

@@ -264,13 +264,8 @@ Results 服务复用有界 HTTP 连接池（总计 12、单来源 12），操作
 
 ## 推理引擎接入与验证界限
 
-DCGM 与独立 Nsight Systems 诊断的 Docker/nerdctl 部署见 [GPU 部署](../deploy/gpu/README.md)。
-`python -m perf_benchmark.app.nsight` 校验采集元数据与官方 stats CSV，向 Loki 写入有界摘要，
-由同一 Grafana 的 Run 诊断看板展示。它是离线具体集成，不经过 Observer 或写入 Run SQLite。
-原始报告保留为外部 artifact；摘要按 Run/host/时间窗关联，不伪造服务端 Span 或 kernel 因果关系。
-Nsight Compute 报告不在该导入契约内。
-
-看板的“诊断开始 / 结束”来自元数据 `started_unix_ns` / `finished_unix_ns`，表示诊断生命周期，可能包含启动、初始化、采集和后处理，不能当作实际 GPU collection 区间或 Run 正式测量窗口。实际采集边界以原始报告及专用采集元数据为准，Run 时间以 SQLite 事实为准。Loki 事件时间使用 `imported_unix_ns`（导入时刻），诊断起止仍作为独立字段保留；按导入时刻查询不会改变这些边界。
+DCGM 基础 GPU 遥测的 Docker/nerdctl 部署见 [GPU 部署](../deploy/gpu/README.md)。
+CUDA kernel 诊断由环境所有者使用 `nsys` 独立采集，并在 Nsight Systems 中查看原始时间线。
 
 当前本地只有 Ollama。vLLM/SGLang 预留 `http://<ip>:<port>/metrics`，默认 targets/engines.json 为 []。
 Alloy 使用原生 Prometheus scrape，不从这些指标反推服务端 Span，不改 vLLM/SGLang Scheduler/Batch/GPU 埋点。

@@ -25,7 +25,7 @@
 <div id="chart" class="chart"></div><div id="groups" class="table-wrap"></div></section>
 <section id="timeline"><h2>已保存的趋势</h2><div id="timeline-table" class="table-wrap"></div></section>
 <section id="requests"><h2>请求详情</h2><p>完整请求与全部 Attempt 保存在结果数据库中；此 HTML 不嵌入请求明细。</p><p>结果数据库：<code>{{ database }}</code></p><p>使用 <code>perf-benchmark results serve --root 数据库所在目录</code> 查看结果服务启动方法，再通过结果页面或 <code>perf-benchmark tui --url 服务地址</code> 按需分页查看。本报告不会自动启动服务。</p></section>
-<section id="evidence"><h2>同期服务与 GPU 证据</h2><p id="time-range"></p><div id="targets"></div><div id="external-links"></div><p class="note">服务 /metrics 与 DCGM 属于外部诊断证据。共享服务可能包含其他流量；Run 标签表示关联，不表示独占。未查询外部系统时，版本和数据覆盖情况为未验证。DCGM 基础遥测以 5 秒粒度采集，不能解释单请求的 GPU 内部时间线。</p><p>请求 Trace 保留 W3C 关联，但采样或引擎未开启 tracing 时可能没有 Span。Nsight 原始报告由环境所有者维护，应联合来源 Run、诊断 Run、采集 ID、节点/GPU 与时间窗进行核对。本报告不自动判定根因。</p></section>
+<section id="evidence"><h2>同期服务与 GPU 证据</h2><p id="time-range"></p><div id="targets"></div><div id="external-links"></div><p class="note">服务 /metrics 与 DCGM 属于外部诊断证据。共享服务可能包含其他流量；Run 标签表示关联，不表示独占。未查询外部系统时，版本和数据覆盖情况为未验证。DCGM 基础遥测以 5 秒粒度采集，不能解释单请求的 GPU 内部时间线。</p><p>请求 Trace 保留 W3C 关联，但采样或引擎未开启 tracing 时可能没有 Span。本报告不自动判定根因。</p></section>
 </main>
 <script>
 'use strict';

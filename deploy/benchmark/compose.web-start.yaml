@@ -5,7 +5,7 @@ services:
     environment:
       PERF_TARGET_API_KEY: ${PERF_TARGET_API_KEY:-}
     command: ["perf-benchmark", "results", "serve", "--root", "/work/results", "--host", "0.0.0.0",
-              "--prometheus-url", "http://observation:9090", "--loki-url", "http://observation:3100",
+              "--prometheus-url", "http://observation:9090",
               "--tempo-url", "http://observation:3200", "--grafana-url", "${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:8088}/grafana",
               "--config-root", "/work/config"]
     # Compose appends volume entries. !override replaces workspace:/work:ro

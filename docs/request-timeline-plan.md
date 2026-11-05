@@ -1,5 +1,7 @@
 # 请求诊断时间线实施计划
 
+2026-11-05 范围更新。本文中的平台 Nsight 报告入口已移除，CUDA 诊断使用独立 `nsys` 和 Nsight Systems。当前操作见 [Observation 说明](observation.md#推理引擎接入与验证界限)。
+
 ## 已确认范围
 
 在 Grafana 的 Run 页面增加多请求共用时间轴的诊断展示，支持共享时间框选、请求重叠、

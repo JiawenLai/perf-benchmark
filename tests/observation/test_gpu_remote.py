@@ -23,18 +23,20 @@ spec.loader.exec_module(remote)
 @pytest.fixture
 def config_file(tmp_path):
     data = yaml.safe_load((ROOT / "deploy/gpu/remote.example.yaml").read_text())
+    assert set(data) == {
+        "ssh", "runtime", "remote_dir", "gpu_bind_ip", "dcgm_image", "nerdctl_namespace",
+    }
     data["ssh"]["password"] = "secret$(do-not-run)'"
-    data["nsight_deb"] = "cli.deb"
-    (tmp_path / "cli.deb").write_bytes(b"fixture")
     path = tmp_path / "remote.local.yaml"
     path.write_text(yaml.safe_dump(data))
     path.chmod(0o600)
     return path
 
 
-def test_secret_config_permissions_and_relative_package(config_file):
+def test_dcgm_config_and_secret_permissions(config_file):
     value = remote.load_config(config_file)
-    assert value["nsight_deb"] == config_file.parent / "cli.deb"
+    assert value["runtime"] == "nerdctl"
+    assert value["dcgm_image"] == yaml.safe_load(config_file.read_text())["dcgm_image"]
     config_file.chmod(0o644)
     with pytest.raises(ValueError, match="chmod 600"):
         remote.load_config(config_file)
@@ -50,28 +52,28 @@ def test_invalid_deployment_config(config_file, field, value):
         remote.load_config(config_file)
 
 
-@pytest.mark.parametrize("fail_build", [False, True])
-def test_upload_allowlist_build_before_dcgm_and_failure_stops(config_file, monkeypatch, fail_build):
+@pytest.mark.parametrize("fail_up", [False, True])
+def test_upload_allowlist_and_dcgm_start_failure(config_file, monkeypatch, fail_up):
     config = remote.load_config(config_file)
     calls = []
 
     def run(client, argv, **kwargs):
         calls.append((argv, kwargs))
-        if fail_build and argv[-1] == "build":
-            raise RuntimeError("build failed")
+        if fail_up and argv[-1] == "up":
+            raise RuntimeError("start failed")
 
     monkeypatch.setattr(remote, "run", run)
     client = MagicMock()
-    if fail_build:
-        with pytest.raises(RuntimeError, match="build failed"):
+    if fail_up:
+        with pytest.raises(RuntimeError, match="start failed"):
             remote.deploy(client, config)
     else:
         remote.deploy(client, config)
     uploads = client.open_sftp.return_value.__enter__.return_value.put.call_args_list
-    assert {Path(c.args[0]).name for c in uploads} == {*remote.FILES, "cli.deb"}
+    assert [Path(c.args[0]).name for c in uploads] == ["dcgm.sh", "dcgm-counters.csv"]
     assert not any("local.yaml" in str(c) for c in uploads)
     assert config["ssh"]["password"] not in str(calls) + str(uploads)
-    assert [c[0][-1] for c in calls[2:]] == (["build"] if fail_build else ["build", "up"])
+    assert [c[0][-1] for c in calls[2:]] == ["up"]
     assert "--namespace default info" in calls[0][0][-1]
 
 
@@ -137,8 +139,8 @@ def test_real_ssh_password_transport_drains_output_and_quotes_arguments(capfdbin
             client.get_host_keys().add(f"[127.0.0.1]:{port}", "ssh-rsa", host_key)
             client.connect("127.0.0.1", port=port, username="gpu", password=expected_password,
                            look_for_keys=False, allow_agent=False, timeout=10)
-            argv = ["bash", "/dir with spaces/nsight.sh", "docker", "build"]
-            env = {"INFERENCE_IMAGE": "image:tag; $(touch /never)"}
+            argv = ["bash", "/dir with spaces/dcgm.sh", "docker", "up"]
+            env = {"DCGM_EXPORTER_IMAGE": "image:tag; $(touch /never)"}
             if exit_code:
                 with pytest.raises(RuntimeError, match="exit 7"):
                     remote.run(client, argv, env=env, timeout=10)
@@ -146,6 +148,6 @@ def test_real_ssh_password_transport_drains_output_and_quotes_arguments(capfdbin
                 remote.run(client, argv, env=env, timeout=10)
         client_finished.set()
         future.result(timeout=10)
-    assert shlex.split(captured[0]) == ["env", "INFERENCE_IMAGE=" + env["INFERENCE_IMAGE"], *argv]
+    assert shlex.split(captured[0]) == ["env", "DCGM_EXPORTER_IMAGE=" + env["DCGM_EXPORTER_IMAGE"], *argv]
     assert expected_password not in captured[0]
     assert capfdbinary.readouterr().out == b"x" * 3_000_000

@@ -40,7 +40,7 @@ case "${1:-up}" in
     "${compose[@]}" up -d --build --wait --wait-timeout 180
     echo "Observation ${profile} ready; Grafana diagnostics use $WORKBENCH_PUBLIC_URL/grafana/ after starting Benchmark"
     if [[ "$profile" == "minimal" ]]; then
-      echo "Loki and Pyroscope are not started; host ports 3100, 4040, and 9999 are not published. For logs, Nsight import, or profiles: bash deploy/observation/deploy.sh up full"
+      echo "Loki and Pyroscope are not started; host ports 3100, 4040, and 9999 are not published. For logs or profiles: bash deploy/observation/deploy.sh up full"
     fi
     ;;
   build) compose_for minimal; "${compose[@]}" build ;;

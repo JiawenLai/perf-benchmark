@@ -33,9 +33,8 @@ const SECTIONS = [
   ["client", "工具自身"],
   ["logs", "日志"],
   ["profiling", "CPU 分析"],
-  ["nsight", "Nsight"],
 ] as const;
-const PANELS: Record<string, number> = { logs: 95, profiling: 96, nsight: 85 };
+const PANELS: Record<string, number> = { logs: 95, profiling: 96 };
 
 function AdvancedDiagnostics({
   url,

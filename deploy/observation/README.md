@@ -10,7 +10,7 @@ bash deploy/observation/deploy.sh up
 
 minimal 只启动 Grafana、Prometheus、Tempo、Alloy。健康检查和 `up --wait` 只等待这四个进程。它不启动 Loki、Pyroscope，也不向宿主机发布 3100、4040、9999。指标、Trace 和 `/grafana/` 用这一档就够。
 
-日志、Nsight 摘要导入、pprof / Profile SDK 用 **full**。同一个容器、同一份镜像、同一个数据卷，再启动 Loki 与 Pyroscope，并发布对应端口。六进程行为与原先的完整诊断栈一致：
+日志、pprof 和 Profile SDK 用 **full**。在同一个容器内额外启动 Loki 与 Pyroscope，并发布对应端口。两个档位共用同一份镜像和数据卷。
 
 ```bash
 bash deploy/observation/deploy.sh up full
@@ -20,7 +20,6 @@ bash deploy/observation/deploy.sh up full
 | --- | --- |
 | Prometheus 指标、Tempo Trace、Grafana 看板 | minimal |
 | Benchmark 日志或 OTLP logs | full |
-| Nsight 摘要导入 Loki，并在看板筛选 | full |
 | pprof、Profile SDK（9999）或 Alloy CPU profile | full |
 
 minimal 下 `/grafana/` 可以打开。依赖 Loki 或 Pyroscope 的面板显示缺失，不把缺失填成零。Observation 未启动或只有 minimal 时，`:8088/#/runs` 上的官方结果仍然可读。
@@ -53,14 +52,11 @@ Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录
 | Pyroscope | <host-ip>:4040 | 仅 full |
 | Profile SDK 接收端 | http://<host-ip>:9999 | 仅 full |
 
-在工作台内切换 “监控与排查”。公开 `/grafana/d/perf-runs` 是 Run 列表。单 Run 看板是 `/grafana/d/perf-run`，按顺序包含测试结果、推理服务、GPU 与互联、Nsight 分析、压测客户端。镜像里就是这两张看板。登录和固定看板深导航保持在同一页面，管理员也使用公开 `/grafana/` 入口。详见 [Run 统一观测](../../docs/run-observation.md)及[工作台说明](../../docs/workbench.md)。CPU 的 100% 是一核；benchmark_total 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失，不填零。服务端原始 metrics、Profile 和客户端正式结果不能混成同一指标公式。
+在工作台内切换 “监控与排查”。公开 `/grafana/d/perf-runs` 是 Run 列表。单 Run 看板是 `/grafana/d/perf-run`，按顺序包含测试结果、推理服务、GPU 与互联、压测客户端。登录和固定看板深导航保持在同一页面，管理员也使用公开 `/grafana/` 入口。CPU 的 100% 表示使用一核。`benchmark_total` 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失。服务端原始 metrics、Profile 和客户端正式结果使用各自的指标口径。详见 [Run 统一观测](../../docs/run-observation.md)及[工作台说明](../../docs/workbench.md)。
 
 推理引擎 scrape（`config.alloy` 与 `config.minimal.alloy` 的 `prometheus.scrape "engines"`）使用 `metric_name_validation_scheme = "utf8"` 和 `metric_name_escaping_scheme = "allow-utf-8"`，保留服务原生的 `sglang:`、`vllm:` 名称，查询用原名。`up=1` 只说明抓到了目标，不把这些样本写成客户端 TTFT、ITL 或 SQLite 分位数。
 
-DCGM 与 Nsight Systems 的 Docker/nerdctl 诊断入口见 [GPU 部署](../gpu/README.md)。
-Nsight 摘要通过离线导入器写入现有 Loki，原始报告以外部 artifact 链接展示，不使用 `targets.profiles`。
-Nsight 看板按导入时间查询、按关联 Run/diagnostic ID 前缀筛选；采集时间及版本在记录中显示。
-当前为 Run/host/时间窗关联，尚不提供请求到 kernel 的自动归因。
+Docker 和 nerdctl 的 DCGM Exporter 入口见 [GPU 部署](../gpu/README.md)。
 
 ## 自动发现生命周期
 
@@ -114,7 +110,7 @@ Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU �
 |---|---|---|
 | Prometheus | 客户端/服务/GPU指标和诊断计数 | supervisord.conf 的 `--storage.tsdb.retention.time=168h` |
 | Tempo | 采样请求Span和输出事件 | tempo.yaml 的 `compactor.compaction.block_retention: 168h` |
-| Loki | 日志、Nsight导入概要 | loki.yaml 的 `limits_config.retention_period: 168h`，保留开启的compactor |
+| Loki | 日志 | loki.yaml 的 `limits_config.retention_period: 168h`，保留开启的 compactor |
 | Pyroscope 2.2.0 | CPU等Profile | pyroscope.yaml 的 `limits.retention_period: 168h` |
 
 Loki 的 `schema_config.configs[].index.period: 24h` 是TSDB索引粒度，必须保持，不是日志保留时间。Pyroscope 2.2.0 的v2保留配置由metastore执行；未配置时其源码默认31天，现在明确收敛为7天，部署后超过此期的Profile会进入清理。不是使用旧v1的compactor保留参数。
@@ -139,4 +135,4 @@ targets 会撤销，但后端数据按自身保留策略过期。清理按block/
 
 请求 Trace 默认使用 `observation.trace_mode: benchmark`。日常采样使用 `observe`；完整请求诊断使用 `debug`。基础指标和 SQLite 查询不依赖 Trace 模式。`trace_export: false` 用于禁用 OTLP 导出的开销校准。
 
-Grafana 只保留 Run 列表与 Run 单页。五个来源分区、完整统计与均值口径表、10 秒已提交时间桶和统计切换，见 [Run 统一观测](../../docs/run-observation.md#单页五个来源分区与已提交时间桶)。
+Grafana 只保留 Run 列表与 Run 单页。四个来源分区、完整统计与均值口径表、10 秒已提交时间桶和统计切换，见 [Run 统一观测](../../docs/run-observation.md#单页四个来源分区与已提交时间桶)。

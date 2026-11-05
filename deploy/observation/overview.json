@@ -189,18 +189,6 @@
         "multi": false
       },
       {
-        "name": "capture",
-        "label": "Nsight capture ID",
-        "type": "textbox",
-        "query": "",
-        "current": {
-          "text": "",
-          "value": ""
-        },
-        "hide": 2,
-        "skipUrlSync": false
-      },
-      {
         "name": "timeline_page",
         "label": "时间线页码",
         "type": "textbox",
@@ -687,7 +675,7 @@
           "links": [
             {
               "title": "ttft · 查看10秒桶区间与样本数",
-              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=ttft&viewPanel=128",
+              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=ttft&viewPanel=128",
               "targetBlank": false
             }
           ]
@@ -794,7 +782,7 @@
           "links": [
             {
               "title": "tpot · 查看10秒桶区间与样本数",
-              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=tpot&viewPanel=128",
+              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=tpot&viewPanel=128",
               "targetBlank": false
             }
           ]
@@ -901,7 +889,7 @@
           "links": [
             {
               "title": "e2e · 查看10秒桶区间与样本数",
-              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=e2e&viewPanel=128",
+              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=e2e&viewPanel=128",
               "targetBlank": false
             }
           ]
@@ -1008,17 +996,17 @@
           "links": [
             {
               "title": "workload_total · 查看10秒桶区间与样本数",
-              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=workload_total&viewPanel=128",
+              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=workload_total&viewPanel=128",
               "targetBlank": false
             },
             {
               "title": "workload_prompt · 查看10秒桶区间与样本数",
-              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=workload_prompt&viewPanel=128",
+              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=workload_prompt&viewPanel=128",
               "targetBlank": false
             },
             {
               "title": "workload_completion · 查看10秒桶区间与样本数",
-              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=workload_completion&viewPanel=128",
+              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=workload_completion&viewPanel=128",
               "targetBlank": false
             }
           ]
@@ -1237,7 +1225,7 @@
           "links": [
             {
               "title": "prefill_throughput · 查看10秒桶区间与样本数",
-              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=prefill_throughput&viewPanel=128",
+              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=prefill_throughput&viewPanel=128",
               "targetBlank": false
             }
           ]
@@ -1344,7 +1332,7 @@
           "links": [
             {
               "title": "decode_throughput · 查看10秒桶区间与样本数",
-              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=decode_throughput&viewPanel=128",
+              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=decode_throughput&viewPanel=128",
               "targetBlank": false
             }
           ]
@@ -1451,7 +1439,7 @@
           "links": [
             {
               "title": "actual_in_flight_concurrency · 查看10秒桶区间与样本数",
-              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=actual_in_flight_concurrency&viewPanel=128",
+              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=actual_in_flight_concurrency&viewPanel=128",
               "targetBlank": false
             }
           ]
@@ -1558,7 +1546,7 @@
           "links": [
             {
               "title": "itl · 查看10秒桶区间与样本数",
-              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=itl&viewPanel=128",
+              "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=itl&viewPanel=128",
               "targetBlank": false
             }
           ]
@@ -9079,12 +9067,12 @@
               "links": [
                 {
                   "title": "input_tokens · 查看10秒桶区间与样本数",
-                  "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=input_tokens&viewPanel=128",
+                  "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=input_tokens&viewPanel=128",
                   "targetBlank": false
                 },
                 {
                   "title": "output_tokens · 查看10秒桶区间与样本数",
-                  "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=output_tokens&viewPanel=128",
+                  "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=output_tokens&viewPanel=128",
                   "targetBlank": false
                 }
               ]
@@ -9247,7 +9235,7 @@
               "links": [
                 {
                   "title": "output_tokens_per_event_estimate · 查看10秒桶区间与样本数",
-                  "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=output_tokens_per_event_estimate&viewPanel=128",
+                  "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=output_tokens_per_event_estimate&viewPanel=128",
                   "targetBlank": false
                 }
               ]
@@ -9354,7 +9342,7 @@
               "links": [
                 {
                   "title": "speculative_acceptance_proxy · 查看10秒桶区间与样本数",
-                  "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${capture:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=speculative_acceptance_proxy&viewPanel=128",
+                  "url": "/d/perf-run?${__url_time_range}&${run:queryparam}&${trial:queryparam}&${statistics:queryparam}&${status:queryparam}&${turn_id:queryparam}&${selected_turn:queryparam}&${instance:queryparam}&${gpu:queryparam}&${timeline_page:queryparam}&${result_window:queryparam}&${result_statistic:queryparam}&${group_dimension:queryparam}&${request_offset:queryparam}&${request_size:queryparam}&${attempt_offset:queryparam}&${attempt_size:queryparam}&${mean_scope:queryparam}&${output_page:queryparam}&var-bucket_metric=speculative_acceptance_proxy&viewPanel=128",
                   "targetBlank": false
                 }
               ]
@@ -14229,416 +14217,13 @@
       }
     },
     {
-      "id": 110,
-      "type": "row",
-      "title": "4 · Nsight 分析 · 独立诊断采集",
-      "collapsed": true,
-      "gridPos": {
-        "x": 0,
-        "y": 143,
-        "w": 24,
-        "h": 1
-      },
-      "panels": [
-        {
-          "id": 85,
-          "title": "Nsight · 采集记录与关联诊断 Run",
-          "type": "table",
-          "gridPos": {
-            "x": 0,
-            "y": 144,
-            "w": 24,
-            "h": 10
-          },
-          "description": "点击 Capture ID 在本页选择采集。关联诊断 Run 的时间与负载独立，不声称与当前请求逐条对应。Loki 未启动时本表无记录，表示缺失，不是零条 kernel。",
-          "fieldConfig": {
-            "defaults": {
-              "noValue": "无可用数据"
-            },
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "capture_url"
-                },
-                "properties": [
-                  {
-                    "id": "custom.hidden",
-                    "value": true
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "diagnostic_url"
-                },
-                "properties": [
-                  {
-                    "id": "custom.hidden",
-                    "value": true
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Capture ID"
-                },
-                "properties": [
-                  {
-                    "id": "links",
-                    "value": [
-                      {
-                        "title": "打开",
-                        "url": "${__data.fields.capture_url:raw}&timezone=${__timezone}",
-                        "targetBlank": false
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "诊断 Run"
-                },
-                "properties": [
-                  {
-                    "id": "links",
-                    "value": [
-                      {
-                        "title": "打开",
-                        "url": "${__data.fields.diagnostic_url:raw}&timezone=${__timezone}",
-                        "targetBlank": false
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "原始报告"
-                },
-                "properties": [
-                  {
-                    "id": "links",
-                    "value": [
-                      {
-                        "title": "打开",
-                        "url": "${__value.raw:raw}",
-                        "targetBlank": true
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "benchmark-results"
-          },
-          "targets": [
-            {
-              "refId": "A",
-              "datasource": {
-                "type": "yesoreyeram-infinity-datasource",
-                "uid": "benchmark-results"
-              },
-              "type": "json",
-              "source": "url",
-              "parser": "backend",
-              "format": "table",
-              "url": "http://results:8088/api/runs/${run:percentencode}/diagnostics",
-              "url_options": {
-                "method": "GET",
-                "params": []
-              },
-              "root_selector": "$.items",
-              "columns": [
-                {
-                  "selector": "association",
-                  "text": "关联",
-                  "type": "string"
-                },
-                {
-                  "selector": "diagnostic_id",
-                  "text": "Capture ID",
-                  "type": "string"
-                },
-                {
-                  "selector": "diagnostic_run_id",
-                  "text": "诊断 Run",
-                  "type": "string"
-                },
-                {
-                  "selector": "report",
-                  "text": "报告",
-                  "type": "string"
-                },
-                {
-                  "selector": "start_ms",
-                  "text": "诊断开始",
-                  "type": "timestamp_epoch"
-                },
-                {
-                  "selector": "end_ms",
-                  "text": "诊断结束",
-                  "type": "timestamp_epoch"
-                },
-                {
-                  "selector": "availability",
-                  "text": "可用性",
-                  "type": "string"
-                },
-                {
-                  "selector": "reason",
-                  "text": "原因",
-                  "type": "string"
-                },
-                {
-                  "selector": "artifact_url",
-                  "text": "原始报告",
-                  "type": "string"
-                },
-                {
-                  "selector": "artifact_status",
-                  "text": "报告状态",
-                  "type": "string"
-                },
-                {
-                  "selector": "capture_url",
-                  "text": "capture_url",
-                  "type": "string"
-                },
-                {
-                  "selector": "diagnostic_url",
-                  "text": "diagnostic_url",
-                  "type": "string"
-                }
-              ],
-              "pagination_mode": "none"
-            }
-          ],
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false
-            }
-          },
-          "transformations": [
-            {
-              "id": "organize",
-              "options": {
-                "indexByName": {
-                  "关联": 0,
-                  "Capture ID": 1,
-                  "诊断 Run": 2,
-                  "报告": 3,
-                  "诊断开始": 4,
-                  "诊断结束": 5,
-                  "可用性": 6,
-                  "原因": 7,
-                  "原始报告": 8,
-                  "报告状态": 9,
-                  "capture_url": 10,
-                  "diagnostic_url": 11
-                }
-              }
-            }
-          ]
-        },
-        {
-          "id": 86,
-          "title": "Nsight 数据状态",
-          "type": "table",
-          "gridPos": {
-            "x": 0,
-            "y": 154,
-            "w": 24,
-            "h": 3
-          },
-          "description": "摘要在 Loki。minimal 未启动 Loki 时状态为诊断后端不可达，表示缺失，不把时长填成零。Nsight 导入需要 full。",
-          "fieldConfig": {
-            "defaults": {
-              "noValue": "无可用数据"
-            },
-            "overrides": []
-          },
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "benchmark-results"
-          },
-          "targets": [
-            {
-              "refId": "A",
-              "datasource": {
-                "type": "yesoreyeram-infinity-datasource",
-                "uid": "benchmark-results"
-              },
-              "type": "json",
-              "source": "url",
-              "parser": "backend",
-              "format": "table",
-              "url": "http://results:8088/api/runs/${run:percentencode}/diagnostics",
-              "url_options": {
-                "method": "GET",
-                "params": [
-                  {
-                    "key": "capture",
-                    "value": "${capture}"
-                  }
-                ]
-              },
-              "root_selector": "$map([$],function($r){{\"state\":$r.state,\"truncated\":$r.truncated}})",
-              "columns": [
-                {
-                  "selector": "state",
-                  "text": "状态",
-                  "type": "string"
-                },
-                {
-                  "selector": "truncated",
-                  "text": "记录已截断",
-                  "type": "boolean"
-                }
-              ],
-              "pagination_mode": "none"
-            }
-          ],
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false
-            }
-          },
-          "transformations": [
-            {
-              "id": "organize",
-              "options": {
-                "indexByName": {
-                  "状态": 0,
-                  "记录已截断": 1
-                }
-              }
-            }
-          ]
-        },
-        {
-          "id": 87,
-          "title": "所选 Capture · CUDA 摘要（累计时长，不是墙钟利用率）",
-          "type": "table",
-          "gridPos": {
-            "x": 0,
-            "y": 157,
-            "w": 24,
-            "h": 10
-          },
-          "description": "累计时长来自已导入的 Loki 摘要。上一块状态为不可达时，空表是缺失，不是零时长。",
-          "fieldConfig": {
-            "defaults": {
-              "noValue": "无可用数据"
-            },
-            "overrides": []
-          },
-          "datasource": {
-            "type": "yesoreyeram-infinity-datasource",
-            "uid": "benchmark-results"
-          },
-          "targets": [
-            {
-              "refId": "A",
-              "datasource": {
-                "type": "yesoreyeram-infinity-datasource",
-                "uid": "benchmark-results"
-              },
-              "type": "json",
-              "source": "url",
-              "parser": "backend",
-              "format": "table",
-              "url": "http://results:8088/api/runs/${run:percentencode}/diagnostics",
-              "url_options": {
-                "method": "GET",
-                "params": [
-                  {
-                    "key": "capture",
-                    "value": "${capture}"
-                  }
-                ]
-              },
-              "root_selector": "($rows := $.items[kind=\"entry\"]; $exists($rows) ? $rows : [])",
-              "columns": [
-                {
-                  "selector": "report",
-                  "text": "报告",
-                  "type": "string"
-                },
-                {
-                  "selector": "rank",
-                  "text": "排名",
-                  "type": "number"
-                },
-                {
-                  "selector": "name",
-                  "text": "名称",
-                  "type": "string"
-                },
-                {
-                  "selector": "total_ns",
-                  "text": "累计时长 (ns)",
-                  "type": "string"
-                },
-                {
-                  "selector": "count",
-                  "text": "次数",
-                  "type": "number"
-                },
-                {
-                  "selector": "share_percent",
-                  "text": "该摘要时长占比 (%)",
-                  "type": "number"
-                }
-              ],
-              "pagination_mode": "none"
-            }
-          ],
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm",
-            "footer": {
-              "show": false
-            }
-          },
-          "transformations": [
-            {
-              "id": "organize",
-              "options": {
-                "indexByName": {
-                  "报告": 0,
-                  "排名": 1,
-                  "名称": 2,
-                  "累计时长 (ns)": 3,
-                  "次数": 4,
-                  "该摘要时长占比 (%)": 5
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": 109,
       "type": "row",
-      "title": "5 · 压测客户端",
+      "title": "4 · 压测客户端",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 144,
+        "y": 143,
         "w": 24,
         "h": 1
       },
@@ -14650,7 +14235,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 145,
+        "y": 144,
         "w": 12,
         "h": 8
       },
@@ -14704,7 +14289,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 145,
+        "y": 144,
         "w": 12,
         "h": 8
       },
@@ -14758,7 +14343,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 153,
+        "y": 152,
         "w": 12,
         "h": 8
       },
@@ -14812,7 +14397,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 153,
+        "y": 152,
         "w": 12,
         "h": 8
       },
@@ -14866,7 +14451,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 161,
+        "y": 160,
         "w": 12,
         "h": 8
       },
@@ -14920,7 +14505,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 161,
+        "y": 160,
         "w": 12,
         "h": 8
       },
@@ -14971,11 +14556,11 @@
     {
       "id": 90,
       "type": "row",
-      "title": "5.1 · 客户端生命周期、持久化与采集状态",
+      "title": "4.1 · 客户端生命周期、持久化与采集状态",
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 169,
+        "y": 168,
         "w": 24,
         "h": 1
       },
@@ -14986,7 +14571,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 170,
+            "y": 169,
             "w": 24,
             "h": 10
           },
@@ -15171,7 +14756,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 180,
+            "y": 179,
             "w": 24,
             "h": 10
           },
@@ -15310,7 +14895,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 190,
+            "y": 189,
             "w": 12,
             "h": 8
           },
@@ -15364,7 +14949,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 190,
+            "y": 189,
             "w": 12,
             "h": 8
           },
@@ -15418,7 +15003,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 198,
+            "y": 197,
             "w": 12,
             "h": 8
           },
@@ -15472,7 +15057,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 198,
+            "y": 197,
             "w": 12,
             "h": 8
           },
@@ -15526,7 +15111,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 206,
+            "y": 205,
             "w": 12,
             "h": 8
           },
@@ -15580,7 +15165,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 206,
+            "y": 205,
             "w": 12,
             "h": 8
           },
@@ -15638,7 +15223,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 214,
+            "y": 213,
             "w": 12,
             "h": 8
           },
@@ -15668,7 +15253,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 214,
+            "y": 213,
             "w": 12,
             "h": 8
           },
@@ -15698,7 +15283,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 222,
+            "y": 221,
             "w": 24,
             "h": 8
           },
@@ -15728,7 +15313,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 230,
+            "y": 229,
             "w": 24,
             "h": 8
           },
@@ -15759,7 +15344,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 238,
+            "y": 237,
             "w": 24,
             "h": 8
           },

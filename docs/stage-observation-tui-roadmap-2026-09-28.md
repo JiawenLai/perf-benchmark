@@ -1,5 +1,7 @@
 # 八 Stage、Observation 与 TUI 对标改进路线
 
+2026-11-05 范围更新。平台的 Nsight 采集、导入和展示集成已移除，CUDA 诊断使用独立 `nsys` 和 Nsight Systems。本文保留原调研时点的描述，当前操作见 [Observation 说明](observation.md#推理引擎接入与验证界限)。
+
 日期：2026-09-28。本仓基线 `1f23f4eb`。上游版本、固定提交和直接来源见[上游复核](benchmark-upstream-refresh-2026-09-28.md)。这是架构和实施建议，没有改动压测代码，也没有运行新的性能对照。引用的历史失败只适用于原负载与环境，实施前须在当前 HEAD 复测。
 
 ## 评分方法与结论

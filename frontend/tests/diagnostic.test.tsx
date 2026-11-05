@@ -501,7 +501,6 @@ describe("desk diagnostics and detail routes", () => {
   it.each([
     ["logs", "95"],
     ["profiling", "96"],
-    ["nsight", "85"],
   ])("keeps %s on its dedicated iframe path", async (section, panel) => {
     const view = app(
       `/runs/run/diagnostics?section=${section}&trial=trial&from=100&to=200`,

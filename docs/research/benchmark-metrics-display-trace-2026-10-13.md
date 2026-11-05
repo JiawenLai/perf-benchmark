@@ -1,5 +1,7 @@
 # 测试工具对比：统计、展示与 Trace
 
+2026-11-05 范围更新。平台的 Nsight 采集、导入和展示集成已移除，CUDA 诊断使用独立 `nsys` 和 Nsight Systems。本文保留原调研时点的描述，当前操作见 [Observation 说明](../observation.md#推理引擎接入与验证界限)。
+
 研究日期：2026-10-13。范围：用户指定的 EvalScope、vLLM、GuideLLM、AIPerf、AISBench，以及 SGLang、NVIDIA GenAI-Perf、k6、Locust、MLPerf LoadGen。本文负责六维对比中的统计、展示与 Trace；协议、生成和测试类型见主研究报告。
 
 ## 1. 结论与本次交付

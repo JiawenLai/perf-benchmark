@@ -30,10 +30,10 @@ NON_CORE = {
          "app/tui.py", "app/live_tui.py", "app/experiments.py"),
     ),
     "integration": (
-        "Prometheus/OTLP conversion, standalone observation consumer and offline Nsight import",
+        "Prometheus/OTLP conversion, standalone observation consumer and diagnostic queries",
         ("app/observe.py", "integrations/__init__.py", "integrations/observation_export.py",
          "integrations/diagnostic_queries.py",  # Concrete bounded Prometheus projections; no Run lifecycle.
-         "app/nsight.py", "app/results/observation.py",
+         "app/results/observation.py",
          "app/results/monitor.py",  # Fixed Prometheus diagnostic previews; no execution or formal metrics.
          "app/evidence.py", "app/preparation.py",
          # vLLM /metrics window scrape. Calls the corpus counter window; no formula or Run status.
@@ -60,13 +60,13 @@ NON_CORE = {
     ),
 }
 
-# HEAD may still use the previous paths. Classify their original responsibilities
-# when reporting a move, without accepting those paths in the current tree.
+# HEAD may still contain moved or removed paths. Report their original responsibilities.
 HEAD_PATHS = {
     "app/results.py": "application",
     "app/results_statistics.py": "application",
     "plugins/exporter/sweep_capacity.py": "application",
     "app/results_observation.py": "integration",
+    "app/nsight.py": "integration",
     "runtime/observation_export.py": "integration",
 }
 

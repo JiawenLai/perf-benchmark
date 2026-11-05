@@ -96,11 +96,8 @@ ResultReader 提供 `grouped_metrics` 和增量 `read_updates`。HTML 通过
   实例、版本、UTC 时间和缺失区间后再作判断。5 秒 GPU 曲线不能还原单请求 CUDA 时间线。
 - 客户端 Trace 只导出已持久化画像与 cached tokens 白名单；服务 tracing 由服务所有者开启。
   Trace 未采样或没有内部 Span，不影响汇总 HTML 和正式结果。
-- Nsight 继续由环境所有者独立采集。`benchmark_run_id` 是来源 Run，`diagnostic_run_id` 是另一次
-  诊断压测 Run（未提供为 null），`diagnostic_id` 是采集 ID。`nsight-systems-summary-v2` 明确区分三者。
-  面板链接按来源 Run 查摘要；其 Loki 时间是导入时间，因此不能限定成原 Run 时间就认定报告不存在。
-- 原始 profiler 文件由环境所有者保存，摘要与链接不能替代原始时间线。缺失外部数据意味着证据不足，
-  不会改写 SQLite 指标。外部环境启停和远端诊断没有进入 Coordinator 生命周期。
+- GPU kernel 分析由环境所有者独立采集，使用 Nsight Systems 打开原始报告。核对采集实例与时间窗，
+  并按引擎提供的关联证据下钻到请求。
 
 ## 受控验证流程
 
@@ -109,7 +106,7 @@ ResultReader 提供 `grouped_metrics` 和增量 `read_updates`。HTML 通过
 分别查看正式结果、usage 覆盖和对应分组；不要预设某次变化必然更快。
 对异常组下钻最终 Turn 和 Attempt，检查失败/重试、实际参数及实测/估算差异，再核对同时间的
 客户端诊断、服务 metrics 与 DCGM。形成可证伪假设后，再改变单个因素进行新的正式压测。
-只有一级证据不足时才由所有者选择 Nsight 或原生 tracing；接入成功不等于根因成立。
+一级证据不足时，可由环境所有者选择独立 GPU 诊断或引擎原生 tracing。
 
 本地 mock 测试验证事实和计算，真实 vLLM/SGLang 的服务开销及问题归因须在环境提供后验证。
 服务/DCGM 的关闭对照必须真正关闭服务端采集，不能只停止 Alloy 抓取。

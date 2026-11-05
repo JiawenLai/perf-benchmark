@@ -53,9 +53,6 @@ Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟�
 `runtime/observation.py` 与 Coordinator 新增的进程交接仍按公共生命周期计入核心。
 混合文件按核心计入，避免逐行挑选有利范围；不为调整计数移动代码。
 
-`app/nsight.py` 是 NVIDIA CSV 摘要到 Loki 的离线具体集成，单独计入 integration。
-它不管理 Benchmark 生命周期、不计算正式指标、不读写 Run SQLite。
-`deploy/gpu/capture.py` 是 GPU 端容器部署工具，独立启动诊断进程，不承载公共执行能力。
 `deploy/gpu/remote.py` 只负责 SSH 认证、部署文件传输与远端部署命令，属于部署工具；
 Run、Observer 和 Rust Trial 的生命周期仍由现有公共 Host 管理，没有搬移或复制核心能力。
 
@@ -99,7 +96,7 @@ Python 只保留请求准备与生命周期桥接；HTTP 收流、SSE 分帧与�
 Host 交接仍计入核心。实现通过共用实体结果字段、复用冻结与事实转换、只由 SelectorHost 校验
 其生成的不可变顺序和 schema 消除重复；没有将公共能力搬到排除目录或提高门槛。
 
-`app/results/http.py` 是应用层只读 HTTP 查询入口；`app/results/observation.py` 是 Prometheus/Loki 具体外部集成。二者均不管理执行生命周期、测量公式或可靠结果交接。ResultReader 分页契约仍按公共核心职责计入。
+`app/results/http.py` 是应用层只读 HTTP 查询入口；`app/results/observation.py` 是 Prometheus/Tempo 具体外部集成。二者均不管理执行生命周期、测量公式或可靠结果交接。ResultReader 分页契约仍按公共核心职责计入。
 
 `app/results/web.py` 只服务固定React静态资源和浏览器诊断导航信息，按精确路径登记为application。
 它不读写正式事实、不管理Benchmark生命周期或租约，不承担指标公式或公共资源交接。
