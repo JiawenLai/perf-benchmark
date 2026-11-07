@@ -520,9 +520,9 @@ uv run perf-benchmark results serve \
 它扫描 `--root` 下的 SQLite 和完整 Parquet archive，同一来源只登记一次；明细删除后仍能读取永久汇总。上面这条命令不带 `--config-root`，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。这些地址不可达时，`#/runs` 上的官方结果仍然可读。
 打开 `http://127.0.0.1:8088/` 会进入 Cobalt `#/dashboard`。浏览 Run、请求、曲线及比较请打开 `http://127.0.0.1:8088/#/runs`。这是官方结果入口。源码运行先按[工作台说明](workbench.md)构建静态资源。标准 Docker 镜像带上这些静态资源；Nginx 仅在 Observation 已启动时才能打开同源 `/grafana/`。
 
-未提供 `--config-root` 时，`#/control` 是只读查看，`/api/control/*` 不存在。要在网页上选已有 YAML 并开跑，给同一命令加上 `--config-root /absolute/configs`，打开 `http://127.0.0.1:8088/#/control`。启动立刻返回的是进程句柄，不是 Run ID；Saver 写出可读身份后，jobs 才填入 `run_id`，「查看测试结果」进入 `#/runs/<run_id>`。关闭网页不取消 Run；取消发送 SIGINT。本地同时运行的进程默认最多 8 个。关掉这个结果服务会取消它自己启动的进程；重启不接管旧 PID。步骤见[工作台说明](workbench.md#从网页启动一次-run)。
+未提供 `--config-root` 时，`#/control` 是只读查看，`/api/control/*` 不存在。要在网页上选已有 YAML 并开跑，给同一命令加上 `--config-root /absolute/configs`，打开 `http://127.0.0.1:8088/#/control`。启动页可以把一份 YAML 导入配置目录根；导入不启动测试。启动立刻返回的是进程句柄，不是 Run ID。页面上的「启动请求已受理」只表示启动请求已被接受，不表示测试成功。留在该页且不更换配置、不离开时，只跟随这一次受理的任务；Saver 写出可读身份后进入 `#/runs/<run_id>`。更换配置、离开页面，或进程退出仍没有 `run_id` 时，不自动跳转，也不自动重试。已有 `run_id` 的记录仍提供「查看测试结果」。关闭网页不取消 Run；取消发送 SIGINT，「取消请求已提交」只表示取消已提交。本地同时运行的进程默认最多 8 个。关掉这个结果服务会取消它自己启动的进程；重启不接管旧 PID。步骤见[工作台说明](workbench.md#从网页启动一次-run)。
 
-标准 Docker 的 `results` 容器不传 `--config-root`，并且只读挂载结果卷，因此不能从网页开跑。容器里的正式 Run 仍在工具箱中执行，见 [7.5](#75-执行正式测试)。要让同一个 `:8088` 工作台从网页开跑，须显式 `bash deploy/benchmark/deploy.sh up web-start`：`results` 可写 `/work/results`，命令带 `--config-root /work/config`，并挂上配置、数据、tokenizer 与 `PERF_TARGET_API_KEY`。`deploy/.env` 不能代替这个命令。契约与本机相同：启动返回进程句柄，`run_id` 出现后进入 `#/runs/<run_id>`。差别见 [7.5](#75-执行正式测试) 和[工作台说明](workbench.md#docker-网页起-run)。
+标准 Docker 的 `results` 容器不传 `--config-root`，并且只读挂载结果卷，因此不能从网页开跑。容器里的正式 Run 仍在工具箱中执行，见 [7.5](#75-执行正式测试)。要让同一个 `:8088` 工作台从网页开跑，须显式 `bash deploy/benchmark/deploy.sh up web-start`：`results` 可写 `/work/results`，命令带 `--config-root /work/config`，并挂上配置、数据、tokenizer 与 `PERF_TARGET_API_KEY`。`deploy/.env` 不能代替这个命令。契约与本机相同：启动返回进程句柄；留在启动页且不更换配置时，可读的 `run_id` 出现后进入 `#/runs/<run_id>`。差别见 [7.5](#75-执行正式测试) 和[工作台说明](workbench.md#docker-网页起-run)。
 
 ## 6. Observation 与 Trace
 
@@ -546,7 +546,7 @@ Observation 没启动，或只启动了 minimal，都不使已经写入的官方
 
 官方结果仍是 `http://127.0.0.1:8088/#/runs`。`#/dashboard` 不代替这份列表。下面的链接只在可选诊断已配置时出现，不把 Grafana 变成验收入口，也不改变 `observation.enabled` 的默认值。
 
-配置了浏览器可达的 `grafana_url`，且该 Run 仍在七天诊断保留期内时，「监控与排查」才挂载 iframe。地址是 `{grafana_url}/d/perf-run`，并与工作台当前选择一致：
+「监控与排查」的分类是推理服务、GPU、工具自身、日志和 CPU 分析，没有 Nsight。前三类先显示该组原生趋势，实时 GPU 数值来自 DCGM，不依赖 iframe。日志、CPU 分析，以及展开「高级诊断：完整 Grafana 看板」之后，才在配置了浏览器可达的 `grafana_url` 且该 Run 仍在七天诊断保留期内挂载 iframe。完整看板默认收起。地址是 `{grafana_url}/d/perf-run`，并与工作台当前选择一致：
 
 | 参数 | 含义 |
 | --- | --- |
@@ -759,7 +759,7 @@ bash deploy/benchmark/deploy.sh up web-start
 
 YAML 使用容器路径，例如 `/work/data/requests.jsonl` 和 `/work/tokenizer`。网页启动忽略 YAML 里的 saver 路径，把 SQLite 写到 `/work/results/<进程句柄>.sqlite`。
 
-`GET /api/workbench` 的 `control_enabled` 为 true。「启动测试」是同源 `POST /api/control/start`。响应里的 `id` 是进程句柄，不是 Run ID。`GET /api/control/jobs` 在 Saver 写出身份后填入 `run_id`；「查看测试结果」进入 `#/runs/<run_id>`，任务中心列出同一任务。关闭网页不取消 Run。取消发送 SIGINT 并等待收尾。同时运行的进程默认最多 8 个，满员时拒绝新建。停掉 `results` 会取消它自己启动的进程；`stop_grace_period` 为 60 秒。再次启动不接管旧 PID。
+`GET /api/workbench` 的 `control_enabled` 为 true。「启动测试」是同源 `POST /api/control/start`。响应里的 `id` 是进程句柄，不是 Run ID。「启动请求已受理」只表示请求已被接受。留在启动页且不更换配置时，`GET /api/control/jobs` 写出可读 `run_id` 后进入 `#/runs/<run_id>`；离开后再用该记录的「查看测试结果」。任务中心列出同一任务。关闭网页不取消 Run。取消发送 SIGINT 并等待收尾；「取消请求已提交」只表示取消已提交。同时运行的进程默认最多 8 个，满员时拒绝新建。停掉 `results` 会取消它自己启动的进程；`stop_grace_period` 为 60 秒。再次启动不接管旧 PID。
 
 结果根只读、配置目录缺失或不可读、无法执行 CLI 时，页面或 API 写明原因，不返回成功句柄。标准只读部署下 `#/control` 仍是只读查看。完整步骤见[工作台说明](workbench.md#docker-网页起-run)。
 
@@ -816,7 +816,7 @@ uv run --group gpu-deploy python deploy/gpu/remote.py \
 
 ### 8.3 独立 CUDA 诊断
 
-CUDA kernel 分析使用 `nsys` 在独立诊断窗口采集，随后用 Nsight Systems 查看原始 `.nsys-rep`。正式性能验收使用工作台中的已提交指标。
+CUDA kernel 分析使用 `nsys` 在独立诊断窗口采集，随后用 Nsight Systems 查看原始 `.nsys-rep`。工作台没有 Nsight 分类，也不把摘要导入 Loki。正式性能验收使用工作台中的已提交指标。实时远程 GPU 观测是 DCGM。
 
 配置 DCGM 之前，请阅读 [GPU 操作细节](../deploy/gpu/README.md)。
 

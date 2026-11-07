@@ -2,7 +2,7 @@
 
 本文说明可选诊断页和 Grafana 查询。官方数字与验收数字在 [工作台](workbench.md) `http://127.0.0.1:8088/#/runs`，经 ResultReader 读取 SQLite。`/grafana/` 与 `deploy/observation` 不是这条入口，也不是默认推荐栈。Grafana 面板上的 `histogram_quantile` 分位数是估算，可以和 SQLite 正式分位数不一致；禁止把它当作验收或门禁。没有 Docker、诊断端口冲突、缺少 `observation` extra，或采集器 / OTLP 不可达，都不否定已经提交的官方结果。详见[用户手册第 5 节](user-guide.md#5-查看结果)。
 
-[React 压测工作台](workbench.md)中央切换测试过程与正式结果，运行中默认过程、终态默认结果。过程展示多指标曲线和由已保存统计桶驱动的并发流，下方提供请求 Top 与资源诊断摘要。完整结果、请求与 Trace、监控与排查各有独立页面，跳转保留 Run、Trial、时间与请求身份；选择请求后按需读取已提交区间与 Trace 覆盖。Grafana 仅在完整诊断页按需加载，离开或隐藏页面后卸载。
+[React 压测工作台](workbench.md)中央切换测试过程与正式结果，运行中默认过程、终态默认结果。过程展示多指标曲线和由已保存统计桶驱动的并发流，下方提供请求 Top 与资源诊断摘要。任务导航分为概览、请求和诊断。监控与排查的推理服务、GPU 和工具自身显示原生趋势，实时 GPU 来自 DCGM；日志与 CPU 分析打开对应面板；完整 Grafana 看板默认收起，展开后才挂载，离开或隐藏页面后卸载。没有 Nsight 分区，也不导入 Nsight 摘要。跳转保留 Run、Trial、时间与请求身份；选择请求后按需读取已提交区间与 Trace 覆盖。
 
 工作台从 `/#/runs` 进入，这是官方结果列表。内嵌诊断列表是 `/grafana/d/perf-runs`，只在 Observation 已启动时可用。列表来自结果目录的活动 SQLite 与封存 Parquet 汇总，默认按开始时间倒序，支持名称、Run ID 和状态筛选。点击名称打开该 Run，并携带其实际开始/结束时间；运行中结束时间使用 `now`。从列表切换 Run，或使用带完整时间范围的链接。总览的 Run 名称链接恢复完整 Run 时间范围。
 

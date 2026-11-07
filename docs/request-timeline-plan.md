@@ -18,7 +18,7 @@ perf-benchmark 的客户端统计展示：Prefill 标注为客户端 TTFT，Deco
 - 保存到同一 Run SQLite，由 Saver 可靠交接。截断的诊断数据必须明确标注，不对尾部补点。
 - Grafana 查询通过 ResultReader，限制所选时间窗及每页请求数量，不扫描并返回全 Run 事件。
 - Trace 采样之外的错误/慢请求概要不能补造未保存的逐次输出序列。
-- Nsight 独立显式采集，保留原始报告入口，不随 Trace 自动启动。
+- Nsight 不随 Trace 自动启动。平台内的原始报告入口已按文首范围更新移除；CUDA 诊断使用独立 `nsys` 与 Nsight Systems，不在本计划里恢复导入或面板。
 
 ## 实施顺序
 

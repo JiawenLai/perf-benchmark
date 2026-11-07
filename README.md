@@ -14,7 +14,7 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 对内分发是两条，见手册[对内分发](docs/user-guide.md#对内分发)。**Path A** 是源码 + uv。**Path B** 是 `deploy/benchmark` 本地 build/up。本里程碑不提供 pip、wheel 或 deb。
 
-[React 工作台](docs/workbench.md)经 ResultReader 提供 Run、请求明细、曲线和比较。官方数字和验收数字看任务中心 `http://127.0.0.1:8088/#/runs`。同页“监控与排查”里的 `/grafana/` 是可选诊断（登录、服务/GPU、Trace、日志、profiling），不是官方结果入口。
+[React 工作台](docs/workbench.md)经 ResultReader 提供 Run、请求明细、曲线和比较。官方数字和验收数字看任务中心 `http://127.0.0.1:8088/#/runs`。任务页的「监控与排查」先显示推理服务、GPU（DCGM）和工具自身的原生趋势；日志、CPU 分析以及展开后的完整看板才使用可选的 `/grafana/`。平台不提供 Nsight 采集、摘要导入或 Nsight 面板。这些诊断不是官方结果入口。
 
 默认首页为 `http://127.0.0.1:8088/#/dashboard`，提供开始测试、任务中心和八 Stage 职责流水线。流水线示意图是流程说明，不是实测结果。[首页文案与流动名词](docs/homepage-content.md)统一由 `frontend/src/platform/homepage.config.json` 配置。
 

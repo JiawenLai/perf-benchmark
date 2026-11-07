@@ -179,10 +179,11 @@ uv run perf-benchmark tui --url http://127.0.0.1:8088
 分别查看运行状态、负载资格、正式指标、观察覆盖、实验条件和已提交请求；`compare` 展示条件差异、
 重复资格与判定。操作界面只读取 HTTP/ResultReader 投影，关闭界面不取消 Run。
 
-结果目录和配置目录必须已存在。Web 打开 `http://127.0.0.1:8088/`，默认进入 `#/dashboard`；官方结果列表是 `http://127.0.0.1:8088/#/runs`。带 `--config-root` 时从 `http://127.0.0.1:8088/#/control` 选择已有 YAML 并启动；未提供 config-root 时，原只读结果
+结果目录和配置目录必须已存在。Web 打开 `http://127.0.0.1:8088/`，默认进入 `#/dashboard`；官方结果列表是 `http://127.0.0.1:8088/#/runs`。带 `--config-root` 时从 `http://127.0.0.1:8088/#/control` 选择已有 YAML 并启动，也可以把一份 YAML 导入配置目录根；导入不启动测试。未提供 config-root 时，原只读结果
 服务继续可用，`#/control` 明示只读、不提供启动。标准 Docker results 服务不传 config-root，不能从网页开跑；显式 `bash deploy/benchmark/deploy.sh up web-start` 才给 results 加上 `--config-root /work/config` 和可写结果根。配置列表仅选择已有 YAML，没有配置向导；实际运行由独立子进程调用同一 CLI，SQLite
 和 HTML 自动使用新路径。进程句柄最多保留 8 个；额度满时先移除已退出句柄，全部运行中则拒绝新建。
-取消发送 SIGINT，等待正常收尾，不强杀 writer。服务关闭时请求取消自己启动的进程并等待清理。
+「启动请求已受理」只表示启动请求已被接受。留在启动页且不更换配置、不离开时，可读的 `run_id` 出现后进入该任务；更换配置、离开或准备失败不自动跳转，也不自动重试。
+取消发送 SIGINT，等待正常收尾，不强杀 writer；「取消请求已提交」只表示取消已提交。服务关闭时请求取消自己启动的进程并等待清理。
 服务重启只重建 SQLite 目录索引，不凭旧 PID 接管进程。进程退出状态与正式 Run 状态分开显示。
 
 请求和分支按 Session ID 查询，默认每页 50 条，返回总数和 offset；服务最大页大小为 1,000。
