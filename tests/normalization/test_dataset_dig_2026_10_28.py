@@ -52,8 +52,8 @@ def test_catalog_resolves_dig_p0_plugins() -> None:
     names = registry.names("normalization")
     # Tip 30cef406 registry.names("normalization") is 45. The lock's 43 is that
     # list without the non-dataset normalizers embedding and rerank.
-    assert len(names) == 48
-    assert len([name for name in names if name not in {"embedding", "rerank"}]) == 46
+    assert len(names) == 52
+    assert len([name for name in names if name not in {"embedding", "rerank"}]) == 50
     for name in _PLUGINS:
         spec = registry.resolve("normalization", name)
         assert spec.stage == "normalization"

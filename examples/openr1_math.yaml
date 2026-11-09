@@ -1,0 +1,59 @@
+# plugin id: openr1_math
+# scenario: verified R1 math
+# source: https://huggingface.co/datasets/open-r1/OpenR1-Math-220k
+# license: Apache-2.0
+# Hub config default, split train (93,733 rows). all and extended are refused.
+# problem is the user message, or the first user message when problem is empty.
+# The first non-empty generation is recorded only. Later generations are counted.
+# solution, answer, and the messages assistant trace are not sent. max_rows is required.
+# Identity: openr1_math/train/{uuid}, or sha256(prompt) when uuid is absent.
+# Real load: dataset open-r1/OpenR1-Math-220k, config default, split train.
+# Loader plugin hf-datasets.
+# Archive SoT: /Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets
+# examples/data/openr1_math.jsonl is a fixture, not the sole CLEAR corpus.
+# Live Hub CLEAR is Mac-gated. See docs/dataset-plugins.md.
+name: openr1-math
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/openr1_math.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: openr1_math
+    settings:
+      config: default
+      split: train
+      max_rows: 8
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 256
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/openr1_math.db
+  exporter: {}

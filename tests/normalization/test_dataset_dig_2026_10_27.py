@@ -54,7 +54,7 @@ def _assistant(record: dict) -> str:
 def test_catalog_resolves_day6_plugins() -> None:
     registry = create_registry()
     names = registry.names("normalization")
-    assert len(names) == 48
+    assert len(names) == 52
     for name in _PLUGINS:
         spec = registry.resolve("normalization", name)
         assert spec.stage == "normalization"

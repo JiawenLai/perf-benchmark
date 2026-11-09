@@ -1,6 +1,6 @@
 # 数据集 Normalization 目录
 
-2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。2026-10-26 再增加三个。2026-10-27 再增加四个：`frames`、`longwriter`、`helpsteer3`、`cruxeval`。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。day-5 里只有 `hermes_fc` 发出 OpenAI Chat `tools`；`numinamath_cot` 与 `belebele` 不发出 `tools`。day-6 四个插件都不发出 `tools`。2026-10-28 再增加三个：`aimo_validation_aime`、`codeforces`、`aya`。这三个插件都不发出 `tools`。模型名和采样参数由 Executor 追加。
+2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。2026-10-26 再增加三个。2026-10-27 再增加四个：`frames`、`longwriter`、`helpsteer3`、`cruxeval`。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。day-5 里只有 `hermes_fc` 发出 OpenAI Chat `tools`；`numinamath_cot` 与 `belebele` 不发出 `tools`。day-6 四个插件都不发出 `tools`。2026-10-28 再增加三个：`aimo_validation_aime`、`codeforces`、`aya`。这三个插件都不发出 `tools`。2026-11-08 再增加四个：`openthoughts`、`openr1_math`、`opencodereasoning`、`opencode_instruct`。这四个插件都不发出 `tools`。模型名和采样参数由 Executor 追加。
 
 ## day-1
 
@@ -72,6 +72,17 @@
 | `aya` | multilingual open instruct | [CohereForAI/aya_dataset](https://huggingface.co/datasets/CohereForAI/aya_dataset) | Apache-2.0 |
 
 2026-10-28 这三个插件同样复用 Loader `hf-datasets`，不新开 loader 家族。归档 SoT 仍是 `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`。`examples/data/` 里的 JSONL 不是 CLEAR 的唯一语料。真实下载 CLEAR 仍须在 Mac 上对归档子集执行。
+
+## day-8
+
+| plugin id | 场景 | 来源 | 许可 |
+| --- | --- | --- | --- |
+| `openthoughts` | multi-domain reasoning CoT | [open-thoughts/OpenThoughts-114k](https://huggingface.co/datasets/open-thoughts/OpenThoughts-114k) | Apache-2.0 |
+| `openr1_math` | verified R1 math | [open-r1/OpenR1-Math-220k](https://huggingface.co/datasets/open-r1/OpenR1-Math-220k) | Apache-2.0 |
+| `opencodereasoning` | competitive-coding reasoning | [nvidia/OpenCodeReasoning](https://huggingface.co/datasets/nvidia/OpenCodeReasoning) | CC-BY-4.0。这是署名许可，不是 Apache，也不是 MIT |
+| `opencode_instruct` | coding-instruct at scale | [nvidia/OpenCodeInstruct](https://huggingface.co/datasets/nvidia/OpenCodeInstruct) | CC-BY-4.0。这是署名许可，不是 Apache，也不是 MIT |
+
+2026-11-08 这四个插件同样复用 Loader `hf-datasets`，不新开 loader 家族，也不抽出跨数据集的 normalization 语义库。本批是插件注册，不是 Formal 验收，也不记录 live pass rate。归档 SoT 仍是 `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`。`examples/data/` 里的 JSONL 不是 CLEAR 的唯一语料。真实下载由 Mac 上的 flag 打开，见各插件小节。
 
 ## TraceLab
 
@@ -429,4 +440,62 @@ load_kwargs:
 `inputs` 原样成为单轮 user。`targets` 只作为 `recorded_response`，不进入请求。`language` 和 `language_code` 进 metadata。`user_id` 不进入请求，也不进入 metadata。没有 `tools`。样本 id 是 `aya/{split}/{language_code}/{source_order}`。语言不匹配的行跳过；缺 `inputs`、`targets` 非字符串、空 `language_code`，都抛 `ValueError`。
 
 正式加载复用 Loader `hf-datasets`：`dataset: CohereForAI/aya_dataset`、config `default`、`split: test`。归档正文放在 Mac SoT `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`（仓库内即 `repository/datasets/`，或部署配置的等价路径）。示例见 [examples/aya.yaml](../examples/aya.yaml)。本地 JSONL 的 loader split 仍是 `train`。`examples/data/aya.jsonl` 至少三行，且含非英语行，只说明字段形状，不是 CLEAR 的唯一语料。真实下载 CLEAR 仍须在 Mac 上对归档子集执行；本仓库测试不访问 Hub。
+
+## `openthoughts`
+
+来源是 [open-thoughts/OpenThoughts-114k](https://huggingface.co/datasets/open-thoughts/OpenThoughts-114k)，许可 **Apache-2.0**，ungated。2026-11-08 Hub API：`gated: false`、`private: false`、likes 940、`downloads` 122327、config `default` / split `train` 113,957 行。场景是数学、科学、代码和谜题的合成推理 CoT。不并入 `numinamath_cot` 或 `openr1_math`。那两个是数学题面；本插件是多领域 `conversations`。
+
+Hub 另有 config `metadata`（`problem`、`deepseek_reasoning`、`test_cases`、`starter_code`）。**metadata 不加载。** `config: metadata` 在 settings 解析时直接报错，避免在 normalize 路径上碰到测试用例。只接受 config `default`、split `train`。`max_rows` 必填。113,957 行、约 1.1 GB parquet，不要默认拉全量。
+
+`conversations` 的 `from` / `value` 转成 OpenAI `messages`。`from` 只能是 `user` 或 `assistant`。非空 `system` 插在最前。全部 assistant 正文留在记录侧：最后一条作为 `recorded_response`，更早的 assistant 只记条数，不进入请求。user 轮次按原顺序进入请求。没有 `tools`。样本 id 是 `openthoughts/train/{source_order}`。`default` 配置没有单独的 id 列。
+
+空 `conversations`、缺 user、`from` 不是 user/assistant、空 `value`，都抛 `ValueError`。条目不是对象抛 `TypeError`。
+
+正式加载复用 Loader `hf-datasets`：`dataset: open-thoughts/OpenThoughts-114k`、config `default`、`split: train`，并带上 `max_rows`。归档正文是 `repository/datasets/openthoughts.jsonl`（Mac SoT `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`）。示例见 [examples/openthoughts.yaml](../examples/openthoughts.yaml)。`examples/data/openthoughts.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。本仓库测试不访问 Hub。
+
+## `openr1_math`
+
+来源是 [open-r1/OpenR1-Math-220k](https://huggingface.co/datasets/open-r1/OpenR1-Math-220k)，许可 **Apache-2.0**，ungated。2026-11-08 Hub API：`gated: false`、`private: false`、likes 820、`downloads` 99569。config `default` / split `train` 93,733 行。`all` 225,129 行，`extended` 131,396 行。场景是 NuminaMath 1.5 题目上、经 Math Verify 或 Llama 裁判核过的 DeepSeek R1 推理轨迹。不并入 `numinamath_cot`。那个插件记录的是 `solution`；本插件记录的是 `generations`。
+
+只接受 config `default`、split `train`。`all` 和 `extended` 在 settings 解析时直接报错。`max_rows` 必填。`default` 约 2.1 GB parquet，不要默认拉全量。
+
+非空 `problem` 成为单轮 user。`problem` 为空时，改用 `messages` 里第一条 `role: user` 的 `content`。第一条非空 `generations` 作为 `recorded_response`。其余 generation 只记 `generations_count`，正文不进入请求，也不进入 metadata。`solution`、`answer` 和 `messages` 里的 assistant 不进入请求，也不执行。没有 `tools`。`problem_type`、`question_type`、`source`、`correctness_count` 可以进 metadata。样本 id 是 `openr1_math/train/{uuid}`。缺 `uuid` 时改为 `sha256(prompt)`。
+
+没有可用的 problem 或 user 消息时抛 `ValueError`。`generations` 不是字符串列表、`uuid` 不是文本，抛 `TypeError`。
+
+正式加载复用 Loader `hf-datasets`：`dataset: open-r1/OpenR1-Math-220k`、config `default`、`split: train`，并带上 `max_rows`。归档正文是 `repository/datasets/openr1_math.jsonl`。示例见 [examples/openr1_math.yaml](../examples/openr1_math.yaml)。`examples/data/openr1_math.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。本仓库测试不访问 Hub。
+
+## `opencodereasoning`
+
+来源是 [nvidia/OpenCodeReasoning](https://huggingface.co/datasets/nvidia/OpenCodeReasoning)，许可 **CC-BY-4.0**（[署名许可](https://creativecommons.org/licenses/by/4.0/)，不是 Apache，也不是 MIT）。使用和再分发须保留对 nvidia/OpenCodeReasoning 与 CC BY 4.0 的署名。2026-11-08 Hub API：`gated: false`、`private: false`、likes 576、`downloads` 20171。场景是竞赛编程上的合成推理，卡片写明 735,255 条 Python 样本。`split_0` 567,850 行，`split_1` 167,405 行，两者相加就是 735,255。不并入 `codeforces`、`livecodebench` 或 `opencode_instruct`。`codeforces` 只加载题面；本插件加载的是带来推理轨迹的 `input` / `output`。
+
+**Hub 没有名为 `default` 的 config。** 这和「优先 default」的笔记不一致，以数据集卡为准。可选 config 是 `split_0`（默认）或 `split_1`。split 名必须和 config 相同：`split_0` 或 `split_1`。`split_1` 比 `split_0` 多一列字符串 `index`。`max_rows` 和 `difficulty` 都必填。`difficulty` 是精确字符串过滤，卡片没有封闭枚举。2026-11-08 Dataset Viewer 的 `split_0` 第 0 行是 `UNKNOWN_DIFFICULTY`。
+
+`input` 原样成为单轮 user。`output` 只作为 `recorded_response`。**不执行 `solution`。** `solution` 只在非空时把 `solution_present: true` 写入 metadata，正文不进入请求，也不进入 metadata。行上的 `license` 列记为 `source_license`；数据集许可仍是 `cc-by-4.0`。`source`、行内 `dataset`（记为 `source_dataset`）、行内 `split`（记为 `source_split`）和 `index` 可以进 metadata。没有 `tools`。样本 id 是 `opencodereasoning/{split}/{id}`。难度不匹配的行跳过。
+
+空 `input`、空 `output`、空 `id`、空 `difficulty` 抛 `ValueError`。`solution` 不是文本抛 `TypeError`，仍然不执行。
+
+正式加载复用 Loader `hf-datasets`：`dataset: nvidia/OpenCodeReasoning`、config `split_0`、`split: split_0`，并带上 `max_rows` 和 `difficulty`。归档正文是 `repository/datasets/opencodereasoning.jsonl`。示例见 [examples/opencodereasoning.yaml](../examples/opencodereasoning.yaml)。`examples/data/opencodereasoning.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。本仓库测试不访问 Hub。
+
+## `opencode_instruct`
+
+来源是 [nvidia/OpenCodeInstruct](https://huggingface.co/datasets/nvidia/OpenCodeInstruct)，许可 **CC-BY-4.0**（[署名许可](https://creativecommons.org/licenses/by/4.0/)，不是 Apache，也不是 MIT）。使用和再分发须保留对 nvidia/OpenCodeInstruct 与 CC BY 4.0 的署名。2026-11-08 Hub API：`gated: false`、`private: false`、likes 120、`downloads` 51738、5,000,000 行。场景是大规模代码指令微调。不并入 `opencodereasoning` 或 `instructcoder`。本插件按 `domain` 取子集，并且不跑单元测试。
+
+**Hub 没有名为 `default` 的 config。** 唯一的 config 和 split 都叫 `train`。这和「优先 default」的笔记不一致，以数据集卡为准。`config` 和 `split` 都必须是 `train`。`max_rows` 和 `domain` 都必填。`domain` 是精确字符串过滤。2026-11-08 Dataset Viewer 的第 0 行是 `generic`。5,000,000 行、约 6.9 GB parquet，不要默认拉全量。
+
+`input` 原样成为单轮 user。`output` 只作为 `recorded_response`。**不执行 `unit_tests`。** 卡片上 `unit_tests`、`tests_execution_status` 和 `llm_judgement` 的 dtype 都是 string；Dataset Viewer 把其中的 JSON 文本渲染成了 list。插件接受 string，也接受已经解开的 list，但只记 `unit_tests_present`、`tests_execution_status_present`、`llm_judgement_present`。这些正文不进入请求，也不进入 metadata，也不解析后执行。`generation_algorithm` 和 `average_test_score` 在是非空文本时进 metadata。没有 `tools`。样本 id 是 `opencode_instruct/train/{id}`。`domain` 不匹配的行跳过。
+
+空 `input`、空 `output`、空 `id`、空 `domain` 抛 `ValueError`。`unit_tests` 既不是文本也不是 list 时抛 `TypeError`，仍然不执行。
+
+正式加载复用 Loader `hf-datasets`：`dataset: nvidia/OpenCodeInstruct`、config `train`、`split: train`，并带上 `max_rows` 和 `domain`。归档正文是 `repository/datasets/opencode_instruct.jsonl`。示例见 [examples/opencode_instruct.yaml](../examples/opencode_instruct.yaml)。`examples/data/opencode_instruct.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。本仓库测试不访问 Hub。
+
+四个插件的真实下载共用一个 Mac / flag 闸门，写到上面的归档文件名，默认每个数据集 8 行。CI 不设置该变量，因此不会访问 Hub。在 Darwin 上：
+
+```bash
+PERF_BENCHMARK_DIG_2026_11_08_DOWNLOAD=1 uv run pytest tests/normalization/test_dataset_dig_2026_11_08.py::test_flagged_hub_download_archives_subset -q
+```
+
+已经落盘的子集用 `PERF_BENCHMARK_DIG_2026_11_08_ARCHIVE` 指向归档目录再跑 `test_flagged_archive_normalizes_local_rows_without_hub`，这一步只读本地 JSONL。正文不进 Git，见 [本地语料资源](../repository/datasets/README.md)。
+
+2026-11-08 ModelScope 抽查： [open-r1/OpenR1-Math-220k](https://www.modelscope.cn/datasets/open-r1/OpenR1-Math-220k)、[nv-community/OpenCodeReasoning](https://modelscope.cn/datasets/nv-community/OpenCodeReasoning)、[nv-community/OpenCodeInstruct](https://modelscope.cn/datasets/nv-community/OpenCodeInstruct) 有同名数据集页。没有查到与 Hub `open-thoughts/OpenThoughts-114k` 相同的仓库；[open-r1/OpenThoughts-114k-math](https://modelscope.cn/datasets/open-r1/OpenThoughts-114k-math) 是另一份数据。加载仍走 Hugging Face 上的四个来源 URL，不改走 ModelScope。
 

@@ -319,6 +319,10 @@ uv run perf-benchmark run examples/gateway-api-keys.yaml
 | AIMO validation AIME | `aimo_validation_aime` | `problem`, `answer`, `solution` | AIME 竞赛题，默认 train；answer 与 solution 只作 recorded |
 | Codeforces | `codeforces` | `title`, `description` | 竞赛题面，默认 test；必须设 `max_description_chars`；不跑 official_tests |
 | Aya Dataset | `aya` | `inputs`, `targets`, `language_code` | 多语开放指令，默认 test / `zho`；demographics 配置拒绝加载 |
+| OpenThoughts-114k | `openthoughts` | `system`, `conversations` | 多领域推理 CoT，默认 `default` / train；必须设 `max_rows`；metadata 配置拒绝 |
+| OpenR1-Math-220k | `openr1_math` | `problem`, `generations` | 已验证 R1 数学，默认 `default` / train；必须设 `max_rows`；generations 只作 recorded |
+| OpenCodeReasoning | `opencodereasoning` | `input`, `output`, `difficulty` | 竞赛编程推理，CC-BY-4.0；必须设 `max_rows` 和 `difficulty`；不执行 solution |
+| OpenCodeInstruct | `opencode_instruct` | `input`, `output`, `domain` | 代码指令，CC-BY-4.0；必须设 `max_rows` 和 `domain`；不执行 unit_tests |
 
 来源 URL、许可和加载边界见 [数据集 Normalization 目录](dataset-plugins.md)。
 
