@@ -1,0 +1,3 @@
+{"input": "INPUT_SENTINEL_ONE", "content": "CONTENT_SENTINEL_DO_NOT_SEND", "reasoning_content": "REASONING_SENTINEL_DO_NOT_SEND", "repo_name": "coig/neo", "prompt_tokens_len": 9, "content_tokens_len": 20, "reasoning_content_tokens_len": 30, "score": 8}
+{"input": "INPUT_SENTINEL_TWO", "content": "CONTENT_TWO_DO_NOT_SEND", "reasoning_content": "", "repo_name": "stem", "prompt_tokens_len": 4, "content_tokens_len": 6, "reasoning_content_tokens_len": 0, "score": 5}
+{"input": "INPUT_SENTINEL_THREE", "content": "CONTENT_THREE_DO_NOT_SEND", "reasoning_content": "REASONING_THREE_DO_NOT_SEND", "repo_name": "exam", "prompt_tokens_len": 7, "content_tokens_len": 8, "reasoning_content_tokens_len": 9, "score": 7}

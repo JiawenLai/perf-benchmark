@@ -1,0 +1,3 @@
+{"query": "QUERY_SENTINEL_ONE", "answer": "ANSWER_CODE_SENTINEL_DO_NOT_EXEC\nprint(1)", "resource": "evolinstruct", "lang": "python"}
+{"query": "QUERY_SENTINEL_TWO", "answer": "ANSWER_TWO_DO_NOT_EXEC", "resource": "magicoder", "lang": "python"}
+{"query": "QUERY_SENTINEL_THREE", "answer": "ANSWER_THREE_DO_NOT_EXEC", "resource": "sharegpt", "lang": "python"}

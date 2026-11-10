@@ -14,8 +14,10 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
     expected = {
         "loader": ("hf-datasets",),
         "normalization": (
-            "agentx", "aimo_validation_aime", "arena_hard", "aya", "azure-2024", "belebele", "bfcl",
+            "agenttrove", "agentx", "aimo_validation_aime", "arena_hard", "aya", "azure-2024", "belebele", "bfcl",
             "bigcodebench", "burstgpt",
+            "chinese_r1",
+            "codefeedback",
             "codeforces",
             "cruxeval",
             "ds1000",
@@ -48,6 +50,8 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "openqa",
             "openr1_math",
             "openthoughts",
+            "pubmedqa",
+            "qasper",
             "qwen-bailian",
             "rerank",
             "servegen",

@@ -182,7 +182,7 @@ def _normalize_archive(root: Path) -> None:
 def test_catalog_resolves_dig_2026_11_08_plugins() -> None:
     registry = create_registry()
     names = registry.names("normalization")
-    assert len(names) == 52
+    assert len(names) == 57
     for name in _PLUGINS:
         spec = registry.resolve("normalization", name)
         assert spec.stage == "normalization"

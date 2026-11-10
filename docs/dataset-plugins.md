@@ -1,6 +1,6 @@
 # 数据集 Normalization 目录
 
-2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。2026-10-26 再增加三个。2026-10-27 再增加四个：`frames`、`longwriter`、`helpsteer3`、`cruxeval`。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。day-5 里只有 `hermes_fc` 发出 OpenAI Chat `tools`；`numinamath_cot` 与 `belebele` 不发出 `tools`。day-6 四个插件都不发出 `tools`。2026-10-28 再增加三个：`aimo_validation_aime`、`codeforces`、`aya`。这三个插件都不发出 `tools`。2026-11-08 再增加四个：`openthoughts`、`openr1_math`、`opencodereasoning`、`opencode_instruct`。这四个插件都不发出 `tools`。模型名和采样参数由 Executor 追加。
+2026-10-20 日更按批次增加 Normalization Plugin：day-1 五个，day-2 八个。2026-10-21 再增加四个。2026-10-22 再增加三个。2026-10-26 再增加三个。2026-10-27 再增加四个：`frames`、`longwriter`、`helpsteer3`、`cruxeval`。每个数据集一个 Plugin。Normalization 之间不共享数据集语义库。加载复用 Loader `hf-datasets`；BFCL 与 Nemotron-Agentic 的官方 Hub `load_dataset` 不可用或会在 tools schema 上 cast 失败，改为本地 JSONL。day-2 八个插件都不发出 `tools`。day-3 里只有 `toucan` 和 `nemotron_agentic` 发出 OpenAI Chat `tools`；`terminalbench_traj` 与 `multihop_rag` 的快照只有 `messages`。day-4 里只有 `toolace` 发出 OpenAI Chat `tools`。day-5 里只有 `hermes_fc` 发出 OpenAI Chat `tools`；`numinamath_cot` 与 `belebele` 不发出 `tools`。day-6 四个插件都不发出 `tools`。2026-10-28 再增加三个：`aimo_validation_aime`、`codeforces`、`aya`。这三个插件都不发出 `tools`。2026-11-08 再增加四个：`openthoughts`、`openr1_math`、`opencodereasoning`、`opencode_instruct`。这四个插件都不发出 `tools`。2026-11-09 再增加五个：`agenttrove`、`pubmedqa`、`chinese_r1`、`qasper`、`codefeedback`。这五个默认不发出 `tools`；`agenttrove` 只在行上确实带有非空 `tools` 时，把它收成合法的 OpenAI JSON Schema 再发出。本批不是 Formal，也不记录 live pass rate。模型名和采样参数由 Executor 追加。
 
 ## day-1
 
@@ -83,6 +83,18 @@
 | `opencode_instruct` | coding-instruct at scale | [nvidia/OpenCodeInstruct](https://huggingface.co/datasets/nvidia/OpenCodeInstruct) | CC-BY-4.0。这是署名许可，不是 Apache，也不是 MIT |
 
 2026-11-08 这四个插件同样复用 Loader `hf-datasets`，不新开 loader 家族，也不抽出跨数据集的 normalization 语义库。本批是插件注册，不是 Formal 验收，也不记录 live pass rate。归档 SoT 仍是 `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`。`examples/data/` 里的 JSONL 不是 CLEAR 的唯一语料。真实下载由 Mac 上的 flag 打开，见各插件小节。
+
+## day-9
+
+| plugin id | 场景 | 来源 | 许可 |
+| --- | --- | --- | --- |
+| `agenttrove` | agent traces at scale | [open-thoughts/AgentTrove](https://huggingface.co/datasets/open-thoughts/AgentTrove) | Apache-2.0 |
+| `pubmedqa` | biomedical grounded QA / light RAG | [qiaojin/PubMedQA](https://huggingface.co/datasets/qiaojin/PubMedQA) | MIT |
+| `chinese_r1` | 中文 R1 traces | [Congliu/Chinese-DeepSeek-R1-Distill-data-110k](https://huggingface.co/datasets/Congliu/Chinese-DeepSeek-R1-Distill-data-110k) | Apache-2.0 |
+| `qasper` | long-document paper QA | [allenai/qasper](https://huggingface.co/datasets/allenai/qasper) | CC-BY-4.0。这是署名许可，不是 Apache，也不是 MIT。Hugging Face 数据集卡是许可来源；ModelScope 上的同名页写成了 Apache |
+| `codefeedback` | coding-instruct mid scale | [m-a-p/CodeFeedback-Filtered-Instruction](https://huggingface.co/datasets/m-a-p/CodeFeedback-Filtered-Instruction) | Apache-2.0 |
+
+2026-11-09 这五个插件同样复用 Loader `hf-datasets`，不新开 loader 家族，也不抽出跨数据集的 normalization 语义库。本批是插件注册，不是 Formal 验收，也不记录 live pass rate。CLEAR 键是 `agenttrove_norm`、`pubmedqa_norm`、`chinese_r1_norm`、`qasper_norm`、`codefeedback_norm`。归档 SoT 仍是 `/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets`。`examples/data/` 里的 JSONL 不是 CLEAR 的唯一语料。真实下载由 Mac 上的 flag 打开，见各插件小节。本仓库测试不访问 Hub。
 
 ## TraceLab
 
@@ -498,4 +510,78 @@ PERF_BENCHMARK_DIG_2026_11_08_DOWNLOAD=1 uv run pytest tests/normalization/test_
 已经落盘的子集用 `PERF_BENCHMARK_DIG_2026_11_08_ARCHIVE` 指向归档目录再跑 `test_flagged_archive_normalizes_local_rows_without_hub`，这一步只读本地 JSONL。正文不进 Git，见 [本地语料资源](../repository/datasets/README.md)。
 
 2026-11-08 ModelScope 抽查： [open-r1/OpenR1-Math-220k](https://www.modelscope.cn/datasets/open-r1/OpenR1-Math-220k)、[nv-community/OpenCodeReasoning](https://modelscope.cn/datasets/nv-community/OpenCodeReasoning)、[nv-community/OpenCodeInstruct](https://modelscope.cn/datasets/nv-community/OpenCodeInstruct) 有同名数据集页。没有查到与 Hub `open-thoughts/OpenThoughts-114k` 相同的仓库；[open-r1/OpenThoughts-114k-math](https://modelscope.cn/datasets/open-r1/OpenThoughts-114k-math) 是另一份数据。加载仍走 Hugging Face 上的四个来源 URL，不改走 ModelScope。
+
+## `agenttrove`
+
+来源是 [open-thoughts/AgentTrove](https://huggingface.co/datasets/open-thoughts/AgentTrove)，许可 **Apache-2.0**，ungated。2026-11-09 Hub API：`gated: false`、`private: false`、likes 206、`downloads` 9026。README 写 1,696,847 行。Dataset Viewer 的 config 是 `default`、split `train`，21 列，38 个 parquet，约 19.6 GB。场景是大规模 agent 轨迹。不并入 `terminalbench_traj` 或 `nemotron_agentic`。那两个是另一套轨迹；本插件读的是 terminus-2 的 `conversations`。
+
+数据集卡的 Schema 小节把轨迹列写成 `messages`，并提到 `reward` 和 `task_id`。2026-11-09 对 `data/train-00001-of-00038.parquet` 的 footer 读到的列是 `conversations`（`list<struct<content: string, role: string>>`），以及 `agent`、`model`、`date`、`task`、`episode`、`run_id`、`trial_name`、`model_provider`、`original_source`、`original_teacher`、`result`、`trace_source`、`path`、`task_binary`、`instruction`、`verifier_output`、`ground_truth`、`judgment`、`__index_level_0__`、`split`。没有名为 `tools`、`messages`、`reward` 或 `task_id` 的列。插件以 parquet 列为准。`config` 和 `split` 都只能是 `default` / `train`。`max_rows` 必填。约 19.6 GB，不要默认拉全量。
+
+`conversations` 的 `role` / `content` 转成 OpenAI `messages`。`user` 保持 user，`assistant` 保持 assistant，terminus-2 的 `agent` 收成 assistant，`system` 保持 system。最后一条 assistant 作为 `recorded_response`，更早的轨迹轮次留在请求里，正文不执行。`tool` 只有带非空 `tool_call_id` 时才进入请求；没有 id 的 tool 轮次只记 `held_tool_messages`，正文不进入请求，也不进入 metadata。必须至少有一条 user。**不执行命令、`task_binary`、verifier、ground truth 或 judgment。** 这些字段只在非空时把 `*_present: true` 写入 metadata。`instruction` 同样不进入请求。`original_source`、`original_teacher`、`result`、`task`、`episode`、`trial_name`、`model`、`agent` 可以进 metadata。没有 `tools` 列时请求不带 `tools`。若某一行确实带了非空 `tools`，参数类型按 OpenAI JSON Schema 收口：`dict` → `object`，`float` → `number`，`list` → `array`。样本 id 是 `agenttrove/train/{source_order}`。
+
+空 `conversations`、未知 role、空 content、缺 user，都抛错。未知参数类型抛 `ValueError`，仍然不执行。
+
+正式加载复用 Loader `hf-datasets`：`dataset: open-thoughts/AgentTrove`、config `default`、`split: train`，并带上 `max_rows`。归档正文是 `repository/datasets/agenttrove.jsonl`。示例见 [examples/agenttrove.yaml](../examples/agenttrove.yaml)。`examples/data/agenttrove.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。本仓库测试不访问 Hub。CLEAR 键是 `agenttrove_norm`。本批不是 Formal，也不记录 live pass。
+
+## `pubmedqa`
+
+来源是 [qiaojin/PubMedQA](https://huggingface.co/datasets/qiaojin/PubMedQA)，许可 **MIT**，ungated。2026-11-09 Hub API：`gated: false`、`private: false`、likes 359、`downloads` 49916。三个 config 都只有 split `train`：`pqa_labeled` 1,000 行、5 列、约 1.1 MB；`pqa_artificial` 211,269 行；`pqa_unlabeled` 61,249 行、4 列，没有 `final_decision`。`pqa_labeled` 的 `context` 还多了 `reasoning_required_pred` 和 `reasoning_free_pred`。场景是带摘要上下文的生物医学 yes/no/maybe 问答。不并入 `hotpot_qa` 或 `frames`。
+
+默认 config 是 `pqa_labeled`。这 1,000 行可以不设 `max_rows`。`pqa_artificial` 和 `pqa_unlabeled` 必须设 `max_rows`。`split` 只能是 `train`。
+
+`question` 成为 user。`context.contexts` 按原顺序用空行拼进同一条 user，作为 RAG 上下文。`labels`、`meshes` 和两种 reasoning pred 不进入请求，也不进入 metadata。`long_answer` 只作为 `recorded_response`。`final_decision` 只作为 metadata 里的短标签；`pqa_unlabeled` 可以没有它。两者都不进入请求。没有 `tools`。样本 id 是 `pubmedqa/{config}/{pubid}`。
+
+空 `question`、空 `long_answer`、空的 `context.contexts` 抛 `ValueError`。`pubid` 不是整数抛 `TypeError`。
+
+正式加载复用 Loader `hf-datasets`：`dataset: qiaojin/PubMedQA`、`load_kwargs.name: pqa_labeled`、`split: train`。归档正文是 `repository/datasets/pubmedqa.jsonl`。示例见 [examples/pubmedqa.yaml](../examples/pubmedqa.yaml)。`examples/data/pubmedqa.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。本仓库测试不访问 Hub。CLEAR 键是 `pubmedqa_norm`。
+
+## `chinese_r1`
+
+来源是 [Congliu/Chinese-DeepSeek-R1-Distill-data-110k](https://huggingface.co/datasets/Congliu/Chinese-DeepSeek-R1-Distill-data-110k)，许可 **Apache-2.0**，ungated。2026-11-09 Hub API：`gated: false`、`private: false`、likes 804、`downloads` 2550。Dataset Viewer 是 config `default`、split `train`、110,000 行、8 列。仓库文件是 `distill_r1_110k.jsonl`。2026-11-09 读到的首行键是 `input`、`content`、`reasoning_content`、`repo_name`、`prompt_tokens_len`、`content_tokens_len`、`reasoning_content_tokens_len`、`score`。场景是中文 R1 蒸馏轨迹，含数学和通用题。不并入 `openr1_math`。那一份是英文已验证数学；本插件是中文 `input` / `content` / `reasoning_content`。
+
+只接受 config `default`、split `train`。`max_rows` 必填。110,000 行不要默认拉全量。
+
+`input` 原样成为单轮 user。`content` 和 `reasoning_content` 只作为 `recorded_response`：reasoning 非空时写在 content 前面，中间空一行。两者都不进入请求，也不进入 metadata 正文；非空 reasoning 只记 `reasoning_present: true`。`repo_name` 和四个整数字段可以进 metadata。没有 `tools`。样本 id 是 `chinese_r1/train/{source_order}`。
+
+空 `input` 或空 `content` 抛 `ValueError`。计数字段不是整数抛 `TypeError`。
+
+正式加载复用 Loader `hf-datasets`：`dataset: Congliu/Chinese-DeepSeek-R1-Distill-data-110k`、config `default`、`split: train`，并带上 `max_rows`。归档正文是 `repository/datasets/chinese_r1.jsonl`。示例见 [examples/chinese_r1.yaml](../examples/chinese_r1.yaml)。`examples/data/chinese_r1.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。本仓库测试不访问 Hub。CLEAR 键是 `chinese_r1_norm`。
+
+## `qasper`
+
+来源是 [allenai/qasper](https://huggingface.co/datasets/allenai/qasper)，许可 **CC-BY-4.0**（[署名许可](https://creativecommons.org/licenses/by/4.0/)，不是 Apache，也不是 MIT）。使用和再分发须保留对 allenai/qasper 与 CC BY 4.0 的署名。Hugging Face 数据集卡是许可来源。2026-11-09 Hub API：`gated: false`、`private: false`、likes 126、`downloads` 7837。数据集卡和 `dataset_infos.json` 里唯一的 config 叫 `qasper`。split 是 `train` 888 篇、`validation` 281 篇、`test` 416 篇。2026-11-09 对公开 validation parquet 数了 `qas.question`，281 篇展开成 1,005 个问题。这是 schema 行数，不是 CLEAR，也不是 live pass。场景是 NLP 论文上的长文档问答。不并入 `longbench_v2`。
+
+默认 split 是 `validation`。`config` 必须是 `qasper`。`max_context_chars` 必填。`max_rows` 可选，按论文行而不是按问题截断。
+
+每篇论文按 `qas.question` 展开成独立 session。标题、摘要和 `full_text` 先拼成文档，截到 `max_context_chars`，再把问题接在后面。问题本身不截。`free_form_answer` 优先，否则用 `extractive_spans`，否则用 `yes_no`，否则在 `unanswerable` 时记录 `unanswerable`。第一条能用的答案作为 `recorded_response`。`evidence`、`highlighted_evidence` 和 `figures_and_tables` 不进入请求，也不进入 metadata。没有 `tools`。样本 id 是 `qasper/{split}/{id}/{question_id}`。
+
+空标题、空问题、空 `question_id`、对不齐的 section 抛错。`config: default` 在 settings 解析时直接报错。
+
+主分支仓库里有 `qasper.py`。当前 `datasets`（5.1.1.dev0）遇到加载脚本会直接失败：`Dataset scripts are no longer supported, but found qasper.py`。`trust_remote_code` 不能再打开这个脚本。脚本无关的加载走 Hub parquet 导出 revision `refs/convert/parquet`。该 revision 没有 `qasper.py`，文件是 `qasper/train`、`qasper/validation`、`qasper/test` 的 parquet。这个 revision 没有数据集卡，所以 `load_dataset` 只提供 builder config `default`。传入 name `qasper` 会报 `BuilderConfig 'qasper' not found`。
+
+插件自己的 `config` 仍然必须是 `qasper`。`config: default` 在 normalization settings 里直接报错。那是插件设置，不是上面的 datasets builder 名。
+
+正式加载复用 Loader `hf-datasets`：`dataset: allenai/qasper`、`split: validation`、`load_kwargs.revision: refs/convert/parquet`。不要传 `load_kwargs.name: qasper`。并带上 `max_context_chars`。归档正文是 `repository/datasets/qasper.jsonl`。示例见 [examples/qasper.yaml](../examples/qasper.yaml)。`examples/data/qasper.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。本仓库测试不访问 Hub。CLEAR 键是 `qasper_norm`。这次没有在 CA 上跑 Mac/flag 的 8 行 CLEAR 下载。
+
+## `codefeedback`
+
+来源是 [m-a-p/CodeFeedback-Filtered-Instruction](https://huggingface.co/datasets/m-a-p/CodeFeedback-Filtered-Instruction)，许可 **Apache-2.0**，ungated。2026-11-09 Hub API：`gated: false`、`private: false`、likes 225、`downloads` 22443。Dataset Viewer 是 config `default`、split `train`、156,500 行、4 列、约 175 MB。卡片的 `size_categories` 写成 `10K<n<100K`，行数以 Viewer 的 156.5K 为准。2026-11-09 读到的首行键是 `query`、`answer`、`resource`、`lang`。场景是中等规模的代码指令。不并入 `opencode_instruct` 或 `instructcoder`。**不执行 `answer` 里的代码。**
+
+只接受 config `default`、split `train`。`max_rows` 必填。`lang` 可选，是精确字符串过滤；不设就保留全部语言。156,500 行不要默认拉全量。
+
+`query` 原样成为单轮 user。`answer` 只作为 `recorded_response`。正文不进入请求，也不执行。`resource` 和 `lang` 可以进 metadata。没有 `tools`。样本 id 是 `codefeedback/train/{source_order}`。`lang` 不匹配的行跳过。
+
+空 `query` 或空 `answer` 抛 `ValueError`。
+
+正式加载复用 Loader `hf-datasets`：`dataset: m-a-p/CodeFeedback-Filtered-Instruction`、config `default`、`split: train`，并带上 `max_rows`。归档正文是 `repository/datasets/codefeedback.jsonl`。示例见 [examples/codefeedback.yaml](../examples/codefeedback.yaml)。`examples/data/codefeedback.jsonl` 只说明字段形状，不是 CLEAR 的唯一语料。本仓库测试不访问 Hub。CLEAR 键是 `codefeedback_norm`。
+
+五个插件的真实下载共用一个 Mac / flag 闸门，写到上面的归档文件名，默认每个数据集 8 行。CI 不设置该变量，因此不会访问 Hub。在 Darwin 上：
+
+```bash
+PERF_BENCHMARK_DIG_2026_11_09_DOWNLOAD=1 uv run pytest tests/normalization/test_dataset_dig_2026_11_09.py::test_flagged_hub_download_archives_subset -q
+```
+
+已经落盘的子集用 `PERF_BENCHMARK_DIG_2026_11_09_ARCHIVE` 指向归档目录再跑 `test_flagged_archive_normalizes_local_rows_without_hub`，这一步只读本地 JSONL。正文不进 Git，见 [本地语料资源](../repository/datasets/README.md)。这次仓库里的测试没有跑 live Hub 下载，也不把 fixture 当成 CLEAR 的唯一语料。
+
+2026-11-09 ModelScope API 抽查： [open-thoughts/AgentTrove](https://www.modelscope.cn/datasets/open-thoughts/AgentTrove) 许可 apache-2.0；[liucong/Chinese-DeepSeek-R1-Distill-data-110k](https://www.modelscope.cn/datasets/liucong/Chinese-DeepSeek-R1-Distill-data-110k) 是卡片上的镜像，许可 Apache License 2.0；[m-a-p/CodeFeedback-Filtered-Instruction](https://www.modelscope.cn/datasets/m-a-p/CodeFeedback-Filtered-Instruction) 许可 apache-2.0。[allenai/qasper](https://www.modelscope.cn/datasets/allenai/qasper) 把许可写成了 Apache License 2.0，与 Hugging Face 卡的 CC-BY-4.0 不一致，以 Hugging Face 卡为准。`qiaojin/PubMedQA` 在 ModelScope API 上是 404；[knowledgator/PubmedQA](https://www.modelscope.cn/datasets/knowledgator/PubmedQA) 是另一个仓库，许可写成 Apache License 2.0，不是这份 MIT 数据。加载仍走 Hugging Face 上的五个来源 URL，不改走 ModelScope。
 

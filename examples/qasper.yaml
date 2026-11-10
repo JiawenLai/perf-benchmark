@@ -1,0 +1,61 @@
+# plugin id: qasper
+# scenario: long-document paper QA
+# source: https://huggingface.co/datasets/allenai/qasper
+# license: CC-BY-4.0 (attribution required; HF card is the source of truth)
+# Normalization config is qasper. datasets 5 rejects main because of qasper.py.
+# Script-free load: dataset allenai/qasper, split validation,
+# load_kwargs.revision refs/convert/parquet. Do not pass load_kwargs.name qasper.
+# That revision's only builder config is default.
+# Prefer split validation (281 papers). train has 888 and test has 416.
+# Each qas.question becomes one user turn. Abstract and full text are truncated.
+# Answers and evidence are recorded only. max_context_chars is required.
+# Identity: qasper/validation/{id}/{question_id}.
+# Loader plugin hf-datasets.
+# Archive SoT: /Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/repository/datasets
+# examples/data/qasper.jsonl is a fixture, not the sole CLEAR corpus.
+# Live Hub CLEAR is Mac-gated. See docs/dataset-plugins.md. CLEAR key: qasper_norm.
+name: qasper
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/qasper.jsonl
+      split: train
+      batch_rows: 32
+  normalization:
+    plugin: qasper
+    settings:
+      config: qasper
+      split: validation
+      max_context_chars: 4000
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 256
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop:
+        session_count: 1
+      on_exhausted: error
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/qasper.db
+  exporter: {}
