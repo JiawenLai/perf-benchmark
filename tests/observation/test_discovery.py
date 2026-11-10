@@ -143,6 +143,18 @@ def test_replay_does_not_register_live_remote_services(tmp_path):
     assert all(targets[kind] == [] for kind in ("engines", "gpu", "profiles"))
 
 
+def test_shared_gpu_binding_does_not_register_a_per_run_gpu_target(tmp_path):
+    from perf_benchmark.app.observe import discovery_targets
+
+    settings = ObservationSettings.parse({
+        "discovery_dir": str(tmp_path), "targets": {"shared_gpu": ["lab"]},
+    })
+    targets = discovery_targets(settings, "run", 12345, "observer", replay=False)
+    assert targets["benchmark"][0]["labels"]["benchmark_run_id"] == "run"
+    assert targets["gpu"] == []
+    assert "shared_gpu" not in targets
+
+
 async def test_registration_failure_is_a_startup_failure(tmp_path, stage_context):
     pytest.importorskip("opentelemetry.sdk")
     pytest.importorskip("prometheus_client")

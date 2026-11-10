@@ -25,7 +25,9 @@ def endpoints(profile=None):
         return MINIMAL
     if selected == "full":
         return FULL
-    raise ValueError("OBSERVATION_PROFILE must be minimal or full")
+    if selected == "direct":
+        return ((9090, "/-/ready"),)
+    raise ValueError("OBSERVATION_PROFILE must be minimal, full or direct")
 
 
 def check(profile=None):

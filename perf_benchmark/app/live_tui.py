@@ -176,11 +176,15 @@ def render(snapshot, *, show_gpu, show_details=False):
         sections.append(final)
     if show_gpu and snapshot["gpu"]["state"] != "not_configured":
         gpu = snapshot["gpu"]
-        table = Table(title=f"GPU · {gpu['state']}", expand=True)
+        title = "GPU · 共享设备实时活动" if gpu.get("scope") == "shared_device" else "GPU"
+        table = Table(title=f"{title} · {gpu['state']}", expand=True)
         for name in ("来源与设备", "利用率 %", "显存 MiB", "功率 W"):
             table.add_column(name)
         for device in gpu["devices"]:
-            table.add_row(f"{device['instance']} · GPU {device['gpu']}",
+            source = f"{device['instance']} · GPU {device['gpu']}"
+            if target_id := device.get("gpu_target_id"):
+                source = f"{target_id} · {source}"
+            table.add_row(source,
                           *(_gpu_cell(device["fields"][key]) for key in ("utilization", "memory_mib", "power_watts")))
         if not gpu["devices"]:
             table.add_row("无样本", "—", "—", "—")

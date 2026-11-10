@@ -131,7 +131,8 @@ def test_live_view_labels_committed_read_coverage_and_drops():
     assert "通知丢弃 2" in output
 
 
-def test_live_view_shows_resource_coverage_and_gpu_source_without_stale_values(monkeypatch):
+@pytest.mark.parametrize("shared_gpu", [False, True])
+def test_live_view_shows_resource_coverage_and_gpu_source_without_stale_values(monkeypatch, shared_gpu):
     from rich.console import Console
     import perf_benchmark.app.live_tui as module
     import perf_benchmark.integrations.observation_export as export_module
@@ -154,6 +155,10 @@ def test_live_view_shows_resource_coverage_and_gpu_source_without_stale_values(m
     }
     snapshot.gpu = {"state": "available", "devices": [{"instance": host, "gpu": "0", "uuid": None, "fields": fields}
                                                        for host in ("a:9400", "b:9400")]}
+    if shared_gpu:
+        snapshot.gpu["scope"] = "shared_device"
+        for index, device in enumerate(snapshot.gpu["devices"]):
+            device["gpu_target_id"] = f"lab-{index}"
     console = Console(record=True, width=200)
     console.print(render(snapshot.view(), show_gpu=True))
     output = console.export_text()
@@ -162,6 +167,9 @@ def test_live_view_shows_resource_coverage_and_gpu_source_without_stale_values(m
     assert "11 · 1s 前" in output
     assert "来源时间未知" in output and "过期 20s" in output
     assert "98765" not in output
+    if shared_gpu:
+        assert "共享设备实时活动" in output
+        assert "lab-0 · a:9400 · GPU 0" in output
 
 
 def test_live_view_uses_sampling_start_for_resource_freshness(monkeypatch):

@@ -42,6 +42,7 @@ class MonitoringTargets:
     engines: tuple[MonitoringTarget, ...] = ()
     gpu: tuple[MonitoringTarget, ...] = ()
     profiles: tuple[MonitoringTarget, ...] = ()
+    shared_gpu: tuple[str, ...] = ()
 
 
 
@@ -70,12 +71,22 @@ class ObservationSettings:
             raise ValueError(f"unknown observation settings: {sorted(unknown)}")
         value = dict(value)
         targets = value.get("targets", {})
-        if not isinstance(targets, dict) or set(targets) - {"engines", "gpu", "profiles"}:
+        endpoint_groups = ("engines", "gpu", "profiles")
+        if not isinstance(targets, dict) or set(targets) - {*endpoint_groups, "shared_gpu"}:
             raise ValueError("invalid observation.targets")
         if any(not isinstance(group, (list, tuple)) for group in targets.values()):
             raise ValueError("observation targets must be lists")
-        value["targets"] = MonitoringTargets(**{
-            name: tuple(MonitoringTarget.parse(target) for target in group) for name, group in targets.items()
+        shared_gpu = tuple(targets.get("shared_gpu", ()))
+        if any(not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", target)
+               for target in shared_gpu):
+            raise ValueError("observation.targets.shared_gpu requires valid target IDs")
+        if len(set(shared_gpu)) != len(shared_gpu):
+            raise ValueError("observation.targets.shared_gpu IDs must be unique")
+        if shared_gpu and targets.get("gpu"):
+            raise ValueError("observation.targets.gpu and shared_gpu are mutually exclusive")
+        value["targets"] = MonitoringTargets(shared_gpu=shared_gpu, **{
+            name: tuple(MonitoringTarget.parse(target) for target in targets.get(name, ()))
+            for name in endpoint_groups
         })
         if any(target.metrics_path != "/metrics" for target in value["targets"].profiles):
             raise ValueError("Profile targets use standard pprof paths, not metrics_path")
@@ -84,7 +95,7 @@ class ObservationSettings:
             if not isinstance(directory, str) or not directory.strip():
                 raise ValueError("observation.discovery_dir must be a nonempty path")
             value["discovery_dir"] = str(((base_dir or Path.cwd()) / Path(directory).expanduser()).resolve())
-        if any(getattr(value["targets"], f.name) for f in fields(MonitoringTargets)) and directory is None:
+        if any(getattr(value["targets"], name) for name in endpoint_groups) and directory is None:
             raise ValueError("observation.targets requires discovery_dir")
         result = cls(**value)
         if any(type(getattr(result, name)) is not bool for name in ("enabled", "trace_export")):

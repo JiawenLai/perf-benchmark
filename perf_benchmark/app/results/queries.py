@@ -97,7 +97,11 @@ def query_run(reader, run_id, operation, query):
                           for key in trials for row in reader.grouped_metrics(run_id, key)]}
     if operation == "targets":
         targets = observation.get("settings", {}).get("targets", {})
-        return {"items": [{"kind": kind, **target} for kind, group in targets.items() for target in group]}
+        items = [{"kind": kind, **target}
+                 for kind, group in targets.items() if kind != "shared_gpu" for target in group]
+        items.extend({"kind": "gpu", "scope": "shared_device", "gpu_target_id": target_id}
+                     for target_id in targets.get("shared_gpu", ()))
+        return {"items": items}
     start, end = time_range(query, run)
     if operation == "series":
         clock = observation.get("clock")

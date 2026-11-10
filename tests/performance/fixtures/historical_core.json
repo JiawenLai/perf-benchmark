@@ -1,0 +1,396 @@
+{
+  "catalog_blob": "c79d6c4e9558594c9f86622b1a329cee84d5f02e",
+  "classifier_blob": "8a53abe577253e78ddf0984d376528ba0cda573d",
+  "revisions": {
+    "04b636e9ca760876d954e43559edc5a907bc995e": {
+      "package_tree": "240a925b7da6aea78cdf563dfe8540663eeb0e0c",
+      "parent": "aa0f3921536e8834b426470cfd47f1604abaf594"
+    },
+    "0f3df1030814ebb73d1fb91023fa666712b03531": {
+      "package_tree": "84772748cb9fa8a8bb03fe91d7d2ab65c0b7fb9b",
+      "parent": "3e880173fd6b5fd6ed3ebafc3a288d85e5bfb068"
+    },
+    "3912814131a924c42dda7c6b31564db170ee9b02": {
+      "package_tree": "84772748cb9fa8a8bb03fe91d7d2ab65c0b7fb9b",
+      "parent": "8d511c8c5304fcc7543f3a3420bcb76a463c0aa6"
+    },
+    "3e880173fd6b5fd6ed3ebafc3a288d85e5bfb068": {
+      "package_tree": "84772748cb9fa8a8bb03fe91d7d2ab65c0b7fb9b",
+      "parent": "9c42871c99cf1050087ef9ed73ff84684ad323ae"
+    },
+    "539e12501305abcecd2ac2c7e6cd951412a90043": {
+      "package_tree": "42e733c3bb5a5795de11feee50f0df9fc70d0040",
+      "parent": "53bb46cfdba903f90ce08f6c6e0b45db323a9a93"
+    },
+    "6bef5ffe771acda9832f8ead6eec641da39b4f77": {
+      "package_tree": "84772748cb9fa8a8bb03fe91d7d2ab65c0b7fb9b",
+      "parent": "c081f5e8483b1ff0ac3fd79adb42d08d701e3e5d"
+    },
+    "8d511c8c5304fcc7543f3a3420bcb76a463c0aa6": {
+      "package_tree": "84772748cb9fa8a8bb03fe91d7d2ab65c0b7fb9b",
+      "parent": "ba23b3760149c3beea6941781f7a8a06e7e7d58d"
+    },
+    "93f7ba3904b10c25f80b48e621b896dd6d2427a4": {
+      "package_tree": "42e733c3bb5a5795de11feee50f0df9fc70d0040",
+      "parent": "539e12501305abcecd2ac2c7e6cd951412a90043"
+    },
+    "9c42871c99cf1050087ef9ed73ff84684ad323ae": {
+      "package_tree": "84772748cb9fa8a8bb03fe91d7d2ab65c0b7fb9b",
+      "parent": "345ca633bc4001bdd1d0cab3d424c5fa4b68d45f"
+    },
+    "aa0f3921536e8834b426470cfd47f1604abaf594": {
+      "package_tree": "240a925b7da6aea78cdf563dfe8540663eeb0e0c",
+      "parent": "26cfc87866c68aaf0d750c4b033c8b7178be7448"
+    },
+    "c081f5e8483b1ff0ac3fd79adb42d08d701e3e5d": {
+      "package_tree": "84772748cb9fa8a8bb03fe91d7d2ab65c0b7fb9b",
+      "parent": "cf546068dbeaa6587674fd0472e17a6f8b5c81d2"
+    },
+    "c66b5a75cf2f667386d3970d8f77515eaacbe0e4": {
+      "package_tree": "240a925b7da6aea78cdf563dfe8540663eeb0e0c",
+      "parent": "04b636e9ca760876d954e43559edc5a907bc995e"
+    },
+    "cf546068dbeaa6587674fd0472e17a6f8b5c81d2": {
+      "package_tree": "84772748cb9fa8a8bb03fe91d7d2ab65c0b7fb9b",
+      "parent": "3912814131a924c42dda7c6b31564db170ee9b02"
+    }
+  },
+  "snapshots": {
+    "4f5d8ce04ade363ce13e14b596b2c28d67356b7cc31b3f5e40683f9d2296d0dd": {
+      "_native.pyi": [
+        "117d39a1ea3a1ac6fa00ef01b911913fe49e6830",
+        47
+      ],
+      "core/__init__.py": [
+        "a9fd45ddf72eb86208b2370a9a3e9e48a7f76830",
+        1
+      ],
+      "core/causal.py": [
+        "0971dd312a74d9bb42ace4d1ec10e07a694e5818",
+        72
+      ],
+      "core/errors.py": [
+        "07ee77da932224db05605310e95862cd47740993",
+        14
+      ],
+      "core/lifecycle.py": [
+        "409a2d76c13283b2fd3e64618eb6b90e5a40e4c2",
+        84
+      ],
+      "core/logging.py": [
+        "e709d679a4a5603b8e4006c240fc772f8ae85ec8",
+        66
+      ],
+      "core/models.py": [
+        "b061a6f8651a6af6926ccce296b2f8c3f0a9b156",
+        398
+      ],
+      "core/observation.py": [
+        "327b4f40d80d7600b43e454189c7bb41ea533057",
+        156
+      ],
+      "core/profiles.py": [
+        "3a05cb2486dd6f3d8bb5728c33e82244db5f8dc9",
+        34
+      ],
+      "core/tokenization.py": [
+        "8d4841819cc9846e47d21a003c2de6c4bd6a5a7b",
+        121
+      ],
+      "core/validation.py": [
+        "74c0306f0c332538525a7ed2ee04770664169ec9",
+        55
+      ],
+      "pipeline/__init__.py": [
+        "1dbcf5feb8d2b028850e24cad429d9a22a5bf96d",
+        8
+      ],
+      "pipeline/context.py": [
+        "55f5d63bb9f85e219dda476d9272da2c74414cca",
+        111
+      ],
+      "pipeline/contracts/__init__.py": [
+        "b7d49cada2af695fb2c8a286ed9d555246a477fc",
+        70
+      ],
+      "pipeline/contracts/executor.py": [
+        "fba0421e65db17900790b3665d3a542d3874348b",
+        208
+      ],
+      "pipeline/contracts/exporter.py": [
+        "fa42efdc3cac1418b03fecb358b24d8c926eec7c",
+        26
+      ],
+      "pipeline/contracts/facts.py": [
+        "636da83c54b8fac60ddac0aa9491072464d6aa58",
+        222
+      ],
+      "pipeline/contracts/loader.py": [
+        "850718220a6f8779c2b6380443c708ec86335da9",
+        49
+      ],
+      "pipeline/contracts/metrics.py": [
+        "d8eeab5dc0ea39a65bfb9256948637d1ad471df0",
+        79
+      ],
+      "pipeline/contracts/normalization.py": [
+        "9f413efd01dcb5d9b6db80f71d19376b1a6386db",
+        323
+      ],
+      "pipeline/contracts/observation.py": [
+        "542f0ae28e8a4c708aa741dba2cbb7646b7b4780",
+        29
+      ],
+      "pipeline/contracts/preparation.py": [
+        "a77dc8cd7d51dccc012b943c082c32b14ddd9c63",
+        21
+      ],
+      "pipeline/contracts/results.py": [
+        "41a4df21a183953915873321b17c19514922c9da",
+        404
+      ],
+      "pipeline/contracts/saver.py": [
+        "e4750eddee03c51dbb97b18c9817611d99f8b5c2",
+        31
+      ],
+      "pipeline/contracts/scheduler.py": [
+        "7a94e5bfb6aa25c599a4fff418cab2d4d6b871d9",
+        224
+      ],
+      "pipeline/contracts/selector.py": [
+        "72a0db7ff560dad896be7f801a76d0a83358bc17",
+        56
+      ],
+      "pipeline/contracts/sweep.py": [
+        "4145fb843ef10de396ddaa0e9f39bf0fcdbc6231",
+        51
+      ],
+      "pipeline/coordinator.py": [
+        "8511120b7fb98c17fcad62013bb75ee768ca9be6",
+        381
+      ],
+      "pipeline/execution/__init__.py": [
+        "7cffc76d4b64a8c4d0dacc9559193823d0477ae7",
+        1
+      ],
+      "pipeline/execution/engine.py": [
+        "32ed4b27c216d45687e6263ecfa64978963a97c6",
+        521
+      ],
+      "pipeline/execution/trials.py": [
+        "a311406d932cf2ed6e827b50e295700d7bfb3c53",
+        219
+      ],
+      "pipeline/hooks.py": [
+        "d52755355d8b0c72b2882ca461e045a320f10a3b",
+        137
+      ],
+      "pipeline/preparation/__init__.py": [
+        "b32deedb375cac5eabf4e57492c19fd95d294191",
+        1
+      ],
+      "pipeline/preparation/cache.py": [
+        "0748b63b968b435a56f53b9d64222f1ce07cb547",
+        131
+      ],
+      "pipeline/preparation/datasets.py": [
+        "bc185788460cc17e2ea4465b8cb4a6e7616270f4",
+        91
+      ],
+      "pipeline/preparation/graph_replay.py": [
+        "047e48d1d02cd993e3967db1ce97bc721fb5aa63",
+        115
+      ],
+      "pipeline/preparation/payloads.py": [
+        "b5b4a62dc574435c34ec50320682ca402e22ba31",
+        116
+      ],
+      "pipeline/preparation/prepared_trace.py": [
+        "c373499ddd624ea817450640290ff49bfad399a4",
+        61
+      ],
+      "pipeline/preparation/streaming.py": [
+        "c1228511c0bbb847b1811b5e3d5183f5251aa3fc",
+        635
+      ],
+      "pipeline/preparation/tool_content.py": [
+        "db090696a4435de29a3288ae05c8d30e5ecc2e4b",
+        284
+      ],
+      "pipeline/registry.py": [
+        "8a0182e797d32cfef78cd1f458125fa57d1d4a41",
+        177
+      ],
+      "pipeline/resources.py": [
+        "8d88e25d34fda0f82f7753f712a388a904691a85",
+        48
+      ],
+      "pipeline/results/__init__.py": [
+        "c92500859e6e6152dd2662f1bd96f106e2c3c848",
+        1
+      ],
+      "pipeline/results/async_writer.py": [
+        "dc147f7a6b3e96146f8f294b3ce06f0a54cc3b5e",
+        207
+      ],
+      "pipeline/results/measurement.py": [
+        "1dd7d1a885a3f755231a90da7af20698bcc805b8",
+        123
+      ],
+      "pipeline/results/metrics.py": [
+        "e5614c788d32b9c3204d522a5978c5cffbfd2821",
+        248
+      ],
+      "pipeline/results/saver.py": [
+        "185b75934d5db8135cefa5ea5be64088091f8bc5",
+        132
+      ],
+      "pipeline/scheduling/__init__.py": [
+        "a88b2d162a10639d41e411d3f9764b465fc40ccd",
+        1
+      ],
+      "pipeline/scheduling/causal.py": [
+        "8c6fda574cf4d1e1f27312d7c5bf27c389c70ed5",
+        169
+      ],
+      "pipeline/scheduling/mechanics.py": [
+        "ba1431a20f1ae3eb04d79b00598dd42fa1709de6",
+        619
+      ],
+      "pipeline/scheduling/scenarios.py": [
+        "016d853e19c38f001af0a1e36a2d9922f2210788",
+        83
+      ],
+      "pipeline/scheduling/sticky.py": [
+        "0cf10860886aec8e6d03adfb30d414096e7958cd",
+        173
+      ],
+      "pipeline/scheduling/sweep.py": [
+        "f81e65bbed4aeda7a110469551728b88ffe90bce",
+        308
+      ],
+      "plugins/__init__.py": [
+        "c79d6c4e9558594c9f86622b1a329cee84d5f02e",
+        33
+      ],
+      "plugins/executor/__init__.py": [
+        "8b137891791fe96927ad78e64b0aad7bded08bdc",
+        1
+      ],
+      "plugins/executor/rust_bindings/src/lib.rs": [
+        "24a28533be73971b6de1cf2f172825983a4f440b",
+        77
+      ],
+      "plugins/exporter/__init__.py": [
+        "8b137891791fe96927ad78e64b0aad7bded08bdc",
+        1
+      ],
+      "plugins/loader/__init__.py": [
+        "8b137891791fe96927ad78e64b0aad7bded08bdc",
+        1
+      ],
+      "plugins/metrics/__init__.py": [
+        "8b137891791fe96927ad78e64b0aad7bded08bdc",
+        1
+      ],
+      "plugins/normalization/__init__.py": [
+        "8b137891791fe96927ad78e64b0aad7bded08bdc",
+        1
+      ],
+      "plugins/saver/__init__.py": [
+        "8b137891791fe96927ad78e64b0aad7bded08bdc",
+        1
+      ],
+      "plugins/scheduler/__init__.py": [
+        "8b137891791fe96927ad78e64b0aad7bded08bdc",
+        1
+      ],
+      "plugins/selector/__init__.py": [
+        "8b137891791fe96927ad78e64b0aad7bded08bdc",
+        1
+      ],
+      "runtime/__init__.py": [
+        "11377a9ecbdc8352469fd39774d3fa01539a7482",
+        3
+      ],
+      "runtime/attempt.py": [
+        "003fbc9ffb5c609e169794f568e59c9451506c9c",
+        62
+      ],
+      "runtime/cancellation.py": [
+        "41578cbc4c0950ef9acdd307e7a9ac4bd3c428d3",
+        24
+      ],
+      "runtime/events.py": [
+        "6b0f5e1f4ca28ca5c91f80880e24441380768ee9",
+        198
+      ],
+      "runtime/http/__init__.py": [
+        "c4ca4de084f8d29a6993bcea2f1d2e8d4e673e75",
+        1
+      ],
+      "runtime/http/native_result.py": [
+        "a1651d9fdf0e76718b77556f8bbe7ccc515b03d1",
+        26
+      ],
+      "runtime/http/request.py": [
+        "9141a2f4ced7cacc573ad8b3797174faeffd8dce",
+        288
+      ],
+      "runtime/http/rust_executor.py": [
+        "781f4df58951a2d0a3fe3678d27ee913e30ed91a",
+        192
+      ],
+      "runtime/http/rusthttp/src/binding.rs": [
+        "e1e0c81745383bc7e032606986136ba6a1588617",
+        500
+      ],
+      "runtime/http/rusthttp/src/body.rs": [
+        "963a55f3ce173c9c876be472a2a6d9fd413d1195",
+        147
+      ],
+      "runtime/http/rusthttp/src/http.rs": [
+        "e5a466bf949bd2a7a92df07dcbf52cf8c55bb8e0",
+        477
+      ],
+      "runtime/http/rusthttp/src/json.rs": [
+        "9fb595a43da2a205a845ecf8cdb7ecf160218a50",
+        14
+      ],
+      "runtime/http/rusthttp/src/lib.rs": [
+        "3a1d0d07b3c263f513de7e85126ef1e17c1c77e0",
+        94
+      ],
+      "runtime/http/rusthttp/src/sse.rs": [
+        "ef5afcc4dbdf812800be1d3b51dc18a6ca7fde4e",
+        54
+      ],
+      "runtime/http/rusthttp/src/transport.rs": [
+        "3f611e7e0cd084d7f8cfe83f0d7068ca4be6fb7c",
+        460
+      ],
+      "runtime/http/rusthttp/src/types.rs": [
+        "82ceaa222e274f517ad25804a2b6f65aee83def9",
+        48
+      ],
+      "runtime/http/snapshot_http.py": [
+        "6ba9675a5e10475bb25c2f551df96e5d0ef1a44b",
+        110
+      ],
+      "runtime/observation.py": [
+        "f749b03dd7932bb24ce30eaad5d2c43276784c4b",
+        173
+      ],
+      "runtime/observation_discovery.py": [
+        "1960c72544519644e78de37bc7b79ca3b73d96e9",
+        32
+      ]
+    }
+  },
+  "soft_limit": 11000,
+  "trees": {
+    "240a925b7da6aea78cdf563dfe8540663eeb0e0c": "4f5d8ce04ade363ce13e14b596b2c28d67356b7cc31b3f5e40683f9d2296d0dd",
+    "42e733c3bb5a5795de11feee50f0df9fc70d0040": "4f5d8ce04ade363ce13e14b596b2c28d67356b7cc31b3f5e40683f9d2296d0dd",
+    "84772748cb9fa8a8bb03fe91d7d2ab65c0b7fb9b": "4f5d8ce04ade363ce13e14b596b2c28d67356b7cc31b3f5e40683f9d2296d0dd"
+  }
+}

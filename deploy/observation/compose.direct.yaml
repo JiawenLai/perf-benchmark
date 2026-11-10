@@ -1,0 +1,24 @@
+name: perf-benchmark-observation
+services:
+  observation:
+    image: ${OBSERVATION_IMAGE:-perf-observation:local}
+    build:
+      context: .
+    restart: unless-stopped
+    stop_grace_period: 180s
+    environment:
+      OBSERVATION_PROFILE: direct
+    volumes:
+      - observation:/data
+      - ./targets:/etc/alloy/targets:ro
+    ports:
+      - ${OBSERVATION_BIND_IP:-0.0.0.0}:9090:9090
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    container_name: perf-observation
+volumes:
+  observation: {}
+networks:
+  default:
+    name: ${OBSERVATION_NETWORK:-perf-observation}
+    external: true

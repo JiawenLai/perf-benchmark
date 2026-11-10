@@ -10,14 +10,52 @@ bash deploy/observation/deploy.sh up
 
 minimal 只启动 Grafana、Prometheus、Tempo、Alloy。健康检查和 `up --wait` 只等待这四个进程。它不启动 Loki、Pyroscope，也不向宿主机发布 3100、4040、9999。指标、Trace 和 `/grafana/` 用这一档就够。
 
-日志、pprof 和 Profile SDK 用 **full**。在同一个容器内额外启动 Loki 与 Pyroscope，并发布对应端口。两个档位共用同一份镜像和数据卷。
+日志、pprof 和 Profile SDK 用 **full**。在同一个容器内额外启动 Loki 与 Pyroscope，并发布对应端口。各档位共用同一份镜像和数据卷。
 
 ```bash
 bash deploy/observation/deploy.sh up full
 ```
 
+仅使用工作台的 Run 资源诊断或 Prometheus 查询时，可显式选择 **direct**。
+
+```bash
+bash deploy/observation/deploy.sh up direct
+bash deploy/observation/deploy.sh status direct
+bash deploy/observation/deploy.sh logs direct
+bash deploy/observation/deploy.sh stop direct
+```
+
+direct 只启动 Prometheus，只发布 9090，无需 Grafana 密码。Grafana、OTLP/Tempo、Loki 和 Pyroscope 由其他档位提供。direct 复用原有目标目录、Run 标签、Prometheus 地址和数据卷。benchmark 每 2 秒抓取，推理服务和 GPU 每 5 秒抓取。只用指标时保持 Run 的 Trace 默认关闭。在 Run 之间切换档位，避免切换时的采集缺口。
+
+`/-/ready` 表示 Prometheus 已可查询。首点还受目标发现与抓取周期影响，短 Run 可能结束后才出现首点，末次抓取也可能晚于 Run 结束。direct 省去了 Alloy 转发和发送端缓冲，Prometheus 停止或采集端点不可达时错过的样本不会补回。工作台按 Run 时间范围查询，缺少可用样本时保留缺失状态，正式结果仍从 SQLite 读取。
+
+### 常驻共享 GPU 目标
+
+多个 Run 使用同一个 DCGM exporter 时，可在 direct 的目标目录中放一份部署侧配置，例如 `deploy/observation/targets/lab.shared-gpu.json`。
+
+```json
+[
+  {
+    "targets": ["gpu-server.internal:9400"],
+    "labels": {"gpu_target_id": "dcgm-lab", "service_name": "dcgm"}
+  }
+]
+```
+
+每个 exporter 配置一个稳定且唯一的 `gpu_target_id`。ID 为 1–64 个字母、数字、点、下划线或连字符，首字符为字母或数字。非默认协议或路径可用目标标签 `__scheme__`、`__metrics_path__` 指定。部署侧负责启停目标，Prometheus 每 5 秒采集一次。Run 配置只绑定 ID。
+
+```yaml
+observation:
+  enabled: true
+  targets:
+    shared_gpu: [dcgm-lab]
+```
+
+`shared_gpu` 与 Run 专属的 `targets.gpu` 互斥。并行 Run 使用同一 exporter 时，统一引用同一个 ID，避免重复注册同一端点。若同时采集 Run 自身指标，仍按部署说明设置 `discovery_dir` 和 `advertise_host`。工作台将共享 GPU 趋势和覆盖查询限制在所选窗口与实际 Run 的交集，按 Prometheus 样本时间判断是否在窗内。TUI 显示绑定目标的实时设备活动。并行 Run 可以看到同一设备的活动，缺测和过期继续单独显示。
+
 | 需求 | 档位 |
 | --- | --- |
+| 工作台 Run 资源诊断、Prometheus 直抓 | direct |
 | Prometheus 指标、Tempo Trace、Grafana 看板 | minimal |
 | Benchmark 日志或 OTLP logs | full |
 | pprof、Profile SDK（9999）或 Alloy CPU profile | full |
@@ -30,37 +68,37 @@ Full 的 Alloy 同时处理指标、Trace、日志及 Profile，使用 `memory_l
 
 本目录是后端配置和看板的唯一来源，构建时复制到 Observation 镜像。
 镜像固定 Grafana 11.6.11、Infinity 4.0.0、Business Table 3.6.1 和 Business Variable 4.1.0；后两者分别提供表内标签/分页和表旁筛选控件。升级时需要重建镜像，保持这些经验证的兼容版本组合。
-模型、GPU 和应用 Profile 目标由 Run YAML 管理，不手工编辑共享 targets JSON。
+模型、Run 专属 GPU 和应用 Profile 目标由 Run YAML 管理。常驻 GPU 的 `*.shared-gpu.json` 由部署侧维护。
 
 Grafana 使用两个独立地址：`WORKBENCH_PUBLIC_URL` 是浏览器可访问的工作台 HTTP(S) origin，默认 `http://127.0.0.1:8088`；启动时由它设置 `GF_SERVER_ROOT_URL=<PUBLIC>/grafana/`。`WORKBENCH_INTERNAL_URL` 是 Observation 容器可访问的结果 API origin，默认 `http://results:8088`；所有结果查询目标和 Infinity `allowedHosts` 同时使用这个唯一地址。反向代理、宿主机端口或独立结果服务部署需要显式设置 INTERNAL，不能用修改 PUBLIC 来切换内部查询，也没有端口探测或旧结果库 fallback。两个地址都仅允许 HTTP(S) origin，可带有效端口和末尾 `/`，不能含凭据、其他路径、query、fragment 或空白；非法值在任何生成配置写入前使启动失败。
 
-两张 dashboard 和 minimal/full datasource 模板保存在镜像 `/opt/observation/templates/`，每次容器启动都从模板重新生成 `/etc/grafana/dashboards/{runs,overview}.json` 与 `/etc/grafana/provisioning/datasources/perf.yaml`，不会把上次生成文件作为输入。切换 INTERNAL 或档位后重建容器即可生成匹配查询与白名单；不手工 `docker cp` 或编辑容器内生成文件。已有 `/data` 卷继续保留后端数据。Prometheus、Tempo、Loki、Pyroscope 的原生连接、指标公式、查询参数和字段单位不受结果 API 路由切换影响。
+两张 dashboard 和 minimal/full datasource 模板保存在镜像 `/opt/observation/templates/`。启动 minimal 或 full 时，从模板重新生成 `/etc/grafana/dashboards/{runs,overview}.json` 与 `/etc/grafana/provisioning/datasources/perf.yaml`。切换 INTERNAL 后重建容器即可生成匹配的查询与白名单。已有 `/data` 卷继续保留后端数据。Prometheus、Tempo、Loki、Pyroscope 的原生连接、指标公式、查询参数和字段单位不受结果 API 路由切换影响。
 
 例如已有可达的结果服务位于 `http://results.internal:9088`，在启动前设置 `export WORKBENCH_INTERNAL_URL=http://results.internal:9088`，再使用同一个 `deploy.sh up` 或 `deploy.sh up full` 入口。标准 Compose 会把该变量传给容器；未设置时使用默认值。PUBLIC 保持浏览器的原访问地址。
 
-Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录，平台内 Alloy 通过 Docker 网络采集。
+Benchmark 常驻工具容器将每个 Observer 的注册写入共享发现目录。采集经 Docker 网络进行，minimal/full 由 Alloy 抓取，direct 由 Prometheus 抓取。
 平台只有一个容器，一个后端数据卷；已启动的进程使用各自子目录。浏览器工作台由 Benchmark 部署入口的 Nginx 容器承载，Grafana 3000 只在 Docker 网络内开放。下表的观测后端地址使用宿主机 IP；工作台默认仅绑定 loopback。
 
 | 入口 | 跳板机地址 | 档位 |
 | --- | --- | --- |
-| 工作台与内嵌 Grafana | http://127.0.0.1:8088/ 默认 `#/dashboard`；官方结果 http://127.0.0.1:8088/#/runs | 工作台始终；`/grafana/` 需本平台已启动 |
+| 工作台与内嵌 Grafana | http://127.0.0.1:8088/ 默认 `#/dashboard`；官方结果 http://127.0.0.1:8088/#/runs | 工作台始终，`/grafana/` 由 minimal 或 full 提供 |
 | Alloy 组件状态 | http://<host-ip>:12345 | minimal 与 full |
-| Prometheus | http://<host-ip>:9090 | minimal 与 full |
+| Prometheus | http://<host-ip>:9090 | direct、minimal 与 full |
 | Tempo | <host-ip>:3200 | minimal 与 full |
 | OTLP HTTP / gRPC | <host-ip>:4318 / 4317 | minimal 与 full |
 | Loki | <host-ip>:3100 | 仅 full |
 | Pyroscope | <host-ip>:4040 | 仅 full |
 | Profile SDK 接收端 | http://<host-ip>:9999 | 仅 full |
 
-在工作台内切换 “监控与排查”。公开 `/grafana/d/perf-runs` 是 Run 列表。单 Run 看板是 `/grafana/d/perf-run`，按顺序包含测试结果、推理服务、GPU 与互联、压测客户端。登录和固定看板深导航保持在同一页面，管理员也使用公开 `/grafana/` 入口。CPU 的 100% 表示使用一核。`benchmark_total` 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失。服务端原始 metrics、Profile 和客户端正式结果使用各自的指标口径。详见 [Run 统一观测](../../docs/run-observation.md)及[工作台说明](../../docs/workbench.md)。
+在工作台内切换“监控与排查”查看 Run 资源。启用 minimal 或 full 时，公开 `/grafana/d/perf-runs` 是 Run 列表，`/grafana/d/perf-run` 是单 Run 看板。登录和固定看板深导航保持在同一页面，管理员也使用公开 `/grafana/` 入口。CPU 的 100% 表示使用一核。`benchmark_total` 合计 Python host 与 worker，Observer 单独展示。无法观测时显示缺失。服务端原始 metrics、Profile 和客户端正式结果使用各自的指标口径。详见 [Run 统一观测](../../docs/run-observation.md)及[工作台说明](../../docs/workbench.md)。
 
-推理引擎 scrape（`config.alloy` 与 `config.minimal.alloy` 的 `prometheus.scrape "engines"`）使用 `metric_name_validation_scheme = "utf8"` 和 `metric_name_escaping_scheme = "allow-utf-8"`，保留服务原生的 `sglang:`、`vllm:` 名称，查询用原名。`up=1` 只说明抓到了目标，不把这些样本写成客户端 TTFT、ITL 或 SQLite 分位数。
+推理引擎抓取使用 UTF-8 指标名协商，保留服务原生的 `sglang:`、`vllm:` 名称，查询用原名。minimal/full 在 Alloy 中设置，direct 在 `prometheus.direct.yaml` 中设置。`up=1` 只说明抓到了目标，不把这些样本写成客户端 TTFT、ITL 或 SQLite 分位数。
 
 Docker 和 nerdctl 的 DCGM Exporter 入口见 [GPU 部署](../gpu/README.md)。
 
 ## 自动发现生命周期
 
-每个 Observer 使用独立随机 ID，写入 `targets/<observer-id>.{benchmark,engines,gpu,profiles}.json`。写临时文件后原子替换，Alloy 通过 glob 发现多个文件。先绑定端口并追赶已提交 SQLite，再发布目标并向父进程报告就绪，最后才允许 Run 发压。注册失败属于启动失败。
+每个 Observer 使用独立随机 ID，写入 `targets/<observer-id>.{benchmark,engines,gpu,profiles}.json`。写临时文件后原子替换，采集端通过 glob 发现多个文件。先绑定端口并追赶已提交 SQLite，再发布目标并向父进程报告就绪，最后才允许 Run 发压。注册失败属于启动失败。
 
 Run 正常结束或取消时，Observer 追赶最终结果并保留 endpoint 至少 10 秒，随后撤销自己的目标。Observer 被 kill 时父进程在下一次诊断采样发现退出并撤销文件；父进程退出时存活的 Observer 检测父进程并自行结束。清理不修改其他 Run 的文件。运行中 Observer 故障只影响诊断，不使正式结果失效。
 

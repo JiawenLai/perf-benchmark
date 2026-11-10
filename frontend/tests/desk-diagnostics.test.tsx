@@ -427,6 +427,79 @@ describe("Desk diagnostics", () => {
     expect(panel.textContent).not.toContain("部分系列");
   });
 
+  it("marks shared GPU activity even when the selected window has no samples", async () => {
+    const data = structuredClone(monitorData);
+    data.items[2] = {
+      group: "gpu",
+      name: "GPU",
+      scope: "shared_device",
+      state: "no_samples",
+      series: [],
+    };
+    setup(
+      vi.fn(async (url: URL) =>
+        response(url.pathname.endsWith("/request-top") ? topData : data),
+      ),
+    );
+    act(() => visibility(true));
+    const panel = await screen.findByRole("region", { name: "GPU监控" });
+    await within(panel).findByText("所选时段无样本");
+    expect(within(panel).getByText("共享设备活动")).toBeTruthy();
+  });
+
+  it("identifies a shared GPU target and explains why a pre-window sample is unavailable", async () => {
+    const data = structuredClone(monitorData);
+    const labels = {
+      instance: "node-a:9400",
+      gpu: "0",
+      gpu_target_id: "dcgm-lab",
+    };
+    data.items[2] = {
+      group: "gpu",
+      name: "GPU",
+      scope: "shared_device",
+      state: "unknown",
+      series: [
+        {
+          ...data.items[0].series[0],
+          series_id: "gpu-shared",
+          metric: "DCGM_FI_DEV_GPU_UTIL",
+          name: "GPU 利用率",
+          unit: "%",
+          value: null,
+          labels,
+          identity: { ...labels, job: "gpu-shared" },
+          state: "unknown",
+          reason: "outside_window",
+          sample_time_basis: "prometheus_sample",
+          max_age_ms: 15000,
+          last_observation: null,
+          points: data.items[0].series[0].points.map((point) => ({
+            ...point,
+            value: null,
+            sample_at_ms: 99,
+            availability: "unavailable",
+            reason: "outside_window",
+            state: "unknown",
+          })),
+        },
+      ],
+    };
+    setup(
+      vi.fn(async (url: URL) =>
+        response(url.pathname.endsWith("/request-top") ? topData : data),
+      ),
+    );
+    act(() => visibility(true));
+    const panel = await screen.findByRole("region", { name: "GPU监控" });
+    await within(panel).findByText("样本时间不在所选时段");
+    expect(within(panel).getByText("共享设备活动")).toBeTruthy();
+    expect(
+      within(panel).getByText(/目标 dcgm-lab · node-a:9400 · GPU 0/),
+    ).toBeTruthy();
+    expect(within(panel).queryByRole("img")).toBeNull();
+  });
+
   it("keeps the full time range, breaks missing and stale intervals, and retains isolated zero points", async () => {
     const data = structuredClone(monitorData);
     data.from_ms = 100;

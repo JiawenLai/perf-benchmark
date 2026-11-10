@@ -352,6 +352,104 @@ async def test_external_coverage_missing_and_failed_are_distinct(store, monkeypa
         assert old["items"][1]["state"] == "超出 7 天诊断保留期"
 
 
+async def test_targets_lists_shared_gpu_by_id_alongside_existing_endpoints(store):
+    root, _, sink, run, _ = store
+    engine = {"address": "engine:8000", "service_name": "mock-engine"}
+    await sink.write_run_measurement("observation", {
+        "settings": {"targets": {"shared_gpu": ["lab.dcgm"], "engines": [engine]}},
+    })
+    await sink.flush()
+    async with TestClient(TestServer(create_app(root))) as client:
+        response = await client.get(f"/api/runs/{run.id}/targets")
+        assert response.status == 200
+        assert (await response.json())["items"] == [
+            {"kind": "engines", **engine},
+            {"kind": "gpu", "scope": "shared_device", "gpu_target_id": "lab.dcgm"},
+        ]
+
+
+@pytest.mark.parametrize(("scenario", "expected", "observed"), [
+    ("warm_only", "无样本", 0),
+    ("subsecond_healthy", "采集正常", 1),
+    ("failure_in_window", "采集失败", 1),
+    ("missing_bound_target", "部分目标无样本", 1),
+    ("failure_with_missing", "采集失败", 1),
+    ("unreachable", "无可用数据：诊断后端不可达或响应无效", 0),
+    ("expired_run", "超出 7 天诊断保留期", 0),
+])
+async def test_external_coverage_shared_gpu_uses_source_window_and_independent_error(
+    store, monkeypatch, scenario, expected, observed,
+):
+    import perf_benchmark.app.results.observation as module
+    root, _, sink, run, _ = store
+    target_ids = ["lab.dcgm"]
+    if scenario in {"warm_only", "missing_bound_target", "failure_with_missing"}:
+        target_ids.append("not-yet-up")
+    await sink.write_run_measurement("observation", {
+        "settings": {"enabled": True, "targets": {"shared_gpu": target_ids, "engines": [{}]}},
+    })
+    await sink.flush()
+    end = BASE + (900 if scenario == "subsecond_healthy" else 10000)
+    now = BASE / 1000 + 300
+    if scenario == "expired_run":
+        run.status, run.finished_at = "succeeded", iso(end)
+        await sink.finalize(run)
+        end += 8 * 86400000
+        now = end / 1000
+    monkeypatch.setattr(module, "time", lambda: now)
+    queries = []
+
+    async def prom(request):
+        query = request.query["query"]
+        queries.append(query)
+        start = BASE / 1000
+        if 'job="gpu-shared"' not in query:
+            return web.json_response({"data": {"result": [{
+                "metric": {"job": "inference", "instance": "engine:8000"}, "values": [[start, "1"]],
+            }]}})
+        if scenario == "unreachable":
+            raise web.HTTPServiceUnavailable()
+        rows = []
+        bound_stamp = start - .001 if scenario == "warm_only" else start
+        bound_value = "1" if scenario in {"missing_bound_target", "subsecond_healthy"} else "0"
+        if scenario == "subsecond_healthy":
+            bound_stamp = start + .5
+            start = end / 1000
+            assert float(request.query["start"]) == start
+        for target, stamp, value in (
+            ("lab.dcgm", bound_stamp, bound_value),
+            ("labXdcgm", start, "1"),
+        ):
+            labels = {"job": "gpu-shared", "gpu_target_id": target, "instance": target + ":9400"}
+            rows.extend([
+                {"metric": {**labels, "__name__": "up", "perf_benchmark_projection": "up:value"},
+                 "values": [[start, value]]},
+                {"metric": {**labels, "perf_benchmark_projection": "up:stamp"},
+                 "values": [[start, str(stamp)]]},
+            ])
+        return web.json_response({"status": "success", "data": {"resultType": "matrix", "result": rows}})
+
+    backend = web.Application()
+    backend.router.add_get("/api/v1/query_range", prom)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(
+        root, prometheus_url=str(server.make_url("")),
+    ))) as client:
+        response = await client.get(f"/api/runs/{run.id}/coverage", params={"from": BASE, "to": end})
+        assert response.status == 200
+        items = {row["source"]: row for row in (await response.json())["items"]}
+        assert items["推理服务"]["state"] == "采集正常"
+        assert items["DCGM"] == {"source": "DCGM", "scope": "shared_device",
+                                 "state": expected, "observed_targets": observed}
+        shared_queries = [query for query in queries if 'job="gpu-shared"' in query]
+        if scenario == "expired_run":
+            assert len(queries) == 1 and not shared_queries
+        else:
+            assert len(queries) == 2
+            shared_query, = shared_queries
+            assert "gpu_target_id=~" in shared_query and "timestamp(up{" in shared_query
+            assert "benchmark_run_id" not in shared_query
+
+
 @pytest.mark.parametrize("age_days", [2, 6, 8])
 async def test_diagnostic_and_formal_detail_retention_keep_days_two_to_seven(store, monkeypatch, age_days):
     root, _, sink, run, trial = store

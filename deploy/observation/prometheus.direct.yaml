@@ -1,0 +1,53 @@
+global:
+  scrape_interval: 2s
+  evaluation_interval: 2s
+  metric_name_validation_scheme: legacy
+
+# Observer publishes the same target groups for either scrape owner.
+scrape_configs:
+  - job_name: perf-benchmark
+    fallback_scrape_protocol: PrometheusText0.0.4
+    scrape_interval: 2s
+    scrape_timeout: 1s
+    file_sd_configs:
+      - files: ["/etc/alloy/targets/*.benchmark.json"]
+        refresh_interval: 1s
+
+  - job_name: inference
+    fallback_scrape_protocol: PrometheusText0.0.4
+    metric_name_validation_scheme: utf8
+    scrape_interval: 5s
+    scrape_timeout: 3s
+    file_sd_configs:
+      - files: ["/etc/alloy/targets/*.engines.json"]
+        refresh_interval: 5s
+
+  - job_name: gpu
+    fallback_scrape_protocol: PrometheusText0.0.4
+    scrape_interval: 5s
+    scrape_timeout: 3s
+    file_sd_configs:
+      - files: ["/etc/alloy/targets/*.gpu.json"]
+        refresh_interval: 5s
+
+  - job_name: gpu-shared
+    honor_labels: false
+    fallback_scrape_protocol: PrometheusText0.0.4
+    scrape_interval: 5s
+    scrape_timeout: 3s
+    file_sd_configs:
+      - files: ["/etc/alloy/targets/*.shared-gpu.json"]
+        refresh_interval: 5s
+    relabel_configs:
+      - source_labels: [gpu_target_id]
+        regex: "[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
+        action: keep
+
+  - job_name: observation-platform
+    fallback_scrape_protocol: PrometheusText0.0.4
+    scrape_interval: 5s
+    scrape_timeout: 3s
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+        labels:
+          service_name: prometheus

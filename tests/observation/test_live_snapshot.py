@@ -52,7 +52,9 @@ async def gpu_feed(monkeypatch):
     monkeypatch.setattr(observer_module, "time", lambda: now[0])
     monkeypatch.setattr(export_module, "time", lambda: now[0])
     async def query(request):
-        assert 'benchmark_run_id="run"' in request.query["query"]
+        expression = request.query["query"]
+        if 'job="gpu-shared"' not in expression:
+            assert 'benchmark_run_id="run"' in expression
         requests.append(dict(request.query))
         evaluated = float(request.query["time"])
         rows = []
@@ -82,8 +84,8 @@ async def gpu_feed(monkeypatch):
     try:
         async with ClientSession(timeout=ClientTimeout(total=1)) as client:
             snapshot = LiveSnapshot()
-            async def sample():
-                await _gpu_samples(snapshot, "run", str(server.make_url("/")).rstrip("/"), client)
+            async def sample(**kwargs):
+                await _gpu_samples(snapshot, "run", str(server.make_url("/")).rstrip("/"), client, **kwargs)
                 return snapshot.view()["gpu"]
             yield SimpleNamespace(add=add, series=series, sample=sample, snapshot=snapshot, now=now,
                                   requests=requests, client=client)
@@ -115,6 +117,33 @@ async def test_gpu_identity_keeps_same_number_on_two_hosts_separate(gpu_feed):
     assert [(device["instance"], device["gpu"], device["fields"]["utilization"]["value"])
             for device in gpu["devices"]] == [("a:9400", "0", 11), ("b:9400", "0", 22)]
     assert all(device["uuid"] is None for device in gpu["devices"])
+
+
+async def test_shared_gpu_query_uses_bound_targets_and_retains_device_identity(gpu_feed):
+    for target, value in (("lab.a", 11), ("lab-b", 22)):
+        gpu_feed.add(value=value, labels={"instance": "a:9400", "gpu": "0", "job": "gpu-shared",
+                                           "gpu_target_id": target, "UUID": "gpu-1"})
+    gpu_feed.add(value=99, labels={"instance": "other:9400", "gpu": "0", "job": "gpu-shared",
+                                   "gpu_target_id": "not-bound"})
+    gpu = await gpu_feed.sample(shared_gpu=("lab.a", "lab-b"))
+    assert gpu["scope"] == "shared_device" and gpu["state"] == "available"
+    assert {device["gpu_target_id"]: device["fields"]["utilization"]["value"]
+            for device in gpu["devices"]} == {"lab.a": 11, "lab-b": 22}
+    assert gpu["reasons"] == {"invalid_identity": 1}
+    expression = gpu_feed.requests[0]["query"]
+    assert 'job="gpu-shared"' in expression and "gpu_target_id=~" in expression
+    assert "benchmark_run_id" not in expression and "observer_replay" not in expression
+
+
+async def test_shared_gpu_id_on_multiple_exporters_rejects_all_conflicting_values(gpu_feed):
+    for instance, gpu in (("a:9400", "0"), ("b:9400", "1")):
+        gpu_feed.add(labels={"instance": instance, "gpu": gpu, "job": "gpu-shared", "gpu_target_id": "lab"})
+    result = await gpu_feed.sample(shared_gpu=("lab",))
+    assert result["scope"] == "shared_device" and result["state"] == "unavailable"
+    assert len(result["devices"]) == 2
+    for device in result["devices"]:
+        assert all(field["reason"] == "invalid_identity" and field["value"] is None
+                   for field in device["fields"].values())
 
 
 async def test_gpu_uuid_is_optional_per_field_and_missing_fields_stay_unknown(gpu_feed):
@@ -186,7 +215,8 @@ async def test_gpu_does_not_pair_different_source_labels(gpu_feed):
     assert field["reason"] == "unmatched_sample" and field["value"] is None
 
 
-async def test_gpu_loop_reuses_and_closes_one_client_on_cancellation(monkeypatch):
+@pytest.mark.parametrize("bindings", [(), ("lab",)])
+async def test_gpu_loop_reuses_and_closes_one_client_on_cancellation(monkeypatch, bindings):
     import asyncio
     import perf_benchmark.app.observe as module
     clients, closed, calls = [], [], []
@@ -205,8 +235,9 @@ async def test_gpu_loop_reuses_and_closes_one_client_on_cancellation(monkeypatch
             await self.connector.close()
             closed.append(self)
 
-    async def sample(_snapshot, _run, _url, client):
+    async def sample(_snapshot, _run, _url, client, *, shared_gpu=()):
         calls.append(client)
+        assert shared_gpu == bindings
 
     async def delay(_seconds):
         if len(calls) == 2:
@@ -216,7 +247,7 @@ async def test_gpu_loop_reuses_and_closes_one_client_on_cancellation(monkeypatch
     monkeypatch.setattr(module, "_gpu_samples", sample)
     monkeypatch.setattr(module.asyncio, "sleep", delay)
     with pytest.raises(asyncio.CancelledError):
-        await _gpu_loop(LiveSnapshot(), "run", "http://fixture")
+        await _gpu_loop(LiveSnapshot(), "run", "http://fixture", shared_gpu=bindings)
     assert len(clients) == 1 and calls == clients * 2 and closed == clients
 
 

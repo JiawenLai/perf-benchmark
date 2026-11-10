@@ -66,6 +66,10 @@ Run、Observer 和 Rust Trial 的生命周期仍由现有公共 Host 管理，�
 
 执行 `uv run pytest tests/core/test_code_size.py -q` 查看分组报告和门槛结果。
 
+历史性能验收的核心预算绑定各自的 lock TIP 和合入验收证据的提交。九项历史测试从固定清单汇总逐文件物理行数，继续检查当时的 11,000 行上限、零增长及指定的 10,963 行值。清单记录生产源码树、分类器、插件目录和源文件的 Git 对象 ID，普通测试在浅克隆或源码归档中也能执行这些断言。
+
+本地包含历史 Git 对象时，运行 `uv run python -m tests.performance.historical_core` 可按当时的分类规则重算并核对清单。当前工作树的规模由上面的常规报告检查。
+
 ## 新增文件与职责变化
 
 `tests/core/test_code_size.py` 是分类与计数的可执行清单。除已注册的具体 Stage 实现目录外，

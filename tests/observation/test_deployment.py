@@ -344,8 +344,75 @@ def test_default_up_is_minimal_and_full_is_explicit(tmp_path):
     assert "compose.full.yaml" in recorded
     assert "ENV:full\n" in recorded
     assert "Observation full ready" in full.stdout
+
+    env_file.write_text("OBSERVATION_PROFILE=direct\n", encoding="utf-8")
+    base.pop("GRAFANA_ADMIN_PASSWORD", None)
+    direct, recorded = run("up", "direct")
+    assert direct.returncode == 0, direct.stderr
+    assert "compose.direct.yaml" in recorded
+    assert "compose.full.yaml" not in recorded
+    assert "ENV:direct\n" in recorded
+    assert "Observation direct ready" in direct.stdout
+    for action in ("status", "logs", "stop"):
+        completed, recorded = run(action, "direct")
+        assert completed.returncode == 0, completed.stderr
+        assert "compose.direct.yaml" in recorded
+
     rejected, _ = run("up", "both")
     assert rejected.returncode == 2
+
+
+def test_direct_profile_scrapes_existing_targets_and_starts_only_prometheus():
+    observation = DEPLOY / "observation"
+    profile = _load(observation / "observation_profile.py", "observation_profile")
+    health = _load(observation / "health.py", "observation_health")
+    supervisor = configparser.ConfigParser()
+    supervisor.read_string(profile.render_supervisor((observation / "supervisord.conf").read_text(), "direct"))
+    assert {name for name in supervisor.sections() if name.startswith("program:")} == {"program:prometheus"}
+    command = supervisor["program:prometheus"]["command"].split()
+    assert "--config.file=/etc/observation/prometheus.direct.yaml" in command
+    assert "--enable-feature=exemplar-storage" in command
+    assert "--storage.tsdb.retention.time=168h" in command
+    assert "--storage.tsdb.path=/data/prometheus" in command
+    assert "--web.enable-remote-write-receiver" not in command
+    assert health.endpoints("direct") == ((9090, "/-/ready"),)
+    assert "!prometheus.direct.yaml" in (observation / ".dockerignore").read_text().splitlines()
+    assert "prometheus.direct.yaml" in (observation / "Dockerfile").read_text()
+
+    direct = yaml.safe_load((observation / "compose.direct.yaml").read_text())
+    minimal = yaml.safe_load((observation / "compose.yaml").read_text())
+    service = direct["services"]["observation"]
+    assert direct["name"] == minimal["name"]
+    assert direct["networks"] == minimal["networks"]
+    assert service["container_name"] == minimal["services"]["observation"]["container_name"]
+    assert service["environment"] == {"OBSERVATION_PROFILE": "direct"}
+    assert {item.split(":")[-1] for item in service["ports"]} == {"9090"}
+    assert service["volumes"] == ["observation:/data", "./targets:/etc/alloy/targets:ro"]
+
+    prometheus = yaml.safe_load((observation / "prometheus.direct.yaml").read_text())
+    assert prometheus["global"]["metric_name_validation_scheme"] == "legacy"
+    jobs = {job["job_name"]: job for job in prometheus["scrape_configs"]}
+    assert set(jobs) == {"perf-benchmark", "inference", "gpu", "gpu-shared", "observation-platform"}
+    assert all(job["fallback_scrape_protocol"] == "PrometheusText0.0.4" for job in jobs.values())
+    for name, suffix, interval, timeout, refresh in (
+        ("perf-benchmark", "benchmark", "2s", "1s", "1s"),
+        ("inference", "engines", "5s", "3s", "5s"),
+        ("gpu", "gpu", "5s", "3s", "5s"),
+        ("gpu-shared", "shared-gpu", "5s", "3s", "5s"),
+    ):
+        job = jobs[name]
+        assert (job["scrape_interval"], job["scrape_timeout"]) == (interval, timeout)
+        assert job["file_sd_configs"] == [{"files": [f"/etc/alloy/targets/*.{suffix}.json"],
+                                           "refresh_interval": refresh}]
+    assert jobs["inference"]["metric_name_validation_scheme"] == "utf8"
+    assert jobs["gpu-shared"]["honor_labels"] is False
+    assert jobs["gpu-shared"]["relabel_configs"] == [{
+        "source_labels": ["gpu_target_id"], "regex": "[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", "action": "keep",
+    }]
+    assert jobs["observation-platform"]["static_configs"] == [
+        {"targets": ["127.0.0.1:9090"], "labels": {"service_name": "prometheus"}},
+    ]
+    assert yaml.safe_load((observation / "prometheus.yaml").read_text())["scrape_configs"] == []
 
 
 def test_minimal_profile_omits_loki_pyroscope_ports_processes_and_datasources():

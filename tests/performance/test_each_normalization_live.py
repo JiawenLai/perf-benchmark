@@ -994,33 +994,9 @@ def test_committed_soft_ok_evidence_matches_no_probe():
 
 
 def test_soft_core_does_not_grow_and_stays_under_the_cap():
-    from perf_benchmark.plugins import create_registry
-    from tests.core.test_code_size import HEAD_PATHS, SOFT_LIMIT, _counts, _head_files, _source
+    from tests.performance.historical_core import assert_historical_core
 
-    root = ROOT / "perf_benchmark"
-    registry = create_registry()
-    concrete = {
-        Path(*registry.resolve(stage, name).factory.__module__.split(".")[1:4])
-        for stage in registry.STAGES
-        for name in registry.names(stage)
-    }
-    files = {
-        path.relative_to(root): len(path.read_text().splitlines())
-        for path in root.rglob("*")
-        if path.is_file() and _source(path.relative_to(root))
-    }
-    counts = _counts(files, concrete)
-    head = _head_files(root)
-    assert head is not None
-    baseline = _counts(head, concrete)
-    for path, category in HEAD_PATHS.items():
-        lines = head.get(Path(path), 0)
-        baseline["core"] -= lines
-        baseline[category] += lines
-    assert counts["core"] == 10963
-    assert counts["core"] <= SOFT_LIMIT
-    assert counts["core"] <= 11000
-    assert counts["core"] - baseline["core"] == 0
+    assert_historical_core("each_normalization_live", TIP, expected_lines=10963)
 
 
 def test_published_history_files_are_not_rewritten():

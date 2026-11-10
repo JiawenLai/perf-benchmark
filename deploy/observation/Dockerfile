@@ -23,7 +23,7 @@ COPY --from=pyroscope /usr/bin/pyroscope /usr/local/bin/pyroscope
 COPY --from=grafana /usr/share/grafana /usr/share/grafana
 COPY --from=grafana /etc/grafana /etc/grafana
 COPY --from=grafana /opt/grafana-plugins /opt/grafana-plugins
-COPY config.alloy tempo.yaml prometheus.yaml loki.yaml pyroscope.yaml /etc/observation/
+COPY config.alloy tempo.yaml prometheus.yaml prometheus.direct.yaml loki.yaml pyroscope.yaml /etc/observation/
 COPY config.alloy config.minimal.alloy supervisord.conf /opt/observation/
 COPY runs.json overview.json datasources.yaml datasources.minimal.yaml /opt/observation/templates/
 COPY dashboards.yaml /etc/grafana/provisioning/dashboards/perf.yaml

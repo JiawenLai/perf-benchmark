@@ -1,4 +1,6 @@
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, asdict
+import json
+import re
 
 import pytest
 
@@ -27,6 +29,44 @@ def test_defaults_and_frozen_configuration():
     assert (settings.poll_seconds, settings.sample_rate, settings.page_size) == (2, .01, 500)
     with pytest.raises(FrozenInstanceError):
         setattr(settings, "enabled", True)
+
+
+def test_shared_gpu_ids_are_frozen_and_round_trip_without_discovery():
+    ids = ["dcgm.lab-1", "rack_2"]
+    settings = ObservationSettings.parse({"enabled": True, "targets": {"shared_gpu": ids}})
+    ids.clear()
+    assert settings.targets.shared_gpu == ("dcgm.lab-1", "rack_2")
+    assert ObservationSettings.parse(asdict(settings)) == settings
+    assert ObservationSettings.parse({}).targets.shared_gpu == ()
+
+
+@pytest.mark.parametrize("ids", [
+    "dcgm", [""], [None], ["gpu.*"], ["dcgm", "dcgm"], ["a" * 65], [" dcgm"],
+])
+def test_invalid_shared_gpu_ids_are_rejected(ids):
+    with pytest.raises(ValueError, match="targets"):
+        ObservationSettings.parse({"targets": {"shared_gpu": ids}})
+
+
+def test_gpu_target_ownership_is_unambiguous():
+    with pytest.raises(ValueError, match="shared_gpu"):
+        ObservationSettings.parse({"targets": {
+            "gpu": [{"address": "localhost:9400", "service_name": "dcgm"}],
+            "shared_gpu": ["dcgm"],
+        }})
+
+
+def test_shared_gpu_matchers_only_match_the_bound_ids():
+    from perf_benchmark.integrations.diagnostic_queries import shared_gpu_matchers
+
+    matcher = shared_gpu_matchers(("dcgm.lab-1", "rack_2"))
+    prefix = 'job="gpu-shared",gpu_target_id=~'
+    assert matcher.startswith(prefix)
+    pattern = json.loads(matcher.removeprefix(prefix))
+    assert all(re.fullmatch(pattern, target) for target in ("dcgm.lab-1", "rack_2"))
+    assert not any(re.fullmatch(pattern, target) for target in ("dcgmXlab-1", "rack_20", ""))
+    with pytest.raises(ValueError):
+        shared_gpu_matchers(())
 
 
 @pytest.mark.parametrize("mode", ["benchmark", "observe", "debug"])

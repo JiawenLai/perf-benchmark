@@ -153,6 +153,70 @@ async def test_monitor_disabled_runtime_with_clock_does_not_query_replay_resourc
         assert calls == []
 
 
+@pytest.mark.parametrize("conflicting", [False, True])
+async def test_monitor_shared_gpu_matches_bound_targets_and_clips_source_time(store, monkeypatch, conflicting):
+    import perf_benchmark.app.results.monitor as module
+    root, _, sink, run, _ = store
+    await sink.write_run_measurement("observation", {
+        "settings": {"enabled": True, "targets": {"shared_gpu": ["lab.dcgm"]}},
+    })
+    await sink.flush()
+    monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 300)
+    metric = "DCGM_FI_DEV_GPU_UTIL"
+    query_calls = []
+
+    async def prom(request):
+        query = request.query["query"]
+        query_calls.append(query)
+        rows = []
+        if metric in query:
+            start, end = BASE / 1000 + .15, BASE / 1000 + 1.15
+            assert (float(request.query["start"]), float(request.query["end"])) == (start, end)
+            for target, instance in (("lab.dcgm", "bound:9400"), ("labXdcgm", "unbound:9400"),
+                                     *(("lab.dcgm", "conflict:9400"),) * conflicting):
+                labels = {"job": "gpu-shared", "gpu_target_id": target, "instance": instance,
+                          "gpu": "0", "UUID": instance}
+                rows.extend([
+                    {"metric": {**labels, "__name__": metric, "perf_benchmark_projection": metric + ":value"},
+                     "values": [[start, "42"], [end, "0"]]},
+                    {"metric": {**labels, "perf_benchmark_projection": metric + ":stamp"},
+                     "values": [[start, str((BASE - 1) / 1000)], [end, str((BASE + 1000) / 1000)]]},
+                ])
+        return web.json_response({"status": "success", "data": {"resultType": "matrix", "result": rows}})
+
+    backend = web.Application()
+    backend.router.add_get("/api/v1/query_range", prom)
+    run.status, run.finished_at = "succeeded", iso(BASE + 1150)
+    await sink.finalize(run)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(
+        root, prometheus_url=str(server.make_url("")),
+    ))) as client:
+        response = await client.get(f"/api/runs/{run.id}/monitor", params={"from": BASE - 1000, "to": BASE + 2000})
+        assert response.status == 200
+        groups = (await response.json())["items"]
+        gpu = next(group for group in groups if group["group"] == "gpu")
+        assert gpu["scope"] == "shared_device"
+        assert any('benchmark_run_id="run-test"' in query and "perf_benchmark_resource{" in query
+                   for query in query_calls)
+        shared_query = next(query for query in query_calls if metric in query)
+        assert 'job="gpu-shared"' in shared_query and "gpu_target_id=~" in shared_query
+        assert "benchmark_run_id" not in shared_query
+        assert all(row["labels"]["gpu_target_id"] == "lab.dcgm" for row in gpu["series"])
+        if conflicting:
+            assert len(gpu["series"]) == 2 and gpu["state"] == "unknown"
+            assert all(row["points"][1]["reason"] == "invalid_identity" and row["last_observation"] is None
+                       for row in gpu["series"])
+        else:
+            assert len(gpu["series"]) == 1 and gpu["state"] == "available"
+            row, = gpu["series"]
+            before, during = row["points"]
+            assert before["sample_at_ms"] == BASE - 1 and before["reason"] == "outside_window"
+            assert during["sample_at_ms"] == BASE + 1000 and during["value"] == 0
+            assert during["evaluated_at_ms"] == BASE + 1150
+            assert row["available_evaluations"] == 1
+            assert row["last_observation"]["sample_at_ms"] == BASE + 1000
+
+
 @pytest.mark.parametrize("kind", ["unreachable", "too_many_points", "too_large", "null_labels", "list_labels", "string_labels"])
 async def test_monitor_does_not_fill_failed_or_unbounded_samples_with_zero(store, monkeypatch, kind):
     import perf_benchmark.app.results.monitor as module

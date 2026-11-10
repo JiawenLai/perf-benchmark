@@ -8,7 +8,7 @@ from time import time, monotonic
 from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector, web
 import orjson
 
-from perf_benchmark.integrations.diagnostic_queries import get_json
+from perf_benchmark.integrations.diagnostic_queries import MetricQuery, get_json, read_range_samples, shared_gpu_matchers
 from .service import SERVICE
 from .projections import DIAGNOSTIC_RETENTION_SECONDS, choice, time_range, unix_ms
 
@@ -31,21 +31,88 @@ def context(service, run_id):
                                        "coverage_summary": values.get("observation_summary")}
 
 
+def shared_gpu_window(run, start, end):
+    run_start, run_end = time_range({}, run)
+    return max(start, run_start), min(end, run_end, int(time() * 1000))
+
+
+def shared_gpu_rows(samples, target_ids, start, end):
+    """Restrict shared samples by source identity and actual sample time."""
+    instances = {}
+    rows = []
+    for row in samples:
+        labels = row["labels"]
+        target_id = labels.get("gpu_target_id")
+        if labels.get("job") != "gpu-shared" or target_id not in target_ids:
+            continue
+        points = []
+        for point in row["points"]:
+            if point["availability"] == "available":
+                if not (start <= point["sample_at_ms"] <= end and start <= point["evaluated_at_ms"] <= end):
+                    point = {**point, "value": None, "availability": "unavailable", "reason": "outside_window"}
+                else:
+                    instances.setdefault(target_id, set()).add(labels.get("instance", ""))
+            points.append(point)
+        rows.append({**row, "points": points})
+    for row in rows:
+        labels = row["labels"]
+        if not labels.get("instance", "").strip() or len(instances.get(labels["gpu_target_id"], ())) > 1:
+            row["points"] = [
+                {**point, "value": None, "availability": "unavailable", "reason": "invalid_identity"}
+                if point["availability"] == "available" else point for point in row["points"]
+            ]
+    return rows
+
+
+async def _shared_gpu_coverage(client, backend, target_ids, start, end):
+    if start > end:
+        return [], None
+    step = max(2000, (end - start + 58) // 59)
+    first = end - (end - start) // step * step
+    try:
+        async with asyncio.timeout(4):
+            rows = await read_range_samples(
+                client, backend, (MetricQuery("up", f"up{{{shared_gpu_matchers(target_ids)}}}"),),
+                start_ms=first, end_ms=end, step_ms=step,
+            )
+        return shared_gpu_rows(rows, target_ids, start, end), None
+    except (ClientError, TimeoutError, ValueError, KeyError, TypeError, OverflowError):
+        return [], "无可用数据：诊断后端不可达或响应无效"
+
+
+def _coverage_state(configured, expired, error, values):
+    return (
+        "未配置" if not configured else
+        "超出 7 天诊断保留期" if expired else
+        error if error else
+        "无样本" if not values else
+        "采集失败" if all(value == 0 for value in values) else
+        "部分采集失败" if any(value == 0 for value in values) else "采集正常"
+    )
+
+
 async def coverage(request):
     run_id = request.match_info["run_id"]
     run, observation = await request.app[SERVICE].read(lambda: context(request.app[SERVICE], run_id))
     start, end = time_range(request.query, run)
     settings = observation.get("settings", {})
     targets = settings.get("targets", {})
+    shared_gpu = targets.get("shared_gpu") or ()
     items = []
-    query = f'up{{benchmark_run_id={orjson.dumps(run_id).decode()},observer_replay="0"}}'
-    samples, error = [], None
-    export_series, export_error = [], None
-    if observation and end >= int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1000):
+    cutoff = int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1000)
+    expired = end < cutoff
+    shared_window = shared_gpu_window(run, start, end) if shared_gpu else (start, end)
+    shared_expired = shared_window[1] < cutoff
+    backend = request.app[BACKENDS]["prometheus"]
+
+    async def run_coverage():
+        query = f'up{{benchmark_run_id={orjson.dumps(run_id).decode()},observer_replay="0"}}'
+        samples, error = [], None
+        export_series, export_error = [], None
         try:
             async with asyncio.timeout(4):
                 client = request.app[CLIENT]
-                payload = await get_json(client, request.app[BACKENDS]["prometheus"] + "/api/v1/query_range", {
+                payload = await get_json(client, backend + "/api/v1/query_range", {
                     "query": query, "start": start / 1000, "end": end / 1000,
                     "step": max(2, (end - start) / 200_000),
                 })
@@ -57,7 +124,7 @@ async def coverage(request):
                     export_end = min(int(time() * 1000), finished + 15_000)
                     export_start = unix_ms(run.started_at or run.created_at) or start
                     try:
-                        exported = await get_json(client, request.app[BACKENDS]["prometheus"] + "/api/v1/query_range", {
+                        exported = await get_json(client, backend + "/api/v1/query_range", {
                             "query": export_query, "start": export_start / 1000, "end": export_end / 1000,
                             "step": max(2, (export_end - export_start) / 200_000),
                         })
@@ -66,21 +133,41 @@ async def coverage(request):
                         export_error = "导出聚合计数不可用"
         except (ClientError, TimeoutError, ValueError, KeyError):
             error = "无可用数据：诊断后端不可达或响应无效"
+        return samples, error, export_series, export_error
+
+    samples, error, export_series, export_error = [], None, [], None
+    shared_rows, shared_error = [], None
+    if observation and not expired:
+        if shared_gpu and not shared_expired:
+            async with asyncio.TaskGroup() as group:
+                run_result = group.create_task(run_coverage())
+                shared_result = group.create_task(_shared_gpu_coverage(
+                    request.app[CLIENT], backend, shared_gpu, *shared_window,
+                ))
+            samples, error, export_series, export_error = run_result.result()
+            shared_rows, shared_error = shared_result.result()
+        else:
+            samples, error, export_series, export_error = await run_coverage()
     for kind, job, label in (("benchmark", "perf-benchmark", "客户端"), ("engines", "inference", "推理服务"), ("gpu", "gpu", "DCGM")):
+        if kind == "gpu" and shared_gpu:
+            available = [(row["labels"]["gpu_target_id"], point["value"]) for row in shared_rows
+                         for point in row["points"] if point["availability"] == "available"]
+            if any(point["reason"] == "invalid_identity" for row in shared_rows for point in row["points"]):
+                shared_error = "设备来源不完整或冲突"
+            observed = len({target_id for target_id, _ in available})
+            state = _coverage_state(True, shared_expired, shared_error, [value for _, value in available])
+            if state == "采集正常" and observed < len(shared_gpu):
+                state = "部分目标无样本"
+            items.append({"source": label, "scope": "shared_device", "state": state,
+                          "observed_targets": observed})
+            continue
         configured = bool(observation) if kind == "benchmark" else bool(targets.get(kind))
         series = [sample for sample in samples if sample["metric"].get("job") == job]
         selected = choice(request.query, "instance") if kind == "engines" else None
         if selected:
             series = [sample for sample in series if sample["metric"].get("instance") == selected]
         values = [float(value) for sample in series for _, value in sample.get("values", ())]
-        state = (
-            "未配置" if not configured else
-            "超出 7 天诊断保留期" if end < int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1000) else
-            error if error else
-            "无样本" if not values else
-            "采集失败" if all(value == 0 for value in values) else
-            "部分采集失败" if any(value == 0 for value in values) else "采集正常"
-        )
+        state = _coverage_state(configured, expired, error, values)
         items.append({"source": label, "state": state, "observed_targets": len(series)})
     try:
         drops = sum(float(series["values"][-1][1]) for series in export_series

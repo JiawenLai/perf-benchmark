@@ -17,7 +17,7 @@ import yaml
 from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector, web
 
 from perf_benchmark.core.observation import ObservationSettings
-from perf_benchmark.integrations.diagnostic_queries import MetricQuery, read_instant_samples
+from perf_benchmark.integrations.diagnostic_queries import MetricQuery, read_instant_samples, shared_gpu_matchers
 from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
 
 
@@ -40,54 +40,69 @@ def _gpu_field(*, reason="no_sample", point=None):
     return field
 
 
-async def _gpu_samples(snapshot, run_id: str, base_url: str, client) -> None:
+async def _gpu_samples(snapshot, run_id: str, base_url: str, client, *, shared_gpu: tuple[str, ...] = ()) -> None:
+    gpu = {"state": "unavailable", "devices": [], "reasons": {}}
+    if shared_gpu:
+        gpu["scope"] = "shared_device"
     try:
-        queries = tuple(MetricQuery(metric, f'{metric}{{benchmark_run_id={orjson.dumps(run_id).decode()},'
-                                    'observer_replay="0",job="gpu"}') for metric in GPU_FIELDS)
+        matchers = (shared_gpu_matchers(shared_gpu) if shared_gpu else
+                    f'benchmark_run_id={orjson.dumps(run_id).decode()},observer_replay="0",job="gpu"')
+        queries = tuple(MetricQuery(metric, f"{metric}{{{matchers}}}") for metric in GPU_FIELDS)
         rows = await read_instant_samples(client, base_url, queries, at_ms=int(time() * 1000))
-        devices, reasons = {}, {}
+        devices, instances = {}, {}
+        reasons = gpu["reasons"]
         for row in rows:
             labels = row["labels"]
+            target_id = labels.get("gpu_target_id", "") if shared_gpu else ""
             reason = None
             if any(labels.get(name) for name in ("GPU_I_ID", "GPU_CI_ID", "GPU_I_PROFILE")):
                 reason = "unsupported_scope"
             elif any(not isinstance(labels.get(name), str) or not labels[name].strip()
                      for name in ("instance", "gpu")):
                 reason = "invalid_identity"
+            elif shared_gpu and (target_id not in shared_gpu or labels.get("job") != "gpu-shared"):
+                reason = "invalid_identity"
             if reason:
                 reasons[reason] = reasons.get(reason, 0) + 1
                 continue
-            identity = labels["instance"], labels["gpu"]
-            device = devices.setdefault(identity, {"instance": identity[0], "gpu": identity[1],
-                                                   "uuids": set(), "candidates": {name: [] for name in GPU_FIELDS.values()}})
+            identity = target_id, labels["instance"], labels["gpu"]
+            if shared_gpu:
+                instances.setdefault(target_id, set()).add(labels["instance"])
+            device = devices.setdefault(identity, {
+                "uuids": set(), "candidates": {name: [] for name in GPU_FIELDS.values()},
+            })
             if labels.get("UUID"):
                 device["uuids"].add(labels["UUID"])
             device["candidates"][GPU_FIELDS[row["metric"]]].append(row["points"][0])
         output = []
-        for identity in sorted(devices):
-            device = devices[identity]
-            conflicting = len(device["uuids"]) > 1
+        for target_id, instance, index in sorted(devices):
+            device = devices[target_id, instance, index]
+            conflicting = len(device["uuids"]) > 1 or (shared_gpu and len(instances[target_id]) > 1)
             fields = {}
             for name, points in device["candidates"].items():
                 reason = ("invalid_identity" if conflicting else
                           "unmatched_sample" if len(points) > 1 and all(point["reason"] == "unmatched_sample" for point in points) else
                           "duplicate_series" if len(points) > 1 else None)
                 fields[name] = _gpu_field(reason=reason) if reason else _gpu_field(point=points[0]) if points else _gpu_field()
-            output.append({"instance": device["instance"], "gpu": device["gpu"],
-                           "uuid": next(iter(device["uuids"])) if len(device["uuids"]) == 1 else None,
-                           "fields": fields})
+            view = {"instance": instance, "gpu": index,
+                    "uuid": next(iter(device["uuids"])) if len(device["uuids"]) == 1 else None,
+                    "fields": fields}
+            if shared_gpu:
+                view["gpu_target_id"] = target_id
+            output.append(view)
         states = [field["availability"] for device in output for field in device["fields"].values()]
         state = "available" if "available" in states else "stale" if "stale" in states else "unavailable"
-        snapshot.gpu = {"state": state if output or reasons else "no_samples", "devices": output, "reasons": reasons}
+        gpu.update(state=state if output or reasons else "no_samples", devices=output)
     except (ClientError, OSError, TimeoutError, ValueError, KeyError, TypeError, IndexError):
-        snapshot.gpu = {"state": "unavailable", "devices": [], "reasons": {"query_failed": 1}}
+        gpu["reasons"] = {"query_failed": 1}
+    snapshot.gpu = gpu
 
 
-async def _gpu_loop(snapshot, run_id: str, base_url: str) -> None:
+async def _gpu_loop(snapshot, run_id: str, base_url: str, *, shared_gpu: tuple[str, ...] = ()) -> None:
     async with ClientSession(timeout=ClientTimeout(total=3), connector=TCPConnector(limit=1, limit_per_host=1),
                              cookie_jar=DummyCookieJar()) as client:
         while True:
-            await _gpu_samples(snapshot, run_id, base_url, client)
+            await _gpu_samples(snapshot, run_id, base_url, client, shared_gpu=shared_gpu)
             await asyncio.sleep(5)
 
 
@@ -241,7 +256,11 @@ async def serve(args, settings):
         spans = SpanQueue(exporter, telemetry, slow_rate=settings.slow_spans_per_second)
     observer = ResultObserver(telemetry, spans, settings, replay=args.parent_pid is None)
     snapshot = observer.snapshot
-    snapshot.gpu = {"state": "waiting" if settings.targets.gpu else "not_configured", "devices": []}
+    shared_gpu = settings.targets.shared_gpu
+    has_gpu = bool(settings.targets.gpu or shared_gpu)
+    snapshot.gpu = {"state": "waiting" if has_gpu else "not_configured", "devices": []}
+    if shared_gpu:
+        snapshot.gpu["scope"] = "shared_device"
     snapshot_server = None
     gpu_task = None
     if args.snapshot_socket:
@@ -340,8 +359,10 @@ async def serve(args, settings):
                 ))
                 print(orjson.dumps({"status": "ready", "run_id": run_id, "port": http.server_port}).decode(), flush=True)
                 ready = True
-                if settings.targets.gpu and args.snapshot_socket and args.parent_pid is not None:
-                    gpu_task = asyncio.create_task(_gpu_loop(snapshot, run_id, args.prometheus_url.rstrip("/")))
+                if has_gpu and args.snapshot_socket and args.parent_pid is not None:
+                    gpu_task = asyncio.create_task(_gpu_loop(
+                        snapshot, run_id, args.prometheus_url.rstrip("/"), shared_gpu=shared_gpu,
+                    ))
             if deadline is not None and monotonic() >= deadline and caught_up:
                 break
             if caught_up:

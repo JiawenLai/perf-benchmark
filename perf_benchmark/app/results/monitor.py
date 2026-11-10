@@ -8,8 +8,8 @@ from time import time
 from aiohttp import ClientError, web
 import orjson
 
-from perf_benchmark.integrations.diagnostic_queries import MetricQuery, read_range_samples
-from .observation import BACKENDS, CLIENT, context
+from perf_benchmark.integrations.diagnostic_queries import MetricQuery, read_range_samples, shared_gpu_matchers
+from .observation import BACKENDS, CLIENT, context, shared_gpu_rows, shared_gpu_window
 from .projections import DIAGNOSTIC_RETENTION_SECONDS, choice, time_range, unix_ms
 from .service import SERVICE
 
@@ -34,7 +34,7 @@ GROUPS = (
     ("service", "推理服务", 6, tuple(METRICS)[6:10]),
     ("gpu", "GPU", 4, tuple(METRICS)[10:]),
 )
-LABELS = ("process", "instance", "model_name", "engine", "UUID", "gpu")
+LABELS = ("process", "instance", "model_name", "engine", "UUID", "gpu", "gpu_target_id")
 MIG_LABELS = ("GPU_I_ID", "GPU_CI_ID", "GPU_I_PROFILE")
 
 
@@ -64,12 +64,14 @@ def _gpu_issues(samples):
             tick = point["evaluated_at_ms"]
             if invalid:
                 issues[index, tick] = invalid
-            elif point["reason"] != "missing":
-                device = devices.setdefault((labels["instance"], labels["gpu"], tick), {"uuids": set(), "metrics": {}})
+            elif point["reason"] not in {"missing", "outside_window", "invalid_identity"}:
+                target_id = labels.get("gpu_target_id") if labels.get("job") == "gpu-shared" else None
+                key = (target_id, labels["instance"], labels["gpu"], tick)
+                device = devices.setdefault(key, {"uuids": set(), "metrics": {}})
                 if labels.get("UUID"):
                     device["uuids"].add(labels["UUID"])
                 device["metrics"].setdefault(row["metric"], []).append((index, point["reason"]))
-    for (_, _, tick), device in devices.items():
+    for (_, _, _, tick), device in devices.items():
         for candidates in device["metrics"].values():
             reason = ("invalid_identity" if len(device["uuids"]) > 1 else
                       "duplicate_series" if len(candidates) > 1 and
@@ -136,19 +138,36 @@ async def monitor(request):
     expired = end < cutoff or (finished is not None and finished < cutoff)
     settings = observation.get("settings", {})
     targets = settings.get("targets", {})
+    shared_gpu = targets.get("shared_gpu") or ()
     selectors = 'benchmark_run_id=' + orjson.dumps(run_id).decode() + ',observer_replay="0"'
 
     async def group(kind, title, limit, names):
-        configured = bool(settings.get("enabled")) if kind == "client" else bool(targets.get("engines" if kind == "service" else "gpu"))
-        base = {"group": kind, "name": title, "scope": "run_resource", "series": [], "series_limit": limit,
+        shared = kind == "gpu" and bool(shared_gpu)
+        configured = shared or (bool(settings.get("enabled")) if kind == "client"
+                                else bool(targets.get("engines" if kind == "service" else "gpu")))
+        base = {"group": kind, "name": title, "scope": "shared_device" if shared else "run_resource",
+                "series": [], "series_limit": limit,
                 "state": "not_configured" if not configured else "expired" if expired else "no_samples", "truncated": False}
         if not configured or expired or count == 0:
             return base
+        group_first, group_end = first, end
         try:
+            if shared:
+                lower, upper = shared_gpu_window(run, start, end)
+                if lower > upper:
+                    return base
+                group_first = upper - (upper - lower) // step * step
+                group_end = upper
+                matchers = shared_gpu_matchers(shared_gpu)
+                queries = [MetricQuery(name, f"{name}{{{matchers}}}") for name in names]
+            else:
+                queries = _queries(kind, names, selectors)
             async with asyncio.timeout(4):
                 samples = await read_range_samples(request.app[CLIENT], request.app[BACKENDS]["prometheus"],
-                    _queries(kind, names, selectors), start_ms=first, end_ms=end, step_ms=step)
-            rows, truncated = _series(samples, kind, names, limit, range(first, end + 1, step))
+                    queries, start_ms=group_first, end_ms=group_end, step_ms=step)
+            if shared:
+                samples = shared_gpu_rows(samples, shared_gpu, lower, upper)
+            rows, truncated = _series(samples, kind, names, limit, range(group_first, group_end + 1, step))
             state = ("available" if any(row["state"] == "fresh" for row in rows) else
                      "stale" if any(row["state"] == "stale" for row in rows) else
                      "unknown" if rows or kind == "client" else "no_samples")

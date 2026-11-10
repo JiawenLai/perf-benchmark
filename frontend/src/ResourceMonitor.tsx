@@ -44,6 +44,7 @@ export type MonitorDocument = {
   items: {
     group: string;
     name: string;
+    scope?: "run_resource" | "shared_device";
     state: string;
     series: MonitorSeries[];
     truncated?: boolean;
@@ -71,6 +72,7 @@ const reasons: Record<string, string> = {
   duplicate_series: "同一设备有重复序列",
   unsupported_scope: "暂不支持 GPU 实例级样本",
   collector_unavailable: "本轮采集不可用",
+  outside_window: "样本时间不在所选时段",
   stale: "样本已过期",
 };
 export const displayResourceValue = (value: unknown, unit: unknown = "") => {
@@ -93,6 +95,9 @@ const sampleTime = (value: number) =>
 function sourceLabel(row: MonitorSeries) {
   return (
     [
+      row.identity.job === "gpu-shared" && row.identity.gpu_target_id
+        ? `目标 ${row.identity.gpu_target_id}`
+        : null,
       row.labels.instance,
       row.labels.gpu != null ? `GPU ${row.labels.gpu}` : null,
       row.labels.process,
@@ -104,6 +109,7 @@ function sourceLabel(row: MonitorSeries) {
             ![
               "instance",
               "gpu",
+              "gpu_target_id",
               "process",
               "model_name",
               "engine",
@@ -226,7 +232,10 @@ function ResourceDetails({
                 </dt>
                 <dd>
                   可用查询点 {row.points.filter(freshPoint).length}/
-                  {evaluationCount}，不是原始采样覆盖率；时效门槛{" "}
+                  {row.identity.job === "gpu-shared"
+                    ? row.points.length
+                    : evaluationCount}
+                  ，不是原始采样覆盖率；时效门槛{" "}
                   {row.max_age_ms / 1000} 秒
                 </dd>
               </div>
@@ -306,7 +315,11 @@ export default function ResourceMonitor({
         : states[row.state];
     const observation = row.last_observation;
     const available = row.points.filter(freshPoint).length;
-    const coverage = `可用查询点 ${available}/${monitorData!.evaluation_count}`;
+    const evaluationCount =
+      row.identity.job === "gpu-shared"
+        ? row.points.length
+        : monitorData!.evaluation_count;
+    const coverage = `可用查询点 ${available}/${evaluationCount}`;
     const timing = `${basis}；时效门槛 ${row.max_age_ms / 1000} 秒；${coverage}，不是原始采样覆盖率`;
     return (
       <div
@@ -326,7 +339,7 @@ export default function ResourceMonitor({
           from={monitorData!.from_ms}
           to={monitorData!.to_ms}
           step={monitorData!.step_ms}
-          evaluationCount={monitorData!.evaluation_count}
+          evaluationCount={evaluationCount}
         />
         <span className="desk-resource-status" title={timing}>
           {fresh
@@ -389,7 +402,14 @@ export default function ResourceMonitor({
               aria-label={`${name}监控`}
             >
               <header className="desk-panel-heading">
-                <h2>{name}</h2>
+                <h2>
+                  {name}
+                  {key === "gpu" && group?.scope === "shared_device" && (
+                    <small title="多个 Run 可读取同一 GPU 的设备活动">
+                      共享设备活动
+                    </small>
+                  )}
+                </h2>
                 {compact && <Link to={link(key)}>展开 ↗</Link>}
               </header>
               <div className="desk-resource-body">

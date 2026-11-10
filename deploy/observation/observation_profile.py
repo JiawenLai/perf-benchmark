@@ -1,10 +1,10 @@
-"""Select supervisord programs for the minimal or full Observation profile."""
+"""Select supervisord programs for each Observation profile."""
 
 
 def parse(value):
     profile = value or "minimal"
-    if profile not in ("minimal", "full"):
-        raise ValueError("OBSERVATION_PROFILE must be minimal or full")
+    if profile not in ("minimal", "full", "direct"):
+        raise ValueError("OBSERVATION_PROFILE must be minimal, full or direct")
     return profile
 
 
@@ -23,6 +23,11 @@ def render_supervisor(template, profile):
         raise ValueError("full profile requires loki and pyroscope programs")
     if selected == "full":
         return template.replace("[program:alloy]\n", '[program:alloy]\nenvironment=GOMEMLIMIT="768MiB"\n', 1)
+    if selected == "direct":
+        prometheus_only = _without_programs(template, ("alloy", "tempo", "grafana", "loki", "pyroscope"))
+        direct_config = prometheus_only.replace("/etc/observation/prometheus.yaml",
+                                                "/etc/observation/prometheus.direct.yaml")
+        return direct_config.replace(" --web.enable-remote-write-receiver", "")
     return _without_programs(template, ("loki", "pyroscope"))
 
 

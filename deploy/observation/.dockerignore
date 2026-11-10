@@ -4,6 +4,7 @@
 !config.minimal.alloy
 !tempo.yaml
 !prometheus.yaml
+!prometheus.direct.yaml
 !loki.yaml
 !pyroscope.yaml
 !datasources.yaml

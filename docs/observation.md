@@ -32,7 +32,7 @@ uv run --extra observation perf-benchmark observe examples/debug/results/openqa.
 `q` 只关闭显示，Run 继续；`Ctrl+C` 取消 Run 并保存可用的部分结果。Live 关闭后 Console Exporter
 打印 SQLite 权威终态报告。Observer/TUI 在运行中退出不会改判已经可靠保存的测试结果。
 
-`g` 切换 GPU 面板，仅当 Run 启动前已配置 `observation.targets.gpu` 才能显示采集结果；
+`g` 切换 GPU 面板，需要先配置 `observation.targets.gpu` 或 `observation.targets.shared_gpu`；
 它不在运行中启停 DCGM。Observer 每 5 秒从 Prometheus 查询本 Run 关联的 DCGM 利用率、显存和功率，
 区分目标未配置、尚无样本、样本过期和查询失败。可用 `--prometheus-url` 指定查询入口，
 默认 `http://127.0.0.1:9090`。GPU 只属于外部诊断，不写入正式指标。
@@ -41,6 +41,8 @@ uv run --extra observation perf-benchmark observe examples/debug/results/openqa.
 利用率、显存和功耗各自保存来源时间、可用性和原因，逐字段超过 15 秒标为过期。
 缺少身份、冲突 UUID、重复序列与 MIG 实例（`GPU_I_ID`、`GPU_CI_ID`、`GPU_I_PROFILE` 任一非空）明确标为不可用。
 Grafana 使用 `gpu_instance` → `gpu` 编号筛选，设备面板排除 MIG；TUI 显示来源与编号。
+
+在 direct 档位可让多个 Run 绑定同一常驻 GPU 目标。部署侧声明 `gpu_target_id`，Run 用 `observation.targets.shared_gpu: [dcgm-lab]` 绑定，与 Run 专属 `targets.gpu` 互斥。工作台将共享诊断限定在所选时窗与 Run 起止的交集，TUI 标记为共享设备实时活动。配置和生命周期见[常驻共享 GPU 目标](../deploy/observation/README.md#常驻共享-gpu-目标)。
 
 在 Run 配置顶层增加以下字段（不是任何 Stage settings）：
 
@@ -70,17 +72,20 @@ Observation 默认关闭；启用后请求 Trace 仍默认关闭。Trace 关闭�
 
 标准跨设备方案见 [deploy/README.md](../deploy/README.md)：perf-benchmark 在跳板机运行，
 推理服务与 GPU Exporter 在远端机器运行。Run YAML 的 `observation.targets.engines/gpu/profiles`
-指定本次关联的监控目标；`discovery_dir` 相对 YAML 目录解析，并与 Alloy 挂载的目录一致。
+指定本次关联的监控目标；`discovery_dir` 相对 YAML 目录解析，并与采集端挂载的目录一致。
 Observer 直接绑定动态端口，就绪后原子发布独立文件；退出时撤销自己的注册，支持多个并发 Run。
 固定端口仍会检查占用，多个 Run 必须使用不同 SQLite 路径。
-`host` 是绑定地址，`advertise_host` 是 Alloy 可达地址；Docker 中访问跳板机不能使用容器 localhost。
+`host` 是绑定地址，`advertise_host` 是采集端可达地址；Docker 中访问跳板机不能使用容器 localhost。
 完整字段、重放边界和异常清理见 [平台运维](../deploy/observation/README.md)。
 
 Docker 入口分别为 `deploy/observation/deploy.sh` 和 `deploy/benchmark/deploy.sh`。
 Observation 默认 minimal：一个容器里运行 Grafana、Prometheus、Tempo、Alloy，共用一个后端数据卷。`deploy.sh up full` 再启动 Loki 与 Pyroscope。官方结果仍是 SQLite / `http://127.0.0.1:8088/#/runs`；Grafana 不是结果事实来源。Benchmark 部署包含工具容器及独立只读 results 查询容器，
 通过 `docker exec -it perf-benchmark bash` 进入后手动执行 CLI。
+
+`deploy.sh up direct` 只启动 Prometheus 并直接抓取既有注册目标，保留工作台的 Run 资源查询。此档位只提供指标采集，停机期间错过的抓取不会补回。首末样本受目标注册、采集节拍和 Run 生命周期影响。命令和边界见[平台运维](../deploy/observation/README.md)。
+
 容器配置使用 `deploy/benchmark/run.yaml`：Observer 监听动态端口，公布 `perf-benchmark:<port>`，
-平台 Alloy 从两容器共享的发现目录读取注册，通过私有 Docker 网络采集；不发布 Observer 动态端口。
+平台采集端从两容器共享的发现目录读取注册，通过私有 Docker 网络采集；不发布 Observer 动态端口。
 SQLite 写入 Benchmark 自己的本地 Docker 数据卷，每 Run 使用独立路径，发现目录不是结果卷。
 部署方式不改变 ObservationRuntime、ResultReader 或请求计时契约。
 平台进程不属于 Benchmark 的 Python host/worker 进程树，资源竞争仍须纳入部署容量评估。

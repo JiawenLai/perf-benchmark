@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 import math
+import re
 
 import orjson
 
@@ -17,6 +18,13 @@ class MetricQuery:
     selector: str
     sample_time_expression: str | None = None
     availability_selector: str | None = None
+
+
+def shared_gpu_matchers(ids):
+    if not ids:
+        raise ValueError("shared GPU target IDs required")
+    pattern = orjson.dumps("|".join(re.escape(target_id) for target_id in ids)).decode()
+    return f'job="gpu-shared",gpu_target_id=~{pattern}'
 
 
 async def get_json(client, url, params):

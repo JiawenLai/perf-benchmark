@@ -541,6 +541,8 @@ uv run perf-benchmark results serve \
 
 默认 `bash deploy/observation/deploy.sh up` 只启动 **minimal**：Grafana、Prometheus、Tempo、Alloy。它不启动 Loki、Pyroscope，也不向宿主机发布 3100、4040、9999。健康检查只等待已经启动的进程。minimal 足够查看 Prometheus 指标、Tempo Trace 和同源 `/grafana/`。
 
+只用工作台的 Run 资源诊断时，显式执行 `bash deploy/observation/deploy.sh up direct`。此档位只启动 Prometheus，复用原有动态目标并直接抓取。参见[观测平台运维](../deploy/observation/README.md)。
+
 日志、pprof 和 Profile SDK 需要 **full**：
 
 ```bash
