@@ -3,6 +3,7 @@ from tests.result_records import frozen_record
 from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.pipeline.results.saver import SaverRuntime
 import asyncio
+import json
 import sqlite3
 
 import pytest
@@ -457,6 +458,26 @@ async def test_invalid_nested_fact_preserves_prior_commit(
         with pytest.raises(error, match=message):
             await sink.close()
     assert (await asyncio.to_thread(reader_summary, database, run.id))['trial_count'] == 1
+
+
+async def test_measurement_preserves_large_structured_value(tmp_path, stage_context):
+    from perf_benchmark.pipeline.contracts.results import MeasurementRecord
+
+    run = Run(name='large-measurement')
+    path = tmp_path / 'large-measurement.db'
+    sink = await SaverRuntime.create(SQLiteSaver({'path': str(path)}), run,
+                                     stage_context('saver', run=run))
+    value = {'histogram': list(range(2000))}
+    assert len(json.dumps(value, separators=(',', ':'))) > 4096
+    try:
+        sink.writer.submit(MeasurementRecord(run.id, 'run', run.id, 'diagnostic', value))
+        await sink.flush()
+        stored = await asyncio.to_thread(
+            SQLiteResultReader(path).measurements, run.id, scope='run', scope_id=run.id
+        )
+        assert stored['diagnostic'] == value
+    finally:
+        await sink.close()
 
 
 async def test_canonical_json_from_immutable_nested_containers(tmp_path, stage_context):

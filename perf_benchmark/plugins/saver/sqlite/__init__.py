@@ -711,6 +711,9 @@ class _SQLiteBackend:
         for item in prepared:
             if isinstance(item, (SessionResultRecord, TurnResultRecord, AttemptResultRecord)):
                 entities.append(item)
+            elif isinstance(item, MeasurementRecord):
+                key = _encode_row((item.run_id, item.scope, item.scope_id, item.name))
+                rows["measurement"].append((*key, _json_text(item.value)))
             elif not isinstance(item, (MetricPoint, GroupedMetricRecord)):
                 kind, payload = _database_row(self.run.id, item)
                 rows[kind].append(_encode_row(payload))
@@ -925,14 +928,6 @@ def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
             fact.validity_requirements,
             fact.validity,
             fact.execution_status,
-        )
-    if isinstance(item, MeasurementRecord):
-        return "measurement", (
-            item.run_id,
-            item.scope,
-            item.scope_id,
-            item.name,
-            _json_text(item.value),
         )
     if isinstance(item, MetricWindowResultRecord):
         return "window", tuple(getattr(item, name) for name in _field_names(type(item)))
