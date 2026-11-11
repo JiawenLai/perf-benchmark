@@ -187,7 +187,16 @@ function app(
           },
         ],
       };
-    if (path.endsWith("/monitor")) data = monitor;
+    if (path.endsWith("/monitor")) {
+      const group = input.searchParams.get("group");
+      data =
+        group && "items" in monitor && Array.isArray(monitor.items)
+          ? {
+              ...monitor,
+              items: monitor.items.filter((item) => item.group === group),
+            }
+          : monitor;
+    }
     if (path.endsWith("/windows")) data = { items: [{ window: "last30s" }] };
     if (path.endsWith("/metrics"))
       data = {
@@ -328,7 +337,7 @@ function openRange() {
 }
 
 describe("desk diagnostics and detail routes", () => {
-  it("filters native resource charts without Grafana and keeps sources and actual range", async () => {
+  it("requests only the selected resource group and preserves sources and the actual range", async () => {
     const view = app(
       "/runs/run/diagnostics?trial=trial&from=0&to=900000&return_to=%2Fruns%3Fstatus%3Dfailed",
       false,
@@ -368,11 +377,6 @@ describe("desk diagnostics and detail routes", () => {
       ),
     ).toHaveLength(2);
     expect(
-      view.fetch.mock.calls
-        .filter(([url]) => url.pathname.endsWith("/monitor"))
-        .map(([url]) => Object.fromEntries(url.searchParams)),
-    ).toEqual([{ trial: "trial", from: "0", to: "900000" }]);
-    expect(
       view.fetch.mock.calls.some(([url]) =>
         url.pathname.endsWith("/request-top"),
       ),
@@ -387,6 +391,15 @@ describe("desk diagnostics and detail routes", () => {
       await screen.findByRole("img", { name: /client核心指标/ }),
     ).toBeTruthy();
     expect(screen.queryByRole("img", { name: /gpu核心指标/ })).toBeNull();
+    expect(
+      view.fetch.mock.calls
+        .filter(([url]) => url.pathname.endsWith("/monitor"))
+        .map(([url]) => Object.fromEntries(url.searchParams)),
+    ).toEqual([
+      { trial: "trial", from: "0", to: "900000", group: "service" },
+      { trial: "trial", from: "0", to: "900000", group: "gpu" },
+      { trial: "trial", from: "0", to: "900000", group: "client" },
+    ]);
     view.unmount();
     view.client.clear();
   });

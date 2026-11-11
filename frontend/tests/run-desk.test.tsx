@@ -542,6 +542,7 @@ describe("benchmark task page navigation", () => {
         Object.fromEntries(view.urls(operation)[0].searchParams),
       ).toMatchObject({ trial: "trial-1", from: "100", to: "200" });
     }
+    expect(view.urls("monitor")[0].searchParams.has("group")).toBe(false);
     fireEvent.click(within(navigation).getByRole("link", { name: "测试结果" }));
     await screen.findByTestId("result-full");
     expect(
@@ -667,9 +668,15 @@ describe("benchmark task page navigation", () => {
       view.fetch.mock.calls
         .slice(before)
         .some(([url]) =>
-          /\/(series|metrics|windows|monitor|request-top)$/.test(url.pathname),
+          /\/(series|metrics|windows|request-top)$/.test(url.pathname),
         ),
     ).toBe(false);
+    expect(
+      view.urls("monitor").map((url) => Object.fromEntries(url.searchParams)),
+    ).toEqual([
+      { trial: "trial-2", from: "100", to: "200" },
+      { trial: "trial-2", from: "100", to: "200", group: "service" },
+    ]);
     fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
     await screen.findByTestId("result-overview");
     expect(screen.getByLabelText("页面地址").textContent).toBe(

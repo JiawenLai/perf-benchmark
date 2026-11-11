@@ -119,11 +119,20 @@ async def test_monitor_fixed_queries_units_labels_and_series_limits(store, monke
         assert all('benchmark_run_id="run-test"' in q["query"] and 'observer_replay="0"' in q["query"] for q in queries)
         assert all(float(q["step"]) >= 6 for q in queries)
         assert (await client.get(url, params={"query": "arbitrary_promql"})).status == 400
+        assert (await client.get(url, params={"group": "unknown"})).status == 400
         assert len(queries) == 2
+        params = {"trial": trial.id, "from": BASE, "to": BASE + 300000}
+        for expected in (service, tool, gpu):
+            queries.clear()
+            response = await client.get(url, params={**params, "group": expected["group"]})
+            assert response.status == 200
+            assert await response.json() == {**data, "items": [expected]}
+            assert len(queries) == (0 if expected is gpu else 1)
         monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 9 * 86400)
-        expired = await (await client.get(url, params={"from": BASE, "to": BASE + 300000})).json()
-        assert expired["items"][0]["state"] == "expired"
-        assert len(queries) == 2
+        expired = await (await client.get(url, params={**params, "group": "service"})).json()
+        expired_service, = expired["items"]
+        assert expired_service["group"] == "service" and expired_service["state"] == "expired"
+        assert queries == []
 
 
 async def test_monitor_disabled_runtime_with_clock_does_not_query_replay_resources(store, monkeypatch):
@@ -158,7 +167,7 @@ async def test_monitor_shared_gpu_matches_bound_targets_and_clips_source_time(st
     import perf_benchmark.app.results.monitor as module
     root, _, sink, run, _ = store
     await sink.write_run_measurement("observation", {
-        "settings": {"enabled": True, "targets": {"shared_gpu": ["lab.dcgm"]}},
+        "settings": {"enabled": True, "targets": {"shared_gpu": ["lab.dcgm"], "engines": [{}]}},
     })
     await sink.flush()
     monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 300)
@@ -191,16 +200,22 @@ async def test_monitor_shared_gpu_matches_bound_targets_and_clips_source_time(st
     async with TestServer(backend) as server, TestClient(TestServer(create_app(
         root, prometheus_url=str(server.make_url("")),
     ))) as client:
-        response = await client.get(f"/api/runs/{run.id}/monitor", params={"from": BASE - 1000, "to": BASE + 2000})
+        url = f"/api/runs/{run.id}/monitor"
+        params = {"from": BASE - 1000, "to": BASE + 2000}
+        response = await client.get(url, params=params)
         assert response.status == 200
-        groups = (await response.json())["items"]
-        gpu = next(group for group in groups if group["group"] == "gpu")
+        data = await response.json()
+        gpu = next(group for group in data["items"] if group["group"] == "gpu")
         assert gpu["scope"] == "shared_device"
-        assert any('benchmark_run_id="run-test"' in query and "perf_benchmark_resource{" in query
-                   for query in query_calls)
+        assert len(query_calls) == 3
         shared_query = next(query for query in query_calls if metric in query)
         assert 'job="gpu-shared"' in shared_query and "gpu_target_id=~" in shared_query
         assert "benchmark_run_id" not in shared_query
+        query_calls.clear()
+        response = await client.get(url, params={**params, "group": "gpu"})
+        assert response.status == 200
+        assert await response.json() == {**data, "items": [gpu]}
+        assert query_calls == [shared_query]
         assert all(row["labels"]["gpu_target_id"] == "lab.dcgm" for row in gpu["series"])
         if conflicting:
             assert len(gpu["series"]) == 2 and gpu["state"] == "unknown"

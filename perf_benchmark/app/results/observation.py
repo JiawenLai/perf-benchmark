@@ -8,7 +8,7 @@ from time import time, monotonic
 from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector, web
 import orjson
 
-from perf_benchmark.integrations.diagnostic_queries import MetricQuery, get_json, read_range_samples, shared_gpu_matchers
+from perf_benchmark.integrations.diagnostic_queries import get_json, read_shared_gpu_up_bounds
 from .service import SERVICE
 from .projections import DIAGNOSTIC_RETENTION_SECONDS, choice, time_range, unix_ms
 
@@ -66,18 +66,20 @@ def shared_gpu_rows(samples, target_ids, start, end):
 
 async def _shared_gpu_coverage(client, backend, target_ids, start, end):
     if start > end:
-        return [], None
-    step = max(2000, (end - start + 58) // 59)
-    first = end - (end - start) // step * step
+        return {}, None
     try:
         async with asyncio.timeout(4):
-            rows = await read_range_samples(
-                client, backend, (MetricQuery("up", f"up{{{shared_gpu_matchers(target_ids)}}}"),),
-                start_ms=first, end_ms=end, step_ms=step,
-            )
-        return shared_gpu_rows(rows, target_ids, start, end), None
+            rows = await read_shared_gpu_up_bounds(client, backend, target_ids, start_ms=start, end_ms=end)
     except (ClientError, TimeoutError, ValueError, KeyError, TypeError, OverflowError):
-        return [], "无可用数据：诊断后端不可达或响应无效"
+        return {}, "无可用数据：诊断后端不可达或响应无效"
+    targets = {}
+    for labels, bounds in rows:
+        instances, values = targets.setdefault(labels["gpu_target_id"], (set(), []))
+        instances.add(labels.get("instance", ""))
+        values.extend(bounds)
+    observed = {target_id: values for target_id, (instances, values) in targets.items()
+                if len(instances) == 1 and next(iter(instances)).strip()}
+    return observed, "设备来源不完整或冲突" if len(observed) != len(targets) else None
 
 
 def _coverage_state(configured, expired, error, values):
@@ -136,7 +138,7 @@ async def coverage(request):
         return samples, error, export_series, export_error
 
     samples, error, export_series, export_error = [], None, [], None
-    shared_rows, shared_error = [], None
+    shared_values, shared_error = {}, None
     if observation and not expired:
         if shared_gpu and not shared_expired:
             async with asyncio.TaskGroup() as group:
@@ -145,17 +147,14 @@ async def coverage(request):
                     request.app[CLIENT], backend, shared_gpu, *shared_window,
                 ))
             samples, error, export_series, export_error = run_result.result()
-            shared_rows, shared_error = shared_result.result()
+            shared_values, shared_error = shared_result.result()
         else:
             samples, error, export_series, export_error = await run_coverage()
     for kind, job, label in (("benchmark", "perf-benchmark", "客户端"), ("engines", "inference", "推理服务"), ("gpu", "gpu", "DCGM")):
         if kind == "gpu" and shared_gpu:
-            available = [(row["labels"]["gpu_target_id"], point["value"]) for row in shared_rows
-                         for point in row["points"] if point["availability"] == "available"]
-            if any(point["reason"] == "invalid_identity" for row in shared_rows for point in row["points"]):
-                shared_error = "设备来源不完整或冲突"
-            observed = len({target_id for target_id, _ in available})
-            state = _coverage_state(True, shared_expired, shared_error, [value for _, value in available])
+            observed = len(shared_values)
+            values = [value for bounds in shared_values.values() for value in bounds]
+            state = _coverage_state(True, shared_expired, shared_error, values)
             if state == "采集正常" and observed < len(shared_gpu):
                 state = "部分目标无样本"
             items.append({"source": label, "scope": "shared_device", "state": state,

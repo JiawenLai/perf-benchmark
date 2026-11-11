@@ -72,21 +72,31 @@ def _milliseconds(seconds):
     return round(value) if value is not None and math.isfinite(value) else None
 
 
-def _samples(payload, queries, grid, result_type):
+def _result(payload, result_type):
     if (not isinstance(payload, dict) or payload.get("status") != "success"
             or not isinstance(payload.get("data"), dict)):
         raise ValueError("invalid diagnostic payload")
     data = payload["data"]
     if data.get("resultType") != result_type or not isinstance(data.get("result"), list):
         raise ValueError("invalid diagnostic result type")
+    return data["result"]
+
+
+def _labels(series):
+    if not isinstance(series, dict) or not isinstance(series.get("metric"), dict):
+        raise ValueError("invalid diagnostic series")
+    labels = dict(series["metric"])
+    if any(not isinstance(k, str) or not isinstance(v, str) for k, v in labels.items()):
+        raise ValueError("invalid diagnostic labels")
+    return labels
+
+
+def _samples(payload, queries, grid, result_type):
+    series_list = _result(payload, result_type)
     projections = {f"{query.name}:{kind}": (query.name, kind) for query in queries for kind in ("value", "stamp")}
     grouped = {}
-    for series in data["result"]:
-        if not isinstance(series, dict) or not isinstance(series.get("metric"), dict):
-            raise ValueError("invalid diagnostic series")
-        labels = dict(series["metric"])
-        if any(not isinstance(k, str) or not isinstance(v, str) for k, v in labels.items()):
-            raise ValueError("invalid diagnostic labels")
+    for series in series_list:
+        labels = _labels(series)
         projection = labels.pop(PROJECTION, None)
         raw_name = labels.pop("__name__", None)
         if projection not in projections:
@@ -150,3 +160,43 @@ async def read_range_samples(client, base_url, queries, *, start_ms, end_ms, ste
         "query": _expression(queries), "start": start_ms / 1000, "end": end_ms / 1000, "step": step_ms / 1000,
     })
     return _samples(payload, queries, grid, "matrix")
+
+
+async def read_shared_gpu_up_bounds(client, base_url, target_ids, *, start_ms, end_ms):
+    """Read extrema of the stored scrape-health samples for each bound series."""
+    # Prometheus 3 range selectors exclude their left endpoint. Widen by one
+    # millisecond to include samples exactly at start_ms on the TSDB's grid.
+    window = f"up{{{shared_gpu_matchers(target_ids)}}}[{end_ms - start_ms + 1}ms]"
+    query = " or ".join(
+        f'label_replace({bound}_over_time({window}), "{PROJECTION}", "up:{bound}", "", "")'
+        for bound in ("min", "max")
+    )
+    payload = await get_json(client, base_url.rstrip("/") + "/api/v1/query", {
+        "query": query, "time": end_ms / 1000, "timeout": "4s",
+    })
+    series_list = _result(payload, "vector")
+    if payload.get("warnings") or payload.get("infos"):
+        raise ValueError("incomplete scrape health result")
+    grouped = {}
+    for series in series_list:
+        labels = _labels(series)
+        if labels.get("job") != "gpu-shared" or labels.get("gpu_target_id") not in target_ids:
+            continue
+        projection = labels.pop(PROJECTION, None)
+        pair = series.get("value")
+        if (projection not in {"up:min", "up:max"} or "__name__" in labels
+                or not isinstance(pair, list) or len(pair) != 2
+                or _milliseconds(_finite(pair[0])) != end_ms):
+            raise ValueError("invalid scrape health projection")
+        value = _finite(pair[1])
+        bounds = grouped.setdefault(tuple(sorted(labels.items())), {})
+        if value not in {0, 1} or projection in bounds:
+            raise ValueError("invalid scrape health bound")
+        bounds[projection] = value
+    rows = []
+    for labels, bounds in grouped.items():
+        minimum, maximum = bounds.get("up:min"), bounds.get("up:max")
+        if minimum is None or maximum is None or minimum > maximum:
+            raise ValueError("inconsistent scrape health bounds")
+        rows.append((dict(labels), (minimum, maximum)))
+    return rows

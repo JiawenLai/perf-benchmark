@@ -123,8 +123,12 @@ def _series(samples, kind, names, limit, grid=None):
 
 
 async def monitor(request):
-    if set(request.query) - {"trial", "from", "to"}:
-        raise ValueError("monitor accepts only trial/from/to")
+    if set(request.query) - {"trial", "from", "to", "group"}:
+        raise ValueError("monitor accepts only trial/from/to/group")
+    selected_group = request.query.get("group")
+    groups = GROUPS if selected_group is None else tuple(spec for spec in GROUPS if spec[0] == selected_group)
+    if not groups:
+        raise ValueError("monitor group must be client, service, or gpu")
     run_id = request.match_info["run_id"]
     run, observation = await request.app[SERVICE].read(lambda: context(request.app[SERVICE], run_id))
     selected_start, selected_end = time_range(request.query, run)
@@ -177,7 +181,7 @@ async def monitor(request):
         except (ValueError, KeyError, TypeError, OverflowError):
             return {**base, "state": "invalid_response"}
 
-    tasks = [asyncio.create_task(group(*spec)) for spec in GROUPS]
+    tasks = [asyncio.create_task(group(*spec)) for spec in groups]
     try:
         items = await asyncio.gather(*tasks)
     finally:

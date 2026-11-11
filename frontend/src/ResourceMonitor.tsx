@@ -265,6 +265,7 @@ export default function ResourceMonitor({
     trial: params.get("trial") || undefined,
     from: params.get("from") || undefined,
     to: params.get("to") || undefined,
+    group,
   });
   const monitor = useRead(monitorPath, enabled);
   const monitorData = monitor.data as MonitorDocument | undefined;

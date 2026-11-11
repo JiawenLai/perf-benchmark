@@ -371,9 +371,16 @@ async def test_targets_lists_shared_gpu_by_id_alongside_existing_endpoints(store
 @pytest.mark.parametrize(("scenario", "expected", "observed"), [
     ("warm_only", "无样本", 0),
     ("subsecond_healthy", "采集正常", 1),
+    ("single_instant", "采集正常", 1),
     ("failure_in_window", "采集失败", 1),
+    ("mixed_in_window", "部分采集失败", 1),
     ("missing_bound_target", "部分目标无样本", 1),
     ("failure_with_missing", "采集失败", 1),
+    ("instance_conflict", "设备来源不完整或冲突", 1),
+    ("missing_instance", "设备来源不完整或冲突", 0),
+    ("missing_bound", "无可用数据：诊断后端不可达或响应无效", 0),
+    ("invalid_bound", "无可用数据：诊断后端不可达或响应无效", 0),
+    ("incomplete_backend_result", "无可用数据：诊断后端不可达或响应无效", 0),
     ("unreachable", "无可用数据：诊断后端不可达或响应无效", 0),
     ("expired_run", "超出 7 天诊断保留期", 0),
 ])
@@ -383,14 +390,14 @@ async def test_external_coverage_shared_gpu_uses_source_window_and_independent_e
     import perf_benchmark.app.results.observation as module
     root, _, sink, run, _ = store
     target_ids = ["lab.dcgm"]
-    if scenario in {"warm_only", "missing_bound_target", "failure_with_missing"}:
+    if scenario in {"warm_only", "missing_bound_target", "failure_with_missing", "instance_conflict"}:
         target_ids.append("not-yet-up")
     await sink.write_run_measurement("observation", {
         "settings": {"enabled": True, "targets": {"shared_gpu": target_ids, "engines": [{}]}},
     })
     await sink.flush()
-    end = BASE + (900 if scenario == "subsecond_healthy" else 10000)
-    now = BASE / 1000 + 300
+    end = BASE + {"subsecond_healthy": 900, "single_instant": 0, "mixed_in_window": 1_200_000}.get(scenario, 10_000)
+    now = end / 1000 + 300
     if scenario == "expired_run":
         run.status, run.finished_at = "succeeded", iso(end)
         await sink.finalize(run)
@@ -409,28 +416,36 @@ async def test_external_coverage_shared_gpu_uses_source_window_and_independent_e
             }]}})
         if scenario == "unreachable":
             raise web.HTTPServiceUnavailable()
-        rows = []
-        bound_stamp = start - .001 if scenario == "warm_only" else start
-        bound_value = "1" if scenario in {"missing_bound_target", "subsecond_healthy"} else "0"
-        if scenario == "subsecond_healthy":
-            bound_stamp = start + .5
-            start = end / 1000
-            assert float(request.query["start"]) == start
-        for target, stamp, value in (
-            ("lab.dcgm", bound_stamp, bound_value),
-            ("labXdcgm", start, "1"),
-        ):
-            labels = {"job": "gpu-shared", "gpu_target_id": target, "instance": target + ":9400"}
-            rows.extend([
-                {"metric": {**labels, "__name__": "up", "perf_benchmark_projection": "up:value"},
-                 "values": [[start, value]]},
-                {"metric": {**labels, "perf_benchmark_projection": "up:stamp"},
-                 "values": [[start, str(stamp)]]},
-            ])
-        return web.json_response({"status": "success", "data": {"resultType": "matrix", "result": rows}})
+        assert request.path == "/api/v1/query"
+        assert float(request.query["time"]) == end / 1000
+        assert query.count(f"[{end - BASE + 1}ms]") == 2
+        sources = [("labXdcgm", "outside:9400", ("1", "1"))]
+        if scenario != "warm_only":
+            bounds = {
+                "mixed_in_window": ("0", "1"),
+                "failure_in_window": ("0", "0"),
+                "failure_with_missing": ("0", "0"),
+                "invalid_bound": ("0", "2"),
+            }.get(scenario, ("1", "1"))
+            sources.append(("lab.dcgm", "" if scenario == "missing_instance" else "gpu:9400", bounds))
+        if scenario == "instance_conflict":
+            sources.extend([("lab.dcgm", "moved:9400", ("1", "1")), ("not-yet-up", "healthy:9400", ("1", "1"))])
+        rows = [
+            {"metric": {"job": "gpu-shared", "gpu_target_id": target, "instance": instance,
+                        "perf_benchmark_projection": f"up:{bound}"},
+             "value": [end / 1000, value]}
+            for target, instance, bounds in sources
+            for bound, value in zip(("min", "max"), bounds, strict=True)
+            if scenario != "missing_bound" or bound != "max"
+        ]
+        payload = {"status": "success", "data": {"resultType": "vector", "result": rows}}
+        if scenario == "incomplete_backend_result":
+            payload["warnings"] = ["partial response"]
+        return web.json_response(payload)
 
     backend = web.Application()
     backend.router.add_get("/api/v1/query_range", prom)
+    backend.router.add_get("/api/v1/query", prom)
     async with TestServer(backend) as server, TestClient(TestServer(create_app(
         root, prometheus_url=str(server.make_url("")),
     ))) as client:
@@ -446,7 +461,7 @@ async def test_external_coverage_shared_gpu_uses_source_window_and_independent_e
         else:
             assert len(queries) == 2
             shared_query, = shared_queries
-            assert "gpu_target_id=~" in shared_query and "timestamp(up{" in shared_query
+            assert all(token in shared_query for token in ("gpu_target_id=~", "min_over_time(up{", "max_over_time(up{"))
             assert "benchmark_run_id" not in shared_query
 
 

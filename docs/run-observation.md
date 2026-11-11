@@ -48,7 +48,7 @@ HTTP 参数只接受 Run ID 和固定筛选字段，不接受文件路径或 SQL
 | `/api/runs/{id}/metrics` | 原有正式指标，`trial` 可选 |
 | `/api/runs/{id}/requests` | `trial`、`status`、`turn_id`、`from`/`to` Unix 毫秒、`offset`、`page_size` |
 | `/api/runs/{id}/request-top` | 仅接受 `trial`、`from`/`to`；对完整筛选范围按已保存的最终 Turn E2E 降序取前 5 条 |
-| `/api/runs/{id}/monitor` | 仅接受 `trial`、`from`/`to`；所选范围末五分钟的工具、服务与 GPU 诊断样本预览 |
+| `/api/runs/{id}/monitor` | 接受 `trial`、`from`/`to` 和可选的 `group`，预览所选范围末五分钟的诊断样本。概览查询全部组，`group=client`、`group=service` 或 `group=gpu` 只查询并返回对应组 |
 | `/api/runs/{id}/turn` | `turn_id`，Turn 详情 |
 | `/api/runs/{id}/attempts` | `turn_id`、`offset`、`page_size`，所有 Attempt 分页 |
 | `/api/runs/{id}/groups` | 已持久化画像分组，`trial` 可选 |

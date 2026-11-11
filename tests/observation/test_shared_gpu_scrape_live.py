@@ -5,6 +5,8 @@ PERF_BENCHMARK_SHARED_GPU_EVIDENCE=/tmp/shared-gpu.json \
 
 This exercises the shipped direct scrape configuration with a mock GPU exporter.
 Persisted Run fixtures exercise the real results service against Prometheus.
+Use -k stored_scrape_failure to run only the deterministic coverage regression.
+Its evidence uses the same output stem with ".coverage.json" appended.
 """
 
 import asyncio
@@ -338,3 +340,94 @@ async def test_shared_gpu_scrape_and_run_windows(tmp_path, stage_context):
                                               "rm_code": docker("rm", "-fv", container, check=False).returncode}
         evidence["cleanup"]["volume_rm_code"] = docker("volume", "rm", volume, check=False).returncode
         output.write_text(json.dumps(evidence, indent=2) + "\n")
+
+
+@pytest.mark.skipif(not EVIDENCE_PATH, reason="set PERF_BENCHMARK_SHARED_GPU_EVIDENCE to run Docker experiment")
+async def test_shared_gpu_coverage_sees_stored_scrape_failure_between_grid_ticks(tmp_path, stage_context):
+    output = Path(EVIDENCE_PATH).with_suffix(".coverage.json")
+    assert not output.exists(), "use a fresh evidence output"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    prom = f"perf-shared-gpu-coverage-{uuid4().hex[:10]}"
+    volume = prom + "-tsdb"
+    run_id = "run-coverage-grid"
+    start = (int(time.time()) // 5 - 360) * 5000
+    end = start + 1_200_000
+    failed = start + 600_000
+    matchers = shared_gpu_matchers((TARGET_ID,))
+    selector = f"up{{{matchers}}}"
+    metric = f'up{{job="gpu-shared",gpu_target_id="{TARGET_ID}",instance="mock-dcgm:9400"}}'
+    exposition = "\n".join([
+        "# TYPE up gauge",
+        *(f"{metric} {int(tick != failed)} {tick // 1000}" for tick in range(start, end + 1, 5000)),
+        "# EOF\n",
+    ])
+    evidence = {"status": "running", "window_ms": [start, end], "failed_sample_ms": failed}
+    started = False
+    try:
+        evidence["image"] = docker("image", "inspect", PROMETHEUS, "--format", "{{.Id}}").stdout.strip()
+        docker("volume", "create", volume)
+        mount = f"type=volume,source={volume},target=/prometheus"
+        evidence["import"] = docker(
+            "run", "--rm", "-i", "--pull=never", "--mount", mount, "--entrypoint", "/bin/sh", PROMETHEUS,
+            "-ec", "cat > /tmp/history.openmetrics; promtool tsdb create-blocks-from openmetrics "
+                   "/tmp/history.openmetrics /prometheus",
+            stdin=exposition,
+        ).stdout
+        docker("run", "-d", "--pull=never", "--name", prom, "-p", "127.0.0.1::9090", "--mount", mount,
+               PROMETHEUS)
+        started = True
+        base = "http://" + docker("port", prom, "9090/tcp").stdout.strip()
+        await persist_run(tmp_path, stage_context, run_id, TARGET_ID, start, end)
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as client:
+            async def ready():
+                try:
+                    async with client.get(base + "/-/ready") as response:
+                        return response.status == 200
+                except aiohttp.ClientConnectionError:
+                    return False
+
+            await wait_for(ready, "Prometheus readiness for imported samples")
+            async with client.get(base + "/api/v1/query", params={
+                "query": selector + "[1200001ms]", "time": end / 1000,
+            }) as response:
+                response.raise_for_status()
+                stored, = (await response.json())["data"]["result"]
+            evidence["stored"] = stored
+            assert len(stored["values"]) == 241
+            assert [sample for sample in stored["values"] if sample[1] == "0"] == [[failed / 1000, "0"]]
+
+            legacy_step = max(2000, (end - start + 58) // 59)
+            legacy_first = end - (end - start) // legacy_step * legacy_step
+            legacy_rows = await read_range_samples(client, base, (MetricQuery("up", selector),),
+                                                   start_ms=legacy_first, end_ms=end, step_ms=legacy_step)
+            evidence["legacy_grid"] = {"step_ms": legacy_step, "rows": legacy_rows}
+            assert {point["value"] for row in within_window(legacy_rows, start, end)
+                    for point in row["points"]} == {1}
+
+        cases = {
+            "full": ({}, "部分采集失败", 1),
+            "first_sample": ({"from": failed, "to": failed + 4999}, "采集失败", 1),
+            "last_sample": ({"from": failed - 4999, "to": failed}, "采集失败", 1),
+            "single_instant": ({"from": failed, "to": failed}, "采集失败", 1),
+            "empty": ({"from": failed + 1, "to": failed + 4999}, "无样本", 0),
+        }
+        coverage = evidence["coverage"] = {}
+        async with TestClient(TestServer(create_app(tmp_path, prometheus_url=base))) as workbench:
+            for name, (params, _, _) in cases.items():
+                response = await workbench.get(f"/api/runs/{run_id}/coverage", params=params)
+                assert response.status == 200, await response.text()
+                coverage[name] = next(item for item in (await response.json())["items"] if item["source"] == "DCGM")
+        for name, (_, state, targets) in cases.items():
+            assert coverage[name] == {"source": "DCGM", "scope": "shared_device",
+                                      "state": state, "observed_targets": targets}
+        evidence["status"] = "passed"
+    except BaseException as exc:
+        evidence["status"], evidence["error"] = "failed", repr(exc)
+        raise
+    finally:
+        if started:
+            evidence["container_rm_code"] = docker("rm", "-fv", prom, check=False).returncode
+        evidence["volume_rm_code"] = docker("volume", "rm", volume, check=False).returncode
+        with output.open("x") as handle:
+            json.dump(evidence, handle, indent=2)
+            handle.write("\n")

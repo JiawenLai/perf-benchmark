@@ -44,6 +44,8 @@ Grafana 使用 `gpu_instance` → `gpu` 编号筛选，设备面板排除 MIG；
 
 在 direct 档位可让多个 Run 绑定同一常驻 GPU 目标。部署侧声明 `gpu_target_id`，Run 用 `observation.targets.shared_gpu: [dcgm-lab]` 绑定，与 Run 专属 `targets.gpu` 互斥。工作台将共享诊断限定在所选时窗与 Run 起止的交集，TUI 标记为共享设备实时活动。配置和生命周期见[常驻共享 GPU 目标](../deploy/observation/README.md#常驻共享-gpu-目标)。
 
+共享 GPU 的采集状态依据交集窗口内 Prometheus 实际存储的 `up` 样本，包含窗口起止时刻。窗口内同时有 `0` 和 `1` 时显示「部分采集失败」，空窗口显示「无样本」。状态描述已存储样本的抓取结果，图表仍按查询步长显示预览。自定义 Prometheus 后端需使用 Prometheus 3 的范围选择器语义。
+
 在 Run 配置顶层增加以下字段（不是任何 Stage settings）：
 
 ```yaml
