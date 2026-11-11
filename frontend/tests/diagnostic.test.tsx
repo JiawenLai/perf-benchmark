@@ -466,6 +466,70 @@ describe("desk diagnostics and detail routes", () => {
     }
   });
 
+  it("reloads the final monitor window when returning to a group last seen mid-Run", async () => {
+    vi.useFakeTimers();
+    const view = app("/runs/run/diagnostics?section=gpu");
+    const original = view.fetch.getMockImplementation()!;
+    let finished = false;
+    let finishGpu!: () => void;
+    const pendingGpu = new Promise<void>((resolve) => {
+      finishGpu = resolve;
+    });
+    view.fetch.mockImplementation(async (url) => {
+      if (finished && url.pathname === "/api/runs/run")
+        return Response.json({ items: [{ name: "Run", status: "succeeded" }] });
+      if (
+        finished &&
+        url.pathname.endsWith("/monitor") &&
+        url.searchParams.get("group") === "gpu"
+      ) {
+        await pendingGpu;
+        return Response.json({
+          ...nativeMonitor,
+          to_ms: 901000,
+          items: [{ group: "gpu", state: "no_samples", series: [] }],
+        });
+      }
+      return original(url);
+    });
+    const gpuReads = () =>
+      view.fetch.mock.calls.filter(
+        ([url]) =>
+          url.pathname.endsWith("/monitor") &&
+          url.searchParams.get("group") === "gpu",
+      ).length;
+    try {
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(
+        screen.getByRole("img", { name: /gpu核心指标 · exporter-a/ }),
+      ).toBeTruthy();
+      const nav = screen.getByRole("navigation", { name: "诊断分类" });
+      fireEvent.click(within(nav).getByRole("link", { name: "推理服务" }));
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      finished = true;
+      await act(() => vi.advanceTimersByTimeAsync(5010));
+      expect(screen.getByText("已完成", { exact: true })).toBeTruthy();
+      expect(gpuReads()).toBe(1);
+      fireEvent.click(within(nav).getByRole("link", { name: "GPU" }));
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(gpuReads()).toBe(2);
+      expect(screen.queryByRole("img", { name: /gpu核心指标/ })).toBeNull();
+      expect(screen.queryByLabelText("资源实际查询范围")).toBeNull();
+      expect(screen.getByText("正在读取资源样本…")).toBeTruthy();
+      finishGpu();
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(screen.getByText("所选时段无样本")).toBeTruthy();
+      expect(screen.getByLabelText("资源实际查询范围").textContent).toContain(
+        "901000",
+      );
+      expect(gpuReads()).toBe(2);
+    } finally {
+      finishGpu();
+      view.unmount();
+      view.client.clear();
+    }
+  });
+
   it("reports the clipped shared GPU query window rather than the overview viewport", async () => {
     const monitor = {
       ...nativeMonitor,

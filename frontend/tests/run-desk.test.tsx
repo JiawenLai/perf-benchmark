@@ -648,11 +648,17 @@ describe("benchmark task page navigation", () => {
     const view = desk({
       grafana: "",
       route: "/runs/run?trial=trial-2&from=100&to=200",
+      observer: true,
     });
     await screen.findByTestId("result-overview");
     fireEvent.click(screen.getByText("请求与资源诊断", { exact: true }));
     await screen.findByRole("region", { name: "推理服务监控" });
-    await waitFor(() => expect(view.client.isFetching()).toBe(0));
+    view.intersect(true);
+    await waitFor(() => {
+      expect(view.urls("request-top")).toHaveLength(1);
+      expect(view.urls("monitor")).toHaveLength(1);
+      expect(view.client.isFetching()).toBe(0);
+    });
     const before = view.fetch.mock.calls.length;
     fireEvent.click(
       within(screen.getByRole("region", { name: "推理服务监控" })).getByRole(
@@ -672,19 +678,23 @@ describe("benchmark task page navigation", () => {
     );
     expect(view.container.querySelector("iframe")).toBeNull();
     expect(screen.queryByTestId("result-overview")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        view.urls("monitor").map((url) => Object.fromEntries(url.searchParams)),
+      ).toEqual([
+        { trial: "trial-2", from: "100", to: "200" },
+        { trial: "trial-2", from: "100", to: "200", group: "service" },
+      ]),
+    );
     expect(
       view.fetch.mock.calls
         .slice(before)
-        .some(([url]) =>
+        .map(([url]) => url)
+        .filter((url) =>
           /\/(series|metrics|windows|request-top)$/.test(url.pathname),
-        ),
-    ).toBe(false);
-    expect(
-      view.urls("monitor").map((url) => Object.fromEntries(url.searchParams)),
-    ).toEqual([
-      { trial: "trial-2", from: "100", to: "200" },
-      { trial: "trial-2", from: "100", to: "200", group: "service" },
-    ]);
+        )
+        .map((url) => url.pathname + url.search),
+    ).toEqual([]);
     fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
     await screen.findByTestId("result-overview");
     expect(screen.getByLabelText("页面地址").textContent).toBe(

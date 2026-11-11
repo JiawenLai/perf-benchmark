@@ -40,6 +40,9 @@ def own(scope: AsyncExitStack, close):
         except BaseException as exc:
             if error is None:
                 raise
+            # finish_task propagates the waiter's cancellation after a successful close.
+            if isinstance(exc, asyncio.CancelledError) and task is not None and task.done() and not task.cancelled():
+                return
             if exc is not error:
                 error.add_note(f"resource close failed: {type(exc).__name__}: {exc}")
             logger.exception("resource close failed while handling %s", type(error).__name__)

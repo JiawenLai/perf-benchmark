@@ -197,8 +197,11 @@ def render(snapshot, *, show_gpu, show_details=False, observer_connected=True):
         state = gpu["state"]
         if states:
             state = "available" if "available" in states else "stale" if "stale" in states else "unavailable"
-        if state == "available" and not observer_connected:
-            state = "最后快照"
+        if state == "available":
+            if len(states) > 1 or gpu.get("reasons"):
+                state = "部分字段可用" if observer_connected else "最后快照 · 部分字段可用"
+            elif not observer_connected:
+                state = "最后快照"
         table.title = f"{title} · {state}"
         if not gpu["devices"]:
             table.add_row("无样本", "—", "—", "—")

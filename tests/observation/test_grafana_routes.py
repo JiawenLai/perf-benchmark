@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import sqlite3
 
 import pytest
 import yaml
@@ -99,6 +100,45 @@ def test_repeated_render_and_profile_origin_switch_always_use_fresh_templates(re
     renderer.render(DEPLOY, tmp_path, "http://public.test", datasource_filename="datasources.minimal.yaml")
     assert {path: path.read_bytes() for path in paths} == first
     assert {name: (DEPLOY / name).read_bytes() for name in templates} == templates
+
+
+@pytest.mark.parametrize("loki_uid,loki_read_only,expected", [
+    ("operator-logs", 0, ["Pyroscope"]),
+    ("loki", 0, ["Pyroscope"]),
+    ("loki", 1, ["Loki", "Pyroscope"]),
+])
+def test_minimal_deletes_only_verified_full_profile_datasources(renderer, tmp_path, loki_uid, loki_read_only, expected):
+    database = tmp_path / "grafana.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute("""CREATE TABLE data_source (
+            org_id INTEGER, name TEXT, uid TEXT, type TEXT, url TEXT, read_only INTEGER
+        )""")
+        connection.executemany("INSERT INTO data_source VALUES (?, ?, ?, ?, ?, ?)", [
+            (1, "Loki", loki_uid, "loki", "http://127.0.0.1:3100", loki_read_only),
+            (1, "Pyroscope", "pyroscope", "grafana-pyroscope-datasource", "http://127.0.0.1:4040", 1),
+            (2, "Loki", "loki", "loki", "http://127.0.0.1:3100", 1),
+        ])
+    before = database.read_bytes()
+    renderer.render(DEPLOY, tmp_path, "https://public.example.test",
+                    datasource_filename="datasources.minimal.yaml", grafana_database=database)
+    sources = yaml.safe_load((tmp_path / "provisioning/datasources/perf.yaml").read_text())
+    assert sources.get("deleteDatasources", []) == [{"name": name, "orgId": 1} for name in expected]
+    assert database.read_bytes() == before
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+def test_minimal_skips_cleanup_when_datasource_ownership_cannot_be_verified(renderer, tmp_path, capsys, malformed):
+    database = tmp_path / "grafana.db"
+    if malformed:
+        database.write_bytes(b"unreadable database")
+    else:
+        with sqlite3.connect(database) as connection:
+            connection.execute("CREATE TABLE data_source (name TEXT)")
+    renderer.render(DEPLOY, tmp_path, "https://public.example.test",
+                    datasource_filename="datasources.minimal.yaml", grafana_database=database)
+    sources = yaml.safe_load((tmp_path / "provisioning/datasources/perf.yaml").read_text())
+    assert "deleteDatasources" not in sources
+    assert "Grafana datasource cleanup skipped" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("origin", [

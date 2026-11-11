@@ -8,8 +8,11 @@ import json
 import os
 from pathlib import Path
 import signal
+from tempfile import TemporaryDirectory
+from threading import Event
+from types import SimpleNamespace
 
-from aiohttp import ClientSession
+from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 import pytest
 
@@ -320,3 +323,111 @@ async def test_concurrent_replay_processes_cleanup_on_sigterm(tmp_path, stage_co
                 process.terminate()
         await asyncio.gather(*(asyncio.wait_for(process.wait(), 5) for process in processes))
     assert not list(directory.glob("*.json"))
+
+
+async def test_replay_cancellation_joins_discovery_publication_before_cleanup(tmp_path, stage_context, monkeypatch):
+    pytest.importorskip("prometheus_client")
+    pytest.importorskip("psutil")
+    from perf_benchmark.app.observe import serve
+
+    directory = tmp_path / "targets"
+    run = Run(name="replay-cancellation")
+    path = tmp_path / "run.db"
+    sink = await SaverRuntime.create(SQLiteSaver({"path": str(path)}), run, stage_context("saver", run=run))
+    await sink.finalize(run)
+    await sink.close()
+
+    loop = asyncio.get_running_loop()
+    started, published = asyncio.Event(), asyncio.Event()
+    allow_publish = Event()
+    publish, remove = DiscoveryRegistration.publish, DiscoveryRegistration.remove
+
+    def delayed_publish(registration, groups):
+        loop.call_soon_threadsafe(started.set)
+        try:
+            assert allow_publish.wait(5)
+            publish(registration, groups)
+        finally:
+            loop.call_soon_threadsafe(published.set)
+
+    def release_publish_after_remove(registration):
+        remove(registration)
+        allow_publish.set()
+
+    monkeypatch.setattr(DiscoveryRegistration, "publish", delayed_publish)
+    monkeypatch.setattr(DiscoveryRegistration, "remove", release_publish_after_remove)
+    args = SimpleNamespace(database=path, saver_config=None, parent_pid=None, snapshot_socket=None,
+                           control_fd=None, display_pid=None, registration_id=None)
+    settings = ObservationSettings(discovery_dir=str(directory))
+    observer = asyncio.create_task(serve(args, settings))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        observer.cancel()
+        # SIGTERM cancels serve; a pending worker can complete after that signal.
+        loop.call_later(.25, allow_publish.set)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(observer, 5)
+        await asyncio.wait_for(published.wait(), 5)
+        assert not list(directory.iterdir())
+    finally:
+        allow_publish.set()
+        if not observer.done():
+            observer.cancel()
+            await asyncio.gather(observer, return_exceptions=True)
+
+
+@pytest.mark.parametrize("fault", ["unlink_failure", "second_cancellation"])
+async def test_snapshot_cleanup_still_cleans_discovery(tmp_path, stage_context, monkeypatch, caplog, fault):
+    pytest.importorskip("prometheus_client")
+    pytest.importorskip("psutil")
+    from perf_benchmark.app.observe import serve
+
+    directory = tmp_path / "targets"
+    run = Run(name="snapshot-cleanup")
+    path = tmp_path / "run.db"
+    sink = await SaverRuntime.create(SQLiteSaver({"path": str(path)}), run, stage_context("saver", run=run))
+    await sink.finalize(run)
+    await sink.close()
+
+    with TemporaryDirectory(prefix="pb-socket-") as socket_dir:
+        snapshot_socket = Path(socket_dir) / "snapshot.sock"
+        unlink = Path.unlink
+        cleanup = web.AppRunner.cleanup
+        entered, resume = asyncio.Event(), asyncio.Event()
+
+        def deny_socket_unlink(path, *args, **kwargs):
+            if path == snapshot_socket:
+                raise PermissionError("fixture snapshot directory rejected unlink")
+            return unlink(path, *args, **kwargs)
+
+        async def pause_snapshot_cleanup(runner):
+            entered.set()
+            await resume.wait()
+            await cleanup(runner)
+
+        if fault == "unlink_failure":
+            monkeypatch.setattr(Path, "unlink", deny_socket_unlink)
+        else:
+            monkeypatch.setattr(web.AppRunner, "cleanup", pause_snapshot_cleanup)
+        args = SimpleNamespace(database=path, saver_config=None, parent_pid=os.getpid(), snapshot_socket=str(snapshot_socket),
+                               control_fd=None, display_pid=None, registration_id=None)
+        settings = ObservationSettings(discovery_dir=str(directory))
+        observer = asyncio.create_task(serve(args, settings))
+        try:
+            async with asyncio.timeout(5):
+                while not list(directory.glob("*.benchmark.json")):
+                    await asyncio.sleep(.01)
+            observer.cancel()
+            if fault == "second_cancellation":
+                await asyncio.wait_for(entered.wait(), 5)
+                observer.cancel()
+                resume.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(observer, 5)
+            assert not list(directory.iterdir())
+            assert "resource close failed" not in caplog.text
+        finally:
+            resume.set()
+            if not observer.done():
+                observer.cancel()
+                await asyncio.gather(observer, return_exceptions=True)

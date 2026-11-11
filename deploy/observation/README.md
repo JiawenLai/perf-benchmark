@@ -60,7 +60,7 @@ observation:
 | Benchmark 日志或 OTLP logs | full |
 | pprof、Profile SDK（9999）或 Alloy CPU profile | full |
 
-minimal 下 `/grafana/` 可以打开。启动时 Grafana 会从共用数据卷中的配置数据库移除 full 档注册的 Loki 和 Pyroscope 数据源。再次启动 full 会重新注册这两个数据源，日志和 Profile 的存储仍由对应后端管理。依赖 Loki 或 Pyroscope 的面板显示缺失，不把缺失填成零。Observation 未启动或只有 minimal 时，`:8088/#/runs` 上的官方结果仍然可读。
+minimal 下 `/grafana/` 可以打开。启动时根据共用卷中的 Grafana SQLite 配置识别 full 档注册的 Loki 和 Pyroscope 数据源，再由 Grafana 移除这些配置。用户手动创建的同名数据源会保留。再次启动 full 会重新注册该档的数据源，日志和 Profile 的存储仍由对应后端管理。依赖 Loki 或 Pyroscope 的面板显示缺失，不把缺失填成零。Observation 未启动或只有 minimal 时，`:8088/#/runs` 上的官方结果仍然可读。
 
 Full 的 Alloy 同时处理指标、Trace、日志及 Profile，使用 `memory_limiter` hard=1GiB、spike=256MiB，即 soft=768MiB；仅 Alloy 进程注入 `GOMEMLIMIT=768MiB`，在接近拒收边界前给 Go GC 一个软预算。Minimal 保持原 hard=256MiB、spike=64MiB、soft=192MiB，不额外注入该变量。Go 软预算不限制 RSS，也不是六进程容器的内存上限；宿主/容器仍需为其他后端与非 Go 内存预留资源。这是采集器资源供给配置，不改变压测指标或性能门槛。
 

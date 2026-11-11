@@ -26,7 +26,8 @@ root = Path("/opt/observation")
 if profile != "direct":
     render(root / "templates", "/etc/grafana", os.environ["WORKBENCH_PUBLIC_URL"],
            os.environ.get("WORKBENCH_INTERNAL_URL", "http://results:8088"),
-           datasource_filename=datasource_filename(profile))
+           datasource_filename=datasource_filename(profile),
+           grafana_database=Path(os.environ["GF_PATHS_DATA"]) / "grafana.db")
     Path("/etc/observation/config.alloy").write_text((root / alloy_filename(profile)).read_text())
 Path("/etc/supervisord.conf").write_text(render_supervisor((root / "supervisord.conf").read_text(), profile))
 PY

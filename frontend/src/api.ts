@@ -270,6 +270,15 @@ export function useRefresh(enabled: boolean, scope: string, visible = true) {
       // terminal Run was observed. An earlier partial batch cannot substitute.
       await batch.current;
       if (!closed && !document.hidden) {
+        // Inactive monitors may still have a mid-Run window. Drop it so the
+        // next visit waits for the final window without reading hidden groups now.
+        const monitorPath = `/api/runs/${encodeURIComponent(scope)}/monitor`;
+        client.removeQueries({
+          type: "inactive",
+          predicate: (q) =>
+            q.queryKey[0] === "api" &&
+            String(q.queryKey[1]).split("?", 1)[0] === monitorPath,
+        });
         await refresh();
         terminalPending = false;
       }
@@ -289,7 +298,7 @@ export function useRefresh(enabled: boolean, scope: string, visible = true) {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", visibilityChanged);
     };
-  }, [enabled, scope, visible, refresh]);
+  }, [client, enabled, scope, visible, refresh]);
   return refresh;
 }
 

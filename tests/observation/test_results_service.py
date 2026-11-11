@@ -562,6 +562,60 @@ async def test_trace_export_counts_are_aggregate_and_only_queried_after_run(stor
         assert trace["export_scope"] == "Run 聚合，不能归因单个请求"
 
 
+@pytest.mark.parametrize("blocked", ["up", "trace"])
+async def test_coverage_and_trace_export_keep_independent_results_on_timeout(store, monkeypatch, blocked):
+    from perf_benchmark.app.results import observation
+
+    root, _, sink, run, _ = store
+    end = BASE + 10_000
+    monkeypatch.setattr(observation, "time", lambda: BASE / 1000 + 300)
+    await sink.write_run_measurement("observation", {
+        "settings": {"enabled": True, "trace_mode": "observe", "targets": {"engines": [{}]}},
+    })
+    run.status, run.finished_at = "succeeded", iso(end)
+    await sink.finalize(run)
+
+    release = asyncio.Event()
+
+    async def up(request):
+        if blocked == "up":
+            await release.wait()
+        else:
+            await asyncio.sleep(0.2)
+        labels = {"job": "inference", "benchmark_run_id": run.id, "observer_replay": "0"}
+        return web.json_response(up_bounds(float(request.query["time"]), (labels, ("1", "1"))))
+
+    async def trace(_request):
+        if blocked == "trace":
+            await release.wait()
+        return web.json_response({"data": {"result": [{
+            "metric": {"__name__": "perf_benchmark_trace_dropped_total"},
+            "values": [[end / 1000, "3"]],
+        }]}})
+
+    backend = web.Application()
+    backend.router.add_get("/api/v1/query", up)
+    backend.router.add_get("/api/v1/query_range", trace)
+    async with TestServer(backend) as server, TestClient(TestServer(create_app(
+        root, prometheus_url=str(server.make_url("")),
+    ))) as client:
+        try:
+            async with asyncio.timeout(7):
+                response = await client.get(f"/api/runs/{run.id}/coverage")
+                assert response.status == 200
+                items = {row["source"]: row for row in (await response.json())["items"]}
+        finally:
+            release.set()
+    if blocked == "trace":
+        assert items["推理服务"]["state"] == "采集正常"
+        assert items["请求 Trace"]["export_state"] == "导出聚合计数不可用"
+        assert items["请求 Trace"]["dropped_spans"] is None
+    else:
+        assert items["推理服务"]["state"] == "无可用数据：诊断后端不可达或响应无效"
+        assert items["请求 Trace"]["export_state"] == "已取得聚合计数"
+        assert items["请求 Trace"]["dropped_spans"] == 3
+
+
 async def test_removed_gpu_capture_endpoint_returns_not_found(store):
     root, _, _, run, _ = store
     async with TestClient(TestServer(create_app(root))) as client:

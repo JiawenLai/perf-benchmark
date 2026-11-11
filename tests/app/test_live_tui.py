@@ -168,6 +168,7 @@ def test_live_view_shows_resource_coverage_and_gpu_source_without_stale_values(m
     assert "11 · 1s 前" in output
     assert "来源时间未知" in output and "过期 20s" in output
     assert "98765" not in output
+    assert "部分字段可用" in output
     if shared_gpu:
         assert "共享设备实时活动" in output
         assert "lab-0 · a:9400 · GPU 0" in output
@@ -182,7 +183,7 @@ def test_live_view_shows_resource_coverage_and_gpu_source_without_stale_values(m
     console.print(render(cached, show_gpu=True, observer_connected=False))
     disconnected = console.export_text()
     assert "Observer 连接中断" in disconnected
-    assert "最后快照" in disconnected
+    assert "最后快照 · 部分字段可用" in disconnected
     assert " · available" not in disconnected
 
 

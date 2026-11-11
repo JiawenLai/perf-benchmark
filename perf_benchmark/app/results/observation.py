@@ -109,50 +109,56 @@ async def coverage(request):
     shared_window = shared_gpu_window(run, start, end) if shared_gpu else (start, end)
     shared_expired = shared_window[1] < cutoff
     backend = request.app[BACKENDS]["prometheus"]
+    client = request.app[CLIENT]
+    trace_mode = settings.get("trace_mode", "benchmark")
+    tracing = settings.get("enabled") and trace_mode != "benchmark"
+    trace_export = settings.get("trace_export", True)
+    terminal = run.status in {"succeeded", "failed", "cancelled"}
 
     async def run_coverage():
         query = f'up{{benchmark_run_id={orjson.dumps(run_id).decode()},observer_replay="0"}}'
-        samples, error = [], None
-        export_series, export_error = [], None
         try:
             async with asyncio.timeout(4):
-                client = request.app[CLIENT]
                 samples = await read_up_bounds(
                     client, backend, query, start_ms=start, end_ms=end,
                     in_scope=lambda labels: labels.get("benchmark_run_id") == run_id
                     and labels.get("observer_replay") == "0",
                 )
-                if (settings.get("enabled") and settings.get("trace_mode", "benchmark") != "benchmark"
-                        and settings.get("trace_export", True) and run.status in {"succeeded", "failed", "cancelled"}):
-                    export_query = '{__name__=~"perf_benchmark_trace_(dropped|export_failures)_total",benchmark_run_id=' + orjson.dumps(run_id).decode() + '}'
-                    finished = unix_ms(run.finished_at) or end
-                    export_end = min(int(time() * 1000), finished + 15_000)
-                    export_start = unix_ms(run.started_at or run.created_at) or start
-                    try:
-                        exported = await get_json(client, backend + "/api/v1/query_range", {
-                            "query": export_query, "start": export_start / 1000, "end": export_end / 1000,
-                            "step": max(2, (export_end - export_start) / 200_000),
-                        })
-                        export_series = exported["data"]["result"]
-                    except (ClientError, TimeoutError, ValueError, KeyError):
-                        export_error = "导出聚合计数不可用"
         except (ClientError, TimeoutError, ValueError, KeyError, TypeError, OverflowError):
-            error = "无可用数据：诊断后端不可达或响应无效"
-        return samples, error, export_series, export_error
+            return [], "无可用数据：诊断后端不可达或响应无效"
+        return samples, None
+
+    async def trace_export_counts():
+        query = ('{__name__=~"perf_benchmark_trace_(dropped|export_failures)_total",benchmark_run_id='
+                 + orjson.dumps(run_id).decode() + '}')
+        finished = unix_ms(run.finished_at) or end
+        export_end = min(int(time() * 1000), finished + 15_000)
+        export_start = unix_ms(run.started_at or run.created_at) or start
+        try:
+            async with asyncio.timeout(4):
+                exported = await get_json(client, backend + "/api/v1/query_range", {
+                    "query": query, "start": export_start / 1000, "end": export_end / 1000,
+                    "step": max(2, (export_end - export_start) / 200_000),
+                })
+                return exported["data"]["result"], None
+        except (ClientError, TimeoutError, ValueError, KeyError, TypeError, OverflowError):
+            return [], "导出聚合计数不可用"
 
     samples, error, export_series, export_error = [], None, [], None
     shared_values, shared_error = {}, None
     if observation and not expired:
-        if shared_gpu and not shared_expired:
-            async with asyncio.TaskGroup() as group:
-                run_result = group.create_task(run_coverage())
-                shared_result = group.create_task(_shared_gpu_coverage(
-                    request.app[CLIENT], backend, shared_gpu, *shared_window,
-                ))
-            samples, error, export_series, export_error = run_result.result()
+        async with asyncio.TaskGroup() as group:
+            run_result = group.create_task(run_coverage())
+            shared_result = (
+                group.create_task(_shared_gpu_coverage(client, backend, shared_gpu, *shared_window))
+                if shared_gpu and not shared_expired else None
+            )
+            export_result = group.create_task(trace_export_counts()) if tracing and trace_export and terminal else None
+        samples, error = run_result.result()
+        if shared_result is not None:
             shared_values, shared_error = shared_result.result()
-        else:
-            samples, error, export_series, export_error = await run_coverage()
+        if export_result is not None:
+            export_series, export_error = export_result.result()
     for kind, job, label in (("benchmark", "perf-benchmark", "客户端"), ("engines", "inference", "推理服务"), ("gpu", "gpu", "DCGM")):
         if kind == "gpu" and shared_gpu:
             observed = len(shared_values)
@@ -178,15 +184,12 @@ async def coverage(request):
     except (KeyError, IndexError, TypeError, ValueError):
         export_series, drops, failures = [], 0.0, 0.0
         export_error = "导出计数响应无效"
-    trace_mode = settings.get("trace_mode", "benchmark")
-    tracing = settings.get("enabled") and trace_mode != "benchmark"
-    trace_export = settings.get("trace_export", True)
     export_state = (
         "未启用" if not tracing else
         "导出关闭（开销校准）" if not trace_export else
-        "运行中：未查询聚合计数" if run.status not in {"succeeded", "failed", "cancelled"} else
-        "超出保留期" if end < int((time() - DIAGNOSTIC_RETENTION_SECONDS) * 1000) else
-        export_error or error or ("已取得聚合计数" if export_series else "未取得导出计数样本")
+        "运行中：未查询聚合计数" if not terminal else
+        "超出保留期" if expired else
+        export_error or ("已取得聚合计数" if export_series else "未取得导出计数样本")
     )
     mode_label = {"benchmark": "Benchmark：仅正式结果", "observe": "Observe：采样", "debug": "Debug：全采样及有界输出事件"}[trace_mode]
     items.append({"source": "请求 Trace", "state": mode_label if settings.get("enabled") else "Observation 未启用",

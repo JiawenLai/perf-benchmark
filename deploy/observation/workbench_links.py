@@ -1,12 +1,19 @@
 """Render fixed Grafana routes from immutable image templates on every start."""
+from contextlib import closing
 from ipaddress import IPv6Address
 import json
 from pathlib import Path
 import re
+import sqlite3
+import sys
 from urllib.parse import urlsplit
 
 
 DEFAULT_INTERNAL_URL = "http://results:8088"
+FULL_ONLY_DATASOURCES = (
+    ("Loki", "loki", "loki", "http://127.0.0.1:3100"),
+    ("Pyroscope", "pyroscope", "grafana-pyroscope-datasource", "http://127.0.0.1:4040"),
+)
 
 
 def _origin(value, name):
@@ -31,8 +38,31 @@ def _origin(value, name):
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def _full_datasource_deletions(database):
+    # Grafana 11.6 provisioning deletes by name and organization. Check the
+    # pinned SQLite registry first, before starting Grafana in this container.
+    try:
+        if not database.is_file():
+            return []
+        uri = database.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as connection:
+            if not connection.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='data_source'").fetchone():
+                raise sqlite3.DatabaseError("missing Grafana datasource table")
+            return [
+                {"name": identity[0], "orgId": 1}
+                for identity in FULL_ONLY_DATASOURCES
+                if connection.execute("""SELECT 1 FROM data_source
+                    WHERE org_id=1 AND read_only=1 AND name=? AND uid=? AND type=? AND url=?
+                """, identity).fetchone()
+            ]
+    except (OSError, sqlite3.Error) as error:
+        print(f"Grafana datasource cleanup skipped: could not verify ownership ({type(error).__name__})",
+              file=sys.stderr)
+        return []
+
+
 def render(template_directory, grafana_directory, public_url, internal_url=DEFAULT_INTERNAL_URL,
-           *, datasource_filename):
+           *, datasource_filename, grafana_database=None):
     """Validate both origins, then generate two dashboards and the selected datasource file."""
     _origin(public_url, "WORKBENCH_PUBLIC_URL")
     internal = _origin(internal_url, "WORKBENCH_INTERNAL_URL")
@@ -66,6 +96,9 @@ def render(template_directory, grafana_directory, public_url, internal_url=DEFAU
     datasource = (templates / datasource_filename).read_text(encoding="utf-8")
     if datasource.count(DEFAULT_INTERNAL_URL) != 1:
         raise ValueError("datasource template must contain exactly one result origin")
+    if datasource_filename == "datasources.minimal.yaml" and grafana_database is not None:
+        if deletions := _full_datasource_deletions(Path(grafana_database)):
+            datasource += "\ndeleteDatasources: " + json.dumps(deletions) + "\n"
     # JSON quoting is valid YAML and keeps the whitelist a single literal origin.
     generated[destination / "provisioning/datasources/perf.yaml"] = datasource.replace(
         DEFAULT_INTERNAL_URL, json.dumps(internal))

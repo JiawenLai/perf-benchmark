@@ -2,7 +2,7 @@
 
 import argparse
 import asyncio
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 import math
 from pathlib import Path
 from typing import cast
@@ -18,6 +18,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, T
 
 from perf_benchmark.core.observation import ObservationSettings
 from perf_benchmark.integrations.diagnostic_queries import MetricQuery, read_instant_samples, shared_gpu_matchers
+from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
 
 
@@ -287,8 +288,55 @@ async def serve(args, settings):
     cursor = None
     next_read = 0.0
     caught_up = ready = False
-    registration_cleanup_failed = False
-    try:
+
+    async def cleanup():
+        snapshot_cleanup_failed = registration_cleanup_failed = False
+        if gpu_task is not None:
+            gpu_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await gpu_task
+        if snapshot_server is not None:
+            await snapshot_server.cleanup()
+            try:
+                Path(args.snapshot_socket).unlink(missing_ok=True)
+            except OSError as exc:
+                snapshot_cleanup_failed = True
+                print(f"Observer snapshot cleanup failed: {type(exc).__name__}", file=sys.stderr)
+        try:
+            await asyncio.to_thread(registration.remove)
+        except OSError as exc:
+            registration_cleanup_failed = True
+            print(f"Observer discovery cleanup failed: {type(exc).__name__}", file=sys.stderr)
+        if spans is not None and sender is not None:
+            await spans.finish(sender)
+        await asyncio.to_thread(http.shutdown)
+        http.server_close()
+        await asyncio.to_thread(thread.join, 1)
+        if channel:
+            summary = {'complete': caught_up and (spans is None or not spans.incomplete and spans.count == 0),
+                       'commit_revision': cursor.revision if cursor else None}
+            if registration_cleanup_failed:
+                summary['registration_cleanup_failed'] = True
+            if snapshot_cleanup_failed:
+                summary['snapshot_cleanup_failed'] = True
+            totals = {name: 0.0 for name in ('trace_dropped','trace_export_failures','trace_exported_spans',
+                                           'trace_processed_spans','trace_processed_request_spans','trace_sampled_out','trace_unavailable')}
+            for metric in registry.collect():
+                for sample in metric.samples:
+                    if sample.name in {'perf_benchmark_trace_dropped_total','perf_benchmark_trace_export_failures_total',
+                                       'perf_benchmark_trace_exported_spans_total','perf_benchmark_trace_processed_spans_total',
+                                       'perf_benchmark_trace_processed_request_spans_total',
+                                       'perf_benchmark_trace_sampled_out_total','perf_benchmark_trace_unavailable_total'}:
+                        key = sample.name + ':' + sample.labels.get('reason','')
+                        summary[key] = sample.value
+                        totals[sample.name.removeprefix('perf_benchmark_').removesuffix('_total')] += sample.value
+            summary.update(totals)
+            with suppress(BlockingIOError, OSError):
+                channel.send(orjson.dumps({'diagnostic_summary': summary}))
+            channel.close()
+
+    async with AsyncExitStack() as resources:
+        own(resources, cleanup)
         while True:
             if channel:
                 while True:
@@ -357,9 +405,11 @@ async def serve(args, settings):
             if caught_up and not ready:
                 if run_id is None:
                     raise ValueError("Observer database has no Run identity")
-                await asyncio.to_thread(registration.publish, discovery_targets(
+                targets = discovery_targets(
                     settings, run_id, http.server_port, registration.identity, replay=args.parent_pid is None,
-                ))
+                )
+                # Cancellation must join the filesystem worker before removing its registrations.
+                await finish_task(asyncio.create_task(asyncio.to_thread(registration.publish, targets)))
                 print(orjson.dumps({"status": "ready", "run_id": run_id, "port": http.server_port}).decode(), flush=True)
                 ready = True
                 if has_gpu and args.snapshot_socket and args.parent_pid is not None:
@@ -374,44 +424,6 @@ async def serve(args, settings):
                     next_read = min(next_read, deadline)
             else:
                 await asyncio.sleep(0)
-    finally:
-        if gpu_task is not None:
-            gpu_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await gpu_task
-        if snapshot_server is not None:
-            await snapshot_server.cleanup()
-            Path(args.snapshot_socket).unlink(missing_ok=True)
-        try:
-            await asyncio.to_thread(registration.remove)
-        except OSError as exc:
-            registration_cleanup_failed = True
-            print(f"Observer discovery cleanup failed: {type(exc).__name__}", file=sys.stderr)
-        if spans is not None and sender is not None:
-            await spans.finish(sender)
-        await asyncio.to_thread(http.shutdown)
-        http.server_close()
-        await asyncio.to_thread(thread.join, 1)
-        if channel:
-            summary = {'complete': caught_up and (spans is None or not spans.incomplete and spans.count == 0),
-                       'commit_revision': cursor.revision if cursor else None}
-            if registration_cleanup_failed:
-                summary['registration_cleanup_failed'] = True
-            totals = {name: 0.0 for name in ('trace_dropped','trace_export_failures','trace_exported_spans',
-                                           'trace_processed_spans','trace_processed_request_spans','trace_sampled_out','trace_unavailable')}
-            for metric in registry.collect():
-                for sample in metric.samples:
-                    if sample.name in {'perf_benchmark_trace_dropped_total','perf_benchmark_trace_export_failures_total',
-                                       'perf_benchmark_trace_exported_spans_total','perf_benchmark_trace_processed_spans_total',
-                                       'perf_benchmark_trace_processed_request_spans_total',
-                                       'perf_benchmark_trace_sampled_out_total','perf_benchmark_trace_unavailable_total'}:
-                        key = sample.name + ':' + sample.labels.get('reason','')
-                        summary[key] = sample.value
-                        totals[sample.name.removeprefix('perf_benchmark_').removesuffix('_total')] += sample.value
-            summary.update(totals)
-            with suppress(BlockingIOError, OSError):
-                channel.send(orjson.dumps({'diagnostic_summary': summary}))
-            channel.close()
     return 3 if spans is not None and (spans.incomplete or spans.count) else 0
 
 
