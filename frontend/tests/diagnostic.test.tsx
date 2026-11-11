@@ -143,6 +143,8 @@ function app(
   runTimes = { start_ms: 100, end_ms: null as number | null },
   grafanaUrl: string | null = "https://host/grafana",
   monitor: object = nativeMonitor,
+  tempoAvailable?: boolean,
+  grafanaAvailable?: boolean,
 ) {
   const fetch = vi.fn(async (input: URL) => {
     const path = input.pathname;
@@ -268,6 +270,8 @@ function app(
   const settings = {
     control_enabled: false,
     grafana_url: grafanaUrl,
+    grafana_available: grafanaAvailable,
+    tempo_available: tempoAvailable,
   };
   const view = render(
     <QueryClientProvider client={client}>
@@ -402,6 +406,114 @@ describe("desk diagnostics and detail routes", () => {
     ]);
     view.unmount();
     view.client.clear();
+  });
+
+  it("refreshes visible native monitoring through Run completion and recovers on manual refresh", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const view = app("/runs/run/diagnostics?section=gpu&to=now");
+    const original = view.fetch.getMockImplementation()!;
+    let finished = false;
+    let monitorError = false;
+    view.fetch.mockImplementation(async (url) => {
+      if (finished && url.pathname === "/api/runs/run") {
+        return Response.json({ items: [{ name: "Run", status: "succeeded" }] });
+      }
+      if (monitorError && url.pathname.endsWith("/monitor")) {
+        return Response.json({ reason: "monitor failed" }, { status: 502 });
+      }
+      return original(url);
+    });
+    const monitorReads = () =>
+      view.fetch.mock.calls
+        .map(([url]) => url)
+        .filter((url) => url.pathname.endsWith("/monitor"));
+    try {
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(monitorReads()).toHaveLength(1);
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event("visibilitychange"));
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(monitorReads()).toHaveLength(1);
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(monitorReads()).toHaveLength(2);
+
+      finished = true;
+      await act(() => vi.advanceTimersByTimeAsync(5010));
+      expect(monitorReads()).toHaveLength(4);
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(monitorReads()).toHaveLength(4);
+
+      monitorError = true;
+      const refresh = screen.getByRole("button", { name: "刷新" });
+      fireEvent.click(refresh);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(monitorReads()).toHaveLength(5);
+      expect(screen.getByText("monitor failed")).toBeTruthy();
+      monitorError = false;
+      fireEvent.click(refresh);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(monitorReads()).toHaveLength(6);
+      expect(screen.queryByText("monitor failed")).toBeNull();
+      expect(
+        monitorReads().every((url) => url.searchParams.get("group") === "gpu"),
+      ).toBe(true);
+    } finally {
+      view.unmount();
+      view.client.clear();
+    }
+  });
+
+  it("reports the clipped shared GPU query window rather than the overview viewport", async () => {
+    const monitor = {
+      ...nativeMonitor,
+      items: nativeMonitor.items.map((item) =>
+        item.group === "gpu"
+          ? {
+              ...item,
+              scope: "shared_device",
+              query_window: {
+                from_ms: 700000,
+                to_ms: 700000,
+                evaluation_count: 1,
+              },
+              series: item.series.map((row) => ({
+                ...row,
+                points: [
+                  {
+                    ...row.points[0],
+                    evaluated_at_ms: 700000,
+                    sample_at_ms: 700000,
+                  },
+                ],
+              })),
+            }
+          : item,
+      ),
+    };
+    const view = app(
+      "/runs/run/diagnostics?section=gpu&from=0&to=900000",
+      false,
+      false,
+      { start_ms: 700000, end_ms: 700000 },
+      null,
+      monitor,
+    );
+    try {
+      const range = await screen.findByLabelText("资源实际查询范围");
+      expect(range.textContent).toContain("700000 → 700000");
+      expect(range.textContent).toContain("1 个查询点");
+      expect(range.textContent).toContain("共享设备活动");
+      const chart = screen.getByRole("img", {
+        name: /gpu核心指标 · exporter-a/,
+      });
+      expect(chart.querySelector("circle")?.getAttribute("cx")).toBe("60");
+    } finally {
+      view.unmount();
+      view.client.clear();
+    }
   });
 
   it("clears native charts immediately while a new resource scope is loading", async () => {
@@ -1054,6 +1166,34 @@ describe("desk diagnostics and detail routes", () => {
     });
     view.unmount();
     view.client.clear();
+  });
+
+  it.each([
+    { backend: "Tempo", grafanaUrl: "https://host/grafana", message: "请求 Trace 后端当前不可用" },
+    { backend: "Grafana", grafanaUrl: null, message: "Grafana 当前不可用" },
+  ])("keeps request facts available without Trace when $backend is unavailable", async ({
+    backend,
+    grafanaUrl,
+    message,
+  }) => {
+    const view = app(
+      "/runs/run/requests?selected_turn=turn&from=100&to=200",
+      true,
+      false,
+      undefined,
+      grafanaUrl,
+      undefined,
+      backend !== "Tempo",
+      backend !== "Grafana",
+    );
+    await screen.findByLabelText("请求来源与用量");
+    await screen.findByRole("table", { name: "执行记录" });
+    expect(screen.getAllByText(message).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "查看请求链路" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "查看本次执行链路" }),
+    ).toBeNull();
+    expect(view.container.querySelector("iframe")).toBeNull();
   });
 
   it("opens Turn and Attempt Trace in the page and returns to the same detail", async () => {

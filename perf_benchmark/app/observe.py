@@ -287,6 +287,7 @@ async def serve(args, settings):
     cursor = None
     next_read = 0.0
     caught_up = ready = False
+    registration_cleanup_failed = False
     try:
         while True:
             if channel:
@@ -310,6 +311,7 @@ async def serve(args, settings):
                                 telemetry.dropped.labels('invalid_output_diagnostic').inc()
                     if packet.get("stop") and deadline is None:
                         deadline = monotonic() + 10
+                        next_read = 0.0
                     if "lag_seconds" in packet:
                         last_control = monotonic()
                         snapshot.diagnostic(packet, time())
@@ -330,6 +332,7 @@ async def serve(args, settings):
                 telemetry.resources.replace_process_samples(samples)
                 if not parent_alive and deadline is None:
                     deadline = monotonic() + 10
+                    next_read = 0.0
                 telemetry.resources.set_diagnostic_value("benchmark", "state_age_seconds", monotonic() - last_control)
                 if caught_up:
                     telemetry.retire_trials()
@@ -367,6 +370,8 @@ async def serve(args, settings):
                 break
             if caught_up:
                 next_read = monotonic() + settings.poll_seconds
+                if deadline is not None:
+                    next_read = min(next_read, deadline)
             else:
                 await asyncio.sleep(0)
     finally:
@@ -377,7 +382,11 @@ async def serve(args, settings):
         if snapshot_server is not None:
             await snapshot_server.cleanup()
             Path(args.snapshot_socket).unlink(missing_ok=True)
-        await asyncio.to_thread(registration.remove)
+        try:
+            await asyncio.to_thread(registration.remove)
+        except OSError as exc:
+            registration_cleanup_failed = True
+            print(f"Observer discovery cleanup failed: {type(exc).__name__}", file=sys.stderr)
         if spans is not None and sender is not None:
             await spans.finish(sender)
         await asyncio.to_thread(http.shutdown)
@@ -386,6 +395,8 @@ async def serve(args, settings):
         if channel:
             summary = {'complete': caught_up and (spans is None or not spans.incomplete and spans.count == 0),
                        'commit_revision': cursor.revision if cursor else None}
+            if registration_cleanup_failed:
+                summary['registration_cleanup_failed'] = True
             totals = {name: 0.0 for name in ('trace_dropped','trace_export_failures','trace_exported_spans',
                                            'trace_processed_spans','trace_processed_request_spans','trace_sampled_out','trace_unavailable')}
             for metric in registry.collect():

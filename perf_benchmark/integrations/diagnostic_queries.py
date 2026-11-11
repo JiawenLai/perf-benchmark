@@ -162,11 +162,11 @@ async def read_range_samples(client, base_url, queries, *, start_ms, end_ms, ste
     return _samples(payload, queries, grid, "matrix")
 
 
-async def read_shared_gpu_up_bounds(client, base_url, target_ids, *, start_ms, end_ms):
-    """Read extrema of the stored scrape-health samples for each bound series."""
+async def read_up_bounds(client, base_url, selector, *, start_ms, end_ms, in_scope):
+    """Read extrema of the stored scrape-health samples for each matching series."""
     # Prometheus 3 range selectors exclude their left endpoint. Widen by one
     # millisecond to include samples exactly at start_ms on the TSDB's grid.
-    window = f"up{{{shared_gpu_matchers(target_ids)}}}[{end_ms - start_ms + 1}ms]"
+    window = f"{selector}[{end_ms - start_ms + 1}ms]"
     query = " or ".join(
         f'label_replace({bound}_over_time({window}), "{PROJECTION}", "up:{bound}", "", "")'
         for bound in ("min", "max")
@@ -180,7 +180,7 @@ async def read_shared_gpu_up_bounds(client, base_url, target_ids, *, start_ms, e
     grouped = {}
     for series in series_list:
         labels = _labels(series)
-        if labels.get("job") != "gpu-shared" or labels.get("gpu_target_id") not in target_ids:
+        if not in_scope(labels):
             continue
         projection = labels.pop(PROJECTION, None)
         pair = series.get("value")

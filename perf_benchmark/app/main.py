@@ -113,6 +113,7 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--prometheus-url", default="http://127.0.0.1:9090")
     serve.add_argument("--tempo-url", default="http://127.0.0.1:3200")
     serve.add_argument("--grafana-url", help="Browser-visible Grafana URL for diagnostic navigation")
+    serve.add_argument("--grafana-health-url", help="Internal Grafana health URL for dynamic Grafana and Tempo readiness")
     dataset = commands.add_parser("dataset")
     operations = dataset.add_subparsers(dest="dataset_command", required=True)
     for name in ("stats", "generate", "compare", "prepare-trace", "inspect"):
@@ -247,7 +248,9 @@ def console_main(argv: list[str] | None = None) -> int:
                 return 0
             from perf_benchmark.app.results import serve
 
-            serve(args.root, args.host, args.port, config_root=args.config_root, prometheus_url=args.prometheus_url, tempo_url=args.tempo_url, grafana_url=args.grafana_url)
+            serve(args.root, args.host, args.port, config_root=args.config_root,
+                  prometheus_url=args.prometheus_url, tempo_url=args.tempo_url, grafana_url=args.grafana_url,
+                  grafana_health_url=args.grafana_health_url)
             return 0
         if args.command == "dataset":
             if args.dataset_command == "inspect":

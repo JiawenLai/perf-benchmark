@@ -581,7 +581,7 @@ describe("benchmark task page navigation", () => {
   it("opens full results and full Trace through their links with the exact scope and clears stale selection on Trial change", async () => {
     const query =
       "panel=results&trial=trial-1&from=100&to=200&window=last30s&statistics=am%2Cp99&selected_turn=turn&timeline_page=2";
-    const view = desk({ route: "/runs/run?" + query });
+    const view = desk({ route: "/runs/run?" + query, observer: true });
     await screen.findByTestId("result-overview");
     fireEvent.click(screen.getByRole("link", { name: "全部图表与统计 ↗" }));
     await screen.findByTestId("result-full");
@@ -601,10 +601,16 @@ describe("benchmark task page navigation", () => {
     traceQuery.set("panel", "scene");
     traceQuery.set("result_view", "analysis");
     fireEvent.click(screen.getByText("请求与资源诊断", { exact: true }));
-    await screen.findByRole("link", { name: "完整 Trace ↗" });
-    await waitFor(() => expect(view.client.isFetching()).toBe(0));
+    const trace = await screen.findByRole("link", { name: "完整 Trace ↗" });
+    // Settle the scene's visibility-gated reads before measuring navigation.
+    view.intersect(true);
+    await waitFor(() => {
+      for (const operation of ["series", "monitor", "request-top"])
+        expect(view.urls(operation).length).toBeGreaterThan(0);
+      expect(view.client.isFetching()).toBe(0);
+    });
     const before = view.fetch.mock.calls.length;
-    fireEvent.click(screen.getByRole("link", { name: "完整 Trace ↗" }));
+    fireEvent.click(trace);
     expect(screen.getByLabelText("页面地址").textContent).toBe(
       "/runs/run/trace?" + traceQuery,
     );
@@ -614,10 +620,12 @@ describe("benchmark task page navigation", () => {
     expect(
       view.fetch.mock.calls
         .slice(before)
-        .some(([url]) =>
+        .map(([url]) => url)
+        .filter((url) =>
           /\/(series|metrics|windows|monitor|request-top)$/.test(url.pathname),
-        ),
-    ).toBe(false);
+        )
+        .map((url) => url.pathname + url.search),
+    ).toEqual([]);
     fireEvent.click(screen.getByText("轮次与精确时段", { exact: true }));
     fireEvent.change(screen.getByRole("combobox", { name: "测试轮次" }), {
       target: { value: "trial-2" },
@@ -681,6 +689,21 @@ describe("benchmark task page navigation", () => {
     await screen.findByTestId("result-overview");
     expect(screen.getByLabelText("页面地址").textContent).toBe(
       "/runs/run?trial=trial-2&from=100&to=200",
+    );
+    expect(view.container.querySelector("iframe")).toBeNull();
+  });
+
+  it("opens native resource monitoring from the scene when Grafana is unavailable", async () => {
+    const view = desk({
+      grafana: "",
+      route: "/runs/run?panel=scene&trial=trial-2&from=100&to=200",
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "查看服务与 GPU 监控 →" }),
+    );
+    await screen.findByRole("region", { name: "推理服务监控" });
+    expect(screen.getByLabelText("页面地址").textContent).not.toContain(
+      "source=",
     );
     expect(view.container.querySelector("iframe")).toBeNull();
   });

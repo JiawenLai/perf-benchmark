@@ -123,20 +123,22 @@ function Detail({
   );
   const row = detail.data?.items?.[0];
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const link = grafanaLink(
-    settings?.grafana_url,
-    row?.trace_url,
-    timeZone,
-    params,
-    id,
-  );
+  const traceBase =
+    settings?.tempo_available === false ? null : settings?.grafana_url;
+  const traceUnavailable =
+    settings?.tempo_available === false
+      ? "请求 Trace 后端当前不可用"
+      : settings?.grafana_available === false
+        ? "Grafana 当前不可用"
+        : "尚未配置监控服务地址";
+  const link = grafanaLink(traceBase, row?.trace_url, timeZone, params, id);
   const traceParams = new URLSearchParams(params);
   if (trace?.trial) traceParams.set("trial", trace.trial);
   if (trace?.from && !traceParams.has("from"))
     traceParams.set("from", trace.from);
   if (trace?.to && !traceParams.has("to")) traceParams.set("to", trace.to);
   const selectedUrl = grafanaLink(
-    settings?.grafana_url,
+    traceBase,
     trace?.relative,
     timeZone,
     traceParams,
@@ -176,9 +178,9 @@ function Detail({
             url={selectedLink?.href}
             title={`${trace.label} · 请求链路`}
             unavailable={
-              settings?.grafana_url
+              traceBase
                 ? "没有可用的请求链路链接。"
-                : "尚未配置监控服务地址，暂时无法查看请求链路。"
+                : `${traceUnavailable}，暂时无法查看请求链路。`
             }
           />
         </>
@@ -223,9 +225,7 @@ function Detail({
                   </button>
                 ) : (
                   <span className="muted">
-                    {settings?.grafana_url
-                      ? "此请求没有可用的链路数据"
-                      : "尚未配置监控服务地址"}
+                    {traceBase ? "此请求没有可用的链路数据" : traceUnavailable}
                   </span>
                 )}
               </div>
@@ -277,13 +277,7 @@ function Detail({
             ]}
             label="执行记录"
             action={(item) =>
-              grafanaLink(
-                settings?.grafana_url,
-                item.trace_url,
-                timeZone,
-                params,
-                id,
-              ) ? (
+              grafanaLink(traceBase, item.trace_url, timeZone, params, id) ? (
                 <button
                   onClick={() =>
                     selectTrace(item, `第 ${text(item.attempt)} 条执行记录`)
@@ -293,9 +287,9 @@ function Detail({
                 </button>
               ) : (
                 <span className="muted">
-                  {settings?.grafana_url
+                  {traceBase
                     ? "此执行记录没有可用的链路数据"
-                    : "尚未配置监控服务地址"}
+                    : traceUnavailable}
                 </span>
               )
             }

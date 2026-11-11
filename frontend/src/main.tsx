@@ -35,14 +35,16 @@ const Requests = lazy(() => import("./pages/Requests"));
 const Compare = lazy(() => import("./pages/Compare"));
 const Control = lazy(() => import("./pages/Control"));
 const Preferences = lazy(() => import("./pages/Preferences"));
+const settingsKey = ["api", "/api/workbench"];
 
 function App() {
   const location = useLocation();
   const dashboard = location.pathname === "/dashboard";
   const settings = useQuery({
-    queryKey: ["settings"],
+    queryKey: settingsKey,
     queryFn: ({ signal }) => api<Settings>("/api/workbench", signal),
     enabled: !dashboard && location.pathname !== "/",
+    refetchOnWindowFocus: "always",
   });
   const focusedRun =
     /^\/runs\/[^/]+(?:\/(?:requests|results|trace|diagnostics))?$/.test(
@@ -61,7 +63,12 @@ function App() {
         /\/(requests|turn|attempts)\?/.test(String(q.queryKey[1])) &&
         (!run || !String(q.queryKey[1]).startsWith("/api/runs/" + run + "/")),
     });
-  }, [client, location.pathname]);
+    if (!dashboard && location.pathname !== "/")
+      void client.refetchQueries(
+        { queryKey: settingsKey, exact: true, type: "active" },
+        { cancelRefetch: false },
+      );
+  }, [client, dashboard, location.pathname]);
   if (dashboard) {
     return (
       <Suspense fallback={<div role="status">正在加载平台概览…</div>}>

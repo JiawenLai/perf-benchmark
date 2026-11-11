@@ -160,7 +160,8 @@ def test_live_view_shows_resource_coverage_and_gpu_source_without_stale_values(m
         for index, device in enumerate(snapshot.gpu["devices"]):
             device["gpu_target_id"] = f"lab-{index}"
     console = Console(record=True, width=200)
-    console.print(render(snapshot.view(), show_gpu=True))
+    cached = snapshot.view()
+    console.print(render(cached, show_gpu=True))
     output = console.export_text()
     assert "已采样 2/3 个进程" in output and "CPU 首次采样" in output and "无读取权限" in output
     assert "a:9400 · GPU 0" in output and "b:9400 · GPU 0" in output
@@ -170,6 +171,19 @@ def test_live_view_shows_resource_coverage_and_gpu_source_without_stale_values(m
     if shared_gpu:
         assert "共享设备实时活动" in output
         assert "lab-0 · a:9400 · GPU 0" in output
+    monkeypatch.setattr(module.time, "time", lambda: 2016)
+    console.print(render(cached, show_gpu=True))
+    expired = console.export_text()
+    assert " · stale" in expired
+    assert " · available" not in expired
+    assert "过期 17s" in expired and "11 ·" not in expired
+
+    monkeypatch.setattr(module.time, "time", lambda: 2000)
+    console.print(render(cached, show_gpu=True, observer_connected=False))
+    disconnected = console.export_text()
+    assert "Observer 连接中断" in disconnected
+    assert "最后快照" in disconnected
+    assert " · available" not in disconnected
 
 
 def test_live_view_uses_sampling_start_for_resource_freshness(monkeypatch):

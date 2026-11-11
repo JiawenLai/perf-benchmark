@@ -162,6 +162,8 @@ async def monitor(request):
                     return base
                 group_first = upper - (upper - lower) // step * step
                 group_end = upper
+                base["query_window"] = {"from_ms": group_first, "to_ms": group_end,
+                                        "evaluation_count": (group_end - group_first) // step + 1}
                 matchers = shared_gpu_matchers(shared_gpu)
                 queries = [MetricQuery(name, f"{name}{{{matchers}}}") for name in names]
             else:

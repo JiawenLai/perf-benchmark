@@ -30,7 +30,8 @@ services:
     stop_grace_period: 60s
     command: ["perf-benchmark", "results", "serve", "--root", "/work/results", "--host", "0.0.0.0",
               "--prometheus-url", "http://observation:9090",
-              "--tempo-url", "http://observation:3200", "--grafana-url", "${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:8088}/grafana"]
+              "--tempo-url", "http://observation:3200", "--grafana-url", "${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:8088}/grafana",
+              "--grafana-health-url", "http://observation:3000/grafana/api/health"]
     volumes:
     - workspace:/work:ro
     - result-coordination:/work/cache/perf-benchmark/result-sealing

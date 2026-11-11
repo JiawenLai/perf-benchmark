@@ -63,10 +63,10 @@ def source_times(rows):
     return sorted({point["sample_at_ms"] for row in rows for point in row["points"]})
 
 
-async def persist_run(root, stage_context, run_id, target_id, start, end):
+async def persist_run(root, stage_context, run_id, targets, start, end):
     run = Run(id=run_id, name=run_id, status="succeeded", created_at=iso(start),
               started_at=iso(start), finished_at=iso(end))
-    settings = ObservationSettings.parse({"targets": {"shared_gpu": [target_id]}})
+    settings = ObservationSettings.parse({"targets": targets, "discovery_dir": str(root / "targets")})
     sink = await SaverRuntime.create(SQLiteSaver({"path": str(root / f"{run_id}.db")}),
                                      run, stage_context("saver", run=run))
     try:
@@ -85,7 +85,7 @@ async def check_workbench(root, stage_context, base, report, windows, warm_start
         "run-probe-unbound": (SPOOFED_ID, *windows[0]),
     }
     for run_id, (target_id, start, end) in bindings.items():
-        await persist_run(root, stage_context, run_id, target_id, start, end)
+        await persist_run(root, stage_context, run_id, {"shared_gpu": [target_id]}, start, end)
     evidence = report["workbench"] = {}
     async with TestClient(TestServer(create_app(root, prometheus_url=base))) as workbench:
         for run_id, (target_id, start, end) in bindings.items():
@@ -343,22 +343,27 @@ async def test_shared_gpu_scrape_and_run_windows(tmp_path, stage_context):
 
 
 @pytest.mark.skipif(not EVIDENCE_PATH, reason="set PERF_BENCHMARK_SHARED_GPU_EVIDENCE to run Docker experiment")
-async def test_shared_gpu_coverage_sees_stored_scrape_failure_between_grid_ticks(tmp_path, stage_context):
+async def test_coverage_sees_stored_scrape_failures_between_grid_ticks(tmp_path, stage_context):
     output = Path(EVIDENCE_PATH).with_suffix(".coverage.json")
     assert not output.exists(), "use a fresh evidence output"
     output.parent.mkdir(parents=True, exist_ok=True)
     prom = f"perf-shared-gpu-coverage-{uuid4().hex[:10]}"
     volume = prom + "-tsdb"
     run_id = "run-coverage-grid"
+    engine_run_id = "run-engine-coverage-grid"
     start = (int(time.time()) // 5 - 360) * 5000
     end = start + 1_200_000
     failed = start + 600_000
+    engine_failed = start + 625_000
     matchers = shared_gpu_matchers((TARGET_ID,))
     selector = f"up{{{matchers}}}"
     metric = f'up{{job="gpu-shared",gpu_target_id="{TARGET_ID}",instance="mock-dcgm:9400"}}'
+    engine_metric = (f'up{{job="inference",instance="mock-engine:8000",benchmark_run_id="{engine_run_id}",'
+                     'observer_replay="0"}')
     exposition = "\n".join([
         "# TYPE up gauge",
         *(f"{metric} {int(tick != failed)} {tick // 1000}" for tick in range(start, end + 1, 5000)),
+        *(f"{engine_metric} {int(tick != engine_failed)} {tick // 1000}" for tick in range(start, end + 1, 5000)),
         "# EOF\n",
     ])
     evidence = {"status": "running", "window_ms": [start, end], "failed_sample_ms": failed}
@@ -377,7 +382,10 @@ async def test_shared_gpu_coverage_sees_stored_scrape_failure_between_grid_ticks
                PROMETHEUS)
         started = True
         base = "http://" + docker("port", prom, "9090/tcp").stdout.strip()
-        await persist_run(tmp_path, stage_context, run_id, TARGET_ID, start, end)
+        await persist_run(tmp_path, stage_context, run_id, {"shared_gpu": [TARGET_ID]}, start, end)
+        await persist_run(tmp_path, stage_context, engine_run_id, {
+            "engines": [{"address": "mock-engine:8000", "service_name": "mock-engine"}],
+        }, start, end)
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as client:
             async def ready():
                 try:
@@ -412,14 +420,21 @@ async def test_shared_gpu_coverage_sees_stored_scrape_failure_between_grid_ticks
             "empty": ({"from": failed + 1, "to": failed + 4999}, "无样本", 0),
         }
         coverage = evidence["coverage"] = {}
+        engine_coverage = evidence["engine_coverage"] = {}
         async with TestClient(TestServer(create_app(tmp_path, prometheus_url=base))) as workbench:
             for name, (params, _, _) in cases.items():
                 response = await workbench.get(f"/api/runs/{run_id}/coverage", params=params)
                 assert response.status == 200, await response.text()
                 coverage[name] = next(item for item in (await response.json())["items"] if item["source"] == "DCGM")
+            for name, (params, _, _) in cases.items():
+                engine_params = {key: tick + engine_failed - failed for key, tick in params.items()}
+                response = await workbench.get(f"/api/runs/{engine_run_id}/coverage", params=engine_params)
+                assert response.status == 200, await response.text()
+                engine_coverage[name] = next(item for item in (await response.json())["items"] if item["source"] == "推理服务")
         for name, (_, state, targets) in cases.items():
             assert coverage[name] == {"source": "DCGM", "scope": "shared_device",
                                       "state": state, "observed_targets": targets}
+            assert engine_coverage[name] == {"source": "推理服务", "state": state, "observed_targets": targets}
         evidence["status"] = "passed"
     except BaseException as exc:
         evidence["status"], evidence["error"] = "failed", repr(exc)

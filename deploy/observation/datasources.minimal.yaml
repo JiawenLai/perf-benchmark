@@ -1,7 +1,10 @@
 apiVersion: 1
-# minimal does not provision Loki or Pyroscope. Grafana 11.6 removes provisioned
-# datasources this file no longer lists, so those panels report a missing datasource
-# instead of an empty or zero series. full keeps deploy/observation/datasources.yaml.
+# Remove the full profile's provisioned datasources from the shared Grafana database.
+deleteDatasources:
+  - name: Loki
+    orgId: 1
+  - name: Pyroscope
+    orgId: 1
 datasources:
   - name: Benchmark results
     uid: benchmark-results

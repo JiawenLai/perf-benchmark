@@ -5,17 +5,22 @@ from perf_benchmark.pipeline.results.saver import SaverRuntime
 import asyncio
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
+import signal
 
 from aiohttp import ClientSession
+from aiohttp.test_utils import TestServer
 import pytest
 
 from perf_benchmark.core.models import Run
 from perf_benchmark.core.observation import ObservationSettings
 from perf_benchmark.pipeline.contracts.results import MeasurementRecord
-from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
+from perf_benchmark.pipeline.coordinator import Coordinator
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
 from perf_benchmark.runtime.observation import ObservationRuntime
 from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
+from tests.observation.test_direct_scrape_live import fixture, run_config
 
 
 def configuration(directory):
@@ -170,6 +175,102 @@ async def test_registration_failure_is_a_startup_failure(tmp_path, stage_context
         assert runtime.process is not None
         assert runtime.closed and runtime.process.returncode is not None
         assert directory.read_text() == "preserve existing file"
+    finally:
+        await runtime.close()
+        await sink.close()
+
+
+async def test_registration_cleanup_error_stays_diagnostic(tmp_path, monkeypatch, caplog):
+    runtime = ObservationRuntime(ObservationSettings(enabled=True, discovery_dir=str(tmp_path)))
+    runtime.registration.publish({"benchmark": [], "gpu": []})
+    blocked = tmp_path / f"{runtime.registration.identity}.benchmark.json"
+    unlink = Path.unlink
+
+    def remove(path, *args, **kwargs):
+        if path == blocked:
+            raise PermissionError("discovery mount rejected unlink")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", remove)
+    await runtime.close()
+    assert runtime.closed and runtime.degraded
+    assert "discovery" in caplog.text and "PermissionError" in caplog.text
+    assert list(tmp_path.glob("*.json")) == [blocked]
+
+
+async def test_registration_listing_error_stays_diagnostic(tmp_path, monkeypatch, caplog):
+    runtime = ObservationRuntime(ObservationSettings(enabled=True, discovery_dir=str(tmp_path)))
+    runtime.registration.publish({"benchmark": []})
+    iterdir = Path.iterdir
+
+    def list_directory(path):
+        if path == tmp_path:
+            raise PermissionError("discovery mount rejected listing")
+        return iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", list_directory)
+    await runtime.close()
+    assert runtime.closed and runtime.degraded
+    assert "Observer discovery cleanup failed" in caplog.text
+
+
+async def test_registration_cleanup_error_preserves_succeeded_run_and_turn(tmp_path, monkeypatch, capfd):
+    pytest.importorskip("prometheus_client")
+    pytest.importorskip("psutil")
+    targets = tmp_path / "targets"
+    remove = DiscoveryRegistration.remove
+
+    def fail_host_cleanup(registration):
+        if registration.directory == targets:
+            raise PermissionError("discovery mount rejected cleanup")
+        remove(registration)
+
+    monkeypatch.setattr(DiscoveryRegistration, "remove", fail_host_cleanup)
+    async with TestServer(fixture({"reply_delay": 0})) as server:
+        config = run_config(tmp_path, server.port, "127.0.0.1", targets)
+        run = await Coordinator().execute(config, base_dir=tmp_path)
+    assert run.status == "succeeded"
+    reader = SQLiteResultReader(tmp_path / "run.db")
+    assert reader.run_record(run.id).status == "succeeded"
+    assert [turn["status"] for turn in reader.iter_turn_records(run.id)] == ["succeeded"]
+    assert "Observer discovery cleanup failed" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("poll_seconds,saturate", [(60, False), (2, True)])
+async def test_observer_shutdown_catches_up_without_commit_hints(tmp_path, stage_context, poll_seconds, saturate):
+    pytest.importorskip("prometheus_client")
+    pytest.importorskip("psutil")
+    run = Run(name="observer-shutdown")
+    run.prepare()
+    run.start()
+    saver = {"path": str(tmp_path / "run.db")}
+    sink = await SaverRuntime.create(SQLiteSaver(saver), run, stage_context("saver", run=run))
+    runtime = ObservationRuntime(ObservationSettings(enabled=True, poll_seconds=poll_seconds))
+    try:
+        await runtime.start(sink, {"plugin": "sqlite", "settings": saver}, run)
+        run.finish()
+        reader = await sink.finalize(run)
+        await sink.flush()
+        final_page = await asyncio.to_thread(reader.read_updates)
+        process = runtime.process
+        assert process is not None
+        if saturate:
+            os.kill(process.pid, signal.SIGSTOP)
+            try:
+                while runtime.notify({"test": True}):
+                    pass
+                closing = asyncio.create_task(runtime.close())
+                await asyncio.sleep(.1)
+            finally:
+                os.kill(process.pid, signal.SIGCONT)
+            await closing
+        else:
+            await runtime.close()
+        assert process.returncode == 0
+        assert not runtime.degraded
+        assert runtime.summary is not None
+        assert runtime.summary["complete"]
+        assert runtime.summary["commit_revision"] == final_page.commit_revision
     finally:
         await runtime.close()
         await sink.close()

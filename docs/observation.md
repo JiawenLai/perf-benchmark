@@ -44,7 +44,7 @@ Grafana 使用 `gpu_instance` → `gpu` 编号筛选，设备面板排除 MIG；
 
 在 direct 档位可让多个 Run 绑定同一常驻 GPU 目标。部署侧声明 `gpu_target_id`，Run 用 `observation.targets.shared_gpu: [dcgm-lab]` 绑定，与 Run 专属 `targets.gpu` 互斥。工作台将共享诊断限定在所选时窗与 Run 起止的交集，TUI 标记为共享设备实时活动。配置和生命周期见[常驻共享 GPU 目标](../deploy/observation/README.md#常驻共享-gpu-目标)。
 
-共享 GPU 的采集状态依据交集窗口内 Prometheus 实际存储的 `up` 样本，包含窗口起止时刻。窗口内同时有 `0` 和 `1` 时显示「部分采集失败」，空窗口显示「无样本」。状态描述已存储样本的抓取结果，图表仍按查询步长显示预览。自定义 Prometheus 后端需使用 Prometheus 3 的范围选择器语义。
+采集覆盖依据所选时窗内 Prometheus 实际存储的 `up` 样本，包含窗口起止时刻。共享 GPU 使用所选时窗与 Run 起止的交集。窗口内同时有 `0` 和 `1` 时显示「部分采集失败」，空窗口显示「无样本」。状态描述已存储样本的抓取结果，图表按查询步长显示预览。自定义 Prometheus 后端需使用 Prometheus 3 的范围选择器语义。
 
 在 Run 配置顶层增加以下字段（不是任何 Stage settings）：
 
@@ -70,6 +70,7 @@ Observation 默认关闭；启用后请求 Trace 仍默认关闭。Trace 关闭�
 自动模式在 Saver 建库后、Scheduler 发压前完成子进程握手；缺依赖、端口冲突、
 无效配置在发压前失败；开启 Trace 时，静态 `traceparent`/`tracestate` 冲突也在发压前失败。独立 observe 命令由用户显式启动，
 不要求配置中的 enabled=true。自动模式和独立模式不可同时占用同一个 Prometheus 端口。
+正式收尾时，Observer 优先读取已提交的结果并排空诊断数据。发现注册清理失败时记录诊断异常。Run 终态由正式执行结果决定。
 配置拒绝未知字段，正时间间隔、采样率 [0,1]、页大小 1–5000、端口 0–65535（0 为系统分配）；OTLP URL 不接受内嵌凭据。
 
 标准跨设备方案见 [deploy/README.md](../deploy/README.md)：perf-benchmark 在跳板机运行，

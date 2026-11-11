@@ -59,13 +59,14 @@ async def health(request):
     return web.json_response({"status": "ready"})
 
 
-def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090", tempo_url="http://127.0.0.1:3200", grafana_url=None):
+def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090", tempo_url="http://127.0.0.1:3200",
+               grafana_url=None, grafana_health_url=None):
     from .observation import add_routes
     from .web import add_routes as add_web
 
     app = web.Application(middlewares=[errors], client_max_size=1024)
     app[SERVICE] = ResultsService(root)
-    add_web(app, control_enabled=config_root is not None, grafana_url=grafana_url)
+    add_web(app, control_enabled=config_root is not None, grafana_url=grafana_url, grafana_health_url=grafana_health_url)
     if config_root is not None:
         from perf_benchmark.app.control import add_routes as add_control
         add_control(app, config_root, root)

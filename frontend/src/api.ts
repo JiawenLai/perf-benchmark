@@ -21,6 +21,8 @@ export interface Document {
 export interface Settings {
   control_enabled: boolean;
   grafana_url: string | null;
+  grafana_available?: boolean;
+  tempo_available?: boolean;
 }
 export const text = (value: unknown): string =>
   value == null

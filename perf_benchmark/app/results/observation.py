@@ -8,7 +8,7 @@ from time import time, monotonic
 from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector, web
 import orjson
 
-from perf_benchmark.integrations.diagnostic_queries import get_json, read_shared_gpu_up_bounds
+from perf_benchmark.integrations.diagnostic_queries import get_json, read_up_bounds, shared_gpu_matchers
 from .service import SERVICE
 from .projections import DIAGNOSTIC_RETENTION_SECONDS, choice, time_range, unix_ms
 
@@ -69,7 +69,10 @@ async def _shared_gpu_coverage(client, backend, target_ids, start, end):
         return {}, None
     try:
         async with asyncio.timeout(4):
-            rows = await read_shared_gpu_up_bounds(client, backend, target_ids, start_ms=start, end_ms=end)
+            rows = await read_up_bounds(
+                client, backend, f"up{{{shared_gpu_matchers(target_ids)}}}", start_ms=start, end_ms=end,
+                in_scope=lambda labels: labels.get("job") == "gpu-shared" and labels.get("gpu_target_id") in target_ids,
+            )
     except (ClientError, TimeoutError, ValueError, KeyError, TypeError, OverflowError):
         return {}, "无可用数据：诊断后端不可达或响应无效"
     targets = {}
@@ -114,11 +117,11 @@ async def coverage(request):
         try:
             async with asyncio.timeout(4):
                 client = request.app[CLIENT]
-                payload = await get_json(client, backend + "/api/v1/query_range", {
-                    "query": query, "start": start / 1000, "end": end / 1000,
-                    "step": max(2, (end - start) / 200_000),
-                })
-                samples = payload["data"]["result"]
+                samples = await read_up_bounds(
+                    client, backend, query, start_ms=start, end_ms=end,
+                    in_scope=lambda labels: labels.get("benchmark_run_id") == run_id
+                    and labels.get("observer_replay") == "0",
+                )
                 if (settings.get("enabled") and settings.get("trace_mode", "benchmark") != "benchmark"
                         and settings.get("trace_export", True) and run.status in {"succeeded", "failed", "cancelled"}):
                     export_query = '{__name__=~"perf_benchmark_trace_(dropped|export_failures)_total",benchmark_run_id=' + orjson.dumps(run_id).decode() + '}'
@@ -133,7 +136,7 @@ async def coverage(request):
                         export_series = exported["data"]["result"]
                     except (ClientError, TimeoutError, ValueError, KeyError):
                         export_error = "导出聚合计数不可用"
-        except (ClientError, TimeoutError, ValueError, KeyError):
+        except (ClientError, TimeoutError, ValueError, KeyError, TypeError, OverflowError):
             error = "无可用数据：诊断后端不可达或响应无效"
         return samples, error, export_series, export_error
 
@@ -161,11 +164,10 @@ async def coverage(request):
                           "observed_targets": observed})
             continue
         configured = bool(observation) if kind == "benchmark" else bool(targets.get(kind))
-        series = [sample for sample in samples if sample["metric"].get("job") == job]
         selected = choice(request.query, "instance") if kind == "engines" else None
-        if selected:
-            series = [sample for sample in series if sample["metric"].get("instance") == selected]
-        values = [float(value) for sample in series for _, value in sample.get("values", ())]
+        series = [bounds for labels, bounds in samples
+                  if labels.get("job") == job and (not selected or labels.get("instance") == selected)]
+        values = [value for bounds in series for value in bounds]
         state = _coverage_state(configured, expired, error, values)
         items.append({"source": label, "state": state, "observed_targets": len(series)})
     try:

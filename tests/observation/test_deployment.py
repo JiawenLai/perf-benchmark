@@ -445,6 +445,7 @@ def test_minimal_profile_omits_loki_pyroscope_ports_processes_and_datasources():
 
     minimal_sources = yaml.safe_load((DEPLOY / "observation/datasources.minimal.yaml").read_text())
     assert {item["uid"] for item in minimal_sources["datasources"]} == {"benchmark-results", "prometheus", "tempo"}
+    assert minimal_sources["deleteDatasources"] == [{"name": "Loki", "orgId": 1}, {"name": "Pyroscope", "orgId": 1}]
     tempo = next(item for item in minimal_sources["datasources"] if item["uid"] == "tempo")
     assert "tracesToLogsV2" not in tempo["jsonData"]
     full_sources = yaml.safe_load((DEPLOY / "observation/datasources.yaml").read_text())

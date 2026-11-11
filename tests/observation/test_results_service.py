@@ -333,17 +333,32 @@ async def test_queries_run_off_loop_and_concurrency_is_bounded(tmp_path):
     assert service.pending == 0
 
 
+def up_bounds(at, *series):
+    return {"status": "success", "data": {"resultType": "vector", "result": [
+        {"metric": {**labels, "perf_benchmark_projection": f"up:{projection}"}, "value": [at, value]}
+        for labels, bounds in series
+        for projection, value in zip(("min", "max"), bounds, strict=True)
+    ]}}
+
+
 async def test_external_coverage_missing_and_failed_are_distinct(store, monkeypatch):
     root, _, _, run, _ = store
     import perf_benchmark.app.results.observation as module
     monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 300)
     async def prom(request):
-        assert 'benchmark_run_id="run-test"' in request.query["query"]
-        return web.json_response({"data": {"result": [{
-            "metric": {"job": "inference", "instance": "shared:8000"}, "values": [[BASE / 1000, "0"]],
-        }]}})
+        query = request.query["query"]
+        assert 'benchmark_run_id="run-test"' in query and 'observer_replay="0"' in query
+        assert query.count("[10001ms]") == 2
+        at = float(request.query["time"])
+        assert at == (BASE + 10000) / 1000
+        labels = {"job": "inference", "instance": "shared:8000", "benchmark_run_id": run.id, "observer_replay": "0"}
+        return web.json_response(up_bounds(
+            at, (labels, ("0", "0")),
+            ({**labels, "benchmark_run_id": "other-run"}, ("1", "1")),
+            ({**labels, "observer_replay": "1"}, ("1", "1")),
+        ))
     backend = web.Application()
-    backend.router.add_get("/api/v1/query_range", prom)
+    backend.router.add_get("/api/v1/query", prom)
     async with TestServer(backend) as server, TestClient(TestServer(create_app(root, prometheus_url=str(server.make_url(""))))) as client:
         data = await (await client.get(f"/api/runs/{run.id}/coverage?from={BASE}&to={BASE+10000}")).json()
         states = {row["source"]: row["state"] for row in data["items"]}
@@ -409,11 +424,11 @@ async def test_external_coverage_shared_gpu_uses_source_window_and_independent_e
     async def prom(request):
         query = request.query["query"]
         queries.append(query)
-        start = BASE / 1000
         if 'job="gpu-shared"' not in query:
-            return web.json_response({"data": {"result": [{
-                "metric": {"job": "inference", "instance": "engine:8000"}, "values": [[start, "1"]],
-            }]}})
+            return web.json_response(up_bounds(float(request.query["time"]), (
+                {"job": "inference", "instance": "engine:8000", "benchmark_run_id": run.id, "observer_replay": "0"},
+                ("1", "1"),
+            )))
         if scenario == "unreachable":
             raise web.HTTPServiceUnavailable()
         assert request.path == "/api/v1/query"
@@ -444,7 +459,6 @@ async def test_external_coverage_shared_gpu_uses_source_window_and_independent_e
         return web.json_response(payload)
 
     backend = web.Application()
-    backend.router.add_get("/api/v1/query_range", prom)
     backend.router.add_get("/api/v1/query", prom)
     async with TestServer(backend) as server, TestClient(TestServer(create_app(
         root, prometheus_url=str(server.make_url("")),
@@ -484,13 +498,13 @@ async def test_diagnostic_and_formal_detail_retention_keep_days_two_to_seven(sto
 
     async def prom(request):
         queries.append(dict(request.query))
-        return web.json_response({"data": {"result": [{
-            "metric": {"job": "inference", "instance": "shared:8000"},
-            "values": [[BASE / 1000, "1"]],
-        }]}})
+        return web.json_response(up_bounds(float(request.query["time"]), (
+            {"job": "inference", "instance": "shared:8000", "benchmark_run_id": run.id, "observer_replay": "0"},
+            ("1", "1"),
+        )))
 
     backend = web.Application()
-    backend.router.add_get("/api/v1/query_range", prom)
+    backend.router.add_get("/api/v1/query", prom)
     async with TestServer(backend) as server, TestClient(TestServer(create_app(
         root, prometheus_url=str(server.make_url("")),
     ))) as client:
@@ -529,8 +543,9 @@ async def test_trace_export_counts_are_aggregate_and_only_queried_after_run(stor
                 {"metric": {"__name__": "perf_benchmark_trace_export_failures_total"},
                  "values": [[BASE / 1000, "1"]]},
             ]}})
-        return web.json_response({"data": {"result": []}})
+        return web.json_response(up_bounds(float(request.query["time"])))
     backend = web.Application()
+    backend.router.add_get("/api/v1/query", prom)
     backend.router.add_get("/api/v1/query_range", prom)
     async with TestServer(backend) as server, TestClient(TestServer(create_app(root, prometheus_url=str(server.make_url(""))))) as client:
         url = f"/api/runs/{run.id}/coverage?from={BASE}&to={BASE+10000}"

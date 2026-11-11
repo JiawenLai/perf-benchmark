@@ -207,6 +207,11 @@ async def test_monitor_shared_gpu_matches_bound_targets_and_clips_source_time(st
         data = await response.json()
         gpu = next(group for group in data["items"] if group["group"] == "gpu")
         assert gpu["scope"] == "shared_device"
+        assert gpu["query_window"] == {
+            "from_ms": BASE + 150, "to_ms": BASE + 1150, "evaluation_count": 2,
+        }
+        assert (data["from_ms"], data["to_ms"], data["evaluation_count"]) == (BASE - 1000, BASE + 2000, 4)
+        assert all("query_window" not in group for group in data["items"] if group["group"] != "gpu")
         assert len(query_calls) == 3
         shared_query = next(query for query in query_calls if metric in query)
         assert 'job="gpu-shared"' in shared_query and "gpu_target_id=~" in shared_query
@@ -216,6 +221,12 @@ async def test_monitor_shared_gpu_matches_bound_targets_and_clips_source_time(st
         assert response.status == 200
         assert await response.json() == {**data, "items": [gpu]}
         assert query_calls == [shared_query]
+        query_calls.clear()
+        response = await client.get(url, params={"from": BASE - 1000, "to": BASE - 1, "group": "gpu"})
+        assert response.status == 200
+        empty, = (await response.json())["items"]
+        assert empty["state"] == "no_samples" and "query_window" not in empty
+        assert not query_calls
         assert all(row["labels"]["gpu_target_id"] == "lab.dcgm" for row in gpu["series"])
         if conflicting:
             assert len(gpu["series"]) == 2 and gpu["state"] == "unknown"

@@ -111,18 +111,21 @@ def _resource_cell(batch, process, metric):
     return f"{reason} · {coverage}"
 
 
-def _gpu_cell(field):
+def _gpu_cell(field, now):
     stamp = field["sample_at_ms"]
-    if stamp is not None and stamp > time.time() * 1000:
-        return "时钟不一致"
-    if stamp is not None and time.time() * 1000 - stamp > 15_000:
-        return _fresh(stamp / 1000, max_age=15)
-    if field["availability"] == "available":
-        return f"{field['value']:g} · {_fresh(stamp / 1000, max_age=15)}"
-    return REASONS.get(field["reason"], field["reason"]) or "不可用"
+    availability = field["availability"]
+    if stamp is not None and availability in {"available", "stale"}:
+        age = now - stamp / 1000
+        if age < 0:
+            return "unavailable", "时钟不一致"
+        if age > 15:
+            return "stale", f"过期 {age:.0f}s"
+        if availability == "available":
+            return availability, f"{field['value']:g} · {age:.0f}s 前"
+    return availability, REASONS.get(field["reason"], field["reason"]) or "不可用"
 
 
-def render(snapshot, *, show_gpu, show_details=False):
+def render(snapshot, *, show_gpu, show_details=False, observer_connected=True):
     if not snapshot:
         return Panel("等待 Observer 提交首批数据…\nq 关闭界面，g 切换 GPU 面板；Ctrl+C 取消 Run",
                      title="perf-benchmark · 运行中")
@@ -132,6 +135,8 @@ def render(snapshot, *, show_gpu, show_details=False):
     head.add_column(justify="right")
     head.add_row(f"Run {run} · {snapshot['run_status']}",
                  f"SQLite {_fresh(snapshot.get('updated_at'))} · 提交修订号 {snapshot['revision']} · 修订号差 {snapshot['pending_commits']}")
+    if not observer_connected:
+        head.add_row("Observer 连接中断 · 显示最后快照", "")
     trials = Table(title="Trial 与已提交请求", expand=True)
     for name in ("Trial", "状态", "Turn 成功/失败/取消", "Attempt 成功/失败/取消"):
         trials.add_column(name)
@@ -177,15 +182,24 @@ def render(snapshot, *, show_gpu, show_details=False):
     if show_gpu and snapshot["gpu"]["state"] != "not_configured":
         gpu = snapshot["gpu"]
         title = "GPU · 共享设备实时活动" if gpu.get("scope") == "shared_device" else "GPU"
-        table = Table(title=f"{title} · {gpu['state']}", expand=True)
+        table = Table(expand=True)
         for name in ("来源与设备", "利用率 %", "显存 MiB", "功率 W"):
             table.add_column(name)
+        now = time.time()
+        states = set()
         for device in gpu["devices"]:
             source = f"{device['instance']} · GPU {device['gpu']}"
             if target_id := device.get("gpu_target_id"):
                 source = f"{target_id} · {source}"
-            table.add_row(source,
-                          *(_gpu_cell(device["fields"][key]) for key in ("utilization", "memory_mib", "power_watts")))
+            cells = [_gpu_cell(device["fields"][key], now) for key in ("utilization", "memory_mib", "power_watts")]
+            states.update(state for state, _ in cells)
+            table.add_row(source, *(text for _, text in cells))
+        state = gpu["state"]
+        if states:
+            state = "available" if "available" in states else "stale" if "stale" in states else "unavailable"
+        if state == "available" and not observer_connected:
+            state = "最后快照"
+        table.title = f"{title} · {state}"
         if not gpu["devices"]:
             table.add_row("无样本", "—", "—", "—")
         for reason, count in gpu.get("reasons", {}).items():
@@ -209,6 +223,7 @@ async def child(socket_path, ready_fd=None):
     show_gpu = False
     show_details = False
     last_snapshot = None
+    observer_connected = False
     try:
         async with ClientSession(connector=UnixConnector(path=socket_path), timeout=ClientTimeout(total=1)) as client:
             with Live(render(None, show_gpu=False), console=Console(), refresh_per_second=2,
@@ -225,7 +240,8 @@ async def child(socket_path, ready_fd=None):
                             show_gpu = not show_gpu
                         if key == "d":
                             show_details = not show_details
-                    live.update(render(last_snapshot, show_gpu=show_gpu, show_details=show_details))
+                    live.update(render(last_snapshot, show_gpu=show_gpu, show_details=show_details,
+                                       observer_connected=observer_connected))
 
                 loop.add_reader(sys.stdin.fileno(), on_input)
                 if ready_fd is not None:
@@ -239,9 +255,11 @@ async def child(socket_path, ready_fd=None):
                             snapshot = await response.json()
                     except (ClientError, TimeoutError, OSError):
                         pass
-                    if snapshot is not None:
+                    observer_connected = snapshot is not None
+                    if observer_connected:
                         last_snapshot = snapshot
-                    live.update(render(last_snapshot, show_gpu=show_gpu, show_details=show_details))
+                    live.update(render(last_snapshot, show_gpu=show_gpu, show_details=show_details,
+                                       observer_connected=observer_connected))
                     with suppress(TimeoutError):
                         async with asyncio.timeout(1):
                             await stop.wait()

@@ -21,12 +21,26 @@ class DiscoveryRegistration:
                 temporary = path.with_suffix(".tmp")
                 temporary.write_bytes(orjson.dumps(targets))
                 temporary.replace(path)
-        except BaseException:
-            self.remove()
+        except BaseException as exc:
+            try:
+                self.remove()
+            except OSError as cleanup_error:
+                exc.add_note(f"Observer discovery cleanup failed: {cleanup_error}")
             raise
 
     def remove(self):
-        if self.directory is not None:
-            for path in self.directory.glob(f"{self.identity}.*"):
-                if path.suffix in (".json", ".tmp"):
+        if self.directory is None:
+            return
+        try:
+            paths = list(self.directory.iterdir())
+        except FileNotFoundError:
+            return
+        error = None
+        for path in paths:
+            if path.name.startswith(f"{self.identity}.") and path.suffix in (".json", ".tmp"):
+                try:
                     path.unlink(missing_ok=True)
+                except OSError as exc:
+                    error = error or exc
+        if error is not None:
+            raise error

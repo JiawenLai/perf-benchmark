@@ -251,7 +251,8 @@ export default function Run({
   };
   const openDiagnostic = (relative?: string) => {
     const next = new URLSearchParams(params);
-    if (relative) next.set("source", relative);
+    if (relative && settings?.grafana_url) next.set("source", relative);
+    else next.delete("source");
     navigate(`/runs/${encodeURIComponent(id)}/diagnostics?${next}`);
   };
   const stats = useRead(

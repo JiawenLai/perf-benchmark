@@ -45,6 +45,11 @@ export type MonitorDocument = {
     group: string;
     name: string;
     scope?: "run_resource" | "shared_device";
+    query_window?: {
+      from_ms: number;
+      to_ms: number;
+      evaluation_count: number;
+    };
     state: string;
     series: MonitorSeries[];
     truncated?: boolean;
@@ -269,6 +274,10 @@ export default function ResourceMonitor({
   });
   const monitor = useRead(monitorPath, enabled);
   const monitorData = monitor.data as MonitorDocument | undefined;
+  const detail = monitorData?.items?.find((item) => item.group === group);
+  const shared = detail?.scope === "shared_device";
+  const actualWindow = shared ? detail.query_window : monitorData;
+  const chartWindow = compact ? monitorData : (actualWindow ?? monitorData);
   const monitorGroups = [
     { key: "service", name: "推理服务" },
     { key: "gpu", name: "GPU" },
@@ -337,8 +346,8 @@ export default function ResourceMonitor({
         </strong>
         <Sparkline
           row={row}
-          from={monitorData!.from_ms}
-          to={monitorData!.to_ms}
+          from={chartWindow!.from_ms}
+          to={chartWindow!.to_ms}
           step={monitorData!.step_ms}
           evaluationCount={evaluationCount}
         />
@@ -355,16 +364,20 @@ export default function ResourceMonitor({
       {!compact &&
         !monitor.error &&
         monitorData &&
-        Number.isFinite(monitorData.from_ms) &&
-        Number.isFinite(monitorData.to_ms) && (
+        actualWindow &&
+        Number.isFinite(actualWindow.from_ms) &&
+        Number.isFinite(actualWindow.to_ms) && (
           <p className="desk-resource-range" aria-label="资源实际查询范围">
-            实际查询 {monitorData.from_ms} → {monitorData.to_ms}（毫秒时间戳）；
+            实际查询 {actualWindow.from_ms} → {actualWindow.to_ms}
+            （毫秒时间戳）；
             {monitorData.selected_from_ms != null &&
             monitorData.from_ms > monitorData.selected_from_ms
               ? "所选范围较长，仅展示末 5 分钟；"
               : "最多展示所选范围末 5 分钟；"}
-            {monitorData.evaluation_count} 个查询点 · run_resource：Run
-            关联资源，不代表所选轮次独占。
+            {actualWindow.evaluation_count} 个查询点 ·{" "}
+            {shared
+              ? "共享设备活动，限于当前 Run 时段。"
+              : "run_resource：Run 关联资源，不代表所选轮次独占。"}
           </p>
         )}
       <div

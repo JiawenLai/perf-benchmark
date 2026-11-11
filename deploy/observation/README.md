@@ -25,7 +25,7 @@ bash deploy/observation/deploy.sh logs direct
 bash deploy/observation/deploy.sh stop direct
 ```
 
-direct 只启动 Prometheus，只发布 9090，无需 Grafana 密码。Grafana、OTLP/Tempo、Loki 和 Pyroscope 由其他档位提供。direct 复用原有目标目录、Run 标签、Prometheus 地址和数据卷。benchmark 每 2 秒抓取，推理服务和 GPU 每 5 秒抓取。只用指标时保持 Run 的 Trace 默认关闭。在 Run 之间切换档位，避免切换时的采集缺口。
+direct 只启动 Prometheus，只发布 9090，无需 Grafana 密码。Grafana、OTLP/Tempo、Loki 和 Pyroscope 由其他档位提供。direct 复用原有目标目录、Run 标签、Prometheus 地址和数据卷。benchmark 每 2 秒抓取，推理服务和 GPU 每 5 秒抓取。只用指标时保持 Run 的 Trace 默认关闭。在 Run 之间切换档位，避免切换时的采集缺口。标准 Benchmark 部署会探测 Grafana 和 Tempo 的就绪状态，工作台刷新或重新进入页面时会更新入口，无需重启 Benchmark。
 
 `/-/ready` 表示 Prometheus 已可查询。首点还受目标发现与抓取周期影响，短 Run 可能结束后才出现首点，末次抓取也可能晚于 Run 结束。direct 省去了 Alloy 转发和发送端缓冲，Prometheus 停止或采集端点不可达时错过的样本不会补回。工作台按 Run 时间范围查询，缺少可用样本时保留缺失状态，正式结果仍从 SQLite 读取。
 
@@ -60,7 +60,7 @@ observation:
 | Benchmark 日志或 OTLP logs | full |
 | pprof、Profile SDK（9999）或 Alloy CPU profile | full |
 
-minimal 下 `/grafana/` 可以打开。依赖 Loki 或 Pyroscope 的面板显示缺失，不把缺失填成零。Observation 未启动或只有 minimal 时，`:8088/#/runs` 上的官方结果仍然可读。
+minimal 下 `/grafana/` 可以打开。启动时 Grafana 会从共用数据卷中的配置数据库移除 full 档注册的 Loki 和 Pyroscope 数据源。再次启动 full 会重新注册这两个数据源，日志和 Profile 的存储仍由对应后端管理。依赖 Loki 或 Pyroscope 的面板显示缺失，不把缺失填成零。Observation 未启动或只有 minimal 时，`:8088/#/runs` 上的官方结果仍然可读。
 
 Full 的 Alloy 同时处理指标、Trace、日志及 Profile，使用 `memory_limiter` hard=1GiB、spike=256MiB，即 soft=768MiB；仅 Alloy 进程注入 `GOMEMLIMIT=768MiB`，在接近拒收边界前给 Go GC 一个软预算。Minimal 保持原 hard=256MiB、spike=64MiB、soft=192MiB，不额外注入该变量。Go 软预算不限制 RSS，也不是六进程容器的内存上限；宿主/容器仍需为其他后端与非 Go 内存预留资源。这是采集器资源供给配置，不改变压测指标或性能门槛。
 

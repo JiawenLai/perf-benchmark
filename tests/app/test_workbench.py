@@ -3,6 +3,7 @@ import asyncio
 import signal
 import sys
 
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 import pytest
 
@@ -34,6 +35,43 @@ async def test_readonly_workbench_assets_and_api_cache(tmp_path, assets):
         for path in ('/assets/missing-12345678.js', '/api/unknown', '/runs/anything', '/assets/index.html'):
             missing = await client.get(path)
             assert missing.status == 404 and missing.headers['Cache-Control'] == 'no-store'
+
+
+async def test_workbench_tracks_grafana_and_tempo_readiness_without_a_restart(tmp_path):
+    readiness = {"grafana": 302, "tempo": 503}
+
+    async def check(request):
+        backend = "tempo" if request.path == "/ready" else "grafana"
+        return web.Response(status=readiness[backend], headers={"Location": "/login"})
+
+    async def login(_request):
+        return web.Response()
+
+    backend = web.Application()
+    backend.router.add_get("/grafana/api/health", check)
+    backend.router.add_get("/ready", check)
+    backend.router.add_get("/login", login)
+    async with TestServer(backend) as server:
+        async with TestClient(TestServer(create_app(
+            tmp_path, grafana_url="https://workbench.example/grafana",
+            grafana_health_url=str(server.make_url("/grafana/api/health")),
+            tempo_url=str(server.make_url("/")),
+        ))) as client:
+            assert await (await client.get("/api/workbench")).json() == {
+                "control_enabled": False, "grafana_url": None, "grafana_available": False, "tempo_available": False,
+            }
+            readiness["grafana"] = 200
+            assert await (await client.get("/api/workbench")).json() == {
+                "control_enabled": False, "grafana_url": "https://workbench.example/grafana",
+                "grafana_available": True, "tempo_available": False,
+            }
+            readiness["tempo"] = 200
+            assert (await (await client.get("/api/workbench")).json())["tempo_available"] is True
+            await server.close()
+            assert await (await client.get("/api/workbench")).json() == {
+                "control_enabled": False, "grafana_url": None, "grafana_available": False, "tempo_available": False,
+            }
+            assert (await client.get("/api/runs")).status == 200
 
 
 async def test_missing_build_keeps_formal_api_available(tmp_path, monkeypatch):

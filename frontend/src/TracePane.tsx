@@ -21,6 +21,8 @@ type Props = {
   onRequest: (turnId: string) => void;
   onStatus: (status: string) => void;
   onDiagnostic: (relative?: string) => void;
+  grafanaAvailable?: boolean;
+  tempoAvailable?: boolean;
 };
 
 type TimelineDocument = Omit<Document, "items"> & {
@@ -114,6 +116,8 @@ export default function TracePane({
   onRequest,
   onStatus,
   onDiagnostic,
+  grafanaAvailable = true,
+  tempoAvailable = true,
 }: Props) {
   const selected = params.get("selected_turn") || "";
   const scope = {
@@ -425,25 +429,36 @@ export default function TracePane({
               {overflow && (
                 <div className="trace-overflow">
                   <p>该请求的执行记录超过一页，当前切片不能代表全部执行。</p>
-                  <button
-                    onClick={() =>
-                      onDiagnostic(
-                        typeof detailUrl === "string" ? detailUrl : undefined,
-                      )
-                    }
-                  >
-                    查看完整执行记录与分页
-                  </button>
+                  {grafanaAvailable ? (
+                    <button
+                      onClick={() =>
+                        onDiagnostic(
+                          typeof detailUrl === "string" ? detailUrl : undefined,
+                        )
+                      }
+                    >
+                      查看完整执行记录与分页
+                    </button>
+                  ) : (
+                    <Link
+                      to={`/runs/${encodeURIComponent(id)}/requests?${params}`}
+                    >
+                      查看完整执行记录与分页
+                    </Link>
+                  )}
                 </div>
               )}
-              {traceUrl && summary?.trace_export !== false && (
-                <button
-                  className="trace-open-link"
-                  onClick={() => onDiagnostic(traceUrl)}
-                >
-                  查看请求 Trace <span aria-hidden="true">↗</span>
-                </button>
-              )}
+              {grafanaAvailable &&
+                tempoAvailable &&
+                traceUrl &&
+                summary?.trace_export !== false && (
+                  <button
+                    className="trace-open-link"
+                    onClick={() => onDiagnostic(traceUrl)}
+                  >
+                    查看请求 Trace <span aria-hidden="true">↗</span>
+                  </button>
+                )}
               {(items.length > 0 || coverage.length > 0) && (
                 <p className="trace-footnote">
                   区间来自客户端接收观测。输出事件不等同于 token；服务端与 GPU

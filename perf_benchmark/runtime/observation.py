@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import suppress
 from dataclasses import asdict, is_dataclass
+from errno import ENOBUFS
 from importlib.util import find_spec
 import logging
 import os
@@ -128,7 +129,7 @@ class ObservationRuntime:
                 done, _ = await asyncio.wait({exited}, timeout=1)
                 if done:
                     self.degraded = True
-                    await asyncio.to_thread(self.registration.remove)
+                    await self._remove_registration()
                     run.diagnostics.append({"observation": "process_exited", "code": exited.result()})
                     logger.warning("observation process exited; benchmark measurements remain active")
                     return
@@ -143,6 +144,27 @@ class ObservationRuntime:
             with suppress(asyncio.CancelledError):
                 await exited
 
+    async def _remove_registration(self):
+        try:
+            await asyncio.to_thread(self.registration.remove)
+        except OSError:
+            self.degraded = True
+            logger.warning("Observer discovery cleanup failed", exc_info=True)
+
+    async def _send_stop(self):
+        if self.channel is None:
+            return
+        loop = asyncio.get_running_loop()
+        while True:
+            try:
+                await loop.sock_sendall(self.channel, b'{"stop":true}')
+                return
+            except OSError as exc:
+                if exc.errno != ENOBUFS:
+                    return
+                # Darwin reports receive-buffer saturation as ENOBUFS.
+                await asyncio.sleep(.05)
+
     async def close(self):
         if self.closed:
             return
@@ -151,9 +173,9 @@ class ObservationRuntime:
             with suppress(asyncio.CancelledError):
                 await self.task
         if self.process is not None and self.process.returncode is None:
-            self.notify({"stop": True})
             try:
                 async with asyncio.timeout(15):
+                    await self._send_stop()
                     await self.process.wait()
                 if self.channel is not None:
                     with suppress(BlockingIOError, OSError, ValueError):
@@ -169,5 +191,6 @@ class ObservationRuntime:
         if self.process is not None and self.process.returncode:
             self.degraded = True
             logger.warning("observation incomplete; replay committed results with observe (exit=%s)", self.process.returncode)
-        await asyncio.to_thread(self.registration.remove)
+        if self.settings.enabled:
+            await self._remove_registration()
         self.closed = True

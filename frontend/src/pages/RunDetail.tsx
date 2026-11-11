@@ -77,11 +77,6 @@ export default function RunDetail({
   const run = useRead(`/api/runs/${encodeURIComponent(id)}`);
   const trials = useRead(path(id, "trials"));
   const row = run.data?.items?.[0];
-  const refresh = useRefresh(
-    !row || !terminal(row.status),
-    id,
-    kind === "trace",
-  );
   const query = Object.fromEntries(params);
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -121,6 +116,8 @@ export default function RunDetail({
     (section === "service" || section === "gpu" || section === "client")
       ? section
       : undefined;
+  const canRefresh = kind === "trace" || !!nativeGroup;
+  const refresh = useRefresh(!row || !terminal(row.status), id, canRefresh);
   let relative = query.source || row?.run_url;
   if (!query.source && typeof relative === "string" && PANELS[section]) {
     const selected = new URL(relative, "http://workbench.invalid");
@@ -128,15 +125,23 @@ export default function RunDetail({
     relative = selected.pathname + selected.search;
   }
   const expired = row?.trend_status === "超出 7 天诊断保留期";
-  const diagnosticUrl = expired
-    ? undefined
-    : grafanaLink(
-        settings?.grafana_url,
-        relative,
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
-        params,
-        id,
-      );
+  const tempoUnavailable =
+    query.source?.startsWith("/explore?") &&
+    settings?.tempo_available === false;
+  const grafanaUnavailable =
+    settings?.grafana_available === false
+      ? "Grafana 当前不可用。已保存的结果与请求证据仍可在工作台查看。"
+      : "未配置 Grafana 地址。已保存的结果与请求证据仍可在工作台查看。";
+  const diagnosticUrl =
+    expired || tempoUnavailable
+      ? undefined
+      : grafanaLink(
+          settings?.grafana_url,
+          relative,
+          Intl.DateTimeFormat().resolvedOptions().timeZone,
+          params,
+          id,
+        );
   const fullDashboardUrl = expired
     ? undefined
     : grafanaLink(
@@ -188,9 +193,7 @@ export default function RunDetail({
         </div>
         <div className="desk-header-actions">
           <RunSwitcher id={id} name={row ? text(row.name) : undefined} />
-          {kind === "trace" && (
-            <button onClick={() => void refresh()}>刷新</button>
-          )}
+          {canRefresh && <button onClick={() => void refresh()}>刷新</button>}
         </div>
       </header>
       <TaskNavigation
@@ -256,6 +259,8 @@ export default function RunDetail({
           params={params}
           onRequest={(turn) => update("selected_turn", turn)}
           onStatus={(status) => update("status", status)}
+          grafanaAvailable={!!settings?.grafana_url}
+          tempoAvailable={settings?.tempo_available !== false}
           onDiagnostic={(source) => {
             const next = new URLSearchParams(params);
             if (source) next.set("source", source);
@@ -305,13 +310,15 @@ export default function RunDetail({
                 <p className="muted">
                   已超出七天诊断保留期，正式汇总仍可查看。
                 </p>
-              ) : (
+              ) : settings?.grafana_available === false ? (
+                <p className="muted">{grafanaUnavailable}</p>
+              ) : settings ? (
                 <AdvancedDiagnostics
                   key={nativeGroup}
                   url={diagnosticUrl}
                   sessionId={query.session_id || undefined}
                 />
-              )}
+              ) : null}
             </>
           ) : (
             <>
@@ -344,7 +351,9 @@ export default function RunDetail({
                 unavailable={
                   expired
                     ? "已超出七天诊断保留期，正式汇总仍可查看。"
-                    : "未配置 Grafana 地址。已保存的结果与请求证据仍可在工作台查看。"
+                    : tempoUnavailable && settings?.grafana_url
+                      ? "Tempo 当前不可用。已保存的请求证据仍可在工作台查看。"
+                      : grafanaUnavailable
                 }
               />
             </>
