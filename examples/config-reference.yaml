@@ -661,6 +661,12 @@ pipeline:
 #     exclusive: true
 #     warmup_requests: 2             # 从已选数据集按 Session/Turn 顺序执行恰好 2 个 Turn；正式仍从头运行。
 #     timeout_seconds: 60
+#   prefix_cache:                    # 可选。普通 Run 可直接启用，与 preparation 同用时在 warmup 后采基线。
+#     targets:                       # 名称和绝对 HTTP(S) URL 各自唯一。URL 省略凭据、查询参数、片段。
+#       - {name: prefill-0, url: 'http://127.0.0.1:8000/metrics'}
+#       - {name: prefill-1, url: 'http://127.0.0.1:8001/metrics'}
+#     timeout_seconds: 5             # 单个端点每次抓取的超时，默认 5 秒。
+#   # 本地缓存和 KV Connector 分别记录覆盖。全部端点的本地缓存可用时发布 Trial overall。
 #   quality:
 #     report: quality/report.json
 #     config: quality/eval-config.yaml

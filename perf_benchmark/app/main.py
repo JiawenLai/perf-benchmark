@@ -165,17 +165,21 @@ async def run_config(path: Path, output_database: Path | None = None, *, tui=Fal
 async def execute_config(config, base_dir, cancellation=None, live_display=None):
     from perf_benchmark.app.evidence import apply_gpu_count, conditions, quality
     from perf_benchmark.app.preparation import ServicePreparation, ApplicationPreparation
+    from perf_benchmark.integrations.prefix_cache_observation import PrefixCacheSettings
     from perf_benchmark.runtime.cancellation import CancellationToken
 
     application = config.get("application", {})
-    if set(application) - {"conditions", "quality", "preparation"}:
+    if set(application) - {"conditions", "quality", "preparation", "prefix_cache"}:
         raise ValueError("unknown application setting")
+    prefix_cache = PrefixCacheSettings.parse(application["prefix_cache"]) if "prefix_cache" in application else None
     evidence = await asyncio.to_thread(conditions, config, application.get("conditions", {}), base_dir)
     apply_gpu_count(config)
     evidence["quality"] = await asyncio.to_thread(quality, application.get("quality", {}), config, base_dir)
-    prepare = ServicePreparation(application["preparation"], config["pipeline"]["executor"]) if "preparation" in application else None
-    if prepare is not None or "quality" in application or evidence["quality"]["status"] == "not_applicable":
-        prepare = ApplicationPreparation(prepare, evidence["quality"])
+    service = (ServicePreparation(application["preparation"], config["pipeline"]["executor"],
+               observe_prefix_cache=prefix_cache is None) if "preparation" in application else None)
+    prepare = None
+    if service is not None or prefix_cache is not None or "quality" in application or evidence["quality"]["status"] == "not_applicable":
+        prepare = ApplicationPreparation(service, evidence["quality"], prefix_cache)
     token = cancellation or CancellationToken()
     loop = asyncio.get_running_loop()
     previous = {}
@@ -189,6 +193,8 @@ async def execute_config(config, base_dir, cancellation=None, live_display=None)
         return await Coordinator().execute(config, base_dir=base_dir, cancellation=token, evidence=evidence,
                                            preparation=prepare, live_display=live_display)
     finally:
+        if prepare is not None:
+            prepare.close()
         for sig in (signal.SIGINT, signal.SIGTERM):
             if sys.platform == "win32":
                 signal.signal(sig, previous[sig])

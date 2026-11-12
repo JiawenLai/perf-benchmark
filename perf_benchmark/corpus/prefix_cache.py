@@ -15,33 +15,47 @@ from collections.abc import Sequence
 from prometheus_client.parser import text_string_to_metric_families
 
 
+_COUNTER_FAMILIES = {
+    "vllm:prefix_cache": "local",
+    "vllm:external_prefix_cache": "external",
+    "vllm:gpu_prefix_cache": "legacy",
+}
+_TOKEN_FAMILIES = ("local", "external")
+
+
+def _counter_family(name):
+    prefix, _, role = name.removesuffix("_total").rpartition("_")
+    family = _COUNTER_FAMILIES.get(prefix) if role in {"hits", "queries"} else None
+    return family, role
+
+
 def _metric_kind(name):
-    base = name.removesuffix("_total")
-    if base in {"vllm:gpu_prefix_cache_queries", "vllm:gpu_prefix_cache_hits"}:
+    family, role = _counter_family(name)
+    if family == "legacy":
         raise ValueError("legacy vLLM GPU prefix-cache counters count blocks, not tokens")
-    if base == "vllm:prefix_cache_queries":
-        return "queries"
-    if base == "vllm:prefix_cache_hits":
-        return "hits"
-    return None
+    return role if family == "local" else None
+
+
+def _prometheus_samples(text):
+    for metric in text_string_to_metric_families(text):
+        yield from metric.samples
 
 
 def _parse_exposition(text):
     if not isinstance(text, str):
         raise ValueError("prometheus snapshot must be text")
     samples = {}
-    for family in text_string_to_metric_families(text):
-        for sample in family.samples:
-            kind = _metric_kind(sample.name)
-            if kind is None:
-                continue
-            number = sample.value
-            if not math.isfinite(number) or number < 0:
-                raise ValueError(f"invalid prometheus counter {sample.name}")
-            key = (kind, tuple(sorted(sample.labels.items())))
-            if key in samples:
-                raise ValueError(f"duplicate prometheus sample {sample.name}")
-            samples[key] = number
+    for sample in _prometheus_samples(text):
+        kind = _metric_kind(sample.name)
+        if kind is None:
+            continue
+        number = sample.value
+        if not math.isfinite(number) or number < 0:
+            raise ValueError(f"invalid prometheus counter {sample.name}")
+        key = (kind, tuple(sorted(sample.labels.items())))
+        if key in samples:
+            raise ValueError(f"duplicate prometheus sample {sample.name}")
+        samples[key] = number
     return samples
 
 
@@ -91,6 +105,103 @@ def prefix_cache_counter_delta(baseline, after):
         "hit_rate": _rate(hit_total, query_total),
         "engines": rendered,
     }
+
+
+def _parse_token_families(text):
+    counters = {family: {"hits": {}, "queries": {}} for family in _TOKEN_FAMILIES}
+    invalid = set()
+    legacy = False
+    if not isinstance(text, str):
+        return counters, set(_TOKEN_FAMILIES), legacy
+
+    # Parse each sample independently so one malformed family cannot terminate the
+    # parser before it reads valid samples from the other family.
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        leading = line.partition("{")[0].split(maxsplit=1)
+        family = _counter_family(leading[0])[0] if leading else None
+        if leading and family is None:
+            continue
+        try:
+            for sample in _prometheus_samples(line):
+                family, role = _counter_family(sample.name)
+                if family == "legacy":
+                    legacy = True
+                elif family in counters:
+                    values = counters[family][role]
+                    labels = tuple(sorted(sample.labels.items()))
+                    value = sample.value
+                    if labels in values or not math.isfinite(value) or value < 0:
+                        invalid.add(family)
+                    else:
+                        values[labels] = value
+        except (ValueError, OverflowError):
+            if family == "legacy":
+                legacy = True
+            elif family in counters:
+                invalid.add(family)
+            else:
+                # In the labels-first syntax a malformed row may hide its metric name.
+                invalid.update(_TOKEN_FAMILIES)
+    return counters, invalid, legacy
+
+
+def _counter_series_delta(before, after):
+    labels = before["hits"].keys()
+    if labels != before["queries"].keys() or labels != after["hits"].keys() or labels != after["queries"].keys():
+        return "prefix_cache_series_mismatch", []
+
+    groups = {}
+    for identity in sorted(labels):
+        hits = after["hits"][identity] - before["hits"][identity]
+        queries = after["queries"][identity] - before["queries"][identity]
+        if hits < 0 or queries < 0:
+            return "prefix_cache_counter_reset", []
+        if hits > queries:
+            reason = "prefix_cache_hits_without_queries" if queries == 0 else "prefix_cache_series_mismatch"
+            return reason, []
+
+        series_labels = dict(identity)
+        model_name, engine = series_labels.get("model_name"), series_labels.get("engine")
+        row = groups.setdefault((model_name, engine), {
+            "model_name": model_name, "engine": engine, "hit_tokens": 0.0, "query_tokens": 0.0,
+        })
+        row["hit_tokens"] += hits
+        row["query_tokens"] += queries
+
+    series = list(groups.values())
+    for row in series:
+        hits, queries = row["hit_tokens"], row["query_tokens"]
+        if not math.isfinite(queries):
+            return "prefix_cache_parse_failed", []
+        row["hit_rate"] = _rate(hits, queries)
+    return None, series
+
+
+def prefix_cache_counter_families(baseline: str, after: str) -> dict:
+    """Report independent local and external vLLM token counter deltas.
+
+    The complete labels must match between queries and hits and across both snapshots.
+    Deltas from matched series are summed by model and engine within each family.
+    """
+    before, before_invalid, before_legacy = _parse_token_families(baseline)
+    later, later_invalid, later_legacy = _parse_token_families(after)
+    invalid = before_invalid | later_invalid
+    result = {}
+    for family in _TOKEN_FAMILIES:
+        series = []
+        if family in invalid:
+            reason = "prefix_cache_parse_failed"
+        elif not any(before[family].values()) and not any(later[family].values()):
+            reason = "prefix_cache_counters_missing"
+            if family == "local" and (before_legacy or later_legacy):
+                reason = "prefix_cache_legacy_block_counters"
+        else:
+            reason, series = _counter_series_delta(before[family], later[family])
+        result[family] = {"reason": reason, "series": series}
+    return result
 
 
 def _finite_timestamp(value, label):

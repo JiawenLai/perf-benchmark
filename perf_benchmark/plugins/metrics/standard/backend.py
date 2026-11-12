@@ -360,6 +360,8 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
             "window_cohorts": {name: {**values} for name, values in self._window_diagnostics.items()},
             **agentx_diagnostics,
         }
+        if self._prefix_cache.diagnostics is not None:
+            diagnostics["prefix_cache"] = self._prefix_cache.diagnostics
         counts = {
             "offered": int(offered), "admitted": int(admitted),
             "succeeded": int(succeeded), "failed": int(failed), "cancelled": int(cancelled),

@@ -169,37 +169,55 @@ token counter 差分。使用 `prometheus-client` 的标准文本解析器处理
 [agentx-harness#57](https://github.com/SemiAnalysisAI/agentx-harness/pull/57)
 `0ba8193fa812a3348a3b220232be9f6e6f3c4836`。
 
-正式 Run 在 Trial 可以观测 vLLM Prometheus prefix cache 时接上这条窗口差分。条件是
-`application.preparation.adapter: vllm` 且 `exclusive: true`（独占 vLLM 准备；同一准备入口
-还要求 Executor `cache_isolation: salt` 或 `first_turn_prefix`，见[实验、质量关联与交互入口](experiments-and-control.md)）。
-每个 Trial 在 warmup 结束、正式流量开始前抓取一次带时间戳的服务 `/metrics`，指标收尾再抓一次，
-对正式测量窗口调用已有的 `prefix_cache_counter_window`。基线仍是窗口开始前的最后一次采样，
-warmup 留在基线里，差分只覆盖正式测量窗口，对齐
-[agentx-harness#57](https://github.com/SemiAnalysisAI/agentx-harness/pull/57)
-`0ba8193fa812a3348a3b220232be9f6e6f3c4836`。
+普通 Run 可通过 `application.prefix_cache` 启用 vLLM Prometheus 观测。填写要采集的服务或 Pod
+的 `/metrics` URL。一个端点可以同时暴露多个 DP rank。PD 分离部署可填写各 prefill 实例的地址，
+覆盖分母以配置的端点数量为准。
 
-落盘的是三个 Trial overall 标量：`prefix_cache_query_tokens`、`prefix_cache_hit_tokens`
-和 `prefix_cache_hit_rate`（命中 token / 查询 token）。可用时来源为 `vllm_prometheus`。
-它们写入 SQLite，由 `GET /api/runs/{id}/metrics` 读出，并显示在工作台 `#/runs`。
-这三项只写 overall；其他窗口的 `unavailable_reason` 为 `prefix_cache_overall_window_only`。
-查询增量为 0 时命中率无定义，该项 `availability` 为 `unavailable`，reason 为
-`prefix_cache_zero_queries`，不记成 0；查询与命中 token 数仍按实测差分写入。
+```yaml
+application:
+  prefix_cache:
+    targets:
+      - {name: prefill-0, url: 'http://127.0.0.1:8000/metrics'}
+      - {name: prefill-1, url: 'http://127.0.0.1:8001/metrics'}
+    timeout_seconds: 5
+```
 
-抓取、解析、窗口或 counter 失败时，三项的 `availability` 均为 `unavailable`，并带稳定的
-`unavailable_reason`。抓取失败为 `prefix_cache_metrics_http_failed`；解析失败为
-`prefix_cache_parse_failed` 或 `prefix_cache_counters_missing`；窗口缺少采样为
-`prefix_cache_baseline_missing` 或 `prefix_cache_window_sample_missing`；正式窗口没有起点时为
-`measurement_window_unavailable`；counter 不能按 token 差分时为
-`prefix_cache_legacy_block_counters`、`prefix_cache_series_mismatch`、
-`prefix_cache_counter_reset` 或 `prefix_cache_hits_without_queries`；其余观测异常为
-`prefix_cache_observation_failed`。这些失败只留下不可用，不把本来成功的 Trial 或 Run
-标成失败或取消，也不把没有算出的差分写成 0。没有 preparation、适配器不是 vLLM，或服务没有
-`/metrics` 时，同样三项不可用：前两种原因为 `prefix_cache_not_configured`，缺少 `/metrics`
-（没有地址或 HTTP 404）为 `prefix_cache_endpoint_missing`。
+`targets` 至少包含一项，名称和 URL 分别唯一。填写绝对 HTTP(S) URL，省略凭据、查询参数和片段。
+每个端点每次抓取的超时默认为 5 秒，抓取请求独立于 Executor 的鉴权配置。
+同一端点的前后两次抓取应指向同一个计数源。对按请求切换副本的负载均衡入口，填写各副本自己的指标地址。
 
-三处来源保持分开。这里的 Prometheus 测量窗口来源是 `vllm_prometheus`。请求 usage 的
-`token_cache_*` 与 `total_cached_tokens` 是另一组用量。manifest 的 `theoretical_prefix_hit_rate`
-是生成时由整数 PrefixLen 重算的采样比例。三者分母和采样边界不同，只并列查看。
+每个 Trial 在正式流量开始前抓取基线，在正式请求收尾后再次抓取。同一端点的一次响应同时提供
+queries 和 hits。配置了服务准备时，基线在 warmup 完成后抓取，warmup 的计数包含在基线中。
+省略 `application.prefix_cache` 时，独占 vLLM 准备仍从 Executor 对应服务的 `/metrics` 采集。
+该准备方式要求 `application.preparation.adapter: vllm`、`exclusive: true`，以及 Executor 的
+`cache_isolation: salt` 或 `first_turn_prefix`。见[实验、质量关联与交互入口](experiments-and-control.md)。
+
+差分按完整标签集核对前后序列，明细按端点、`model_name` 和 `engine` 显示查询 token、命中 token
+和命中率。本地缓存使用 `vllm:prefix_cache_queries_total` 和 `vllm:prefix_cache_hits_total`。
+KV Connector 使用 `vllm:external_prefix_cache_queries_total` 和 `vllm:external_prefix_cache_hits_total`，
+单独记录明细和覆盖。覆盖以对应指标族有有效差分的端点数计，包含查询增量为 0 的端点。
+
+本地缓存覆盖全部配置端点时，Trial overall 的 `prefix_cache_query_tokens` 和
+`prefix_cache_hit_tokens` 汇总各端点的本地 token 增量。`prefix_cache_hit_rate` 用总命中 token
+除以总查询 token。查询增量为 0 时，计数保留 0，命中率标记 `prefix_cache_zero_queries`。
+本地覆盖不全时，overall 标量不可用，诊断仍保留有效端点的明细。部分成功的原因码为
+`prefix_cache_partial_target_coverage`。KV Connector 的采集覆盖独立于本地缓存。
+
+标量通过 `GET /api/runs/{id}/metrics` 读取，其他窗口的原因码为 `prefix_cache_overall_window_only`。
+端点明细保存在 SQLite 和 Parquet 汇总中，通过 `GET /api/runs/{id}/evidence` 的 `trials[].prefix_cache`
+读取，也可在工作台的测试信息中查看。明细和可用标量的来源为 `vllm_prometheus`。
+
+端点 HTTP 失败、计数器缺失、序列变化、计数回退等情况都有不可用原因。常见原因包括
+`prefix_cache_endpoint_missing`、`prefix_cache_metrics_http_failed`、`prefix_cache_parse_failed`、
+`prefix_cache_counters_missing`、`prefix_cache_legacy_block_counters`、`prefix_cache_series_mismatch`、
+`prefix_cache_counter_reset` 和 `prefix_cache_hits_without_queries`。缺少正式窗口起点时记录
+`measurement_window_unavailable`，缺少对应快照时记录 `prefix_cache_baseline_missing` 或
+`prefix_cache_window_sample_missing`。采集失败只影响观测结果。
+未开启端点观测且未启用独占 vLLM 准备时，overall 标量的原因码为 `prefix_cache_not_configured`。
+
+Prometheus 计数包含服务在两次采样之间处理的流量。共享服务的其他请求也可能计入。
+请求 usage 的 `token_cache_*` 和 `total_cached_tokens` 基于该 Run 的请求响应，manifest 的
+`theoretical_prefix_hit_rate` 是生成数据时由整数 PrefixLen 重算的采样比例。三者的分母和采样边界不同。
 
 未设置 `tokenize_prompt` 时，两种模式都重新计算完整 chat template 的实际 token 数并写入数据集，
 不把原始采样长度当成实际输入长度；实际输入加输出目标超过 context_tokens 时失败。其 manifest 明确

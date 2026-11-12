@@ -9,7 +9,12 @@ from perf_benchmark.core.models import Trial, freeze_snapshot, thaw_snapshot
 from perf_benchmark.core.profiles import Continuation, GENERATION_KEYS
 from perf_benchmark.core.validation import positive_int, positive_number
 from perf_benchmark.pipeline.context import ExecutorContext
-from perf_benchmark.integrations.prefix_cache_observation import capture_baseline
+from perf_benchmark.integrations.prefix_cache_observation import (
+    PrefixCacheSettings,
+    capture_baseline,
+    capture_target_baseline,
+    discard_prefix_cache,
+)
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan
 from perf_benchmark.pipeline.contracts.preparation import PreparationFact
 from perf_benchmark.pipeline.preparation.streaming import DatasetExhausted
@@ -29,7 +34,7 @@ class PreparationCancelled(asyncio.CancelledError):
 
 
 class ServicePreparation:
-    def __init__(self, settings, executor):
+    def __init__(self, settings, executor, *, observe_prefix_cache=True):
         if set(settings) - {"adapter", "exclusive", "warmup_requests", "timeout_seconds"}:
             raise ValueError("unknown service preparation setting")
         if settings.get("adapter") not in {"vllm", "sglang"} or settings.get("exclusive") is not True:
@@ -39,6 +44,7 @@ class ServicePreparation:
         if executor["settings"].get("cache_isolation") not in {"salt", "first_turn_prefix"}:
             raise ValueError("service preparation requires executor.settings.cache_isolation=salt or first_turn_prefix")
         self.settings, self.executor = freeze_snapshot(settings), freeze_snapshot(executor)
+        self.observe_prefix_cache = observe_prefix_cache
 
     async def prepare(self, trial, cancellation, corpus, executor):
         work = asyncio.create_task(self._prepare(trial, cancellation, corpus, executor))
@@ -128,12 +134,11 @@ class ServicePreparation:
         finally:
             if runtime is not None:
                 await runtime.close()
-        # Exclusive vLLM preparation is the observation gate. The scrape is after
-        # warmup and before the formal Trial, on the perf_counter_ns clock.
-        if settings.get("adapter") == "vllm":
+        # Without explicit targets, observe the exclusive vLLM service after warmup.
+        if self.observe_prefix_cache and settings.get("adapter") == "vllm":
             try:
-                await asyncio.to_thread(
-                    capture_baseline, trial.id, base, headers,
+                await capture_baseline(
+                    trial.id, base, headers,
                     settings.get("timeout_seconds", 60), bool(target.get("verify_ssl", False)),
                 )
             except asyncio.CancelledError as exc:
@@ -147,10 +152,20 @@ class ServicePreparation:
 
 class ApplicationPreparation:
     """Associate imported quality with effective generation settings, then prepare service."""
-    def __init__(self, service, quality):
+    def __init__(self, service, quality, prefix_cache: PrefixCacheSettings | None = None):
         self.service, self.quality = service, freeze_snapshot(quality)
+        self.prefix_cache = prefix_cache
+        self._observed_trial: str | None = None
+
+    def close(self) -> None:
+        if self._observed_trial is not None:
+            discard_prefix_cache(self._observed_trial)
+            self._observed_trial = None
 
     async def prepare(self, trial, cancellation, corpus, executor):
+        self.close()
+        if self.service is not None or self.prefix_cache is not None:
+            self._observed_trial = trial.id
         quality = thaw_snapshot(self.quality)
         assert isinstance(quality, dict)
         status = quality["status"]
@@ -167,4 +182,21 @@ class ApplicationPreparation:
         except PreparationCancelled as exc:
             exc.fact = replace(exc.fact, quality_status=status)
             raise
-        return replace(fact, quality_status=status)
+        fact = replace(fact, quality_status=status)
+        if self.prefix_cache is not None:
+            await self._observe_prefix_cache(trial.id, cancellation, fact)
+        return fact
+
+    async def _observe_prefix_cache(self, trial_id, cancellation, fact):
+        scrape = asyncio.create_task(capture_target_baseline(trial_id, self.prefix_cache))
+        stopped = asyncio.create_task(cancellation.wait())
+        try:
+            await asyncio.wait((scrape, stopped), return_when=asyncio.FIRST_COMPLETED)
+            if cancellation.is_cancelled():
+                self.close()
+                raise PreparationCancelled(replace(fact, failure_reason=cancellation.reason or "cancelled"))
+            await scrape
+        finally:
+            scrape.cancel()
+            stopped.cancel()
+            await asyncio.gather(scrape, stopped, return_exceptions=True)

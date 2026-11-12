@@ -42,6 +42,7 @@ import RunScene from "../RunScene";
 import RunSwitcher from "../RunSwitcher";
 import RunStages from "../RunStages";
 import ResultSummary from "../ResultSummary";
+import PrefixCacheEvidence from "../PrefixCacheEvidence";
 import MetricExplorer from "../MetricExplorer";
 import ResultMetrics, { RESULT_METRIC_GROUPS } from "../ResultMetrics";
 import "../results.css";
@@ -95,10 +96,12 @@ function Extra({
   id,
   operation,
   trial,
+  scopeLabels,
 }: {
   id: string;
   operation: "evidence" | "stages" | "groups";
   trial?: string;
+  scopeLabels: Record<string, string>;
 }) {
   const result = useRead(
     path(id, operation, operation === "groups" ? { trial } : {}),
@@ -116,7 +119,16 @@ function Extra({
           columns={["stage", "plugin", "status", "duration_s"]}
         />
       ) : (
-        <Json value={result.data} />
+        <>
+          {operation === "evidence" && (
+            <PrefixCacheEvidence
+              trials={result.data.trials}
+              selectedTrial={trial}
+              scopeLabels={scopeLabels}
+            />
+          )}
+          <Json value={result.data} />
+        </>
       )}
       {result.data && (
         <Updated time={result.dataUpdatedAt} stale={!!result.error} />
@@ -554,7 +566,12 @@ export default function Run({
                         )}
                       </>
                     ) : (
-                      <Extra id={id} operation={op} trial={query.trial} />
+                      <Extra
+                        id={id}
+                        operation={op}
+                        trial={query.trial}
+                        scopeLabels={scopeLabels}
+                      />
                     ))}
                 </details>
               ),

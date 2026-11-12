@@ -15,7 +15,8 @@ from perf_benchmark.corpus.prefix_cache import (
     prefix_cache_counter_window,
 )
 from perf_benchmark.plugins.metrics.standard.distribution_calculations import FORMULA_VERSION
-from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, archive
+from perf_benchmark.plugins.saver.sqlite.parquet_reader import SummaryReader
 
 PROMPT_TOKENS = 5
 HIT_TOKENS = 2
@@ -193,6 +194,110 @@ async def test_explicit_zero_warmup_requests_matches_tip(tmp_path):
 async def test_mock_vllm_query_tokens_follow_measured_requests(tmp_path, warmup_requests):
     label = "warmup" if warmup_requests else "plain"
     await _assert_measured_window(tmp_path / label, warmup_requests)
+
+
+@pytest.mark.parametrize(("warmup_requests", "second_target_available"), [(2, True), (None, False)])
+async def test_explicit_prefix_cache_targets_publish_trial_evidence(
+    tmp_path, monkeypatch, warmup_requests, second_target_available,
+):
+    sealing_root = tmp_path / "sealing-coordination"
+    sealing_root.mkdir()
+    monkeypatch.setattr(archive, "_sealing_root", lambda: sealing_root)
+    source, database = tmp_path / "prompts.jsonl", tmp_path / "run.sqlite"
+    _dataset(source)
+    executor, seen, implicit = await _mock_vllm([])
+    scrapes = {"prefill-a": [], "prefill-b": []}
+
+    async def metrics(request):
+        target = request.match_info["target"]
+        requests = len(seen)
+        scrapes[target].append((requests, request.headers.get("Authorization")))
+        if target == "prefill-b":
+            if not second_target_available:
+                return web.Response(status=503)
+            return web.Response(text=_exposition(1 + 9 * requests, 1 + 3 * requests))
+
+        return web.Response(text=(
+            '# TYPE vllm:prefix_cache_queries_total counter\n'
+            f'vllm:prefix_cache_queries_total{{model_name="mock",engine="0"}} {5 + 5 * requests}\n'
+            f'vllm:prefix_cache_queries_total{{model_name="mock",engine="1"}} {8 + requests}\n'
+            '# TYPE vllm:prefix_cache_hits_total counter\n'
+            f'vllm:prefix_cache_hits_total{{model_name="mock",engine="0"}} {2 + 2 * requests}\n'
+            f'vllm:prefix_cache_hits_total{{model_name="mock",engine="1"}} {4 + requests}\n'
+            '# TYPE vllm:external_prefix_cache_queries_total counter\n'
+            f'vllm:external_prefix_cache_queries_total{{model_name="mock",engine="0"}} {2 + 2 * requests}\n'
+            '# TYPE vllm:external_prefix_cache_hits_total counter\n'
+            f'vllm:external_prefix_cache_hits_total{{model_name="mock",engine="0"}} {1 + requests}\n'
+        ))
+
+    app = web.Application()
+    app.router.add_get("/{target}/metrics", metrics)
+    try:
+        async with TestServer(app) as endpoints:
+            config = _config(source, str(executor.make_url("")).rstrip("/"), database, warmup_requests)
+            config.setdefault("application", {})["prefix_cache"] = {
+                "targets": [{"name": name, "url": str(endpoints.make_url(f"/{name}/metrics"))} for name in scrapes],
+                "timeout_seconds": 5,
+            }
+            monkeypatch.setenv("TEST_PREFIX_CACHE_EXECUTOR_KEY", "fixture-only-key")
+            config["pipeline"]["executor"]["settings"]["api_keys"] = [{"env": "TEST_PREFIX_CACHE_EXECUTOR_KEY"}]
+            run = await execute_config(config, tmp_path)
+    finally:
+        await executor.close()
+
+    assert run.status == "succeeded"
+    assert implicit["scrapes"] == 0
+    first_scrape = warmup_requests or 0
+    assert scrapes["prefill-a"] == scrapes["prefill-b"] == [(first_scrape, None), (first_scrape + 2, None)]
+
+    reader = SQLiteResultReader(database)
+    trial = reader.trials(run.id)[0]
+    assert trial["status"] == "succeeded"
+    trial_id = trial["trial_id"]
+    async with TestClient(TestServer(create_app(tmp_path))) as client:
+        response = await client.get(f"/api/runs/{run.id}/evidence")
+        assert response.status == 200
+        evidence = (await response.json())["trials"][0]["prefix_cache"]
+    assert evidence["source"] == "vllm_prometheus"
+    assert evidence["coverage"] == {
+        "local": {"observed": 2 if second_target_available else 1, "expected": 2},
+        "external": {"observed": 1, "expected": 2},
+    }
+    targets = {target["name"]: target for target in evidence["targets"]}
+    assert set(targets) == {"prefill-a", "prefill-b"}
+    assert targets["prefill-a"]["local"] == {"reason": None, "series": [
+        {"model_name": "mock", "engine": "0", "query_tokens": 10, "hit_tokens": 4, "hit_rate": 0.4},
+        {"model_name": "mock", "engine": "1", "query_tokens": 2, "hit_tokens": 2, "hit_rate": 1.0},
+    ]}
+    assert targets["prefill-a"]["external"] == {"reason": None, "series": [
+        {"model_name": "mock", "engine": "0", "query_tokens": 4, "hit_tokens": 2, "hit_rate": 0.5},
+    ]}
+    assert targets["prefill-b"]["external"]["reason"]
+    assert targets["prefill-b"]["external"]["series"] == []
+
+    permanent = SummaryReader(archive.archive_path(database))
+    for result in (reader, permanent):
+        assert "diagnostics" not in result.trials(run.id)[0]
+        with_diagnostics = result.trials(run.id, include_diagnostics=True)[0]
+        measurements = result.measurements(run.id, scope="trial", scope_id=trial_id)
+        assert with_diagnostics["diagnostics"] == measurements["diagnostics"]
+        assert with_diagnostics["diagnostics"]["prefix_cache"] == evidence
+        stored = result.metric_points(run.id, scope="trial", scope_id=trial_id, window="overall")
+        for name, value in (("query_tokens", 30), ("hit_tokens", 12), ("hit_rate", 0.4)):
+            point = stored[f"prefix_cache_{name}"]
+            if second_target_available:
+                assert point["availability"] == "available"
+                assert point["statistics"]["value"] == value
+            else:
+                assert point["availability"] == "unavailable"
+                assert point["unavailable_reason"] == "prefix_cache_partial_target_coverage"
+                assert point["statistics"]["value"] is None
+    if second_target_available:
+        assert targets["prefill-b"]["local"] == {"reason": None, "series": [
+            {"model_name": "mock", "engine": "0", "query_tokens": 18, "hit_tokens": 6, "hit_rate": 1 / 3},
+        ]}
+    else:
+        assert targets["prefill-b"]["local"] == {"reason": "prefix_cache_metrics_http_failed", "series": []}
 
 
 async def _assert_measured_window(root, warmup_requests):

@@ -45,6 +45,7 @@ class TrialRecord(TypedDict):
     validity_requirements: NotRequired[dict[str, Any] | None]
     validity: NotRequired[dict[str, Any] | None]
     execution_status: NotRequired[str | None]
+    diagnostics: NotRequired[dict[str, Any]]
 
 
 class MetricWindowRecord(TypedDict):
@@ -211,7 +212,7 @@ class ResultReader(Protocol):
 
     def summary(self, run_id: str) -> RunSummary: ...
 
-    def trials(self, run_id: str) -> tuple[TrialRecord, ...]: ...
+    def trials(self, run_id: str, *, include_diagnostics: bool = False) -> tuple[TrialRecord, ...]: ...
 
     def run_ids(self) -> tuple[str, ...]: ...
 

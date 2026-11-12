@@ -34,8 +34,9 @@ AgentX 新增的 `pipeline/preparation/graph_replay.py`、共享 `pipeline/sched
 和 `sticky.py` 承担公共计划、依赖执行和路由机制，全部计入核心；没有借 Plugin 目录排除公共能力。
 `corpus/prefix_cache.py` 只解析调用方传入的 Prometheus 文本，计算 vLLM prefix cache counter 差分；
 它不发起采集、不参与 `dataset generate`，也不拥有 Run 生命周期或正式指标公式。
-`integrations/prefix_cache_observation.py` 在 vLLM exclusive preparation 之后抓取 `/metrics`，
-并调用该函数；失败只返回 unavailable reason，不改 Run 状态，按精确路径计入 integration。
+`integrations/prefix_cache_observation.py` 在正式 Trial 前后抓取配置的 vLLM `/metrics` 端点，
+也支持独占 vLLM 准备流程的单地址采集。它调用上述离线计数器差分函数，采集失败记录不可用原因，
+按精确路径计入 integration。
 `corpus/text_workloads.py` 只在 `dataset generate` 的离线线程内生成 Embedding/Rerank 文本负载、
 Parquet 和本地计数画像，复用现有 tokenizer、长度采样与 RowsWriter。它不参与 Run 生命周期、
 请求执行、正式指标计算或结果交接，按精确路径归入 corpus；公共 Host 不导入该模块，未移动公共代码或放宽门槛。

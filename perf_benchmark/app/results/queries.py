@@ -19,11 +19,20 @@ def query_run(reader, run_id, operation, query):
     measurements = reader.measurements(run_id, scope="run", scope_id=run_id)
     observation = measurements.get("observation", {})
     if operation == "evidence":
-        return {"evidence": measurements.get("evidence", {}), "trials": [
-            {"trial_id": t["trial_id"], "status": t["status"], "execution_status": t.get("execution_status"), "validity": t.get("validity"),
-             "repetition": t.get("repetition"), "load_profile": t.get("load_profile"), "scheduling": t.get("scheduling"),
-             "preparation": t["metadata"].get("preparation"),
-             "graph_coverage": (t.get("scheduling") or {}).get("graph_coverage", [])} for t in reader.trials(run_id)],
+        trials = []
+        for trial in reader.trials(run_id, include_diagnostics=True):
+            item = {
+                "trial_id": trial["trial_id"], "status": trial["status"], "execution_status": trial.get("execution_status"),
+                "validity": trial.get("validity"), "repetition": trial.get("repetition"),
+                "load_profile": trial.get("load_profile"), "scheduling": trial.get("scheduling"),
+                "preparation": trial["metadata"].get("preparation"),
+                "graph_coverage": (trial.get("scheduling") or {}).get("graph_coverage", []),
+            }
+            prefix_cache = trial.get("diagnostics", {}).get("prefix_cache")
+            if prefix_cache is not None:
+                item["prefix_cache"] = prefix_cache
+            trials.append(item)
+        return {"evidence": measurements.get("evidence", {}), "trials": trials,
                 "capacity": [asdict(replace(row, definition=cast(Mapping[str, object] | None, thaw_snapshot(row.definition))))
                              for row in reader.sweep_records(run_id)]}
     if operation == "stages":

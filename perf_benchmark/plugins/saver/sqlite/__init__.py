@@ -391,9 +391,14 @@ class SQLiteResultReader:
                 row.pop("run_id", None)
         return {"total": total, "items": tuple(decoded)}
 
-    def trials(self, run_id: str) -> tuple[TrialRecord, ...]:
+    def trials(self, run_id: str, *, include_diagnostics: bool = False) -> tuple[TrialRecord, ...]:
+        diagnostics_column = ", d.value_json AS diagnostics_json" if include_diagnostics else ""
+        diagnostics_join = (
+            "LEFT JOIN measurements d ON d.run_id=t.run_id AND d.scope='trial' "
+            "AND d.scope_id=t.trial_id AND d.name='diagnostics'"
+        ) if include_diagnostics else ""
         rows = self._rows(
-            """
+            f"""
             SELECT t.trial_id,t.name,t.ordinal,t.status,t.error,t.started_at,t.finished_at,
                    t.parameters_json AS parameters,t.metadata_json AS metadata,
                    t.session_count,t.turn_count,
@@ -401,7 +406,9 @@ class SQLiteResultReader:
                    f.comparison_group_id,f.comparison_axis_name,
                    f.comparison_axis_value_json,f.comparison_axis_unit,
                    f.repetition_index,f.expected_repetitions,f.scheduling_json,f.validity_requirements_json,f.validity_json,f.execution_status
+                   {diagnostics_column}
             FROM trials t LEFT JOIN trial_facts f USING(trial_id)
+            {diagnostics_join}
             WHERE t.run_id=? ORDER BY t.ordinal
         """,
             [run_id],
@@ -458,6 +465,8 @@ class SQLiteResultReader:
                     ),
                 )
             )
+            if include_diagnostics and (diagnostics := row["diagnostics_json"]) is not None:
+                output[-1]["diagnostics"] = _json_object(diagnostics)
         return tuple(output)
 
     def run_ids(self) -> tuple[str, ...]:

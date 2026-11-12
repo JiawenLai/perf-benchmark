@@ -246,6 +246,7 @@ const reasons: Record<string, string> = {
   prefix_cache_counter_reset: "prefix cache 计数器回退",
   prefix_cache_hits_without_queries: "命中增加但查询没有增加",
   prefix_cache_counters_missing: "/metrics 中没有 vLLM prefix cache token 计数",
+  prefix_cache_partial_target_coverage: "部分采集目标缺少可用的前缀缓存计数",
   prefix_cache_observation_failed: "prefix cache 观测失败",
   prefix_cache_zero_queries: "查询 token 增量为 0，命中率无定义",
   prefix_cache_overall_window_only: "该指标只统计整个正式测量窗口",

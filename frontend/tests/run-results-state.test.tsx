@@ -512,4 +512,121 @@ describe("Run result loading and navigation", () => {
       });
     }
   });
+
+  it("shows prefix cache coverage and measured counters for the selected trial", async () => {
+    const prefixCache = {
+      source: "vllm_prometheus",
+      targets: [
+        {
+          name: "prefill-a",
+          local: {
+            reason: null,
+            series: [
+              {
+                model_name: "model-a",
+                engine: "0",
+                query_tokens: 80,
+                hit_tokens: 20,
+                hit_rate: 0.25,
+              },
+            ],
+          },
+          external: { reason: "prefix_cache_counters_missing", series: [] },
+        },
+        {
+          name: "prefill-b",
+          local: {
+            reason: null,
+            series: [
+              {
+                model_name: "model-b",
+                engine: "2",
+                query_tokens: 0,
+                hit_tokens: 0,
+                hit_rate: null,
+              },
+            ],
+          },
+          external: {
+            reason: null,
+            series: [
+              {
+                model_name: null,
+                engine: null,
+                query_tokens: 12,
+                hit_tokens: 6,
+                hit_rate: 0.5,
+              },
+            ],
+          },
+        },
+      ],
+      coverage: {
+        local: { observed: 2, expected: 2 },
+        external: { observed: 1, expected: 2 },
+      },
+    };
+    backend({
+      evidence: () =>
+        reply({
+          trials: [
+            { trial_id: "trial-1", prefix_cache: prefixCache },
+            { trial_id: "trial-2", prefix_cache: prefixCache },
+          ],
+        }),
+    });
+    page("/runs/run/results?result_view=details&trial=trial-1");
+    const details = (
+      await screen.findByText("查看测试条件与结果可信度")
+    ).closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+
+    const region = await screen.findByRole("region", {
+      name: "vLLM 前缀缓存观测",
+    });
+    expect(region).toHaveTextContent("trial-1");
+    expect(region).not.toHaveTextContent("trial-2");
+    expect(region).toHaveTextContent(/本地.*2\/2/);
+    expect(region).toHaveTextContent(/KV Connector.*1\/2/);
+    const table = within(region).getByRole("table");
+    const cells = (row: HTMLElement) =>
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent);
+    expect(
+      cells(within(table).getByRole("row", { name: /prefill-a.*model-a/ })),
+    ).toEqual(["prefill-a", "本地", "model-a", "0", "20", "80", "25%"]);
+    expect(
+      cells(
+        within(table).getByRole("row", { name: /prefill-b.*KV Connector/ }),
+      ),
+    ).toEqual(["prefill-b", "KV Connector", "—", "—", "6", "12", "50%"]);
+    expect(
+      within(table).getByRole("row", { name: /prefill-a.*KV Connector/ }),
+    ).toHaveTextContent("/metrics 中没有 vLLM prefix cache token 计数");
+    expect(
+      within(table).getByRole("row", { name: /prefill-b.*model-b/ }),
+    ).toHaveTextContent("查询 token 增量为 0，命中率无定义");
+  });
+
+  it("keeps legacy evidence readable when prefix cache diagnostics were not recorded", async () => {
+    backend({
+      evidence: () =>
+        reply({
+          trials: [{ trial_id: "trial-1", validation: "legacy-evidence" }],
+        }),
+    });
+    page("/runs/run/results?result_view=details");
+    const details = (
+      await screen.findByText("查看测试条件与结果可信度")
+    ).closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+
+    expect(await screen.findByText(/legacy-evidence/)).toBeVisible();
+    expect(
+      screen.queryByRole("region", { name: "vLLM 前缀缓存观测" }),
+    ).toBeNull();
+  });
 });
