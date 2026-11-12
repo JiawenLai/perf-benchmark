@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from perf_benchmark.plugins.metrics.standard import backend as module
-from perf_benchmark.plugins.metrics.standard.storage import _OCCUPANCY_SCHEMA, _arrow_table
+from perf_benchmark.plugins.metrics.standard.storage import TURN_SCHEMA, _arrow_table
 
 
 def test_open_initializes_ingestion_without_adding_facts(monkeypatch):
@@ -22,9 +22,10 @@ def test_open_initializes_ingestion_without_adding_facts(monkeypatch):
     backend = module.StandardMetricsBackend({}, seed=1)
     try:
         backend.open()
-        assert calls == [(0, _OCCUPANCY_SCHEMA)]
-        for table in ("turns", "attempts", "sessions", "itl", "occupancy"):
+        assert calls == [(0, TURN_SCHEMA)]
+        for table in ("turns", "attempts", "sessions", "itl"):
             assert backend.db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+        assert backend.occupancy.db.execute("SELECT count(*) FROM occupancy").fetchone() == (0,)
         assert all(not rows for rows in backend._pending.values())
         with pytest.raises(Exception, match="batch_facts"):
             backend.db.execute("SELECT * FROM batch_facts")
@@ -33,9 +34,9 @@ def test_open_initializes_ingestion_without_adding_facts(monkeypatch):
 
 
 def test_empty_arrow_table_preserves_schema():
-    table = _arrow_table([], _OCCUPANCY_SCHEMA)
+    table = _arrow_table([], TURN_SCHEMA)
     assert table.num_rows == 0
-    assert table.schema == _OCCUPANCY_SCHEMA
+    assert table.schema == TURN_SCHEMA
 
 
 @pytest.mark.asyncio

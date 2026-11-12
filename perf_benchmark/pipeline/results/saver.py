@@ -23,6 +23,7 @@ from perf_benchmark.pipeline.contracts.results import (ComputedResultBatch, Metr
     GroupedMetricRecord, MeasurementRecord, MetricWindowResultRecord, RunRecord,
     SessionResultRecord, TrialFactRecord, TrialResultRecord,)
 from perf_benchmark.pipeline.contracts.saver import SaverArtifact, SaverBackend, SaverPlugin
+from perf_benchmark.pipeline.contracts.response_quality import ResponseQualityFact
 
 
 def _freeze(value):
@@ -98,6 +99,12 @@ class SaverRuntime:
 
     async def write_run_measurement(self, name: str, value: object) -> None:
         self.writer.submit(MeasurementRecord(self.run.id, "run", self.run.id, name, _freeze(value)))
+
+    def write_quality(self, fact: ResponseQualityFact):
+        """Return a commit receipt without waiting on the request's critical path."""
+        if not isinstance(fact, ResponseQualityFact) or fact.identity.run_id != self.run.id:
+            raise ValueError("quality fact belongs to another Run")
+        return self.writer.submit_with_receipt(fact)
 
     def write_results(self, batch: ComputedResultBatch) -> None:
         self.writer.submit_many(batch.turns + batch.sessions + batch.attempts

@@ -382,8 +382,10 @@ class Run:
             failed, cancelled = first_errors.get("failed"), first_errors.get("cancelled")
             self.status = "failed" if failed else "cancelled" if cancelled else "succeeded"
             self.error = failed or cancelled
-        self.finished_at = now()
-        self.measurements.lifecycle.completed_ns = perf_counter_ns()
+        # Post-load cleanup may change terminal status, never the measured end.
+        if self.finished_at is None:
+            self.finished_at = now()
+            self.measurements.lifecycle.completed_ns = perf_counter_ns()
 
     def fail(self, error: str) -> None:
         self.finish()

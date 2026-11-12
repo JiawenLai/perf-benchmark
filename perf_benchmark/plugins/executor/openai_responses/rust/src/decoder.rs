@@ -16,6 +16,7 @@ pub fn create(_: &Command) -> Box<dyn Decoder> {
 }
 #[derive(Default)]
 struct Responses {
+    capture: Option<perf_rusthttp::quality::Capture>,
     done: bool,
     text: bool,
     tools: bool,
@@ -35,14 +36,75 @@ struct Part {
     #[serde(deserialize_with = "perf_rusthttp::null_default")]
     text: String,
 }
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Item {
-    #[serde(rename = "type")]
-    #[serde(deserialize_with = "perf_rusthttp::null_default")]
+#[derive(Default)]
+struct Item<'a> {
     kind: String,
-    #[serde(deserialize_with = "perf_rusthttp::null_default")]
     content: Vec<Part>,
+    role: Option<&'a serde_json::value::RawValue>,
+    capture_duplicates: bool,
+}
+#[derive(Deserialize)]
+#[serde(field_identifier)]
+enum ItemField {
+    #[serde(rename = "type")]
+    Kind,
+    #[serde(rename = "content")]
+    Content,
+    #[serde(rename = "role")]
+    Role,
+    #[serde(other)]
+    Ignore,
+}
+impl<'de: 'a, 'a> Deserialize<'de> for Item<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(value: D) -> Result<Self, D::Error> {
+        struct Fields;
+        impl<'de> serde::de::Visitor<'de> for Fields {
+            type Value = Item<'de>;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("response output item")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let (mut kind, mut content, mut role) = (None, None, None);
+                let (mut seen_role, mut capture_duplicates) = (false, false);
+                while let Some(key) = map.next_key::<ItemField>()? {
+                    match key {
+                        ItemField::Kind => {
+                            if kind.is_some() {
+                                return Err(serde::de::Error::duplicate_field("type"));
+                            }
+                            kind = Some(map.next_value::<Option<String>>()?.unwrap_or_default());
+                        }
+                        ItemField::Content => {
+                            if content.is_some() {
+                                return Err(serde::de::Error::duplicate_field("content"));
+                            }
+                            content =
+                                Some(map.next_value::<Option<Vec<Part>>>()?.unwrap_or_default());
+                        }
+                        ItemField::Role => capture_field(
+                            &mut map,
+                            &mut role,
+                            &mut seen_role,
+                            &mut capture_duplicates,
+                        )?,
+                        ItemField::Ignore => {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(Item {
+                    kind: kind.unwrap_or_default(),
+                    content: content.unwrap_or_default(),
+                    role,
+                    capture_duplicates,
+                })
+            }
+        }
+        value.deserialize_map(Fields)
+    }
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -89,11 +151,12 @@ fn error_report<'de, D: serde::Deserializer<'de>>(value: D) -> Result<ErrorRepor
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Response {
+struct Response<'a> {
     #[serde(deserialize_with = "perf_rusthttp::null_default")]
     status: String,
     #[serde(deserialize_with = "perf_rusthttp::null_default")]
-    output: Vec<Item>,
+    #[serde(borrow)]
+    output: Vec<Item<'a>>,
     #[serde(deserialize_with = "perf_rusthttp::null_default")]
     usage: Usage,
     #[serde(deserialize_with = "perf_rusthttp::null_default")]
@@ -101,18 +164,128 @@ struct Response {
     #[serde(deserialize_with = "error_report")]
     error: ErrorReport,
 }
-#[derive(Deserialize)]
-struct Event {
-    #[serde(rename = "type")]
-    #[serde(deserialize_with = "perf_rusthttp::null_default")]
+struct Event<'a> {
     kind: String,
     delta: Option<String>,
-    #[serde(default)]
-    #[serde(deserialize_with = "perf_rusthttp::null_default")]
-    response: Response,
+    text: Option<&'a serde_json::value::RawValue>,
+    output_index: Option<&'a serde_json::value::RawValue>,
+    content_index: Option<&'a serde_json::value::RawValue>,
+    response: Response<'a>,
+    capture_duplicates: bool,
+}
+#[derive(Deserialize)]
+#[serde(field_identifier)]
+enum EventField {
+    #[serde(rename = "type")]
+    Kind,
+    #[serde(rename = "delta")]
+    Delta,
+    #[serde(rename = "response")]
+    Response,
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "output_index")]
+    OutputIndex,
+    #[serde(rename = "content_index")]
+    ContentIndex,
+    #[serde(other)]
+    Ignore,
+}
+impl<'de> Deserialize<'de> for Event<'de> {
+    fn deserialize<D: serde::Deserializer<'de>>(value: D) -> Result<Self, D::Error> {
+        struct Fields;
+        impl<'de> serde::de::Visitor<'de> for Fields {
+            type Value = Event<'de>;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("response event")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let (mut kind, mut delta, mut response) = (None, None, None);
+                let (mut text, mut output_index, mut content_index) = (None, None, None);
+                let mut seen = [false; 3];
+                let mut capture_duplicates = false;
+                while let Some(key) = map.next_key::<EventField>()? {
+                    match key {
+                        EventField::Kind => {
+                            if kind.is_some() {
+                                return Err(serde::de::Error::duplicate_field("type"));
+                            }
+                            kind = Some(map.next_value::<Option<String>>()?.unwrap_or_default());
+                        }
+                        EventField::Delta => {
+                            if delta.is_some() {
+                                return Err(serde::de::Error::duplicate_field("delta"));
+                            }
+                            delta = Some(map.next_value::<Option<String>>()?);
+                        }
+                        EventField::Response => {
+                            if response.is_some() {
+                                return Err(serde::de::Error::duplicate_field("response"));
+                            }
+                            response = Some(
+                                map.next_value::<Option<Response<'de>>>()?
+                                    .unwrap_or_default(),
+                            );
+                        }
+                        EventField::Text => capture_field(
+                            &mut map,
+                            &mut text,
+                            &mut seen[0],
+                            &mut capture_duplicates,
+                        )?,
+                        EventField::OutputIndex => capture_field(
+                            &mut map,
+                            &mut output_index,
+                            &mut seen[1],
+                            &mut capture_duplicates,
+                        )?,
+                        EventField::ContentIndex => capture_field(
+                            &mut map,
+                            &mut content_index,
+                            &mut seen[2],
+                            &mut capture_duplicates,
+                        )?,
+                        EventField::Ignore => {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(Event {
+                    kind: kind.ok_or_else(|| serde::de::Error::missing_field("type"))?,
+                    delta: delta.unwrap_or_default(),
+                    response: response.unwrap_or_default(),
+                    text,
+                    output_index,
+                    content_index,
+                    capture_duplicates,
+                })
+            }
+        }
+        value.deserialize_map(Fields)
+    }
+}
+// Repeated capture-only fields were ignored by the formal decoder before capture
+// existed. Consume borrowed values, keep formal parsing unchanged, fail capture closed.
+fn capture_field<'de, M: serde::de::MapAccess<'de>>(
+    map: &mut M,
+    target: &mut Option<&'de serde_json::value::RawValue>,
+    seen: &mut bool,
+    duplicate: &mut bool,
+) -> Result<(), M::Error> {
+    let value = map.next_value::<Option<&'de serde_json::value::RawValue>>()?;
+    if *seen {
+        *duplicate = true;
+    } else {
+        *target = value;
+        *seen = true;
+    }
+    Ok(())
 }
 impl Responses {
-    fn absorb_response_facts(&mut self, v: &Response) -> Result<(), DecodeError> {
+    fn absorb_response_facts(&mut self, v: &Response<'_>) -> Result<(), DecodeError> {
         self.finish.clone_from(&v.status);
         self.incomplete_reason
             .clone_from(&v.incomplete_details.reason);
@@ -135,11 +308,38 @@ impl Responses {
     }
     fn response(
         &mut self,
-        v: Response,
+        v: Response<'_>,
         stream: bool,
         omitted_error_budget: bool,
     ) -> Result<(), DecodeError> {
         self.absorb_response_facts(&v)?;
+        if let Some(capture) = &mut self.capture {
+            if v.output
+                .iter()
+                .filter(|item| item.kind == "message")
+                .count()
+                > 1
+            {
+                capture.reject("multiple_candidates");
+            }
+            if v.output.iter().any(|item| {
+                item.kind == "message"
+                    && (item.capture_duplicates
+                        || item.role.is_some_and(|role| {
+                            !perf_rusthttp::quality::json_text_equals(role, "assistant")
+                        }))
+            }) {
+                capture.reject("ambiguous_answer");
+            }
+            capture.snapshot(
+                v.output
+                    .iter()
+                    .filter(|item| item.kind == "message")
+                    .flat_map(|item| item.content.iter())
+                    .filter(|part| part.kind == "output_text")
+                    .map(|part| part.text.as_str()),
+            );
+        }
         for item in v.output {
             match item.kind.as_str() {
                 "message" => {
@@ -181,16 +381,32 @@ impl Responses {
     }
 }
 impl Decoder for Responses {
+    fn enable_capture(&mut self, budget: perf_rusthttp::quality::QualityBudget) {
+        self.capture = Some(perf_rusthttp::quality::Capture::new(budget));
+    }
+    fn take_capture(&mut self) -> Option<perf_rusthttp::quality::Capture> {
+        self.capture.take()
+    }
     fn feed(&mut self, data: &[u8], stream: bool) -> Result<DecodedFrame, DecodeError> {
         if !stream {
             let v = serde_json::from_slice(data)?;
             self.response(v, false, false)?;
             return Ok(frame(0, 0, true));
         }
-        let v: Event = serde_json::from_slice(data)?;
+        let v: Event<'_> = serde_json::from_slice(data)?;
+        if v.capture_duplicates {
+            if let Some(capture) = &mut self.capture {
+                capture.reject("ambiguous_answer");
+            }
+        }
         match v.kind.as_str() {
             "response.output_text.delta" => {
                 let delta = v.delta.ok_or(DecodeError::Protocol)?;
+                if let Some(capture) = &mut self.capture {
+                    if let Some(index) = capture_part(capture, v.output_index, v.content_index) {
+                        capture.part_delta(index, &delta);
+                    }
+                }
                 let chars = delta.chars().count() as i64;
                 self.chars += chars;
                 // An output_text delta is content even when the string is empty.
@@ -229,6 +445,16 @@ impl Decoder for Responses {
                 self.response(v.response, true, vllm_budget)?;
                 Ok(frame(0, 0, true))
             }
+            "response.output_text.done" => {
+                if let Some(capture) = &mut self.capture {
+                    if let Some(index) = capture_part(capture, v.output_index, v.content_index) {
+                        if let Some(text) = v.text {
+                            capture.part_snapshot(index, text);
+                        }
+                    }
+                }
+                Ok(frame(0, 0, false))
+            }
             "response.created"
             | "response.queued"
             | "response.in_progress"
@@ -236,7 +462,6 @@ impl Decoder for Responses {
             | "response.output_item.done"
             | "response.content_part.added"
             | "response.content_part.done"
-            | "response.output_text.done"
             | "response.function_call_arguments.done"
             | "response.refusal.done"
             | "response.reasoning_part.added"
@@ -272,5 +497,28 @@ impl Decoder for Responses {
                 None
             },
         )
+    }
+}
+
+// These fields belong only to optional capture. Their types must never alter
+// the formal decoder result, including when a provider sends unknown extensions.
+fn capture_part(
+    capture: &mut perf_rusthttp::quality::Capture,
+    output: Option<&serde_json::value::RawValue>,
+    content: Option<&serde_json::value::RawValue>,
+) -> Option<i64> {
+    let index = |raw: Option<&serde_json::value::RawValue>| match raw {
+        None => Some(0),
+        Some(raw) => raw.get().parse::<i64>().ok().filter(|value| *value >= 0),
+    };
+    match (index(output), index(content)) {
+        (Some(output), Some(content)) => {
+            capture.candidate(output);
+            Some(content)
+        }
+        _ => {
+            capture.reject("ambiguous_answer");
+            None
+        }
     }
 }

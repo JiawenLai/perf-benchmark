@@ -12,6 +12,7 @@ from perf_benchmark.core.models import (MetricWindowMeasurement, ResponseMode,)
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.results.measurement import LoadStartedFact
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord
+from perf_benchmark.pipeline.contracts.response_quality import ResponseQualityFact, QualitySummary
 
 
 class RunSummary(TypedDict):
@@ -200,8 +201,17 @@ class ResultReader(Protocol):
 
     def grouped_metrics(self, run_id: str, trial_id: str) -> tuple[GroupedMetricRecord, ...]: ...
 
+    def quality_page(self, run_id: str, *, trial_id: str | None = None,
+                     turn_id: str | None = None, attempt_no: int | None = None,
+                     checker_id: str | None = None, status: str | None = None,
+                     offset: int = 0, limit: int = 50) -> RecordPage: ...
+
+    def quality_summary(self, run_id: str, *, trial_id: str | None = None,
+                        ) -> tuple[QualitySummary, ...]: ...
+
     def metric_series(self, run_id: str, *, trial_id: str | None, metric: str,
-                      start_ns: int, end_ns: int, limit: int = 10000) -> RecordPage: ...
+                      start_ns: int, end_ns: int, statistics: Collection[str] | None = None,
+                      limit: int = 10000) -> RecordPage: ...
 
     def sweep_records(self, run_id: str) -> tuple[SweepRecord, ...]: ...
 
@@ -369,7 +379,7 @@ class MetricWindowResultRecord(MetricWindowMeasurement):
 
 ResultRecord: TypeAlias = (SweepRecord | RunRecord | TrialResultRecord | TrialFactRecord
     | SessionResultRecord | TurnResultRecord | AttemptResultRecord | MeasurementRecord
-    | MetricWindowResultRecord | MetricPoint | GroupedMetricRecord)
+    | MetricWindowResultRecord | MetricPoint | GroupedMetricRecord | ResponseQualityFact)
 
 
 @dataclass(frozen=True, slots=True)

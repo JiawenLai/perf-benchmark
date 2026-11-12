@@ -2,6 +2,7 @@ pub mod binding;
 mod body;
 pub mod http;
 pub mod json;
+pub mod quality;
 pub mod sse;
 mod transport;
 pub mod types;
@@ -44,6 +45,10 @@ pub struct DecodedFrame {
     pub completed: bool,
 }
 pub trait Decoder: Send {
+    fn enable_capture(&mut self, _budget: quality::QualityBudget) {}
+    fn take_capture(&mut self) -> Option<quality::Capture> {
+        None
+    }
     fn feed(&mut self, data: &[u8], streaming: bool) -> Result<DecodedFrame, DecodeError>;
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>);
 }

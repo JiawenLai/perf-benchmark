@@ -167,11 +167,13 @@ function StatisticsSelect({
   onChange,
   label,
   scalar = false,
+  hmAllowed = false,
 }: {
   value: string;
   onChange: (statistics: string) => void;
   label: string;
   scalar?: boolean;
+  hmAllowed?: boolean;
 }) {
   return (
     <select
@@ -182,7 +184,7 @@ function StatisticsSelect({
     >
       {scalar && <option value="value">数值</option>}
       {!scalar &&
-        !["am,p99", "am,p50,p90,p95,p99", "am", "p90", "p99"].includes(
+        !["am,p99", "am,p50,p90,p95,p99", "am", "p90", "p99", "hm"].includes(
           value,
         ) && (
           <option value={value}>
@@ -194,6 +196,7 @@ function StatisticsSelect({
       <option value="am">Mean</option>
       <option value="p90">P90</option>
       <option value="p99">P99</option>
+      {hmAllowed && <option value="hm">HM（调和平均）</option>}
     </select>
   );
 }
@@ -215,6 +218,27 @@ function briefStatistic(value: string) {
     : /^p\d+$/.test(value)
       ? value.toUpperCase()
       : statisticLabel(value);
+}
+
+function displayValueText(row: Row) {
+  const raw = row.value_text;
+  if (typeof raw !== "string" || row.availability !== "available")
+    return undefined;
+  const places = row.unit === "s" ? 3 : row.unit === "ratio" ? 2 : 0;
+  if (!places) return raw;
+  // Shift the persisted decimal so converting units cannot round its digits.
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(raw);
+  if (!match) return undefined;
+  const [, sign, whole, fraction = "", exponent] = match;
+  if (exponent !== undefined) {
+    const power = Number(exponent) + places;
+    return raw.split(/e/i)[0] + (power === 0 ? "" : `e${power}`);
+  }
+  const digits = (whole + fraction).padEnd(whole.length + places, "0");
+  const split = whole.length + places;
+  const integer = digits.slice(0, split).replace(/^0+(?=\d)/, "");
+  const decimal = digits.slice(split);
+  return sign + integer + (decimal ? `.${decimal}` : "");
 }
 
 function MetricPanel({
@@ -254,7 +278,15 @@ function MetricPanel({
     return () => observer.disconnect();
   }, []);
   const scalar = scalarSeries.has(metric);
-  const statistic = scalar ? "value" : statistics;
+  const hmAllowed =
+    metric === "prefill_throughput" || metric === "decode_throughput";
+  const selectedStatistics = hmAllowed
+    ? statistics
+    : statistics
+        .split(",")
+        .filter((name) => name !== "hm")
+        .join(",") || "am";
+  const statistic = scalar ? "value" : selectedStatistics;
   const result = useRead(
     visible
       ? path(id, "series", {
@@ -272,6 +304,7 @@ function MetricPanel({
       (result.data?.items ?? []).map((row) => ({
         ...row,
         value: displayValue(row),
+        value_text: displayValueText(row),
         unit: displayUnit(row),
       })),
     [result.data?.items],
@@ -328,9 +361,10 @@ function MetricPanel({
             统计
             <StatisticsSelect
               label="分布曲线"
-              value={statistics}
+              value={statistic}
               onChange={onStatistics}
               scalar={scalar}
+              hmAllowed={hmAllowed}
             />
           </label>
         )}
@@ -534,6 +568,7 @@ export function SceneMonitoring({
             label="监控分布曲线"
             value={statistics}
             onChange={setStatistics}
+            hmAllowed
           />
         </label>
         <span>10 秒桶 · 框选联动时段</span>

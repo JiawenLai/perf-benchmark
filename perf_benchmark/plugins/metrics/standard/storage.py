@@ -150,14 +150,6 @@ _SESSION_SCHEMA = pa.schema(
         ("completed_turns", pa.int64()),
     ]
 )
-_OCCUPANCY_SCHEMA = pa.schema(
-    [
-        ("trial_id", pa.string()),
-        ("kind", pa.string()),
-        ("at_ns", pa.int64()),
-        ("value", pa.int64()),
-    ]
-)
 
 
 def _duckdb_connection(settings: Mapping, temporary: str) -> duckdb.DuckDBPyConnection:

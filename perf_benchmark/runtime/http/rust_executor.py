@@ -12,9 +12,10 @@ from perf_benchmark.runtime.http.request import RequestRuntime
 
 
 class RustHttpExecutorRuntime(RequestRuntime):
-    def __init__(self, plugin, settings, cancellation, protocol: str):
+    def __init__(self, plugin, settings, cancellation, protocol: str, quality_capture=None):
         super().__init__(plugin, settings, cancellation)
         self.protocol = protocol
+        self.quality_capture = quality_capture
         self.cancellation = cancellation
         self.native = None
         self._background = set()
@@ -31,10 +32,18 @@ class RustHttpExecutorRuntime(RequestRuntime):
             at = _native.now()
             if not before <= at <= perf_counter_ns():
                 raise RuntimeError("Rust and Python do not share the same monotonic clock")
-        self.native = _native.create_trial(self.protocol)
+        self.native = (_native.create_trial(self.protocol) if self.quality_capture is None
+            else _native.create_trial(self.protocol, quality_budget=self.quality_capture.native_budget))
 
     async def _prepare(self, value, spec):
         from perf_benchmark import _native
+        if self.quality_capture is not None and self.protocol in {
+            "openai-chat", "openai-completions", "openai-responses",
+        }:
+            if spec.parameters.get("n", 1) != 1:
+                raise ValueError("quality capture requires a single candidate")
+            with value.payloads.view(value.turn.request_payload_ref) as payload:
+                await asyncio.to_thread(_native.validate_single_candidate, self.protocol, payload)
         prepared = await super()._prepare(value, spec)
         try:
             prepared.native_body = _native.PreparedBody(prepared.body.segments, prepared.body.content_length)
@@ -114,6 +123,14 @@ class RustHttpExecutorRuntime(RequestRuntime):
                 result.trigger_ns, result.decision_ns = signal.trigger_ns, signal.decision_ns
                 result.status = "failed" if signal.action == "fail" else "cancelled"
                 result.retryable = signal.action == "fail" and result.recoverable
+            if self.quality_capture is not None:
+                self.quality_capture.offer(
+                    self.settings["_trial_id"], prepared.input.session.id, result.turn_id,
+                    result.attempt, handle=value.quality_body,
+                    complete=value.quality_complete is True,
+                    reason=value.quality_reason or ("no_text" if value.quality_complete is None else None),
+                )
+                result.quality_captured = True
             return result
         except Exception:
             # Settlement is what drops active_count. Join it before the failure

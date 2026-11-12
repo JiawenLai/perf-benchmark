@@ -499,11 +499,19 @@ async def run_workload(execution: TrialExecution, strategy: StandardTurnStrategy
     for guard in guards:
         guard.add_done_callback(interrupt_producer)
     tasks = [producer]
-    workers: list[asyncio.Task] = []
+    workers: set[asyncio.Task] = set()
+    session_failure: asyncio.Future[BaseException] = asyncio.get_running_loop().create_future()
     failure: BaseException | None = None
     joined = None
     try:
         if active_limit is None:
+
+            def observe_session(task: asyncio.Task) -> None:
+                workers.discard(task)
+                if not task.cancelled():
+                    error = task.exception()
+                    if error is not None and not session_failure.done():
+                        session_failure.set_result(error)
 
             async def dispatch() -> None:
                 while True:
@@ -513,7 +521,9 @@ async def run_workload(execution: TrialExecution, strategy: StandardTurnStrategy
                     if item is stop:
                         break
                     session, admission = item
-                    workers.append(asyncio.create_task(run_one(session, admission)))
+                    task = asyncio.create_task(run_one(session, admission))
+                    workers.add(task)
+                    task.add_done_callback(observe_session)
                 if workers:
                     await asyncio.gather(*workers)
 
@@ -522,7 +532,13 @@ async def run_workload(execution: TrialExecution, strategy: StandardTurnStrategy
             tasks.extend(asyncio.create_task(worker(index)) for index in range(active_limit))
         joined = asyncio.gather(*tasks)
         # Observe caller cancellation before forwarding it into slow child cleanup.
-        await asyncio.shield(joined)
+        if active_limit is None:
+            completed, _ = await asyncio.wait((joined, session_failure), return_when=asyncio.FIRST_COMPLETED)
+            if session_failure in completed:
+                raise session_failure.result()
+            await joined
+        else:
+            await asyncio.shield(joined)
     except BaseException as exc:
         failure = exc
         if producer_done_ns is None and stop_requested_ns is None:

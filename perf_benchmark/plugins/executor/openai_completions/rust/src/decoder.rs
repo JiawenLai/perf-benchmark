@@ -17,6 +17,7 @@ pub fn create(cmd: &Command) -> Box<dyn Decoder> {
 }
 #[derive(Default)]
 struct Completion {
+    capture: Option<perf_rusthttp::quality::Capture>,
     expected: i64,
     done: bool,
     seen: bool,
@@ -69,12 +70,32 @@ fn metric_ms_bits(value: Option<&Value>) -> Option<i64> {
     Some(ms.to_bits() as i64)
 }
 impl Decoder for Completion {
+    fn enable_capture(&mut self, budget: perf_rusthttp::quality::QualityBudget) {
+        self.capture = Some(perf_rusthttp::quality::Capture::new(budget));
+    }
+    fn take_capture(&mut self) -> Option<perf_rusthttp::quality::Capture> {
+        self.capture.take()
+    }
     fn feed(&mut self, data: &[u8], streaming: bool) -> Result<DecodedFrame, DecodeError> {
         if streaming && data == b"[DONE]" {
             self.done = true;
             return Ok(frame(0, 0, true));
         }
         let v: Response = serde_json::from_slice(data)?;
+        if let Some(capture) = &mut self.capture {
+            if v.choices.len() > 1 {
+                capture.reject("multiple_candidates");
+            }
+            for choice in &v.choices {
+                capture.candidate(choice.index);
+                if choice.index != 0 {
+                    capture.reject("multiple_candidates");
+                }
+                if let Some(answer) = &choice.text {
+                    capture.delta(answer);
+                }
+            }
+        }
         if v.error || v.choices.len() > 1 || (!streaming && v.choices.len() != 1) {
             return Err(DecodeError::Protocol);
         }

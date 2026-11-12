@@ -143,6 +143,55 @@ def test_protocol_estimate_is_not_server_acceptance_and_has_distribution_counts(
         backend.close()
 
 
+def test_timeline_harmonic_throughput_uses_observed_samples_and_backfills_start_bucket():
+    backend = StandardMetricsBackend({}, seed=0)
+    backend.open()
+    try:
+        second = 1_000_000_000
+        fast = replace(fact("fast", completion=101), request_ns=second,
+                       first_ns=2 * second, last_ns=3 * second, response_completed_ns=3 * second)
+        missing = replace(fast, id="missing", usage={})
+        backend.consume((missing,))
+        empty, = backend.timeline.emit(backend, force=True)
+        unobserved = next(p for p in empty.points if (p.metric, p.statistic) == ("decode_throughput", "hm"))
+        assert unobserved.value is None
+        assert unobserved.unavailable_reason == "usage_not_reported"
+
+        backend.consume((fast,))
+        initial, = backend.timeline.emit(backend, force=True)
+        first_hm = next(p for p in initial.points if (p.metric, p.statistic) == ("decode_throughput", "hm"))
+        assert first_hm.value == 100
+        slow = replace(fast, id="slow", last_ns=12 * second, response_completed_ns=12 * second)
+        backend.consume((slow,))
+        updated, completed_later = backend.timeline.emit(backend, force=True)
+        assert updated.window == initial.window
+        assert completed_later.window.start_ns == 10 * second
+        decode = {p.statistic: p for p in updated.points if p.metric == "decode_throughput"}
+        assert decode["am"].value == 55
+        hm = decode["hm"]
+        assert hm.value == pytest.approx(200 / 11)
+        assert (hm.valid_sample_count, hm.expected_sample_count, hm.missing_sample_count) == (2, 3, 1)
+        assert {p.metric for p in updated.points if p.statistic == "hm"} == {
+            "prefill_throughput", "decode_throughput",
+        }
+    finally:
+        backend.close()
+
+
+def test_timeline_harmonic_prefill_preserves_non_positive_availability():
+    backend = StandardMetricsBackend({}, seed=0)
+    backend.open()
+    try:
+        backend.consume((fact("positive"), fact("zero", prompt=0)))
+        series, = backend.timeline.emit(backend, force=True)
+        hm = next(p for p in series.points if (p.metric, p.statistic) == ("prefill_throughput", "hm"))
+        assert hm.value is None
+        assert hm.unavailable_reason == "non_positive_samples"
+        assert hm.valid_sample_count == 2
+    finally:
+        backend.close()
+
+
 @pytest.mark.parametrize("mode,completion", [("stream", 4), ("non_stream", 4), ("stream", None)])
 def test_selected_distribution_statistics_equal_full_calculation(mode, completion):
     from perf_benchmark.plugins.metrics.standard.timeline import STATISTICS

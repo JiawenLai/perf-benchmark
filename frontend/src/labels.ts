@@ -156,6 +156,7 @@ const statistics: Record<string, string> = {
   value: "数值",
   mean: "平均值",
   am: "算术平均值",
+  hm: "调和平均值（HM）",
   tm: "截尾平均值",
   twm: "时间加权平均值",
   min: "最小值",

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import CopyButton from "../CopyButton";
+import { QualityTurnView } from "../ResponseQuality";
 import TaskNavigation from "../TaskNavigation";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -94,6 +95,7 @@ function Detail({
   params,
   update,
   settings,
+  qualityEnabled,
   trace,
   changeTrace,
   onClose,
@@ -103,6 +105,7 @@ function Detail({
   params: URLSearchParams;
   update: (key: string, value: string) => void;
   settings?: Settings;
+  qualityEnabled: boolean;
   trace: TraceSelection | null;
   changeTrace: (trace: TraceSelection | null) => void;
   onClose: () => void;
@@ -254,6 +257,7 @@ function Detail({
             </>
           )}
           <h3>全部执行记录</h3>
+          <QualityTurnView id={id} turn={turn} enabled={qualityEnabled} />
           <p className="muted">
             重试时，一个请求会有多条执行记录。重试等待时间可能依赖上一页的记录，
             缺少信息时会显示对应状态。首个输出耗时是客户端观测值，不等同于服务端处理输入的耗时。
@@ -530,6 +534,9 @@ export default function Requests({ settings }: { settings?: Settings }) {
           params={params}
           update={change}
           settings={settings}
+          qualityEnabled={
+            run.data?.items?.[0]?.response_quality_enabled === true
+          }
           trace={trace}
           changeTrace={(next) =>
             setTraceSelection(

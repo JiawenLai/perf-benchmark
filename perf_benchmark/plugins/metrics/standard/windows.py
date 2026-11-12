@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Iterable
 import math
 from perf_benchmark.pipeline.contracts.facts import RampHoldPlan, TrialSchedulingFact
 
@@ -40,7 +41,7 @@ class MeasurementWindow:
 
 def measurement_windows(
     bounds: tuple[int | None, int | None],
-    occupancy_rows: list[tuple[int, int]],
+    occupancy_rows: Iterable[tuple[int, int]],
     target_concurrency: int | None,
     *,
     min_ratio: float,
@@ -132,7 +133,7 @@ def hold_window(load: RampHoldPlan | None, scheduling: TrialSchedulingFact | Non
 def _steady_window(
     start_ns: int,
     end_ns: int,
-    rows: list[tuple[int, int]],
+    rows: Iterable[tuple[int, int]],
     target: int,
     *,
     min_ratio: float,

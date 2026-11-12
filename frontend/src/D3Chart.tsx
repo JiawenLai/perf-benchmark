@@ -99,9 +99,10 @@ function ChartCanvas({
     bottom = 52;
   const w = Math.max(100, width - left - right),
     h = Math.max(60, height - top - bottom);
-  const categories = [
-    ...new Set(all.filter((p) => p.x !== null).map((p) => String(p.x))),
-  ];
+  const categories =
+    xType === "category"
+      ? [...new Set(all.filter((p) => p.x !== null).map((p) => String(p.x)))]
+      : [];
   const full = numericDomain(
     all.map((p) => p.x).filter((x): x is number => typeof x === "number"),
     xType === "time",
@@ -120,7 +121,10 @@ function ChartCanvas({
     ? [...totals.values()]
     : all.filter(pointAvailable).map((p) => p.y!);
   const y = scaleLinear()
-    .domain([Math.min(0, ...ys), Math.max(0, ...ys) || 1])
+    .domain([
+      ys.reduce((min, value) => Math.min(min, value), 0),
+      ys.reduce((max, value) => Math.max(max, value), 0) || 1,
+    ])
     .nice(4)
     .range([h, 0]);
   const xTicks =
@@ -498,6 +502,17 @@ function ChartCanvas({
                   .defined(pointAvailable)
                   .x(x)
                   .y((p) => y(p.y!));
+                const markers = s.points.filter(
+                  (p, j) =>
+                    pointAvailable(p) &&
+                    ((s.kind ?? "line") !== "line" ||
+                      s.points.length <= 150 ||
+                      j === 0 ||
+                      j === s.points.length - 1 ||
+                      !pointAvailable(s.points[j - 1]) ||
+                      !pointAvailable(s.points[j + 1]) ||
+                      !!(selected && selected === p.id)),
+                );
                 return (
                   <g key={s.id} data-series={s.id}>
                     {(s.kind ?? "line") === "line" && (
@@ -510,7 +525,7 @@ function ChartCanvas({
                         strokeDasharray={s.dashed ? "5 4" : undefined}
                       />
                     )}
-                    {s.points.filter(pointAvailable).map((p, j) => {
+                    {markers.map((p, j) => {
                       if (s.kind === "bar") {
                         const key = String(p.x),
                           base = stacked ? (sums.get(key) ?? 0) : 0;
@@ -649,7 +664,7 @@ function ChartCanvas({
                   {p.label && ` · ${p.label}`}
                 </span>
                 <b>
-                  {p.y === null ? "不可用" : num(p.y)}{" "}
+                  {p.y === null ? "不可用" : (p.valueText ?? num(p.y))}{" "}
                   {p.y === null ? "" : yLabel}
                 </b>
                 {onSelect && p.id && (

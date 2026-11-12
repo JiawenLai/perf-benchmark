@@ -1,0 +1,71 @@
+# 启动 mock：uv run python examples/scenarios/mock_server.py
+# 执行：uv run perf-benchmark run examples/response-quality.yaml
+# 默认关闭；改 enabled: true 才创建规则检查子进程。
+# 每次运行换一个结果路径；mock 不代表真实模型性能。
+name: response-quality
+seed: 42
+response_quality:
+  enabled: false
+  rules:
+    enabled: true
+    repeat_min_chars: 32
+    repeat_count: 4
+    allowed_scripts: []
+  judge:
+    enabled: false
+    # 开启时还必须设置 endpoint、model、timeout_seconds；可选 api_key_env。
+    # endpoint: http://judge-host:9000/v1/chat/completions
+    # model: your-judge-model
+    # timeout_seconds: 30
+    # api_key_env: QUALITY_JUDGE_API_KEY
+    # enable_thinking: false  # 可选 bool；默认省略，不改变模型模板默认行为。
+  max_response_bytes: 1048576
+  memory_bytes: 16777216
+  spool_bytes: 268435456
+  spool_files: 1024
+  pending_responses: 128
+  worker_memory_bytes: 67633152
+  worker_concurrency: 2
+  queue_timeout_seconds: 60
+  drain_timeout_seconds: 120
+  spool_directory: debug/response-quality-spool
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: data/dataset-headers.jsonl
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: openai-messages
+    settings: {}
+  selector:
+    plugin: all
+    settings: {}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:18080
+      model: mock-model
+      stream: true
+      timeout_seconds: 60
+      max_tokens: 16
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 2
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/results/response-quality-001.db
+  exporter:
+    plugins:
+      - plugin: html
+        settings:
+          output: debug/results/response-quality-001.html
+observation:
+  enabled: false

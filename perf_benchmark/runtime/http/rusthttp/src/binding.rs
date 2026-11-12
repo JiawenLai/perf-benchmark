@@ -50,6 +50,7 @@ struct Trial {
     state: Mutex<State>,
     changed: Notify,
     factory: Factory,
+    quality_budget: Option<crate::quality::QualityBudget>,
 }
 impl Trial {
     fn stop(&self) {
@@ -88,7 +89,7 @@ pub struct NativeTrial {
     inner: Arc<Trial>,
 }
 impl NativeTrial {
-    pub fn new(factory: Factory) -> Self {
+    pub fn new(factory: Factory, quality_budget: Option<crate::quality::QualityBudget>) -> Self {
         Self {
             inner: Arc::new(Trial {
                 http: Http::default(),
@@ -100,6 +101,7 @@ impl NativeTrial {
                 }),
                 changed: Notify::new(),
                 factory,
+                quality_budget,
             }),
         }
     }
@@ -178,7 +180,10 @@ impl NativeTrial {
         let request_segments = std::mem::take(&mut body.segments);
         let executing = inner.clone();
         let execution = network.spawn(async move {
-            let decoder = (executing.factory)(&command);
+            let mut decoder = (executing.factory)(&command);
+            if let Some(budget) = &executing.quality_budget {
+                decoder.enable_capture(budget.clone());
+            }
             executing
                 .http
                 .execute(
@@ -468,6 +473,14 @@ fn result_into_py(py: Python<'_>, value: Outcome) -> PyResult<Py<PyAny>> {
                 .map_err(|error| PyRuntimeError::new_err(error.to_string()))
         })
         .transpose()?;
+    let (quality_body, quality_complete, quality_reason) = match value.quality {
+        Some(capture) => (
+            capture.body.map(|body| Py::new(py, body)).transpose()?,
+            Some(capture.complete),
+            capture.reason,
+        ),
+        None => (None, None, None),
+    };
     let fields = vec![
         value.status.into_py_any(py)?,
         value.error.into_py_any(py)?,
@@ -495,6 +508,9 @@ fn result_into_py(py: Python<'_>, value: Outcome) -> PyResult<Py<PyAny>> {
         value.trigger_ns.into_py_any(py)?,
         value.decision_ns.into_py_any(py)?,
         value.applied_ns.into_py_any(py)?,
+        quality_body.into_py_any(py)?,
+        quality_complete.into_py_any(py)?,
+        quality_reason.into_py_any(py)?,
     ];
     class.call1(py, PyTuple::new(py, fields)?)
 }

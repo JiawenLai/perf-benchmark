@@ -23,6 +23,7 @@ from perf_benchmark.pipeline.contracts.results import (
     AttemptResultRecord, ComputedResultBatch, TurnResultRecord, GroupedMetricRecord, MetricPoint,
 )
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
+from perf_benchmark.pipeline.contracts.response_quality import QualityIdentity, ResponseQualityFact
 
 
 BASE = unix_ms("2020-01-01T23:59:58+00:00")
@@ -151,6 +152,50 @@ async def test_http_run_catalog_paging_interval_overlap_and_attempt_separation(s
         assert all(trials["items"][0][key] is None for key in (
             "load_profile", "resource_limits", "comparison", "repetition", "validity", "execution_status",
         ))
+
+
+async def test_response_quality_routes_keep_disabled_pending_and_partial_facts_distinct(store):
+    root, _, sink, run, trial = store
+    base = f"/api/runs/{run.id}"
+    async with TestClient(TestServer(create_app(root))) as client:
+        disabled = await (await client.get(base + "/response-quality")).json()
+        assert disabled == {"enabled": False, "phase": "disabled", "quality_state": {}, "items": [],
+                            "committed_only": True}
+        assert (await (await client.get(base)).json())["items"][0]["response_quality_enabled"] is False
+        await sink.write_run_measurement("response_quality", {"enabled": True, "checkers": [
+            {"checker_id": name, "checker_version": "v1", "config_fingerprint": "a" * 64}
+            for name in ("rules", "judge")]})
+        await sink.write_run_measurement("response_quality_state", {"phase": "collecting", "pending": 2,
+                                                                  "errors": 1})
+        await sink.flush()
+        pending = await (await client.get(base + "/response-quality")).json()
+        assert pending["enabled"] is True and pending["phase"] == "collecting"
+        assert pending["quality_state"]["pending"] == 2
+        assert [(row["expected_count"], row["recorded_count"], row["missing_count"])
+                for row in pending["items"]] == [(2, 0, 2), (2, 0, 2)]
+        def fact(checker, attempt_no, status, reason, checked):
+            return ResponseQualityFact(QualityIdentity(run.id, trial.id, "session", "turn-000", attempt_no),
+                checker, "v1", "a" * 64, status, False, 10, checked, (reason,), 1, 2)
+        for value in (fact("rules", 1, "inconclusive", "partial_response", 5),
+                      fact("rules", 2, "not_applicable", "no_text", 0),
+                      fact("judge", 1, "error", "judge_timeout", 0)):
+            await asyncio.wrap_future(sink.write_quality(value))
+        summary = await (await client.get(base + "/response-quality?trial=" + trial.id)).json()
+        rows = {row["checker_id"]: row for row in summary["items"]}
+        assert (rows["rules"]["expected_count"], rows["rules"]["recorded_count"],
+                rows["rules"]["inconclusive_count"], rows["rules"]["not_applicable_count"],
+                rows["rules"]["complete_count"]) == (2, 2, 1, 1, 0)
+        assert (rows["judge"]["error_count"], rows["judge"]["missing_count"]) == (1, 1)
+        assert isinstance(rows["rules"]["input_chars"], int)
+        details = await (await client.get(base + "/response-quality-details?turn_id=turn-000&page_size=2")).json()
+        assert details["total"] == 3 and len(details["items"]) == 2
+        assert details["pagination"] == [{"total": 3, "offset": 0, "page_size": 2}]
+        assert all(item["matched"] is True for item in details["items"])
+        selected = await (await client.get(base + "/response-quality-details?status=error&checker_id=judge")).json()
+        assert selected["total"] == 1 and selected["items"][0]["reason_codes"] == ["judge_timeout"]
+        for invalid in ("attempt_no=0", "page_size=1001", "status=passed", "extra=1"):
+            assert (await client.get(base + "/response-quality-details?" + invalid)).status == 400
+        assert (await client.get(base + "/response-quality?trial=absent")).status == 404
 
 
 async def test_run_catalog_groups_and_page_size_are_explicit_and_bounded(store):
@@ -690,7 +735,7 @@ async def test_metric_series_replacement_clock_range_and_empty_detail(store):
         assert second['items'][0]['end_time'] == first['items'][0]['end_time']
         assert second['items'][0]['value_text'] == '0.2'
         empty = await (await client.get(url.replace('statistics=am','statistics=p99'))).json()
-        assert empty['items'] == []
+        assert empty['items'] == [] and empty['total'] == 0
         for operation in ('turn','attempts'):
             result = await (await client.get(f'/api/runs/{run.id}/{operation}')).json()
             assert result['state'] == 'select_turn' and result['items'] == []
@@ -702,7 +747,85 @@ async def test_metric_series_replacement_clock_range_and_empty_detail(store):
     reader = SQLiteResultReader(path)
     assert reader.metric_series(run.id,trial_id=trial.id,metric='ttft',start_ns=MONO+10_000_000_000,end_ns=MONO+20_000_000_000)['total'] == 0
     with pytest.raises(ValueError,match='limit'):
-        reader.metric_series(run.id,trial_id=None,metric='ttft',start_ns=0,end_ns=MONO,limit=10001)
+        reader.metric_series(run.id,trial_id=None,metric='ttft',start_ns=0,end_ns=MONO,limit=80001)
+
+
+async def test_live_and_sealed_series_preserve_full_day_and_reject_selected_overflow(store):
+    from perf_benchmark.core.models import MetricWindowMeasurement
+    from perf_benchmark.pipeline.contracts.results import MetricSeries
+    from perf_benchmark.plugins.saver.sqlite.archive import archive_path
+
+    root, path, sink, run, trial = store
+    statistics = ('am', 'hm', 'p50', 'p90', 'p95', 'p99', 'min', 'max')
+    bucket_ns = 10_000_000_000
+    for first in range(0, 10001, 100):
+        buckets = []
+        for index in range(first, min(first + 100, 10001)):
+            start_ns = MONO + index * bucket_ns
+            name = f'timeline:{start_ns}'
+            window = MetricWindowMeasurement(name, start_ns, start_ns + bucket_ns, 10, 'available', None)
+            selected = statistics if index < 10000 else ('am',)
+            points = tuple(MetricPoint(
+                'trial', trial.id, name, 'decode_throughput', statistic,
+                None if index == 10 else 200 / 11 if statistic == 'hm' else 55., 'tok/s', 'fixture',
+                'unavailable' if index == 10 else 'available', 'missing_token_usage' if index == 10 else None,
+                'server_usage',
+            ) for statistic in (*selected, 'std'))
+            buckets.append(MetricSeries(trial.id, window, points))
+        sink.write_results(ComputedResultBatch(series=tuple(buckets)))
+        await sink.flush()
+
+    url = (f'/api/runs/{run.id}/series?metric=decode_throughput&trial={trial.id}'
+           f'&statistics={",".join(statistics)}')
+
+    async def query(client, state):
+        response = await client.get(f'{url}&from={BASE+1}&to={BASE+86400001}')
+        assert response.status == 200, await response.text()
+        day = await response.json()
+        assert day['total'] == len(day['items']) == 8641 * 8
+        assert day['truncated'] is False and day['bucket_seconds'] == 10
+        assert day['state'] == state
+        assert set(row['statistic'] for row in day['items']) == set(statistics)
+        assert day['items'][0]['time'] == BASE
+        assert day['items'][-1]['end_time'] == BASE + 86410000
+        hm = [row for row in day['items'] if row['statistic'] == 'hm']
+        assert hm[0]['value'] == hm[-1]['value'] == 200 / 11
+        missing = [row for row in day['items'] if row['availability'] == 'unavailable']
+        assert len(missing) == len(statistics)
+        assert all(row['time'] == BASE + 100_000 and row['value'] is None
+                   and row['unavailable_reason'] == 'missing_token_usage' for row in missing)
+        assert hm[10]['value_text'] == '不可用'
+        edge = await client.get(f'{url}&from={BASE+10000}&to={BASE+20000}')
+        assert edge.status == 200
+        bucket = (await edge.json())['items']
+        assert len(bucket) == len(statistics)
+        assert {(row['time'], row['end_time']) for row in bucket} == {(BASE+10000, BASE+20000)}
+        limit_end = BASE + 100_000_000
+        at_limit = await client.get(f'{url}&from={BASE+1}&to={limit_end}')
+        assert at_limit.status == 200, await at_limit.text()
+        limit_result = await at_limit.json()
+        assert limit_result['total'] == len(limit_result['items']) == 80_000
+        assert limit_result['truncated'] is False and limit_result['state'] == state
+        assert set(row['statistic'] for row in limit_result['items']) == set(statistics)
+        assert limit_result['items'][0]['time'] == BASE
+        assert limit_result['items'][-1]['end_time'] == limit_end
+        response = await client.get(f'{url}&from={BASE+1}&to={limit_end+1}')
+        assert response.status == 400
+        assert '80000 metric points' in await response.text()
+        assert {row.pop('state') for row in day['items']} == {state}
+        return day['items']
+
+    async with TestClient(TestServer(create_app(root))) as client:
+        live = await query(client, 'in_progress')
+    run.status = 'succeeded'
+    run.finished_at = iso(BASE + 100010000)
+    await sink.finalize(run)
+    await sink.close()
+    assert (archive_path(path) / 'summary' / 'metric_points.parquet').is_file()
+    path.unlink()  # The new service can discover only the sealed artifact.
+    async with TestClient(TestServer(create_app(root))) as client:
+        sealed = await query(client, 'final')
+    assert sealed == live
 
 
 async def test_stage_timings_are_committed_whole_run_facts_without_trace(store):

@@ -1,5 +1,11 @@
 # 离线请求分析与外部证据
 
+## 回答质量与请求事实
+
+回答质量是可选的独立检查。主开关关闭时没有质量事实，不能将空结果解释为全部通过。开启后每个已提交 Attempt 对每个启用检查器产生预期项；正式质量事实保留 `pass`、`fail`、`inconclusive`、`not_applicable`、`error`、完整性、固定原因码与已检查字符数。未提交检查事实显示为 missing；无法与已提交 Attempt 匹配的事实显示为 unmatched。重试的 Attempt 分别计数，不以最终 Turn 隐藏失败或取消的执行。`no_text`、部分回答、捕获或 judge 错误都保留对应的不适用、无法判定或错误状态。
+
+请求详情的质量区通过 Results 服务读取独立分页事实，不读取或保存回答正文。HTTP 请求成功率、场景判定与质量检查状态独立；质量不通过不改写请求事实或 TTFT、ITL、TPOT、E2E 公式。质量摘要可长期读取，逐 Attempt 明细遵守现有七天请求明细保留期。接口与 Grafana 查询见[Grafana 指标访问](grafana-metric-access.md#回答质量独立于性能指标目录)。
+
 此入口回答“哪些请求慢、有什么共同特征、同期可以核对什么证据”。它不自动判定根因，
 不需要 Trace 采样、Grafana、GPU 或引擎内部 Span。SQLite 是正式结果的唯一持久化来源。
 报告中的正式分位数来自 SQLite。`grafana_url` 只增加可选诊断跳转；Grafana 面板上的 `histogram_quantile` 分位数不是验收数字。
@@ -29,7 +35,7 @@ uv run perf-benchmark report results/run.db --output results/report.html --grafa
 
 直接用浏览器打开 HTML。页面内嵌样式、逻辑、正式汇总、分组统计和趋势，不加载 CDN；外部证据链接才需要网络。
 输出先写临时文件，读取和渲染全部成功后原子替换。禁止输出路径覆盖数据库。
-运行中的 Run 不能生成此离线终态报告。schema 22 / `standard-window-v14` 之外的数据库立即拒绝，没有 migration。
+运行中的 Run 不能生成此离线终态报告。schema 23 / `standard-window-v14` 之外的数据库立即拒绝，没有 migration。
 
 ## 数据来源与口径
 

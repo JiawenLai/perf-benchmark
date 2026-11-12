@@ -109,7 +109,10 @@ fn http_reads_continue_when_python_bridge_workers_are_blocked() {
             .set_item("result_source", include_str!("../../native_result.py"))
             .unwrap();
         scope
-            .set_item("trial", Py::new(py, NativeTrial::new(decoder)).unwrap())
+            .set_item(
+                "trial",
+                Py::new(py, NativeTrial::new(decoder, None)).unwrap(),
+            )
             .unwrap();
         scope
             .set_item("Body", py.get_type::<PreparedBody>())

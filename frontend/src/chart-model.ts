@@ -3,6 +3,7 @@ import { extent } from "d3";
 export interface ChartPoint {
   x: number | string | null;
   y: number | null;
+  valueText?: string;
   id?: string;
   label?: string;
   detail?: string[];

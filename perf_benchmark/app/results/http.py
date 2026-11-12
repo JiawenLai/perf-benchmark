@@ -10,9 +10,10 @@ async def errors(request, handler):
         response = await handler(request)
     except ValueError as exc:
         reason = str(exc)
-        if reason in {"detail_expired", "detail_unavailable", "detail_source_changed"}:
+        if reason in {"detail_expired", "detail_unavailable", "detail_unavailable_in_summary", "detail_source_changed"}:
             response = web.json_response({"availability": "unavailable", "reason": reason},
-                                     status={"detail_expired": 410, "detail_unavailable": 404, "detail_source_changed": 409}[reason])
+                                     status={"detail_expired": 410, "detail_unavailable": 404,
+                                             "detail_unavailable_in_summary": 404, "detail_source_changed": 409}[reason])
         else:
             response = web.Response(status=400, text=reason)
     except web.HTTPException as exc:
@@ -29,7 +30,7 @@ async def endpoint(request):
         data = await service.read(lambda: service.catalog.runs(query))
     else:
         operation = request.match_info.get("operation", "run")
-        if operation not in {"run", "trials", "stages", "metrics", "series", "requests", "request-top", "turn", "attempts", "groups", "targets", "timeline", "statistics", "windows", "evidence", "comparison-options"}:
+        if operation not in {"run", "trials", "stages", "metrics", "series", "requests", "request-top", "turn", "attempts", "groups", "targets", "timeline", "statistics", "windows", "evidence", "comparison-options", "response-quality", "response-quality-details"}:
             raise web.HTTPNotFound()
         data = await service.read(lambda: service.query(request.match_info["run_id"], operation, query))
         if operation == 'timeline':

@@ -177,6 +177,13 @@ Rerank 接受两种原生非流式 JSON 结构：vLLM/Cohere 对象的
 
 ### Rust HTTP 执行
 
+可选的响应检查见 [独立响应检查](response-quality.md)。`ExecutorContext.quality_capture`
+默认为空；开启时注入 `QualityCapture` 窄接口与共享原生预算，协议只提取回答。
+终态桥接移交独立 `QualityBody` 句柄，领域事实和 live continuation 不拥有这个缓冲。
+接收/结果路径不得读取完整正文、编码 IPC、写盘或等待检查；专用发送线程最多分块读取 64 KiB。
+过载只产生质量错误，正式结果 writer 错误仍是 Run 故障；关闭路径不创建质量资源。
+此子进程只负责可选检查，HTTP Executor 本身继续在进程内执行。
+
 五个 HTTP 协议的 Python Plugin 继承 `HttpRequestPlugin`，构造 `HttpRequestSpec`，返回
 `RustHttpExecutorRuntime`。五个 Rust 协议库各自提供 Decoder；一个显式组装 crate 生成
 `perf_benchmark._native` 扩展。公共 `runtime/http/rusthttp` 拥有 PyO3 桥接、连接、计时和任务生命周期，全部计入核心。

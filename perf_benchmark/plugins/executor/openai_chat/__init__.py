@@ -94,7 +94,7 @@ class OpenAIChatExecutor(HttpRequestPlugin):
 
     async def create_runtime(self, trial, ctx):
         return _ChatRuntime(
-            self, self.settings_for_trial(trial), ctx.cancellation, 'openai-chat',
+            self, self.settings_for_trial(trial), ctx.cancellation, 'openai-chat', ctx.quality_capture,
         )
 
     def bind_run_paths(self, base_dir: Path) -> None:

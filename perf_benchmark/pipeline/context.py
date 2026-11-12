@@ -13,6 +13,7 @@ from perf_benchmark.runtime.cancellation import CancellationToken
 from perf_benchmark.pipeline.registry import ExporterBindings, StageBinding
 from perf_benchmark.core.observation import ObservationSettings
 if TYPE_CHECKING:
+    from perf_benchmark.pipeline.contracts.response_capture import QualityCapture
     from perf_benchmark.pipeline.contracts.observation import SampledOutputTrace
     from perf_benchmark.pipeline.contracts.results import ResultCommit
 
@@ -47,6 +48,7 @@ class SelectorContext:
 @dataclass(frozen=True, slots=True)
 class ExecutorContext:
     cancellation: CancellationToken
+    quality_capture: QualityCapture | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +88,7 @@ class RunContext:
     observation: ObservationSettings = ObservationSettings()
     seed: int = 0
     tool_content: str = "send"
+    quality_capture: QualityCapture | None = None
 
     def binding(self, stage: str) -> StageBinding | ExporterBindings:
         try:
@@ -96,7 +99,7 @@ class RunContext:
     def for_trial(self, domain_run: Run, trial: Trial, measurements=None) -> TrialContext:
         return TrialContext(
             domain_run, trial, self.events, self.cancellation, self.payloads, measurements,
-            self.observation, self.seed,)
+            self.observation, self.seed, self.quality_capture,)
 
 
 @dataclass(slots=True)
@@ -109,3 +112,5 @@ class TrialContext:
     measurements: MeasurementRecorder | None = None
     observation: ObservationSettings = ObservationSettings()
     seed: int = 0
+
+    quality_capture: QualityCapture | None = None

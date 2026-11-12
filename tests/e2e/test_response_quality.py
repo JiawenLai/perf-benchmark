@@ -1,0 +1,86 @@
+"""Native HTTP -> helper process -> commit receipts -> SQLite/Parquet closure."""
+import asyncio
+import json
+
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+from perf_benchmark.pipeline.coordinator import Coordinator
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver, archive
+from tests.core.test_response_quality_settings import enabled_config
+from tests.e2e.test_normalization_plugins import _config
+
+
+async def test_quality_does_not_gate_load_and_drains_before_sealing(tmp_path, monkeypatch, capsys):
+    sealing = tmp_path / "sealing"
+    sealing.mkdir()
+    monkeypatch.setattr(archive, "_sealing_root", lambda: sealing)
+    source, database, spool = tmp_path / "input.jsonl", tmp_path / "run.sqlite", tmp_path / "spool"
+    prompt, reference, answer = "PROMPT_PRIVATE_831", "REFERENCE_PRIVATE_832", "ANSWER_PRIVATE_833"
+    source.write_text("\n".join(json.dumps({"id": str(i), "question": prompt, "answer": reference,
+        "input_tokens": 4, "output_tokens": 2}) for i in range(2)))
+    judged, requests = [], []
+    release_judge, both_sent, judge_started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def target(request):
+        requests.append(await request.json())
+        if len(requests) == 2:
+            both_sent.set()
+        return web.Response(content_type="text/event-stream", text="".join(
+            "data: " + json.dumps(event) + "\n\n" for event in (
+                {"choices": [{"index": 0, "delta": {"content": answer}}]},
+                {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                {"choices": [], "usage": {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6}},
+            )) + "data: [DONE]\n\n")
+
+    async def judge(request):
+        body = await request.json()
+        judged.append(body["messages"])
+        judge_started.set()
+        await release_judge.wait()
+        return web.json_response({"choices": [{"message": {"content": json.dumps(
+            {"status": "pass", "reason_codes": [], "score": 1})}}]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", target)
+    app.router.add_post("/judge", judge)
+    async with TestServer(app) as server:
+        config = _config(source, "gsm8k", {}, str(server.make_url("/")).rstrip("/"), database)
+        config["pipeline"]["selector"] = {"plugin": "all", "settings": {}}
+        config["pipeline"]["scheduler"]["settings"]["stop"] = {"session_count": 2}
+        config["response_quality"] = enabled_config(spool_directory=str(spool), judge={"enabled": True,
+            "endpoint": str(server.make_url("/judge")), "model": "fixture-judge", "timeout_seconds": 10})
+        task = asyncio.create_task(Coordinator().execute(config, base_dir=tmp_path))
+        try:
+            await asyncio.wait_for(both_sent.wait(), 10)
+            await asyncio.wait_for(judge_started.wait(), 10)
+            assert not task.done()
+            assert not archive.archive_path(database).exists()
+            assert list(spool.rglob("*.ready"))
+        finally:
+            release_judge.set()
+        run = await asyncio.wait_for(task, 15)
+    assert run.status == "succeeded"
+    assert len(judged) == 2
+    assert all(messages[1] == {"role": "user", "content": answer} for messages in judged)
+    assert prompt not in json.dumps(judged) and reference not in json.dumps(judged)
+
+    def read_results():
+        hot, cold = SQLiteResultReader(database), SQLiteSaver.open_reader(str(database))
+        summaries = hot.quality_summary(run.id)
+        assert summaries == cold.quality_summary(run.id)
+        assert hot.quality_page(run.id) == cold.quality_page(run.id)
+        return summaries, hot.measurements(run.id, scope="run", scope_id=run.id), tuple(hot.iter_turn_records(run.id))
+
+    summaries, measurements, turns = await asyncio.to_thread(read_results)
+    assert len(summaries) == 2
+    for summary in summaries:
+        assert (summary.expected_count, summary.recorded_count, summary.pass_count, summary.missing_count) == (2, 2, 2, 0)
+    assert len(turns) == 2
+    assert measurements["response_quality_state"]["phase"] == "finished"
+    assert archive.archive_path(database).exists()
+    assert not list(spool.rglob("*.ready")) and not list(spool.rglob("*.part"))
+    assert answer.encode() not in database.read_bytes()
+    assert answer not in repr(turns) and answer not in repr(measurements)
+    captured = capsys.readouterr()
+    assert answer not in captured.out + captured.err

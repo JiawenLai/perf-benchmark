@@ -74,6 +74,8 @@ export default function Plot({
         .map((r) => ({
           x: numeric(r.time),
           y: r.availability === "available" ? numeric(r.value) : null,
+          valueText:
+            typeof r.value_text === "string" ? r.value_text : undefined,
           label:
             numeric(r.time) !== null
               ? new Date(numeric(r.time)!).toISOString()

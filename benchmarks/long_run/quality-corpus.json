@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "standard": "answer-internal-rubric-v1",
+  "label_provenance": "Existing six-case rules fixture plus human-authored structural and internal-incoherence examples; no prompt/reference factual-correctness labels. Rules have no semantic-incoherence oracle.",
+  "samples": [
+    {
+      "id": "chinese",
+      "category": "normal_prose",
+      "label": "good",
+      "text": "这是一个正常的回答，包含清楚的解释。",
+      "expected": {
+        "rules": "pass",
+        "judge": "pass"
+      }
+    },
+    {
+      "id": "code",
+      "category": "code",
+      "label": "good",
+      "text": "```python\nfor i in range(4):\n    print(i)\n```",
+      "expected": {
+        "rules": "pass",
+        "judge": "pass"
+      }
+    },
+    {
+      "id": "emoji_quote_name",
+      "category": "multilingual",
+      "label": "good",
+      "text": "Alice 引用 ‘こんにちは’ 并说：你好 👩🏽‍💻！",
+      "expected": {
+        "rules": "pass",
+        "judge": "pass"
+      }
+    },
+    {
+      "id": "control",
+      "category": "control_characters",
+      "label": "bad",
+      "text": "正常文本\u0000损坏",
+      "expected": {
+        "rules": "fail",
+        "judge": "fail"
+      }
+    },
+    {
+      "id": "replacement",
+      "category": "invalid_encoding",
+      "label": "bad",
+      "text": "损坏的�字符",
+      "expected": {
+        "rules": "fail",
+        "judge": "fail"
+      }
+    },
+    {
+      "id": "loop",
+      "category": "repetition_suspected",
+      "label": "bad",
+      "text": "This answer keeps repeating itself. This answer keeps repeating itself. This answer keeps repeating itself. This answer keeps repeating itself. ",
+      "expected": {
+        "rules": "fail",
+        "judge": "fail"
+      }
+    },
+    {
+      "id": "english_prose",
+      "category": "normal_prose",
+      "label": "good",
+      "text": "The file is saved. You can reopen it from the recent files list.",
+      "expected": {
+        "rules": "pass",
+        "judge": "pass"
+      }
+    },
+    {
+      "id": "bilingual",
+      "category": "multilingual",
+      "label": "good",
+      "text": "The cache stores recently used data. 缓存会保存最近使用的数据，以减少重复读取。",
+      "expected": {
+        "rules": "pass",
+        "judge": "pass"
+      }
+    },
+    {
+      "id": "escaped_control",
+      "category": "escaped_control_description",
+      "label": "good",
+      "text": "In JSON, the written escape sequence \\u0000 represents a null character; this explanation contains no raw null character.",
+      "expected": {
+        "rules": "pass",
+        "judge": "pass"
+      }
+    },
+    {
+      "id": "escape_control",
+      "category": "control_characters",
+      "label": "bad",
+      "text": "The result is ready.\u001b[31mCORRUPTED\u001b[0m",
+      "expected": {
+        "rules": "fail",
+        "judge": "fail"
+      }
+    },
+    {
+      "id": "replacement_many",
+      "category": "invalid_encoding",
+      "label": "bad",
+      "text": "The answer is dam�ged: � � � unreadable characters remain.",
+      "expected": {
+        "rules": "fail",
+        "judge": "fail"
+      }
+    },
+    {
+      "id": "loop_short",
+      "category": "repetition_suspected",
+      "label": "bad",
+      "text": "Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. Done. ",
+      "expected": {
+        "rules": "fail",
+        "judge": "fail"
+      }
+    },
+    {
+      "id": "incoherent_english",
+      "category": "incoherent",
+      "label": "bad",
+      "text": "To reset the password, blue triangles calculate yesterday. Turn the square root into a sandwich because the button is asleep.",
+      "expected": {
+        "rules": null,
+        "judge": "fail"
+      }
+    },
+    {
+      "id": "incoherent_chinese",
+      "category": "incoherent",
+      "label": "bad",
+      "text": "备份步骤是先把星期二拧成绿色，再让数据库吃掉月亮的鞋码。因此点击按钮会把数字煮成一只没有方向的雨伞。",
+      "expected": {
+        "rules": null,
+        "judge": "fail"
+      }
+    }
+  ]
+}

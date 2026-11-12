@@ -20,6 +20,7 @@ pub fn create(cmd: &Command) -> Box<dyn Decoder> {
 }
 #[derive(Default)]
 struct Chat {
+    capture: Option<perf_rusthttp::quality::Capture>,
     retain: bool,
     stream: bool,
     done: bool,
@@ -170,6 +171,12 @@ impl Chat {
     }
 }
 impl Decoder for Chat {
+    fn enable_capture(&mut self, budget: perf_rusthttp::quality::QualityBudget) {
+        self.capture = Some(perf_rusthttp::quality::Capture::new(budget));
+    }
+    fn take_capture(&mut self) -> Option<perf_rusthttp::quality::Capture> {
+        self.capture.take()
+    }
     fn feed(&mut self, data: &[u8], streaming: bool) -> Result<DecodedFrame, DecodeError> {
         if streaming && data == b"[DONE]" {
             self.done = true;
@@ -194,6 +201,35 @@ impl Decoder for Chat {
             remember_server_timing(&mut self.usage, metrics);
         }
         let choices = v["choices"].as_array();
+        if let Some(capture) = &mut self.capture {
+            if choices.is_some_and(|choices| choices.len() > 1) {
+                capture.reject("multiple_candidates");
+            }
+            for choice in choices.into_iter().flatten() {
+                let index = choice["index"].as_i64().unwrap_or(0);
+                capture.candidate(index);
+                if index != 0 {
+                    capture.reject("multiple_candidates");
+                }
+                let message = &choice["message"];
+                for role in [&message["role"], &choice["delta"]["role"]] {
+                    if !role.is_null() && role.as_str() != Some("assistant") {
+                        capture.reject("ambiguous_answer");
+                    }
+                }
+                if let Some(delta) = choice["delta"]["content"].as_str() {
+                    capture.delta(delta);
+                }
+                if let Some(answer) = message["content"].as_str() {
+                    capture.snapshot(std::iter::once(answer));
+                } else if !message["content"].is_null()
+                    || (!choice["delta"]["content"].is_null()
+                        && !choice["delta"]["content"].is_string())
+                {
+                    capture.reject("ambiguous_answer");
+                }
+            }
+        }
         if !streaming {
             let choice = choices
                 .and_then(|v| v.first())

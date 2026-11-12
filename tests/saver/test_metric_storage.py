@@ -4,14 +4,62 @@ import json
 import sqlite3
 from dataclasses import asdict, replace
 from types import MappingProxyType
+import pytest
 
-from perf_benchmark.core.models import Run, Session, Trial, TurnMeasurements
+from perf_benchmark.core.models import MetricWindowMeasurement, Run, Session, Trial, TurnMeasurements
 from perf_benchmark.pipeline.contracts.results import (
-    AttemptResultRecord, ComputedResultBatch, SessionResultRecord, TurnResultRecord,
+    AttemptResultRecord, ComputedResultBatch, MetricPoint, MetricSeries, SessionResultRecord, TurnResultRecord,
 )
 from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
+from perf_benchmark.plugins.saver.sqlite.archive import archive_path
+from perf_benchmark.plugins.saver.sqlite import archive
+from perf_benchmark.plugins.saver.sqlite.parquet_reader import SummaryReader
 from tests.result_records import frozen_record
+
+
+@pytest.fixture(autouse=True)
+def private_sealing_root(tmp_path, monkeypatch):
+    root = tmp_path / 'sealing-coordination'
+    root.mkdir()
+    monkeypatch.setattr(archive, '_sealing_root', lambda: root)
+
+
+async def test_series_statistic_filters_before_paging_in_sqlite_and_parquet(tmp_path, stage_context):
+    path = tmp_path / 'timeline.db'
+    run = Run(id='run', name='timeline')
+    trial = Trial(id='trial', run_id=run.id)
+    sink = await SaverRuntime.create(SQLiteSaver({'path': str(path)}), run, stage_context('saver', run=run))
+    try:
+        await sink.write_trial(trial)
+        name = 'timeline:0'
+        window = MetricWindowMeasurement(name, 0, 10_000_000_000, 10, 'available', None)
+        point = MetricPoint('trial', trial.id, name, 'decode_throughput', 'am', 55., 'tok/s',
+                            'fixture', 'available', None, 'server_usage')
+        hm = replace(point, statistic='hm', value=200 / 11)
+        sink.write_results(ComputedResultBatch(series=(MetricSeries(trial.id, window, (point, hm)),)))
+        run.status = 'succeeded'
+        await sink.finalize(run)
+    finally:
+        await sink.close()
+
+    def query():
+        sqlite, parquet = SQLiteResultReader(path), SummaryReader(archive_path(path))
+        args = dict(trial_id=trial.id, metric='decode_throughput', start_ns=0, end_ns=10_000_000_000, limit=1)
+        selected = sqlite.metric_series(run.id, **args, statistics=('hm',))
+        assert selected == parquet.metric_series(run.id, **args, statistics={'hm'})
+        assert selected['total'] == 1
+        assert [(row['statistic'], row['value']) for row in selected['items']] == [('hm', 200 / 11)]
+        for reader in (sqlite, parquet):
+            assert reader.metric_series(run.id, **args)['total'] == 2
+            assert reader.metric_series(run.id, **args, statistics=()) == {'items': (), 'total': 0}
+            assert reader.metric_series(run.id, **args, statistics=('absent',)) == {'items': (), 'total': 0}
+            after = {**args, 'start_ns': args['end_ns'], 'end_ns': 2 * args['end_ns']}
+            assert reader.metric_series(run.id, **after) == {'items': (), 'total': 0}
+            with pytest.raises(ValueError, match='limit'):
+                reader.metric_series(run.id, **{**args, 'limit': 80_001})
+
+    await asyncio.to_thread(query)
 
 
 async def test_compact_metrics_preserve_reader_and_incremental_facts(tmp_path, stage_context):

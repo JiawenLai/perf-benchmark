@@ -18,6 +18,7 @@ import {
 import { ErrorMessage, State } from "../components";
 import DiagnosticFrame, { DiagnosticScopeNote } from "../DiagnosticFrame";
 import RunSwitcher from "../RunSwitcher";
+import { QualitySummaryView } from "../ResponseQuality";
 import TaskNavigation from "../TaskNavigation";
 import ResourceMonitor from "../ResourceMonitor";
 import TimeRangeForm from "../TimeRangeForm";
@@ -207,6 +208,13 @@ export default function RunDetail({
         }}
       />
       <ErrorMessage error={run.error} />
+      {kind === "diagnostics" && row && (
+        <QualitySummaryView
+          id={id}
+          trial={query.trial}
+          enabled={row.response_quality_enabled === true}
+        />
+      )}
       <ErrorMessage error={trials.error} />
       <section className="desk-diagnostic-scope" aria-label="当前排查范围">
         <p>

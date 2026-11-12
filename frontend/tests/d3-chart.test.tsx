@@ -35,6 +35,28 @@ it("keeps real zero, missing samples and single-point domains distinct", () => {
     container.querySelector(".d3-line")?.getAttribute("d")?.match(/M/g),
   ).toHaveLength(2);
 });
+it("renders a day of exact line points with bounded markers and a gap", () => {
+  const points = Array.from({ length: 8641 }, (_, index) => ({
+    x: index * 10000,
+    y: index === 123 ? null : index % 17,
+    id: String(index),
+  }));
+  const { container } = render(
+    <D3Chart
+      identity="day"
+      title="24h"
+      xType="time"
+      series={[{ id: "day", label: "day", points }]}
+    />,
+  );
+  expect(container.querySelectorAll(".d3-point").length).toBeLessThan(20);
+  const line = container.querySelector(".d3-line")?.getAttribute("d");
+  expect(line?.match(/[ML]/g)).toHaveLength(8640);
+  expect(line?.match(/M/g)).toHaveLength(2);
+  expect(
+    nearestPoints([{ id: "day", label: "day", points }], 1240000)[0].point.y,
+  ).toBe(5);
+});
 it("selects a point with keyboard and preserves zoom while values refresh", () => {
   const select = vi.fn();
   const view = render(

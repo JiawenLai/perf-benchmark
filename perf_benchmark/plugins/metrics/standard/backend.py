@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import logging
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import duckdb
@@ -28,11 +29,12 @@ from perf_benchmark.plugins.metrics.standard.windows import (
 )
 from perf_benchmark.plugins.metrics.standard.groups import grouped_metrics
 from perf_benchmark.plugins.metrics.standard.timeline import Timeline
+from perf_benchmark.plugins.metrics.standard.occupancy import OccupancyStore
 from perf_benchmark.plugins.metrics.standard.validity import assess
 from perf_benchmark.plugins.metrics.standard.agentx import profiling_report
 
 from perf_benchmark.plugins.metrics.standard.storage import (
-    TURN_SCHEMA, ITL_SCHEMA, ATTEMPT_SCHEMA, _SESSION_SCHEMA, _OCCUPANCY_SCHEMA,
+    TURN_SCHEMA, ITL_SCHEMA, ATTEMPT_SCHEMA, _SESSION_SCHEMA,
     turn_row, _duckdb_connection, _arrow_table,
 )
 from perf_benchmark.integrations.prefix_cache_observation import (
@@ -74,6 +76,7 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         self.gpu_count = count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else None
         self.db: duckdb.DuckDBPyConnection | None = None
         self.temporary: TemporaryDirectory[str] | None = None
+        self.occupancy: OccupancyStore | None = None
         self._pending = {
             "turns": [],
             "itl": [],
@@ -83,8 +86,13 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         }
 
     def open(self) -> None:
-        self.temporary = TemporaryDirectory(prefix="perf-benchmark-metrics-")
+        temporary_root = self.settings.get("temp_directory")
+        if temporary_root is not None:
+            temporary_root = Path(temporary_root).expanduser()
+            temporary_root.mkdir(parents=True, exist_ok=True)
+        self.temporary = TemporaryDirectory(prefix="perf-benchmark-metrics-", dir=temporary_root)
         self.db = _duckdb_connection(self.settings, self.temporary.name)
+        self.occupancy = OccupancyStore(self.temporary.name)
         self.db.execute("""
             CREATE TEMP TABLE turns(
               trial_id VARCHAR, turn_id VARCHAR, session_id VARCHAR,
@@ -116,9 +124,6 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
               finished_ns BIGINT, duration DOUBLE, turns BIGINT,
               completed_turns BIGINT
             );
-            CREATE TEMP TABLE occupancy(
-              trial_id VARCHAR, kind VARCHAR, at_ns BIGINT, value BIGINT
-            );
             CREATE TEMP TABLE trial_meta(
               trial_id VARCHAR PRIMARY KEY, comparison_id VARCHAR,
               repetition BIGINT, status VARCHAR, expected BIGINT, validity VARCHAR
@@ -135,7 +140,7 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         # before request admission. Lazy dependency imports can otherwise stall
         # the first occupancy flush while terminal facts fill the bounded queue.
         # An empty batch exercises the real path without introducing facts.
-        self._append("occupancy", [], _OCCUPANCY_SCHEMA)
+        self._append("turns", [], TURN_SCHEMA)
 
     def consume(self, facts):
         from perf_benchmark.pipeline.results.measurement import LoadStartedFact
@@ -213,7 +218,7 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         ):
             self._pending[table].extend(rows)
         self._flush_pending()
-        self.timeline.observe(facts)
+        self.timeline.observe(facts, self.occupancy, self._pending["occupancy"])
         return (*output, *self.timeline.emit(self))
 
     def _flush_pending(self, *, force=False):
@@ -223,7 +228,7 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
             "itl": (ITL_SCHEMA, 10000),
             "attempts": (ATTEMPT_SCHEMA, 1000),
             "sessions": (_SESSION_SCHEMA, 1000),
-            "occupancy": (_OCCUPANCY_SCHEMA, 4000),
+            "occupancy": (None, 4000),
         }
         ready = [
             (table, rows, schema)
@@ -246,6 +251,10 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
 
     def _append(self, table, rows, schema):
         assert self.db is not None
+        if table == "occupancy":
+            assert self.occupancy is not None
+            self.occupancy.append(rows)
+            return
         self.db.register("batch_facts", _arrow_table(rows, schema))
         try:
             self.db.execute(f"INSERT INTO {table} SELECT * FROM batch_facts")
@@ -274,17 +283,15 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
             int(raw_bounds[0]) if raw_bounds[0] is not None else None,
             int(raw_bounds[1]) + 1 if raw_bounds[1] is not None else None,
         )
-        occupancy = [
-            (int(row[0]), int(row[1]))
-            for row in self.db.execute(
-                "SELECT at_ns,value FROM occupancy "
-                "WHERE trial_id=? AND kind='in_flight' ORDER BY at_ns",
-                [trial_id],
-            ).fetchall()
-        ]
+        assert self.occupancy is not None
+
+        def occupancy_rows():
+            for batch in self.occupancy.batches(trial_id, "in_flight"):
+                yield from ((at, value) for at, value, _ in batch)
+
         windows, window_diagnostics = measurement_windows(
             bounds,
-            occupancy,
+            occupancy_rows(),
             target,
             min_ratio=self.min_ratio,
             min_duration_s=self.min_duration_s,
@@ -399,9 +406,10 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
             "attempts",
             "turns",
             "sessions",
-            "occupancy",
         ):
             self.db.execute(f"DELETE FROM {table} WHERE trial_id=?", [trial_id])
+        assert self.occupancy is not None
+        self.occupancy.release(trial_id)
 
     def finalize_run(
         self,
@@ -491,8 +499,16 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         return tuple(output)
 
     def close(self) -> None:
-        if self.db is not None:
-            self.db.close()
-        if self.temporary is not None:
-            self.temporary.cleanup()
-            self.temporary = None
+        try:
+            if self.db is not None:
+                self.db.close()
+                self.db = None
+        finally:
+            try:
+                if self.occupancy is not None:
+                    self.occupancy.close()
+                    self.occupancy = None
+            finally:
+                if self.temporary is not None:
+                    self.temporary.cleanup()
+                    self.temporary = None

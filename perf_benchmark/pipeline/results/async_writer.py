@@ -16,6 +16,7 @@ class BatchWriterOverloaded(RuntimeError):
 
 
 _Call = namedtuple("_Call", "function args future after_error", defaults=(False,))
+_Receipted = namedtuple("_Receipted", "record future")
 _STOP = object()
 
 
@@ -65,6 +66,16 @@ class AsyncBatchWriter(Generic[_Published]):
 
     def submit(self, item: object) -> None:
         self.submit_many((item,))
+
+    def submit_with_receipt(self, item: object) -> Future[None]:
+        """Acknowledge this record after its normal batch has been committed.
+
+        The wrapper occupies one queue slot, including while processing. It
+        never inserts a flush command or changes the batching policy.
+        """
+        receipt = Future()
+        self.submit(_Receipted(item, receipt))
+        return receipt
 
     async def wait_for_headroom(self) -> None:
         # Leave room for a wave of terminal facts before admitting more work.
@@ -151,15 +162,23 @@ class AsyncBatchWriter(Generic[_Published]):
             self._write(batch)
 
     def _write(self, batch) -> None:
+        receipts = [item.future for item in batch if isinstance(item, _Receipted)]
         try:
             if self.error is None:
                 function = self._write_batch if self._observed else self.backend.write_batch
-                result = function(tuple(batch))
+                result = function(tuple(item.record if isinstance(item, _Receipted) else item
+                                        for item in batch))
                 if self.publish is not None and result is not None:
                     self.publish(result)
         except BaseException as exc:
             self._fail(exc, f"background writer failed: {type(exc).__name__}")
         finally:
+            for receipt in receipts:
+                if receipt.set_running_or_notify_cancel():
+                    if self.error is None:
+                        receipt.set_result(None)
+                    else:
+                        receipt.set_exception(self.error)
             for _ in batch:
                 self.queue.task_done()
             if self.queue.unfinished_tasks < max(1, self.queue.maxsize // 4):

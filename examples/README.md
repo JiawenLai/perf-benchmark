@@ -19,6 +19,7 @@
 | Goodput/SLO | `openqa-slo.yaml` | YAML `goodput.rules` 写出 `goodput_rate` / `goodput_percentage`。CLI `run CONFIG --goodput ttft:<ms> tpot:<ms> e2el:<ms>` 另写 `request_goodput`、`output_token_goodput` 与各目标 `slo_attainment`（`serving-goodput-v2`：取消排除，失败计入未达标）。不改 TTFT/ITL/TPOT/E2E 公式 |
 | 单轮 RPS SLO 搜索 | `openqa-rps-slo.yaml` | 恒定开环、按时间停止、循环数据集；先修改路径、服务和阈值。三个 validity 条件必须完整配置；施压不足不会成为服务失败上界 |
 | 闭环稳态压力 | `ramp-hold.yaml` | 并发 ramp → hold；先起 Mock。全窗口与稳态窗口一起看 |
+| 独立响应检查 | `response-quality.yaml` | 默认关闭；显式开启有界临时正文和规则子进程。HTTP judge 需另配端点和模型，见 [说明](../docs/response-quality.md) |
 | Sweep、开环、多轮、20 分钟、7 天 | `scenarios/` | 先阅读 `scenarios/README.md`；长时间配置不要直接试跑 |
 | 独立 Observer | `observation/` | 只在需要 Observation/Trace 时使用 |
 | 离线数据集工具 | `corpus/` | `dataset stats/generate/compare`，不是 Run Pipeline |

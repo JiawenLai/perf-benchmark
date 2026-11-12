@@ -63,7 +63,7 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
 
     async def create_runtime(self, trial, ctx):
         return RustHttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation,
-                                     'openai-completions')
+                                     'openai-completions', ctx.quality_capture)
 
     def settings_for_trial(self, trial):
         settings = thaw_snapshot(self.settings)

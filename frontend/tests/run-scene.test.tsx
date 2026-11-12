@@ -167,6 +167,51 @@ async function ready() {
 }
 
 describe("测试过程多指标监控", () => {
+  it("offers HM only for throughput curves and sends the selected statistic", async () => {
+    const view = app({ preview: true });
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "现场指标" })).toBeTruthy(),
+    );
+    const metric = screen.getByRole("combobox", { name: "现场指标" });
+    const statistic = screen.getByRole("combobox", { name: "分布曲线" });
+    expect(within(statistic).queryByRole("option", { name: /HM/ })).toBeNull();
+    fireEvent.change(metric, { target: { value: "decode_throughput" } });
+    expect(within(statistic).getByRole("option", { name: /HM/ })).toBeTruthy();
+    fireEvent.change(statistic, { target: { value: "hm" } });
+    await waitFor(() =>
+      expect(urls(view.read).at(-1)?.searchParams.get("statistics")).toBe("hm"),
+    );
+    fireEvent.change(metric, { target: { value: "ttft" } });
+    await waitFor(() =>
+      expect(urls(view.read).at(-1)?.searchParams.get("statistics")).toBe("am"),
+    );
+  });
+  it("uses global HM only on throughput cards", async () => {
+    const view = app();
+    await ready();
+    fireEvent.change(screen.getByRole("combobox", { name: "监控指标 1" }), {
+      target: { value: "decode_throughput" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "监控分布曲线" }), {
+      target: { value: "hm" },
+    });
+    await waitFor(() =>
+      expect(
+        urls(view.read).some(
+          (url) =>
+            url.searchParams.get("metric") === "decode_throughput" &&
+            url.searchParams.get("statistics") === "hm",
+        ),
+      ).toBe(true),
+    );
+    expect(
+      urls(view.read).some(
+        (url) =>
+          url.searchParams.get("metric") === "tpot" &&
+          url.searchParams.get("statistics") === "hm",
+      ),
+    ).toBe(false);
+  });
   it("shows two primary metric charts and defers remaining reads until expanded", async () => {
     const view = app();
     await waitFor(() =>

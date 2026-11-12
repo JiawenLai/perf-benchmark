@@ -79,6 +79,7 @@ impl Http {
         if !cmd.timeout.is_finite() || cmd.timeout <= 0.0 {
             fail(&mut out, "transport", "TimeoutError", true);
             out.completed_ns = Some(now());
+            out.quality = decoder.take_capture().map(|capture| capture.finish(false));
             let _ = result.send(out);
             return;
         }
@@ -423,6 +424,14 @@ impl Http {
                 fail(&mut out, origin, code, retryable);
             }
         }
+        out.quality = decoder.take_capture().map(|capture| {
+            capture.finish(
+                out.status == "succeeded"
+                    && out.finish_reason.as_deref() != Some("length")
+                    && out.finish_reason.as_deref() != Some("incomplete")
+                    && out.incomplete_reason.is_none(),
+            )
+        });
         // Facts are frozen before bounded reuse cleanup or connection task shutdown.
         let reuse_eligible = out.status == "succeeded"
             || (out.error_origin == Some("service") && cmd.connection_scope != "request");

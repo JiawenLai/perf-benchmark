@@ -273,6 +273,12 @@ results/run-001.sqlite.archive/
 ```
 
 这是当前配置的正式布局。第 2 节的 `runs/<id>/hot/` 示例是组织方式，不新增兼容路径或配置层。
+
+2026-11-11 新增独立响应检查：schema 23 / archive 2 将无正文 `response_quality`
+表归入七天 details，`response_quality_totals.parquet` 归入永久 summary。
+期望数来自已提交 Attempt 与检查器配置；质量先到、缺失及 unmatched 均参与同源校验。
+封存前等待质量收尾及批提交 receipt；临时正文不进入归档。质量明细到期不重设
+`Run.finished_at`，永久覆盖汇总仍独立可读。详见 [独立响应检查](response-quality.md)。
 封存由具体 SQLite Backend.close 在最终写入和数据库关闭后执行，失败/取消的部分结果也封存。归档交付失败以 ResultArchiveError 单独报告，不改写已提交的 benchmark 状态；正式 Stage 尚在 started 时拒绝手动封存。
 本地 cache 只登记 writer 租约和待封存源路径，不保存结果事实；存储锁实现同机串行封存与活动 writer 延期。
 当某 Run 因其他活动 writer 延期返回时，SQLite 仍为正式来源；最后一个 writer 关闭后处理队列，

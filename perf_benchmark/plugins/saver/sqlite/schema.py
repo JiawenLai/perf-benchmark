@@ -7,11 +7,12 @@ from pathlib import Path
 
 from perf_benchmark.plugins.saver.sqlite.layout import NORMALIZED_SCHEMA
 
-ARTIFACT_SCHEMA_VERSION = 22
+ARTIFACT_SCHEMA_VERSION = 23
 MEASUREMENT_CONTRACT = "standard-window-v14"
 RESULT_TABLES = (
     "sweeps", "runs", "trials", "trial_facts", "sessions", "turns", "attempts",
     "measurements", "metric_windows", "metric_points", "grouped_metrics",
+    "response_quality",
 )
 
 SCHEMA = """
@@ -19,7 +20,7 @@ CREATE TABLE artifact_meta(
   schema_version INTEGER NOT NULL,
   measurement_contract TEXT NOT NULL
 );
-INSERT INTO artifact_meta VALUES (22, 'standard-window-v14');
+INSERT INTO artifact_meta VALUES (23, 'standard-window-v14');
 CREATE TABLE result_identity(database_id TEXT NOT NULL, observation_contract TEXT NOT NULL);
 INSERT INTO result_identity VALUES (lower(hex(randomblob(16))), 'observation-v2');
 CREATE TABLE result_state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
@@ -91,6 +92,17 @@ CREATE TABLE quality_samples(
   score REAL NOT NULL,
   UNIQUE(run_id, request_id, metric)
 );
+CREATE TABLE response_quality(
+  run_id TEXT NOT NULL REFERENCES runs(run_id), trial_id TEXT NOT NULL,
+  session_id TEXT NOT NULL, turn_id TEXT NOT NULL, attempt_no INTEGER NOT NULL,
+  checker_id TEXT NOT NULL, checker_version TEXT NOT NULL, config_fingerprint TEXT NOT NULL,
+  status TEXT NOT NULL, complete INTEGER NOT NULL, input_chars INTEGER NOT NULL,
+  checked_chars INTEGER NOT NULL, reason_codes_json TEXT NOT NULL,
+  started_ns INTEGER NOT NULL, finished_ns INTEGER NOT NULL, judge_model TEXT, score REAL,
+  PRIMARY KEY(run_id, turn_id, attempt_no, checker_id)
+);
+CREATE INDEX response_quality_trial_checker_status
+  ON response_quality(run_id,trial_id,checker_id,status,turn_id,attempt_no);
 """
 SCHEMA += NORMALIZED_SCHEMA
 SCHEMA += "".join(f"ALTER TABLE {table} ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;"
@@ -140,7 +152,7 @@ def _immutability_constraints(connection):
     for table in RESULT_TABLES:
         columns = connection.execute(f"PRAGMA table_info({table})").fetchall()
         changed = " OR ".join(f"OLD.{c[1]} IS NOT NEW.{c[1]}" for c in columns if c[1] != 'revision')
-        if table in {'turns', 'attempts', 'sessions'}:
+        if table in {'turns', 'attempts', 'sessions', 'response_quality'}:
             terminal = "OLD.status IN ('succeeded','failed','cancelled') AND " if table == 'sessions' else ''
             connection.execute(f"CREATE TRIGGER {table}_immutable BEFORE UPDATE ON {table} "
                 f"WHEN {terminal}({changed}) BEGIN SELECT RAISE(ABORT,'conflicting terminal result'); END")

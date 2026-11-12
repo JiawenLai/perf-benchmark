@@ -10,6 +10,7 @@ from . import SQLiteResultReader, _result_record, summaries
 from .archive import SUMMARY_TABLES, archive_path, detail_lease, read_info
 from .schema import RESULT_TABLES
 from .layout import ENTITY_TABLES
+from perf_benchmark.pipeline.contracts.response_quality import QualitySummary
 
 
 class _Row(dict):
@@ -29,7 +30,7 @@ class SummaryReader(SQLiteResultReader):
     @contextmanager
     def _connection(self, query=None):
         with duckdb.connect(config={'threads': 1}) as db:
-            for table in SUMMARY_TABLES:
+            for table in (*SUMMARY_TABLES, 'response_quality_totals'):
                 # These are our fixed Reader queries, not arbitrary user SQL.
                 if query is not None and table not in query:
                     continue
@@ -57,6 +58,22 @@ class SummaryReader(SQLiteResultReader):
             return SQLiteResultReader(source).quality_request_join(run_id)
         raise ValueError("quality request join requires the SQLite detail file")
 
+    def quality_summary(self, run_id, *, trial_id=None):
+        where, parameters = 'run_id=? AND trial_id IS NULL', [run_id]
+        if trial_id is not None:
+            where, parameters = 'run_id=? AND trial_id=?', [run_id, trial_id]
+        output = []
+        for row in self._rows(f'SELECT * FROM response_quality_totals WHERE {where} ORDER BY __archive_order', parameters):
+            values = dict(row)
+            values.pop('run_id')
+            values.pop('trial_id')
+            values['reason_counts'] = tuple(tuple(item) for item in orjson.loads(values.pop('reason_counts_json')))
+            output.append(QualitySummary(**values))
+        return tuple(output)
+
+    def quality_page(self, *args, **kwargs):
+        raise ValueError('detail_unavailable_in_summary')
+
     def summary(self, run_id):
         record = self.run_record(run_id)
         counts = pq.ParquetFile(self.path / 'summary' / 'run_totals.parquet').read().to_pylist()[0]
@@ -67,7 +84,7 @@ class SummaryReader(SQLiteResultReader):
     def iter_summary_records(self, run_id):
         with self._connection() as db:
             for table in RESULT_TABLES:
-                if table in ENTITY_TABLES:
+                if table in (*ENTITY_TABLES, 'response_quality'):
                     continue
                 select, source = summaries.select(table)
                 select = select.replace('json_extract(', 'json_extract_string(').replace('r.*', 'r.* EXCLUDE(__archive_order)')
@@ -82,16 +99,23 @@ class SummaryReader(SQLiteResultReader):
                     for row in rows:
                         yield _result_record(table, _Row(zip(names, row)))[0]
 
-    def metric_series(self, run_id, *, trial_id, metric, start_ns, end_ns, limit=10000):
-        if type(limit) is not int or not 1 <= limit <= 10000:
+    def metric_series(self, run_id, *, trial_id, metric, start_ns, end_ns, statistics=None, limit=10000):
+        if type(limit) is not int or not 1 <= limit <= 80000:
             raise ValueError('invalid metric series limit')
         if type(start_ns) is not int or type(end_ns) is not int or start_ns > end_ns:
             raise ValueError('invalid metric series time range')
+        if statistics is not None:
+            statistics = tuple(dict.fromkeys(statistics))
+            if not statistics:
+                return {'items': (), 'total': 0}
         where = "p.run_id=? AND p.scope='trial' AND p.window LIKE 'timeline:%' AND p.metric=? AND w.end_ns>? AND w.start_ns<?"
         params = [run_id, metric, start_ns, end_ns]
         if trial_id is not None:
             where += " AND p.scope_id=?"
             params.append(trial_id)
+        if statistics is not None:
+            where += f" AND p.statistic IN ({','.join('?' for _ in statistics)})"
+            params.extend(statistics)
         join = 'metric_points p JOIN metric_windows w USING(run_id,scope,scope_id,"window")'
         total = self._rows(f'SELECT count(*) FROM {join} WHERE {where}', params)[0][0]
         rows = self._rows(f'SELECT p.*,w.start_ns,w.end_ns FROM {join} WHERE {where} '
@@ -134,6 +158,11 @@ class ArchiveReader(SummaryReader):
         source = self.path.parent / self.info['source_name']
         with detail_lease(source):
             return self._live().request_page(*args, **kwargs)
+
+    def quality_page(self, *args, **kwargs):
+        source = self.path.parent / self.info['source_name']
+        with detail_lease(source):
+            return self._live().quality_page(*args, **kwargs)
 
     def _iter_entities(self, *args, **kwargs):
         source = self.path.parent / self.info['source_name']

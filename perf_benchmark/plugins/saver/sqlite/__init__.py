@@ -21,6 +21,8 @@ from perf_benchmark.plugins.saver.sqlite.entities import EntityStore, decode_ent
 from perf_benchmark.plugins.saver.sqlite.layout import ENTITY_TABLES
 from perf_benchmark.plugins.saver.sqlite.metric_codec import restore_metrics
 from perf_benchmark.plugins.saver.sqlite import summaries
+from perf_benchmark.plugins.saver.sqlite import response_quality
+from perf_benchmark.pipeline.contracts.response_quality import ResponseQualityFact
 from perf_benchmark.core.models import freeze_snapshot
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, SloCheck, SloRule, TrialValidity
 from perf_benchmark.pipeline.contracts.facts import (
@@ -80,6 +82,8 @@ def _result_record(table: str, row: sqlite3.Row) -> tuple[ResultRecord, str, str
         trial_id = values["scope_id"]
     if table == "sweeps":
         record = _sweep_record(values["payload"])
+    elif table == "response_quality":
+        record = response_quality.decode(values)
     elif table == "trial_facts":
         assert trial_id is not None
         comparison = None if values["comparison_group_id"] is None else ComparisonPoint(
@@ -136,6 +140,18 @@ class SQLiteResultReader:
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as connection:
             connection.row_factory = sqlite3.Row
             return connection.execute(summaries.query_prefix(query) + query, params).fetchall()
+
+    def quality_page(self, run_id, **filters):
+        from .archive import detail_lease
+        with detail_lease(self.path), closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            return response_quality.page(db, run_id, **filters)
+
+    def quality_summary(self, run_id, *, trial_id=None):
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            return response_quality.summary(db, run_id, trial_id=trial_id)
 
     def read_updates(self, cursor=None, limit=500):
         from .archive import detail_lease
@@ -227,16 +243,23 @@ class SQLiteResultReader:
             (run_id, scope, scope_id),
         )}
 
-    def metric_series(self, run_id, *, trial_id, metric, start_ns, end_ns, limit=10000):
-        if type(limit) is not int or not 1 <= limit <= 10000:
-            raise ValueError("metric series limit must be between 1 and 10000")
+    def metric_series(self, run_id, *, trial_id, metric, start_ns, end_ns, statistics=None, limit=10000):
+        if type(limit) is not int or not 1 <= limit <= 80000:
+            raise ValueError("metric series limit must be between 1 and 80000")
         if type(start_ns) is not int or type(end_ns) is not int or start_ns > end_ns:
             raise ValueError("invalid metric series time bounds")
+        if statistics is not None:
+            statistics = tuple(dict.fromkeys(statistics))
+            if not statistics:
+                return {"items": (), "total": 0}
         where = "p.run_id=? AND p.scope='trial' AND p.window LIKE 'timeline:%' AND p.metric=? AND w.end_ns>? AND w.start_ns<?"
         params = [run_id, metric, start_ns, end_ns]
         if trial_id is not None:
             where += " AND p.scope_id=?"
             params.append(trial_id)
+        if statistics is not None:
+            where += f" AND p.statistic IN ({','.join('?' for _ in statistics)})"
+            params.extend(statistics)
         join = "metric_points p JOIN metric_windows w USING(run_id,scope,scope_id,window)"
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
@@ -499,7 +522,7 @@ class SQLiteResultReader:
             db.row_factory = sqlite3.Row
             db.execute('BEGIN')
             for table in RESULT_TABLES:
-                if table in ENTITY_TABLES:
+                if table in (*ENTITY_TABLES, "response_quality"):
                     continue
                 select, source = summaries.select(table)
                 where = 'r.run_id=?'
@@ -688,6 +711,7 @@ class _SQLiteBackend:
             ("window", "metric_windows"),
             ("point", "metric_points"),
             ("group", "grouped_metrics"),
+            ("response_quality", "response_quality"),
         ):
             columns = [c for c in self.connection.execute(f"PRAGMA table_info({table})") if c[1] != "revision"]
             placeholders = ",".join("?" for _ in columns)
@@ -901,6 +925,10 @@ def detach_quality_samples(value):
 
 
 def _database_row(run_id: str, item: ResultRecord) -> tuple[str, tuple]:
+    if isinstance(item, ResponseQualityFact):
+        if item.identity.run_id != run_id:
+            raise ValueError("quality fact belongs to another Run")
+        return "response_quality", response_quality.encode(item)
     if isinstance(item, SweepRecord):
         return "sweep", (item.run_id, item.sequence, _json_text(item))
     if isinstance(item, TrialResultRecord):

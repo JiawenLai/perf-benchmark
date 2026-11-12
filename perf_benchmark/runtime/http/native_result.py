@@ -24,3 +24,7 @@ class NativeResult(NamedTuple):
     trigger_ns: int | None
     decision_ns: int | None
     applied_ns: int | None
+
+    quality_body: object | None = None
+    quality_complete: bool | None = None
+    quality_reason: str | None = None

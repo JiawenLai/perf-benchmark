@@ -33,7 +33,7 @@ class ResponsesExecutor(HttpRequestPlugin):
     supports_start_notifications = True
 
     async def create_runtime(self, trial, ctx):
-        return RustHttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation, 'openai-responses')
+        return RustHttpExecutorRuntime(self, self.settings_for_trial(trial), ctx.cancellation, 'openai-responses', ctx.quality_capture)
 
     def settings_for_trial(self, trial):
         return trial_settings(self.settings, trial, parameters)

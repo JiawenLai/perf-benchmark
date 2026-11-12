@@ -34,7 +34,11 @@ fn first_turn_prefix_offset(
 }
 
 #[pyfunction]
-fn create_trial(protocol: &str) -> PyResult<NativeTrial> {
+#[pyo3(signature = (protocol, *, quality_budget=None))]
+fn create_trial(
+    protocol: &str,
+    quality_budget: Option<perf_rusthttp::quality::QualityBudget>,
+) -> PyResult<NativeTrial> {
     let factory = match protocol {
         "openai-chat" => perf_openai_chat::create,
         "openai-completions" => perf_openai_completions::create,
@@ -47,7 +51,15 @@ fn create_trial(protocol: &str) -> PyResult<NativeTrial> {
             ))
         }
     };
-    Ok(NativeTrial::new(factory))
+    Ok(NativeTrial::new(factory, quality_budget))
+}
+#[pyfunction]
+fn validate_single_candidate(
+    py: Python<'_>,
+    protocol: &str,
+    payload: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    perf_rusthttp::quality::validate_single_candidate(py, protocol, payload)
 }
 #[pyfunction]
 fn now() -> i64 {
@@ -57,8 +69,11 @@ fn now() -> i64 {
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(create_trial, m)?)?;
     m.add_function(wrap_pyfunction!(now, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_single_candidate, m)?)?;
     m.add_function(wrap_pyfunction!(first_turn_prefix_offset, m)?)?;
     m.add_class::<NativeTrial>()?;
+    m.add_class::<perf_rusthttp::quality::QualityBudget>()?;
+    m.add_class::<perf_rusthttp::quality::QualityBody>()?;
     m.add_class::<PreparedBody>()?;
     m.add_class::<Attempt>()?;
     m.add_class::<OutputSamples>()?;

@@ -12,6 +12,7 @@ from typing import cast
 from perf_benchmark.core.logging import configure_logging, shutdown_logging
 from perf_benchmark.core.models import Run, StageMeasurements, now, require_metadata
 from perf_benchmark.core.observation import ObservationSettings
+from perf_benchmark.core.response_quality import QualitySettings
 from perf_benchmark.core.validation import random_seed
 from perf_benchmark.pipeline.context import (
     ExporterContext, MetricsContext, RunContext, SaverContext, SchedulerContext,)
@@ -86,6 +87,8 @@ class _Results:
         self.sink: SaverRuntime | None = None
         self.metrics: MetricsRuntime | None = None
         self.metrics_finalized = False
+        self.close_metrics = None
+        self.close_quality = None
 
     async def finalize_metrics(self, run):
         if self.metrics is not None and not self.metrics_finalized:
@@ -128,7 +131,19 @@ class _Results:
         except BaseException as exc:
             logger.exception("partial metrics finalization failed")
             metrics_error = exc
+        if self.close_metrics is not None:
+            try:
+                await _finish_shielded(asyncio.create_task(self.close_metrics()), self.stages.ctx.cancellation)
+            except BaseException:
+                # own() retains this failed close for exit-stack unwind, which
+                # preserves the primary error or raises when none is in flight.
+                logger.exception("partial metrics close failed")
         if self.sink is not None:
+            if self.close_quality is not None:
+                try:
+                    await _finish_shielded(asyncio.create_task(self.close_quality()), self.stages.ctx.cancellation)
+                except BaseException as exc:
+                    metrics_error = metrics_error or exc
             try:
                 await _finish_shielded(
                     asyncio.create_task(self.finalize_saver(run, "partial")), self.stages.ctx.cancellation,
@@ -184,6 +199,7 @@ class Coordinator:
         config, tool_content = parse_dataset_config(config)
         evidence = require_metadata(evidence or {}, event="run.evidence")
         seed = random_seed(config.get("seed", 0))
+        quality_settings = QualitySettings.parse(config.get("response_quality", {}), base_dir=base_dir)
         bindings = self.registry.bind_pipeline(config["pipeline"])
         cast(SchedulerPlugin, bindings["scheduler"].plugin).validate_metrics(bindings["metrics"].plugin)
         observation = ObservationRuntime(ObservationSettings.parse(config.get("observation", {}), base_dir=base_dir))
@@ -264,6 +280,17 @@ class Coordinator:
                 await sink.write_run_measurement("tool_content", tool_record)
                 await sink.write_run_measurement("observation_mode", {"enabled": observation.settings.enabled,
                     "trace_mode": observation.settings.trace_mode, "trace_export": observation.settings.trace_export})
+                await sink.write_run_measurement("response_quality", quality_settings.safe_summary())
+                if quality_settings.enabled:
+                    # The expected checker set must survive a crash before any
+                    # request or body can enter the optional quality path.
+                    await sink.flush()
+                    from perf_benchmark.runtime.response_quality import ResponseQualityRuntime
+                    quality = await ResponseQualityRuntime.create(quality_settings, run.id, sink)
+                    ctx.quality_capture = quality
+                    results.close_quality = own(resources, lambda: quality.close(
+                        cancelled=ctx.cancellation.is_cancelled() or run.status in {"failed", "cancelled"},
+                        finished_at=run.finished_at))
                 await stages.publish()
                 await stages.emit("saver.artifact.created", kind=sink.artifact.kind, location=sink.artifact.location)
                 await observation.start(sink, config["pipeline"]["saver"], run,
@@ -275,7 +302,7 @@ class Coordinator:
                 metrics = results.metrics = await MetricsRuntime.create(
                     metrics_plugin, MetricsContext(ctx.cancellation, ctx.seed, run.id, observation.sampled_output if observation.settings.enabled and observation.settings.trace_mode == "debug" else None), publish_results=sink.write_results, wait_for_results=sink.wait_for_headroom,
                 )
-                close_metrics = own(resources, metrics.close)
+                close_metrics = results.close_metrics = own(resources, metrics.close)
                 if observation.settings.enabled:
                     observation.watch("metrics", metrics.enable_diagnostics())
                 scheduler = cast(SchedulerPlugin, await stages.start("scheduler"))
@@ -295,6 +322,8 @@ class Coordinator:
                 await results.finalize_metrics(run)
                 await close_metrics()
                 await stages.finish("metrics", status=run.status)
+                if results.close_quality is not None:
+                    await results.close_quality()
                 reader = await results.finalize_saver(run, run.status)
                 if live_display is not None:
                     try:

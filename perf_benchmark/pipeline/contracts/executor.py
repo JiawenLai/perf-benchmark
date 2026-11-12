@@ -156,6 +156,7 @@ class AttemptResult:
     continuation_payload: bytes | None = None
     continuation_profile: RequestProfile | None = None
     continuation_valid: bool = True
+    quality_captured: bool = False
     scenario_passed: bool | None = None
     trigger_ns: int | None = None
     decision_ns: int | None = None

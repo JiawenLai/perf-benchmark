@@ -495,6 +495,11 @@ class TurnControl:
         self.result = result
         if admitted:
             engine.metrics.record_attempt(turn, result)
+            if ctx.quality_capture is not None and not result.quality_captured:
+                ctx.quality_capture.offer(ctx.trial.id, self.session.id, turn.id, result.attempt,
+                    handle=None, complete=False,
+                    reason="execution_error" if result.status != "succeeded" else "capture_unavailable")
+                result.quality_captured = True
         else:
             return result
         await emit_attempt_observations(ctx, self.session, result)

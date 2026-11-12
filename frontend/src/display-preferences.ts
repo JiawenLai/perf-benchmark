@@ -54,7 +54,16 @@ export const CHARTS = {
     proxy: "推测解码 · 代理估算",
   },
 };
-export const STATISTICS = ["am", "p50", "p90", "p95", "p99", "min", "max"];
+export const STATISTICS = [
+  "am",
+  "hm",
+  "p50",
+  "p90",
+  "p95",
+  "p99",
+  "min",
+  "max",
+];
 export type DisplayView = "scene" | "results";
 export type DisplayPreference = {
   rows: number;

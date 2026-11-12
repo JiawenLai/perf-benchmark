@@ -18,6 +18,37 @@ def query_run(reader, run_id, operation, query):
     run = reader.run_record(run_id)
     measurements = reader.measurements(run_id, scope="run", scope_id=run_id)
     observation = measurements.get("observation", {})
+    if operation == "response-quality":
+        if set(query) - {"trial"}:
+            raise ValueError("response-quality accepts only trial")
+        trial_id = choice(query, "trial")
+        if trial_id and trial_id not in {row["trial_id"] for row in reader.trials(run_id)}:
+            raise web.HTTPNotFound(text="Trial not found in Run")
+        config = measurements.get("response_quality", {})
+        enabled = config.get("enabled") is True
+        return {"enabled": enabled, "phase": (
+                    measurements.get("response_quality_state", {}).get("phase", "pending") if enabled else "disabled"),
+                "quality_state": measurements.get("response_quality_state", {}) if enabled else {},
+                "items": [asdict(item) for item in reader.quality_summary(run_id, trial_id=trial_id)] if enabled else [],
+                "committed_only": True}
+    if operation == "response-quality-details":
+        if set(query) - {"trial", "turn_id", "attempt_no", "checker_id", "status", "offset", "page_size"}:
+            raise ValueError("response-quality-details has unsupported filters")
+        trial_id = choice(query, "trial")
+        if trial_id and trial_id not in {row["trial_id"] for row in reader.trials(run_id)}:
+            raise web.HTTPNotFound(text="Trial not found in Run")
+        offset = integer(query, "offset", 0)
+        page_size = integer(query, "page_size", PAGE_SIZE, minimum=1)
+        if page_size > 1000:
+            raise ValueError("page_size must be at most 1000")
+        attempt_no = integer(query, "attempt_no", 0) if "attempt_no" in query else None
+        if attempt_no == 0:
+            raise ValueError("attempt_no must be positive")
+        result = reader.quality_page(run_id, trial_id=trial_id, turn_id=choice(query, "turn_id"),
+            attempt_no=attempt_no, checker_id=choice(query, "checker_id"), status=choice(query, "status"),
+            offset=offset, limit=page_size)
+        return {**result, "pagination": [{"total": result["total"], "offset": offset, "page_size": page_size}],
+                "committed_only": True}
     if operation == "evidence":
         trials = []
         for trial in reader.trials(run_id, include_diagnostics=True):
@@ -54,6 +85,7 @@ def query_run(reader, run_id, operation, query):
         return {"items": [{**run_view(run), "trace_mode": observation.get("settings", {}).get("trace_mode", "benchmark"),
                            "trace_export": observation.get("settings", {}).get("trace_export", True),
                            "observation_enabled": observation.get("settings", {}).get("enabled", False),
+                           "response_quality_enabled": measurements.get("response_quality", {}).get("enabled") is True,
                            "clock": {key: str(value) for key, value in observation.get("clock", {}).items()}}]}
     if operation == "trials":
         return {"items": [{**{key: row[key] for key in (
@@ -120,11 +152,15 @@ def query_run(reader, run_id, operation, query):
         if not metric or len(metric) > 128:
             raise ValueError("metric is required")
         offset = clock["unix_ns"] - clock["monotonic_ns"]
+        statistics = tuple(dict.fromkeys(query.get("statistics", "am,p50,p90,p95,p99,min,max,value").split(",")))
+        if (not statistics or len(statistics) > 32 or
+                any(not value or len(value) > 64 or not value.replace("_", "").isalnum() for value in statistics)):
+            raise ValueError("invalid statistics selection")
         result = reader.metric_series(run_id, trial_id=trial, metric=metric,
-                                      start_ns=start * 1_000_000 - offset, end_ns=end * 1_000_000 - offset)
+                                      start_ns=start * 1_000_000 - offset, end_ns=end * 1_000_000 - offset,
+                                      statistics=statistics, limit=80000)
         if result["total"] > len(result["items"]):
-            raise ValueError("time range exceeds 10000 metric points; select a shorter range or one Trial")
-        statistics = query.get("statistics", "am,p50,p90,p95,p99,min,max,value").split(",")
+            raise ValueError("time range exceeds 80000 metric points; select a shorter range, fewer statistics or one Trial")
         basis = ("最终 Turn 已观测响应完成计数 / 固定10秒；缺失响应时钟的领域终态不计入" if metric == "completed_rps" else
                  "最终 Turn 对应事件计数 / 固定10秒" if metric in {"offered_rps", "admitted_rps"} else
                  "已提交最终 Turn 的客户端首输出边界时间加权占用，可能回填；不是 GPU 阶段" if metric in {"pre_output_concurrency", "output_concurrency"} else
@@ -139,7 +175,7 @@ def query_run(reader, run_id, operation, query):
                   "value_text": exact_value(row["value"]) if row["value"] is not None else "不可用",
                   "basis": basis, "state": result_state(run.status),
                   "series": metric + " · " + row["scope_id"] + " · " + ("mean" if row["statistic"] == "am" else row["statistic"])}
-                 for row in result["items"] if row["statistic"] in statistics]
+                 for row in result["items"]]
         return {"items": items, "total": result["total"], "truncated": result["total"] > len(result["items"]),
                 "state": result_state(run.status), "committed_only": True, "bucket_seconds": 10,
                 "summary": [{**result_summary(run.status), "basis": basis,

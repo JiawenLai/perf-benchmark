@@ -1,11 +1,24 @@
 # Observation：可靠结果与尽力而为的诊断
 
+## 回答质量的结果与观察边界
+
+可选的回答质量检查有独立主开关，默认关闭。开启后，规则和可选 HTTP judge 的终态事实经原有 Saver writer 提交，正式汇总由 ResultReader 读取；Observation、Trace 和 Grafana 只提供查看路径，不承担检查或结果持久化。工作台测试结果页显示检查阶段、覆盖率、通过/不通过、无法判定、不适用、错误、缺失与未匹配计数。请求详情显示对应 Attempt 的有界检查事实。运行中显示的是已提交快照，尚未检查或缺失不能视为通过。
+
+Results 服务的 `/api/runs/{run_id}/response-quality` 与 `/api/runs/{run_id}/response-quality-details` 分别提供汇总和有界明细；Grafana「1.6 · 回答质量」面板使用相同只读接口。筛选、分页和字段见[Grafana 指标访问](grafana-metric-access.md#回答质量独立于性能指标目录)。质量检查的收尾时间独立于 `Run.finished_at` 和正式性能窗口。外部导入的质量报告继续使用其原有入口，不与本功能的 Attempt 事实混合。
+
 Observation 是可选公共 Host，不是第九 Stage。优先级始终是测量准确性、客户端性能，再是观测及时性。
 请求指标已经随 Metrics/Saver 批次在 Trial 内提交；观察者只读已提交结果，不触发额外 flush。
 
 官方结果和验收数字不在 Grafana，也不在 Cobalt `#/dashboard` 的流程示意图上。它们在 SQLite，由工作台任务中心 `http://127.0.0.1:8088/#/runs` 经 ResultReader 读取。打开 `http://127.0.0.1:8088/` 默认进入 `#/dashboard`。`/grafana/` 与 `deploy/observation` 只提供可选诊断，不是默认推荐栈。没有 Docker、诊断端口冲突、缺少 `observation` extra，或采集器 / OTLP 不可达，都不否定已经提交的官方结果；缺诊断不是压测失败。详见[用户手册第 5 节](user-guide.md#5-查看结果)。
 
 ## 启用与查看
+
+正式时间序列使用已保存的 10 秒 `[start_ns, end_ns)` 桶，按桶与查询区间相交返回；
+迟完成的请求会替换历史桶值。`/series` 查询最多返回 80,000 条**所选统计项**，
+超过上限明确拒绝，不静默截断。`prefill_throughput` 和 `decode_throughput` 的
+`hm` 沿用正式分布公式；缺 usage、非正样本仍按原可用性规则处理。实时桶只代表
+已提交事实，最终统计窗口独立计算，不能平均桶分位数或把仅终态可用的指标画作实时曲线。
+Grafana 全目录查询见 [指标访问](grafana-metric-access.md)。
 
 下面是要打开诊断时的命令。官方结果不需要这些步骤，也不需要把 `observation.enabled` 改成 `true`。
 
@@ -139,6 +152,16 @@ Run 收尾先提交 Metrics/Saver；Observer 继续追赶并保留最终 endpoin
 不在请求/流式事件热路径增加计时。具体区间和重叠含义见 [Stage Event 与阶段耗时](run-observation.md#stage-event-与阶段耗时)。
 
 ## 时间线与指标
+
+正式实时曲线使用 10 秒桶，以桶的开始纳秒时间命名（`timeline:<start_ns>`）。
+请求分布按 `request_ns` 所在桶归属；完成流量按 `response_completed_ns` 归属。
+同一请求稍后才完成时，Metrics 会重新发布其请求开始桶及跨越的桶；读取方应以
+`(trial, window, metric, statistic)` 替换旧点，不能只追加新时间点。
+`prefill_throughput` 和 `decode_throughput` 的 `hm` 与终态窗口复用同一调和平均公式：
+只对已观测的服务端 usage 样本计算，缺失样本留在 `missing_sample_count` 中，
+不以零替代。非正样本沿用 `non_positive_samples` 不可用语义。
+10 秒桶是运行中的局部观察；`overall`、`hold`、`steady_occupancy` 等最终窗口
+由 Trial 收尾时确定，不能把实时桶值当作最终窗口结果。
 
 `trace_mode: observe` 或 `debug` 时，每个实际执行 Turn 一个 Trace，Attempt 是独立子 Span。重试共享 Trace ID 和 Turn Parent Span ID，
 使用不同 Attempt Span ID。身份包含 Run 和 Turn，跨 Trial 不会串联为一条超大 Trace。

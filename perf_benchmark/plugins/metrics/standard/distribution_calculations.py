@@ -434,18 +434,8 @@ class DistributionCalculations:
         start: int,
         end: int,
     ) -> float:
-        return self._one(
-            """
-            SELECT coalesce(sum(value::HUGEINT * greatest(
-                0, least(next_ns, ?)-greatest(at_ns, ?)
-            )), 0) / greatest(1, ?-?)
-            FROM (
-                SELECT at_ns, value, lead(at_ns, 1, ?) OVER (ORDER BY at_ns, rowid) AS next_ns
-                FROM occupancy WHERE trial_id=? AND kind=? AND at_ns<=?
-            )
-        """,
-            [end, start, end, start, end, trial_id, kind, end],
-        )[0]
+        assert self.occupancy is not None
+        return self.occupancy.time_weighted(self.db, trial_id, kind, start, end)
 
     def _one(
         self,

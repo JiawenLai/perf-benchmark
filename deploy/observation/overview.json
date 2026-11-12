@@ -84,7 +84,7 @@
         "name": "statistics",
         "label": "曲线统计",
         "type": "custom",
-        "query": "mean : am,p50,p90,p95,p99,min,max",
+        "query": "mean : am,p50,p90,p95,p99,min,max,HM（仅请求吞吐） : hm",
         "current": {
           "text": [
             "mean",
@@ -153,26 +153,8 @@
         "multi": false
       },
       {
-      "name": "gpu_instance",
-      "label": "GPU 来源",
-      "type": "query",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "refresh": 2,
-      "includeAll": true,
-      "allValue": ".*",
-      "query": "label_values({__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_FB_USED|DCGM_FI_DEV_POWER_USAGE\",job=\"gpu\",instance!=\"\",gpu!=\"\",benchmark_run_id=\"$run\",observer_replay=\"0\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}, instance)",
-      "current": {
-        "text": "All",
-        "value": "$__all"
-      },
-      "multi": false
-    },
-    {
-      "name": "gpu",
-      "label": "GPU 编号",
+        "name": "gpu_instance",
+        "label": "GPU 来源",
         "type": "query",
         "datasource": {
           "type": "prometheus",
@@ -181,7 +163,25 @@
         "refresh": 2,
         "includeAll": true,
         "allValue": ".*",
-      "query": "label_values({__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_FB_USED|DCGM_FI_DEV_POWER_USAGE\",job=\"gpu\",instance!=\"\",gpu!=\"\",benchmark_run_id=\"$run\",observer_replay=\"0\",instance=~\"${gpu_instance:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}, gpu)",
+        "query": "label_values({__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_FB_USED|DCGM_FI_DEV_POWER_USAGE\",job=\"gpu\",instance!=\"\",gpu!=\"\",benchmark_run_id=\"$run\",observer_replay=\"0\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}, instance)",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "multi": false
+      },
+      {
+        "name": "gpu",
+        "label": "GPU 编号",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "query": "label_values({__name__=~\"DCGM_FI_DEV_GPU_UTIL|DCGM_FI_DEV_FB_USED|DCGM_FI_DEV_POWER_USAGE\",job=\"gpu\",instance!=\"\",gpu!=\"\",benchmark_run_id=\"$run\",observer_replay=\"0\",instance=~\"${gpu_instance:regex}\",GPU_I_ID=\"\",GPU_CI_ID=\"\",GPU_I_PROFILE=\"\"}, gpu)",
         "current": {
           "text": "All",
           "value": "$__all"
@@ -15364,6 +15364,489 @@
           }
         }
       ]
+    },
+    {
+      "id": 192,
+      "type": "row",
+      "title": "1.5 · 全部正式指标 · 按持久化窗口查询",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 247,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 193,
+      "title": "指标目录结果 · 数值、单位与可用性",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 248,
+        "w": 24,
+        "h": 9
+      },
+      "description": "ResultReader 的正式 Run/Trial 点，不依赖固定指标名单；只显示所选持久化窗口。运行中可能未提交，终态失败/取消只代表已保留结果。时间序列请使用 /series，终态窗口不可伪装为实时曲线。",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "benchmark-results"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "benchmark-results"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://results:8088/api/runs/${run:percentencode}/metrics",
+          "url_options": {
+            "method": "GET",
+            "params": [
+              {
+                "key": "window",
+                "value": "${result_window:raw}"
+              }
+            ]
+          },
+          "root_selector": "$.items",
+          "columns": [
+            {
+              "selector": "scope",
+              "text": "scope",
+              "type": "string"
+            },
+            {
+              "selector": "scope_id",
+              "text": "scope_id",
+              "type": "string"
+            },
+            {
+              "selector": "metric",
+              "text": "metric",
+              "type": "string"
+            },
+            {
+              "selector": "statistic",
+              "text": "statistic",
+              "type": "string"
+            },
+            {
+              "selector": "value",
+              "text": "value",
+              "type": "number"
+            },
+            {
+              "selector": "unit",
+              "text": "unit",
+              "type": "string"
+            },
+            {
+              "selector": "availability",
+              "text": "availability",
+              "type": "string"
+            },
+            {
+              "selector": "reason",
+              "text": "reason",
+              "type": "string"
+            },
+            {
+              "selector": "source",
+              "text": "source",
+              "type": "string"
+            },
+            {
+              "selector": "state",
+              "text": "state",
+              "type": "string"
+            }
+          ],
+          "pagination_mode": "none"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "未记录或不可用"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 194,
+      "type": "row",
+      "title": "1.6 · 回答质量 · 独立检查与覆盖率",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 257,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 195,
+      "title": "回答质量汇总 · Attempt × 检查器",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 258,
+        "w": 24,
+        "h": 9
+      },
+      "description": "正式 SQLite/归档汇总。主开关关闭时无检查；missing/unmatched、错误和不适用不能计为通过。运行中仅是已提交快照。",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "benchmark-results"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "benchmark-results"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://results:8088/api/runs/${run:percentencode}/response-quality",
+          "url_options": {
+            "method": "GET",
+            "params": [
+              {
+                "key": "trial",
+                "value": "${trial:raw}"
+              }
+            ]
+          },
+          "root_selector": "$.items",
+          "columns": [
+            {
+              "selector": "checker_id",
+              "text": "checker_id",
+              "type": "string"
+            },
+            {
+              "selector": "checker_version",
+              "text": "checker_version",
+              "type": "string"
+            },
+            {
+              "selector": "judge_model",
+              "text": "judge_model",
+              "type": "string"
+            },
+            {
+              "selector": "expected_count",
+              "text": "expected_count",
+              "type": "number"
+            },
+            {
+              "selector": "recorded_count",
+              "text": "recorded_count",
+              "type": "number"
+            },
+            {
+              "selector": "complete_count",
+              "text": "complete_count",
+              "type": "number"
+            },
+            {
+              "selector": "pass_count",
+              "text": "pass_count",
+              "type": "number"
+            },
+            {
+              "selector": "fail_count",
+              "text": "fail_count",
+              "type": "number"
+            },
+            {
+              "selector": "inconclusive_count",
+              "text": "inconclusive_count",
+              "type": "number"
+            },
+            {
+              "selector": "not_applicable_count",
+              "text": "not_applicable_count",
+              "type": "number"
+            },
+            {
+              "selector": "error_count",
+              "text": "error_count",
+              "type": "number"
+            },
+            {
+              "selector": "missing_count",
+              "text": "missing_count",
+              "type": "number"
+            },
+            {
+              "selector": "unmatched_count",
+              "text": "unmatched_count",
+              "type": "number"
+            },
+            {
+              "selector": "input_chars",
+              "text": "input_chars",
+              "type": "number"
+            },
+            {
+              "selector": "checked_chars",
+              "text": "checked_chars",
+              "type": "number"
+            },
+            {
+              "selector": "duration_ns",
+              "text": "duration_ns",
+              "type": "number"
+            },
+            {
+              "selector": "reason_counts",
+              "text": "reason_counts",
+              "type": "string"
+            }
+          ],
+          "pagination_mode": "none"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "未记录或不可用"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 196,
+      "title": "回答质量事实 · 前 1000 条",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 267,
+        "w": 24,
+        "h": 9
+      },
+      "description": "独立 Attempt 明细，仅显示当前查询前 1000 条；完整记录使用 response-quality-details 的 offset/page_size 分页。详情随七天保留期到期；不含回答正文。",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "benchmark-results"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "benchmark-results"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://results:8088/api/runs/${run:percentencode}/response-quality-details",
+          "url_options": {
+            "method": "GET",
+            "params": [
+              {
+                "key": "trial",
+                "value": "${trial:raw}"
+              },
+              {
+                "key": "page_size",
+                "value": "1000"
+              }
+            ]
+          },
+          "root_selector": "$.items",
+          "columns": [
+            {
+              "selector": "trial_id",
+              "text": "trial_id",
+              "type": "string"
+            },
+            {
+              "selector": "session_id",
+              "text": "session_id",
+              "type": "string"
+            },
+            {
+              "selector": "turn_id",
+              "text": "turn_id",
+              "type": "string"
+            },
+            {
+              "selector": "attempt_no",
+              "text": "attempt_no",
+              "type": "number"
+            },
+            {
+              "selector": "checker_id",
+              "text": "checker_id",
+              "type": "string"
+            },
+            {
+              "selector": "status",
+              "text": "status",
+              "type": "string"
+            },
+            {
+              "selector": "complete",
+              "text": "complete",
+              "type": "string"
+            },
+            {
+              "selector": "matched",
+              "text": "matched",
+              "type": "string"
+            },
+            {
+              "selector": "reason_codes",
+              "text": "reason_codes",
+              "type": "string"
+            },
+            {
+              "selector": "input_chars",
+              "text": "input_chars",
+              "type": "number"
+            },
+            {
+              "selector": "checked_chars",
+              "text": "checked_chars",
+              "type": "number"
+            },
+            {
+              "selector": "score",
+              "text": "score",
+              "type": "number"
+            },
+            {
+              "selector": "judge_model",
+              "text": "judge_model",
+              "type": "string"
+            },
+            {
+              "selector": "started_ns",
+              "text": "started_ns",
+              "type": "number"
+            },
+            {
+              "selector": "finished_ns",
+              "text": "finished_ns",
+              "type": "number"
+            }
+          ],
+          "pagination_mode": "none"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "未记录或不可用"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 197,
+      "title": "回答质量阶段 · 已提交状态",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 276,
+        "w": 24,
+        "h": 5
+      },
+      "description": "主开关与独立质量阶段；pending、errors、spool 量是最近一次已提交的质量状态，缺失状态不是零。",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "benchmark-results"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "benchmark-results"
+          },
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "http://results:8088/api/runs/${run:percentencode}/response-quality",
+          "url_options": {
+            "method": "GET",
+            "params": [
+              {
+                "key": "trial",
+                "value": "${trial:raw}"
+              }
+            ]
+          },
+          "root_selector": "$",
+          "columns": [
+            {
+              "selector": "enabled",
+              "text": "enabled",
+              "type": "string"
+            },
+            {
+              "selector": "phase",
+              "text": "phase",
+              "type": "string"
+            },
+            {
+              "selector": "quality_state.pending",
+              "text": "quality_state.pending",
+              "type": "number"
+            },
+            {
+              "selector": "quality_state.errors",
+              "text": "quality_state.errors",
+              "type": "number"
+            },
+            {
+              "selector": "quality_state.spool_bytes",
+              "text": "quality_state.spool_bytes",
+              "type": "number"
+            },
+            {
+              "selector": "quality_state.spool_files",
+              "text": "quality_state.spool_files",
+              "type": "number"
+            },
+            {
+              "selector": "quality_state.cleanup_pending",
+              "text": "quality_state.cleanup_pending",
+              "type": "string"
+            }
+          ],
+          "pagination_mode": "none"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "未记录或不可用"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
     }
   ],
   "links": [

@@ -1,0 +1,8 @@
+[
+  {"name":"chinese","text":"这是一个正常的回答，包含清楚的解释。","status":"pass","reasons":[]},
+  {"name":"code","text":"```python\nfor i in range(4):\n    print(i)\n```","status":"pass","reasons":[]},
+  {"name":"emoji_quote_name","text":"Alice 引用 ‘こんにちは’ 并说：你好 👩🏽‍💻！","status":"pass","reasons":[]},
+  {"name":"control","text":"正常文本\u0000损坏","status":"fail","reasons":["control_characters"]},
+  {"name":"replacement","text":"损坏的�字符","status":"fail","reasons":["invalid_encoding"]},
+  {"name":"loop","text":"This answer keeps repeating itself. This answer keeps repeating itself. This answer keeps repeating itself. This answer keeps repeating itself. ","status":"fail","reasons":["repetition_suspected"]}
+]

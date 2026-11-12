@@ -47,7 +47,7 @@ def assert_same(actual, expected):
         assert actual == expected
 
 
-def test_standard_coalesces_occupancy_rows_before_duckdb_append(monkeypatch):
+def test_standard_coalesces_occupancy_rows_before_disk_append(monkeypatch):
     # This tests the row threshold independently of periodic timeline publication.
     monkeypatch.setattr("perf_benchmark.plugins.metrics.standard.timeline.monotonic", lambda: 0.)
     backend = StandardMetrics({}).create_backend(seed=0)
@@ -70,7 +70,7 @@ def test_standard_coalesces_occupancy_rows_before_duckdb_append(monkeypatch):
             )
         assert appended == [("occupancy", 4000)]
         assert backend.db is not None
-        assert backend.db.execute("SELECT count(*) FROM occupancy").fetchone() == (4000,)
+        assert backend.occupancy.db.execute("SELECT count(*) FROM occupancy").fetchone() == (4000,)
     finally:
         backend.close()
 

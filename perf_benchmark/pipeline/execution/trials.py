@@ -133,7 +133,7 @@ class TrialController:
                     close_metrics = own(resources, metrics.close)
                     trial_ctx = self.ctx.for_trial(self.run, trial, metrics)
                     runtime = await self.executor_plugin.create_runtime(effective.executor_trial(),
-                        ExecutorContext(self.ctx.cancellation),)
+                        ExecutorContext(self.ctx.cancellation, self.ctx.quality_capture),)
                     engine = ExecutionEngine(self.run, runtime, metrics, self.sink, trial_ctx,
                         strategy, resource_concurrency=plan.load_profile.max_concurrency,)
                     close_engine = own(resources, engine.close)

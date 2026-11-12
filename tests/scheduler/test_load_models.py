@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from time import perf_counter_ns
+from weakref import WeakSet
 
 import pytest
 
@@ -506,6 +507,115 @@ class _TrackedEvent(asyncio.Event):
             return await super().wait()
         finally:
             self.active -= 1
+
+
+async def test_unbounded_workload_releases_completed_session_tasks_during_offering():
+    count = 300
+    trial = _Trials(count)
+    scheduler = _plugin("turn-open-loop", {"request_rate": 1e9, "max_pending_requests": 2})
+    plan = next(iter(scheduler.trial_plans()))
+    strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
+    completed = asyncio.Event()
+    tasks = WeakSet()
+    retained_counts = []
+
+    async def sessions():
+        async for session in _sessions(count):
+            yield session
+            await completed.wait()
+            completed.clear()
+            await asyncio.sleep(0)
+            retained_counts.append(len(tasks))
+
+    async def run(session, admission):
+        tasks.add(asyncio.current_task())
+        completed.set()
+
+    async with trial.open(plan, strategy) as execution:
+        execution.sessions = sessions()
+        execution.runner.run = run
+        await asyncio.wait_for(run_workload(execution, strategy, plan, _ctx(), expected_turns=1), 1)
+    assert trial.scheduling[0].completed_sessions == count
+    assert max(retained_counts) <= 1
+
+
+@pytest.mark.parametrize("source_ends", [False, True])
+async def test_unbounded_workload_propagates_session_failure_and_joins_active_cleanup(source_ends):
+    trial = _Trials(2)
+    scheduler = _plugin("turn-open-loop", {"request_rate": 1e9, "max_pending_requests": 2})
+    plan = next(iter(scheduler.trial_plans()))
+    strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
+    sibling_running = asyncio.Event()
+    source_finished_offering = asyncio.Event()
+    released = []
+    primary = ValueError("session failed")
+
+    async def sessions():
+        async for session in _sessions(2):
+            yield session
+        source_finished_offering.set()
+        if not source_ends:
+            await asyncio.Event().wait()
+
+    async def run(session, admission):
+        try:
+            if session.id == "s0":
+                await sibling_running.wait()
+                await source_finished_offering.wait()
+                raise primary
+            sibling_running.set()
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            released.append(session.id)
+
+    async with trial.open(plan, strategy) as execution:
+        execution.sessions = sessions()
+        execution.runner.run = run
+        with pytest.raises(ValueError, match="session failed") as failed:
+            await asyncio.wait_for(run_workload(execution, strategy, plan, _ctx(), expected_turns=1), 1)
+    assert failed.value is primary
+    assert sorted(released) == ["s0", "s1"]
+    fact, = trial.scheduling
+    assert (fact.offered_sessions, fact.admitted_sessions, fact.completed_sessions) == (2, 2, 0)
+
+
+async def test_unbounded_workload_joins_session_cleanup_when_caller_cancels_drain():
+    trial = _Trials(1)
+    scheduler = _plugin("turn-open-loop", {"request_rate": 1e9, "max_pending_requests": 1})
+    plan = next(iter(scheduler.trial_plans()))
+    strategy = scheduler.create_strategy(plan, perf_counter_ns(), seed=0)
+    started, draining = asyncio.Event(), asyncio.Event()
+    released = []
+    dequeued = 0
+
+    def record_queue(kind, value):
+        if kind != "session_pending":
+            return
+        nonlocal dequeued
+        dequeued += 1
+        if dequeued == 2:  # Session followed by the stop marker.
+            draining.set()
+
+    async def run(session, admission):
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            released.append(session.id)
+
+    async with trial.open(plan, strategy) as execution:
+        execution.runner.run = run
+        execution.runner.record_queue = record_queue
+        workload = asyncio.create_task(run_workload(execution, strategy, plan, _ctx(), expected_turns=1))
+        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(draining.wait(), 1)
+        workload.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(workload, 1)
+    assert released == ["s0"]
+    assert trial.scheduling[0].termination_reason == "task_cancelled"
 
 
 @pytest.mark.parametrize("stop_early", [False, True])

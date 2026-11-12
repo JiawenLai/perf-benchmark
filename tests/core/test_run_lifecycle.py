@@ -23,6 +23,28 @@ def test_run_cannot_start_before_preparation() -> None:
         Run(name="invalid").start()
 
 
+@pytest.mark.parametrize("terminal", ["failed", "cancelled"])
+def test_post_load_terminal_change_preserves_execution_end_clocks(monkeypatch, terminal):
+    from perf_benchmark.core import models
+
+    monkeypatch.setattr(models, "now", lambda: "2026-11-11T00:00:00+00:00")
+    monkeypatch.setattr(models, "perf_counter_ns", lambda: 10)
+    run = Run(name="ended")
+    run.prepare()
+    run.start()
+    monkeypatch.setattr(models, "perf_counter_ns", lambda: 100)
+    run.finish()
+    assert (run.finished_at, run.measurements.lifecycle.completed_ns) == ("2026-11-11T00:00:00+00:00", 100)
+    monkeypatch.setattr(models, "now", lambda: "2026-11-11T00:01:00+00:00")
+    monkeypatch.setattr(models, "perf_counter_ns", lambda: 200)
+    if terminal == "failed":
+        run.fail("quality cleanup failed")
+    else:
+        run.finish("quality drain cancelled")
+    assert run.status == terminal
+    assert (run.finished_at, run.measurements.lifecycle.completed_ns) == ("2026-11-11T00:00:00+00:00", 100)
+
+
 def test_require_metadata_copies_nested_json_values() -> None:
     source = {"nested": {"items": [True, 1, 1.5, "text", None]}}
 

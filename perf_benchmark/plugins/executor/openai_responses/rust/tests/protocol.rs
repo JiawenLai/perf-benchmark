@@ -18,6 +18,11 @@ fn rejects_invalid_protocol_inputs() {
         r#"{"type":"response.output_text.delta"}"#,
         r#"{"type":"response.reasoning_part.unknown"}"#,
         r#"{"type":"unknown"}"#,
+        r#"{"type":"response.output_text.delta","type":"response.output_text.delta","delta":"answer"}"#,
+        r#"{"type":"response.output_text.delta","delta":null,"delta":"answer"}"#,
+        r#"{"type":"response.completed","response":null,"response":{"status":"completed"}}"#,
+        r#"{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":null,"content":[]}]}}"#,
+        r#"{"type":"response.completed","response":{"status":"completed","output":[{"type":null,"type":"message","content":[]}]}}"#,
         r#"null"#,
     ] {
         let mut decoder = decoder::create(&command);

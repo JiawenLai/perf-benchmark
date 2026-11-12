@@ -16,7 +16,10 @@ fn task_panic_settles_result_and_poisoned_trial() {
     Python::attach(|py| {
         let scope = PyDict::new(py);
         scope
-            .set_item("trial", Py::new(py, NativeTrial::new(panics)).unwrap())
+            .set_item(
+                "trial",
+                Py::new(py, NativeTrial::new(panics, None)).unwrap(),
+            )
             .unwrap();
         scope
             .set_item("Body", py.get_type::<PreparedBody>())

@@ -3,9 +3,10 @@
 Concrete SQLite Saver storage policy. No metric calculation or optional SDKs.
 """
 from contextlib import closing, contextmanager
+from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from pathlib import Path
 import os
 import logging
@@ -25,13 +26,16 @@ from perf_benchmark.core.errors import ResultArchiveError
 
 from .schema import ARTIFACT_SCHEMA_VERSION, MEASUREMENT_CONTRACT, RESULT_TABLES, validate_result_database
 from .layout import ENTITY_TABLES
+from .response_quality import summary_rows
+from perf_benchmark.pipeline.contracts.response_quality import QualitySummary
 
-ARCHIVE_VERSION = 1
-SUMMARY_TABLES = tuple(table for table in RESULT_TABLES if table not in ENTITY_TABLES) + (
+ARCHIVE_VERSION = 2
+SUMMARY_TABLES = tuple(table for table in RESULT_TABLES if table not in (*ENTITY_TABLES, 'response_quality')) + (
     'artifact_meta', 'result_identity', 'result_state', 'metric_definitions', 'quality_samples',
 )
 DETAIL_TABLES = ENTITY_TABLES + (
     'turn_keys', 'request_facts', 'request_profiles', 'attempt_plans', 'error_definitions', 'metric_definitions',
+    'response_quality',
 )
 TYPES = {'INTEGER': pa.int64(), 'REAL': pa.float64(), 'TEXT': pa.string(), 'BLOB': pa.binary()}
 
@@ -156,6 +160,7 @@ def read_info(directory, *, verify=False, verify_details=False):
     expected = {f'summary/{name}.parquet' for name in SUMMARY_TABLES}
     expected |= {f'details/{name}.parquet' for name in DETAIL_TABLES}
     expected.add('summary/run_totals.parquet')
+    expected.add('summary/response_quality_totals.parquet')
     if {entry['path'] for entry in files} != expected or len(files) != len(expected):
         raise ValueError('invalid archive file inventory')
     run = pq.ParquetFile(directory / 'summary' / 'runs.parquet').read().to_pylist()
@@ -217,6 +222,7 @@ def _seal(source):
             _sync(totals_path)
             files.append({'path': 'summary/run_totals.parquet', 'rows': 1, 'sha256': _file_hash(totals_path),
                           'schema': str(totals.schema)})
+            files.append(_quality_totals(db, run_id, temporary))
             observation = db.execute("SELECT value_json FROM measurements WHERE scope='run' AND name='observation_mode'").fetchone()
             info = {'archive_version': ARCHIVE_VERSION, 'sqlite_schema': ARTIFACT_SCHEMA_VERSION,
                     'measurement_contract': MEASUREMENT_CONTRACT, 'run_id': run_id,
@@ -235,6 +241,9 @@ def _seal(source):
             original, permanent = SQLiteResultReader(source), SummaryReader(temporary)
             if original.summary(run_id) != permanent.summary(run_id):
                 raise ValueError('summary counts mismatch')
+            for trial_id in [None, *(row[0] for row in db.execute('SELECT trial_id FROM trials'))]:
+                if original.quality_summary(run_id, trial_id=trial_id) != permanent.quality_summary(run_id, trial_id=trial_id):
+                    raise ValueError('quality summary mismatch')
             for expected, actual in zip_longest(original.iter_summary_records(run_id), permanent.iter_summary_records(run_id)):
                 if expected != actual:
                     raise ValueError('summary-only formal records mismatch')
@@ -248,6 +257,22 @@ def _seal(source):
             if temporary.exists():
                 shutil.rmtree(temporary)
         return directory
+
+
+def _quality_totals(db, run_id, temporary):
+    text = {'checker_id', 'checker_version', 'config_fingerprint', 'judge_model', 'reason_counts'}
+    schema = pa.schema([('run_id', pa.string()), ('trial_id', pa.string()), *(
+        ('reason_counts_json' if field.name == 'reason_counts' else field.name,
+         pa.string() if field.name in text else pa.int64()) for field in fields(QualitySummary))])
+    destination = temporary / 'summary' / 'response_quality_totals.parquet'
+    rows, count = iter(summary_rows(db, run_id)), 0
+    with pq.ParquetWriter(destination, schema, compression='zstd') as writer:
+        while batch := list(islice(rows, 1000)):
+            count += len(batch)
+            writer.write_table(pa.Table.from_pylist(batch, schema=schema))
+    _sync(destination)
+    return {'path': 'summary/response_quality_totals.parquet', 'rows': count,
+            'sha256': _file_hash(destination), 'schema': str(schema)}
 
 
 @contextmanager

@@ -68,3 +68,7 @@ from perf_benchmark.core.profiles import RequestProfile as RequestProfile, Conti
 from .preparation import PreparationFact as PreparationFact, TrialPreparation as TrialPreparation
 
 from .observation import SampledOutputTrace as SampledOutputTrace
+
+from .response_capture import QualityCapture as QualityCapture
+from .response_quality import (QualityIdentity as QualityIdentity, QualitySummary as QualitySummary,
+    ResponseQualityFact as ResponseQualityFact,)

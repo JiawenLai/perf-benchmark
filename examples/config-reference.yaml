@@ -635,7 +635,8 @@ pipeline:
 # - on_exhausted=cycle 控制数据重放，不表示失败后自动重启 Run，也不表示进程崩溃后续跑。
 # - 当前没有用户可配置的 drain_timeout、durations: [20min]、retry exponential/backoff/jitter。
 # - 没有顶层 plugins/streaming 配置，没有配置中 module/class_path 自动注册 Stage 的入口。
-# - 没有返回正文落盘开关，没有并行 JSONL/JSON Run 结果，也没有动态 schema migration。
+# - 正式结果不保存请求/响应正文，没有并行 JSONL/JSON Run 结果，也没有动态 schema migration。
+#   可选 response_quality 使用有界临时正文；全部检查事实可靠提交后删除，不属于正式结果文件。
 # - 非流式/非文本/缺 token usage 等不可观测条件会保留 availability/reason，不接受“用 0 补齐”。
 # - 请求画像、时间序列窗口和分组统计由 Normalization/Executor/Standard Metrics 自动产生，没有额外开关。
 # - Trace 采样与后台 Hook 是诊断路径；指标公式、请求事实、失败/取消/retry 事实不受其开关或采样率影响。
@@ -646,6 +647,35 @@ pipeline:
 # pipeline/contracts/executor.py、pipeline/scheduling/scenarios.py、pipeline/scheduling/sweep.py、各 Plugin 的 settings parser。
 # 更详细的调度/计时语义见 docs/plugin-runtime.md、docs/architecture.md、docs/observation.md。
 
+
+# 独立响应检查（默认关闭；不是额外 Stage；完整说明见 docs/response-quality.md）：
+# response_quality:
+#   enabled: false                  # 开启时至少启用一个 checker，并显式声明以下全部预算。
+#   rules:
+#     enabled: true
+#     repeat_min_chars: 32
+#     repeat_count: 4
+#     allowed_scripts: []           # 默认不限制文字脚本。
+#   judge:
+#     enabled: false
+#     # 开启时必填 endpoint、model、timeout_seconds；没有默认远端或模型。
+#     # endpoint: http://judge-host:9000/v1/chat/completions
+#     # model: your-judge-model
+#     # timeout_seconds: 30
+#     # api_key_env: QUALITY_JUDGE_API_KEY
+#     # enable_thinking: false       # 可选；默认不改变服务模板参数。
+#   max_response_bytes: 1048576
+#   memory_bytes: 16777216
+#   spool_bytes: 268435456
+#   spool_files: 1024
+#   pending_responses: 128
+#   worker_memory_bytes: 67633152    # 每槽预留 32 × max_response_bytes + 262144；不是 RSS 硬限额。
+#   worker_concurrency: 2
+#   queue_timeout_seconds: 60
+#   drain_timeout_seconds: 120
+#   spool_directory: debug/response-quality-spool
+# 规则和 judge 在独立子进程执行；队满、超时及缺失不视为通过，不改写请求性能指标。
+# 此配置独立于下面 application.quality 的外部报告导入。
 
 # 应用扩展（CLI execute_config 入口；不是额外 Stage）：
 # application:
