@@ -47,6 +47,9 @@ bash deploy/observation/deploy.sh up
 两个脚本 source `deploy/.env`，同名配置以该文件为准；`DEPLOY_ENV_FILE` 可指定另一份可信环境文件。Observation 裸 `up` 固定为 minimal，其他档位由命令参数选择。
 minimal 或 full 启动后，在工作台切换到 “监控与排查”，首次使用时在页面内按已有 Grafana 账号登录。minimal 下 `/grafana/` 可以打开；缺 Loki 或 Pyroscope 的面板显示缺失，不填零。
 `WORKBENCH_PORT` 指定宿主机 loopback 端口；`WORKBENCH_PUBLIC_URL` 是浏览器实际访问的 HTTP(S) origin，默认 `http://127.0.0.1:8088`。换端口时同步修改公开 URL。远程访问使用 SSH 隧道，或反向代理到宿主机 `127.0.0.1:8088`；HTTPS 代理须保留 `/` 和 `/grafana/` 路径及 Host、Origin、WebSocket Upgrade，并传递 `X-Forwarded-Proto`。标准网关仅支持站点根路径，拒绝 `/bench` 等 URL 前缀。详见[工作台说明](../docs/workbench.md)。
+
+打开工作台的 `/benchmarks` 可以选择 Perf 或 Eval。Compose 通过共享的 `OBSERVATION_NETWORK` 探测 Eval，`EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`。`EVAL_BENCHMARK_PUBLIC_URL` 是浏览器跳转地址，默认为 `http://127.0.0.1:5001/`。通过反向代理访问或修改 Eval 宿主机端口时，设置实际公开地址。本机安装依赖并构建工作台后，可运行 `scripts/start-workbench.sh`，默认通过 `http://127.0.0.1:5001/` 连接 Eval。
+
 密码不会写入镜像或提交 Git。Rust 扩展在镜像构建阶段编译；运行镜像只包含 Python 环境和已安装扩展，不包含 Cargo。
 `deploy/benchmark/deploy.sh` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。Compose 文件里的 `platform` 使用同一个值。不需要 `docker buildx` 才能做这次单架构构建。若 Compose 提示 Bake 需要 buildx，它会退回默认构建器，构建仍继续。linux/arm64 使用 Rust 的 `target-cpu=generic`，不传 `target-cpu=native`。构建最后检查 `perf_benchmark._native` 是当前容器的 ELF，再导入 Paramiko、SciPy 和 Pillow。
 Apple Silicon 的 Linux 虚拟机有时会宣告 SVE/SVE2，但执行 `cntb` 会收到 SIGILL。镜像里的 `sve-probe` 只在 aarch64 且 HWCAP 带有 SVE 或 SVE2 时执行这条指令；指令故障才设置 `OPENSSL_armcap=0`，让 Paramiko 依赖的 OpenSSL 跳过 ARM 分派。没有这些能力位、探测成功，或架构不是 aarch64 时不设置该变量。这不改变请求计时。

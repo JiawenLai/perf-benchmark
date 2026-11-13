@@ -28,6 +28,9 @@ services:
     init: true
     restart: unless-stopped
     stop_grace_period: 60s
+    environment:
+      EVAL_BENCHMARK_INTERNAL_URL: ${EVAL_BENCHMARK_INTERNAL_URL:-http://eval-benchmark:5000/}
+      EVAL_BENCHMARK_PUBLIC_URL: ${EVAL_BENCHMARK_PUBLIC_URL:-http://127.0.0.1:5001/}
     command: ["perf-benchmark", "results", "serve", "--root", "/work/results", "--host", "0.0.0.0",
               "--prometheus-url", "http://observation:9090",
               "--tempo-url", "http://observation:3200", "--grafana-url", "${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:8088}/grafana",

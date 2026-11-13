@@ -6,10 +6,12 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, web
 
+from .benchmark_hub import BenchmarkHub
 from .observation import BACKENDS, CLIENT
 
 WORKBENCH = web.AppKey("workbench", dict)
 GRAFANA_HEALTH = web.AppKey("grafana_health_url", str)
+HUB = web.AppKey("benchmark_hub", BenchmarkHub)
 ASSETS = Path(__file__).parent.parent / "workbench"
 
 
@@ -43,11 +45,59 @@ async def settings(request):
                               "grafana_available": grafana, "tempo_available": tempo})
 
 
-async def index(request):
+def workbench_index():
     path = ASSETS / "index.html"
     if ASSETS.is_symlink() or path.is_symlink() or not path.is_file():
+        return None
+    return path
+
+
+async def index(request):
+    path = workbench_index()
+    if path is None:
         raise web.HTTPServiceUnavailable(text="Workbench assets are not built; run npm ci and npm run build in frontend")
     return web.FileResponse(path)
+
+
+async def benchmarks(request):
+    hub = request.app[HUB]
+    fonts = {}
+    directory = ASSETS / "assets"
+    if not ASSETS.is_symlink() and not directory.is_symlink():
+        for name in hub.font_names:
+            path = next((
+                path for path in directory.glob(f"{name}-latin-wght-normal-*.woff2")
+                if path.is_file() and not path.is_symlink()
+            ), None)
+            if path is not None:
+                fonts[name] = request.app.router["workbench_asset"].url_for(name=path.name).path
+    return web.Response(text=hub.render(font_urls=fonts), content_type="text/html")
+
+
+async def benchmark_health(request):
+    if workbench_index() is None:
+        return web.Response(status=503)
+    return web.Response(status=204, headers={"X-Benchmark-Service": "perf-benchmark"})
+
+
+async def open_benchmark(request):
+    hub = request.app[HUB]
+    service = request.match_info["service"]
+    if service not in hub.services:
+        raise web.HTTPNotFound()
+    destination = await asyncio.to_thread(
+        hub.destination,
+        service,
+        home="/",
+        scheme=request.scheme,
+        host=request.host,
+        own_ready=workbench_index() is not None,
+    )
+    if destination is None:
+        return web.Response(
+            status=404, text=hub.render(unavailable=service), content_type="text/html"
+        )
+    return web.Response(status=302, headers={"Location": destination})
 
 
 async def asset(request):
@@ -65,6 +115,10 @@ def add_routes(app, *, control_enabled, grafana_url, grafana_health_url=None):
     app[WORKBENCH] = {"control_enabled": control_enabled, "grafana_url": public_url(grafana_url)}
     if health_url := public_url(grafana_health_url, "grafana-health-url"):
         app[GRAFANA_HEALTH] = health_url
+    app[HUB] = BenchmarkHub("perf-benchmark")
     app.router.add_get("/", index)
+    app.router.add_get("/benchmarks", benchmarks)
+    app.router.add_get("/benchmarks/health", benchmark_health)
+    app.router.add_get("/benchmarks/open/{service}", open_benchmark)
     app.router.add_get("/assets/{name}", asset, name="workbench_asset")
     app.router.add_get("/api/workbench", settings)

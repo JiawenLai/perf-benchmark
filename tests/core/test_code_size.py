@@ -21,6 +21,7 @@ NON_CORE = {
          "app/results/__init__.py", "app/results/http.py", "app/results/service.py",
          "app/results/queries.py", "app/results/projections.py", "app/results/statistics.py",
          "app/results/web.py",  # Static UI assets/navigation; no measurement or result lifecycle.
+         "app/results/benchmark_hub.py",  # Portal rendering and peer navigation.
          # Read-only peak/compliance rows for console and HTML. No search, formula, or Run lifecycle.
          "app/sweep_capacity.py",
          # Read-only Pareto projection for the HTML report. No formula or Run lifecycle.
