@@ -83,6 +83,32 @@ async def test_missing_build_keeps_formal_api_available(tmp_path, monkeypatch):
         assert (await client.get('/api/runs')).status == 200
 
 
+async def test_benchmark_portal_serves_the_landscape_and_service_links(tmp_path, assets, monkeypatch):
+    monkeypatch.setattr(workbench.BenchmarkHub, 'destination', lambda self, service, **kw: (
+        kw['home'] if service == self.service and kw['own_ready'] else None
+    ))
+    async with TestClient(TestServer(create_app(tmp_path))) as client:
+        response = await client.get('/benchmarks')
+        assert response.status == 200
+        assert response.headers['Cache-Control'] == 'no-store'
+        page = await response.text()
+        assert '推理性能测试' in page and 'Agent 效果评测' in page
+        assert '<canvas data-valley-weather>' in page
+        assert '<script src="/benchmarks/landscape.js" defer></script>' in page
+        assert '暂停背景动画' not in page
+
+        script = await client.get('/benchmarks/landscape.js')
+        assert script.status == 200 and 'javascript' in script.content_type
+        assert script.headers['Cache-Control'] == 'no-store'
+        assert 'prefers-reduced-motion' in await script.text()
+
+        own = await client.get('/benchmarks/open/perf-benchmark', allow_redirects=False)
+        assert own.status == 302 and own.headers['Location'] == '/'
+        peer = await client.get('/benchmarks/open/eval-benchmark')
+        assert peer.status == 404
+        assert '请检查 eval-benchmark 服务是否启动' in await peer.text()
+
+
 async def test_static_resources_never_follow_symlink(tmp_path, assets):
     outside = tmp_path / 'secret.js'
     outside.write_text('PRIVATE')

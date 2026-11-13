@@ -89,7 +89,7 @@ class BenchmarkHub:
             return None
         return self.public_url or _browser_home(scheme, host, _PORTS[self.peer])
 
-    def render(self, base="/benchmarks", unavailable=None, *, font_urls=None):
+    def render(self, base="/benchmarks", unavailable=None, *, font_urls=None, landscape_url=None):
         base = escape(base, quote=True)
         if unavailable in self.services:
             notice = (
@@ -112,42 +112,50 @@ class BenchmarkHub:
                     f'@font-face {{ font-family: "{face}"; src: url("{url}") format("woff2"); '
                     f'font-weight: {weights}; font-display: swap; }}'
                 )
+        landscape = bool(landscape_url and re.fullmatch(r"/(?!/)[A-Za-z0-9_/%.-]+\.js", landscape_url))
         return _PORTAL.substitute(
             base=base,
             styles=_STYLES,
             fonts="\n".join(font_styles),
+            landscape_class=" offer--valley" if landscape else "",
+            landscape_layers=_LANDSCAPE if landscape else "",
+            landscape_script=f'<script src="{landscape_url}" defer></script>' if landscape else "",
         )
 
+
+_LANDSCAPE = """
+    <div class="valley" aria-hidden="true">
+        <canvas data-valley-terrain></canvas>
+        <canvas data-valley-weather></canvas>
+    </div>
+"""
 
 _PORTAL = Template("""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="打开 AI 推理性能测试或 Agent 效果测试工作台。">
+<meta name="description" content="测试推理服务的延迟与吞吐量，或在基准任务上评估 Agent。">
 <title>Benchmark 总首页</title>
 <style>
 $styles
 $fonts
 </style>
+$landscape_script
 </head>
 <body>
 <header class="masthead">
     <div class="frame"><span class="brand">Benchmark</span></div>
 </header>
-<main class="offer">
+<main class="offer$landscape_class">
+$landscape_layers
     <div class="frame offer-heading">
         <h1>选择测试工作台</h1>
-        <p>对模型服务做推理压测，或用基准任务评估 Agent 的完成效果。</p>
     </div>
     <div class="frame launcher" aria-label="选择测试类型">
     <section class="workspace perf" aria-labelledby="perf-title">
-        <h2 id="perf-title">开启性能测试</h2>
-        <p>配置模型服务、请求负载与并发。</p>
-        <dl class="readouts">
-            <div><dt>延迟</dt><dd><code>TTFT</code>、<wbr><span>端到端</span></dd></div>
-            <div><dt>吞吐量</dt><dd>请求/秒、<wbr><span>Token/秒</span></dd></div>
-        </dl>
+        <h2 id="perf-title">推理性能测试</h2>
+        <p>向推理服务发送测试请求，查看响应延迟与吞吐量。</p>
         <a class="key" href="$base/open/perf-benchmark">
             perf-benchmark
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -155,12 +163,8 @@ $fonts
         </a>
     </section>
     <section class="workspace eval" aria-labelledby="eval-title">
-        <h2 id="eval-title">开启效果测试</h2>
-        <p>选择评测基准、Agent 与任务。</p>
-        <dl class="readouts">
-            <div><dt>解题通过率</dt><dd>DeepSwe <code>pass@n</code></dd></div>
-            <div><dt>任务得分</dt><dd>PinchBench <span>评分</span></dd></div>
-        </dl>
+        <h2 id="eval-title">Agent 效果评测</h2>
+        <p>在基准任务上评估 Agent，查看执行日志与评测结果。</p>
         <a class="key" href="$base/open/eval-benchmark">
             eval-benchmark
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -175,7 +179,8 @@ $fonts
 
 
 _STYLES = """
-/* Hallmark · shape: app screen · theme: Cobalt · signature: two workspaces on a pricing band */
+/* Hallmark · shape: app screen · themes: Cobalt controls, Ribbon daytime landscape */
+/* Critique · Rain, distant motion and layered terrain leave a clear reading area for the workspaces. */
 :root {
     --paper: #f5f8fa;
     --band: #ecf1f7;
@@ -193,9 +198,15 @@ _STYLES = """
     --panel-shadow: 0 6px 12px -6px rgb(20 29 44 / .075), 0 1px 2px rgb(20 29 44 / .06);
     --display: "Familjen Grotesk", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
     --body: "IBM Plex Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-    --mono: "JetBrains Mono", ui-monospace, monospace;
     --gutter: clamp(16px, 4.45vw, 64px);
     --panel-padding: clamp(24px, 3vw, 40px);
+    --valley-sky: #f7f5f2;
+    --valley-cloud: #fdfbf8;
+    --valley-air: #efedea;
+    --valley-haze: #e4dfda;
+    --valley-far: #d5cdc6;
+    --valley-near: #c3b8af;
+    --valley-panel: rgb(252 252 252 / .94);
 }
 * { box-sizing: border-box; }
 html, body { overflow-x: clip; }
@@ -206,7 +217,8 @@ body {
 .frame { width: min(100% - 2 * var(--gutter), 1312px); margin-inline: auto; }
 .masthead { border-bottom: 1px solid var(--rule); }
 .masthead .frame { min-height: 71px; display: flex; align-items: center; }
-.brand, h1, h2, dt { margin: 0; font-family: var(--display); font-weight: 600; }
+.masthead:has(+ .offer--valley) { background: var(--valley-sky); }
+.brand, h1, h2 { margin: 0; font-family: var(--display); font-weight: 600; }
 .brand {
     display: flex; align-items: center; gap: 12px; font-size: 24px;
     line-height: 1; letter-spacing: -.025em;
@@ -216,20 +228,38 @@ body {
     flex: 1; background: var(--band);
     padding-block: clamp(40px, 5vw, 72px) clamp(48px, 6vw, 88px);
 }
+.offer--valley {
+    position: relative;
+    isolation: isolate;
+    min-height: 715px;
+    background:
+        radial-gradient(ellipse at 26% 5%, var(--valley-cloud), transparent 55%),
+        linear-gradient(171deg, var(--valley-sky), var(--valley-air) 47%, var(--valley-haze));
+}
+.valley { position: absolute; inset: 0; z-index: -1; overflow: clip; pointer-events: none; }
+.valley canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+.valley:not([data-painted])::before, .valley:not([data-painted])::after {
+    content: ""; position: absolute; inset: 0;
+}
+.valley:not([data-painted])::before {
+    background: linear-gradient(var(--valley-far), var(--valley-haze));
+    clip-path: polygon(0 84%, 9% 79%, 17% 81%, 25% 79%, 35% 84%, 47% 84%, 54% 81%, 65% 76%, 76% 80%, 86% 74%, 93% 77%, 100% 80%, 100% 100%, 0 100%);
+}
+.valley:not([data-painted])::after {
+    background: linear-gradient(var(--valley-far), var(--valley-near));
+    clip-path: polygon(0 91%, 12% 87%, 23% 89%, 33% 89%, 43% 92%, 57% 90%, 67% 87%, 77% 83%, 90% 87%, 100% 84%, 100% 100%, 0 100%);
+}
+.offer--valley .workspace { background: var(--valley-panel); }
 .offer-heading {
-    display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-    gap: 16px 32px; align-items: end; margin-bottom: clamp(24px, 2.8vw, 40px);
+    margin-bottom: clamp(24px, 2.8vw, 40px);
 }
 h1, h2 { min-width: 0; overflow-wrap: break-word; text-wrap: balance; }
 h1 { font-size: clamp(38px, 4.6vw, 66px); line-height: 1.08; letter-spacing: -.045em; }
-.offer-heading p {
-    max-width: 31em; margin: 0; color: var(--muted); font-size: 17px; line-height: 1.55;
-}
 .launcher {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(16px, 2.2vw, 32px);
 }
 .workspace {
-    display: grid; grid-template-rows: auto 1fr auto auto; justify-items: start;
+    display: grid; grid-template-rows: auto 1fr auto; justify-items: start;
     min-width: 0; padding: var(--panel-padding);
     background: var(--paper); border: 1px solid var(--rule-strong);
     border-radius: 8px; box-shadow: var(--panel-shadow);
@@ -247,22 +277,9 @@ h1 { font-size: clamp(38px, 4.6vw, 66px); line-height: 1.08; letter-spacing: -.0
     font-size: clamp(30px, 3.35vw, 48px); line-height: 1.12; letter-spacing: -.035em;
 }
 .workspace p {
-    max-width: 25em; margin: 12px 0 28px; color: var(--muted); font-size: 17px;
+    max-width: 27em; margin: 16px 0 clamp(28px, 4vw, 56px);
+    color: var(--muted); font-size: 17px; line-height: 1.55; text-wrap: pretty;
 }
-.readouts {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%; margin: 0 0 28px; padding-block: 16px;
-    border-block: 1px solid var(--rule);
-}
-.readouts > div:first-child { padding-inline-end: 12px; }
-.readouts > div + div { border-inline-start: 1px solid var(--rule); padding-inline-start: 16px; }
-.readouts dt { font-size: clamp(18px, 1.9vw, 27px); line-height: 1.2; letter-spacing: -.02em; }
-.readouts dd {
-    margin: 6px 0 0; color: var(--muted); font-size: 14px;
-    text-wrap: pretty; overflow-wrap: anywhere;
-}
-.readouts dd span { white-space: nowrap; }
-.readouts code { font: 500 .92em var(--mono); color: var(--action); }
 .key {
     display: inline-flex; align-items: center; justify-content: space-between; gap: 18px;
     min-width: 184px; min-height: 49px; padding: 8px 16px;
@@ -276,11 +293,8 @@ h1 { font-size: clamp(38px, 4.6vw, 66px); line-height: 1.08; letter-spacing: -.0
 @media (max-width: 679px) {
     .masthead .frame { min-height: 62px; }
     .brand { font-size: 22px; }
-    .offer-heading, .launcher { grid-template-columns: minmax(0, 1fr); }
-    .offer-heading { gap: 12px; }
-    .launcher { gap: 16px; }
-    .workspace p { margin-bottom: 20px; }
-    .readouts { margin-bottom: 20px; padding-block: 12px; }
+    .launcher { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .offer--valley { padding-bottom: 192px; }
 }
 @media (prefers-reduced-motion: reduce) {
     .key { transition: none; }
