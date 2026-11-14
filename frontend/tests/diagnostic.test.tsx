@@ -343,7 +343,7 @@ function openRange() {
 describe("desk diagnostics and detail routes", () => {
   it("requests only the selected resource group and preserves sources and the actual range", async () => {
     const view = app(
-      "/runs/run/diagnostics?trial=trial&from=0&to=900000&return_to=%2Fruns%3Fstatus%3Dfailed",
+      "/runs/run/diagnostics?trial=trial&from=0&to=900000",
       false,
       false,
       { start_ms: 0, end_ms: 900000 },
@@ -712,9 +712,7 @@ describe("desk diagnostics and detail routes", () => {
   });
 
   it("groups the five exact task destinations and marks only the active route", async () => {
-    const view = app(
-      "/runs/run/requests?trial=trial&from=100&to=200&return_to=%2Fruns%3Fstatus%3Dfailed",
-    );
+    const view = app("/runs/run/requests?trial=trial&from=100&to=200");
     const nav = screen.getByRole("navigation", { name: "任务页面" });
     for (const name of ["概览", "请求", "诊断"])
       expect(within(nav).getByRole("group", { name })).toBeTruthy();
@@ -733,7 +731,6 @@ describe("desk diagnostics and detail routes", () => {
       expect(params.get("trial")).toBe("trial");
       expect(params.get("from")).toBe("100");
       expect(params.get("to")).toBe("200");
-      expect(params.get("return_to")).toBe("/runs?status=failed");
     }
     view.unmount();
     view.client.clear();

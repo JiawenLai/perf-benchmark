@@ -26,7 +26,7 @@
   color: var(--wb-muted);
   font: 400 14px/1.4 var(--cobalt-font-body);
 }
-.compare-workspace :is(button, .compare-back-link) {
+.compare-workspace button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -44,11 +44,11 @@
   cursor: pointer;
   transition: background-color 120ms var(--ease-out);
 }
-.compare-workspace :is(button, .compare-back-link):hover:not(:disabled) {
+.compare-workspace button:hover:not(:disabled) {
   transform: none;
   box-shadow: none;
 }
-.compare-workspace :is(button, .compare-back-link):active:not(:disabled) {
+.compare-workspace button:active:not(:disabled) {
   transform: none;
   box-shadow: none;
 }
@@ -76,10 +76,6 @@
   background: var(--cobalt-paper-2);
   box-shadow: none;
   color: var(--cobalt-accent);
-}
-.compare-back-link {
-  flex-shrink: 0;
-  white-space: nowrap;
 }
 .compare-workspace :is(a, button, select, input, summary):focus-visible {
   outline: 2px solid var(--wb-accent);
@@ -637,7 +633,7 @@
   .compare-form-section form > details > .panel > .toolbar button {
     flex: 1;
   }
-  .compare-workspace :is(button, .compare-back-link) {
+  .compare-workspace button {
     min-height: 44px;
   }
   .compare-workspace input:not([type="checkbox"]) {
@@ -646,12 +642,12 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .compare-workspace :is(button, .compare-back-link) {
+  .compare-workspace button {
     animation: none;
     transition: none;
   }
-  .compare-workspace :is(button, .compare-back-link):hover:not(:disabled),
-  .compare-workspace :is(button, .compare-back-link):active:not(:disabled) {
+  .compare-workspace button:hover:not(:disabled),
+  .compare-workspace button:active:not(:disabled) {
     transform: none;
   }
 }

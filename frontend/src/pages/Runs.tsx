@@ -39,8 +39,6 @@ export default function Runs() {
   const rows = result.data?.items ?? [];
   const duplicateIds = new Set(result.data?.duplicate_run_ids ?? []);
   const counts = result.data?.counts;
-  const listLocation = `/runs${params.size ? `?${params}` : ""}`;
-  const returnQuery = new URLSearchParams({ return_to: listLocation });
   const filtered = !!(params.get("search") || params.get("status"));
   const update = (key: string, value: string, resetPage = false) => {
     // Compose rapid edits while the router's transition is still pending.
@@ -66,12 +64,6 @@ export default function Runs() {
           <p>查看任务运行状态与测试结果。</p>
         </div>
         <div className="task-list-heading-actions">
-          <nav className="task-list-entry-actions" aria-label="任务操作">
-            <Link className="task-primary-link" to="/control">
-              开始测试
-            </Link>
-            <Link to={`/compare?${returnQuery}`}>对比结果</Link>
-          </nav>
           <button
             className="task-refresh"
             aria-busy={result.isFetching}
@@ -171,7 +163,7 @@ export default function Runs() {
                       ) : (
                         <Link
                           className="task-name"
-                          to={`/runs/${encodeURIComponent(id)}${ended ? "/results" : ""}?${returnQuery}`}
+                          to={`/runs/${encodeURIComponent(id)}${ended ? "/results" : ""}`}
                         >
                           {text(row.name)}
                         </Link>
@@ -226,14 +218,8 @@ export default function Runs() {
                     ? "本页暂无任务，可返回第一页查看。"
                     : result.data?.errors?.length
                       ? "未读取到可展示的任务，请处理读取错误后重试。"
-                      : "还没有测试任务，从选择场景开始第一次测试。"}
+                      : "还没有测试任务。返回首页，进入“开始测试”选择场景并启动测试。"}
             </p>
-            {!result.isFetching &&
-              !filtered &&
-              page === 1 &&
-              !result.data?.errors?.length && (
-                <Link to="/control">开始第一次测试</Link>
-              )}
             {!result.isFetching && !filtered && page > 1 && (
               <button onClick={clearFilters}>返回第一页</button>
             )}

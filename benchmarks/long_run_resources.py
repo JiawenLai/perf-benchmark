@@ -335,32 +335,47 @@ class Sampler:
 
 
 def _terminate(process, grace):
-    if os.name == "posix":
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
-    else:
-        process.terminate()
-    deadline = time.monotonic() + grace
-    while time.monotonic() < deadline:
-        process.poll()  # Reap the launcher without assuming its children exited.
+    """Attempt cleanup once and return a sanitized failure, never infer exit from EPERM."""
+    phase = "signal_term"
+    probe_error = None
+    try:
         if os.name == "posix":
             try:
-                os.killpg(process.pid, 0)
+                os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError:
                 return
-        elif process.returncode is not None:
-            return
-        time.sleep(min(0.02, max(0, deadline - time.monotonic())))
-    if os.name == "posix":
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    elif process.poll() is None:
-        process.kill()
-    process.wait(timeout=grace)
+        else:
+            process.terminate()
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline:
+            phase = "poll"
+            process.poll()  # Reap the launcher without assuming its children exited.
+            if os.name == "posix":
+                phase = "probe_group"
+                try:
+                    os.killpg(process.pid, 0)
+                except ProcessLookupError:
+                    return probe_error
+                except PermissionError as error:
+                    # An unobservable group may still contain live descendants.
+                    # Keep the failure, but finish the normal grace/KILL sequence.
+                    probe_error = {"type": type(error).__name__, "phase": phase}
+            elif process.returncode is not None:
+                return
+            time.sleep(min(0.02, max(0, deadline - time.monotonic())))
+        phase = "signal_kill"
+        if os.name == "posix":
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        elif process.poll() is None:
+            process.kill()
+        phase = "wait"
+        process.wait(timeout=grace)
+    except Exception as error:
+        return probe_error or {"type": type(error).__name__, "phase": phase}
+    return probe_error
 
 
 _FORMAL_READER = '''
@@ -435,22 +450,30 @@ def run_cell(cell, directory, interval, plan):
     env = dict(os.environ, TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary),
                PYTHONDONTWRITEBYTECODE="1", NO_COLOR="1")
     record = {"name": cell["name"], "started_at": _now(), "status": "starting",
-              "command": command, "performance_passed": None, "remaining_pids": []}
+              "command": command, "performance_passed": None, "remaining_pids": None,
+              "cleanup_confirmed": False}
     started = time.monotonic()
     timed_out = interrupted = False
     process = sampler = None
+    last_sample = None
+    phase = "open_logs"
     try:
         with (directory / "stdout.log").open("xb") as out, (directory / "stderr.log").open("xb") as err, \
                 (directory / "resources.jsonl").open("x") as samples:
+            phase = "launch"
             process = subprocess.Popen(command, cwd=cell["checkout"], env=env, stdout=out, stderr=err,
                                        stdin=subprocess.DEVNULL, start_new_session=True)
             record["pid"] = process.pid
+            phase = "initialize_sampler"
             sampler = Sampler(process.pid, paths, cell["external_processes"])
             while True:
                 # Reap/observe launcher exit before the group scan. If it exits
                 # during this sample, code remains None until the next iteration.
+                phase = "poll"
                 code = process.poll()
-                sample = sampler.sample()
+                phase = "sample"
+                sample = last_sample = sampler.sample()
+                phase = "write_sample"
                 samples.write(json.dumps(sample, allow_nan=False) + "\n")
                 samples.flush()
                 descendants = [r["pid"] for r in sample["processes"]
@@ -459,51 +482,67 @@ def run_cell(cell, directory, interval, plan):
                     break
                 if time.monotonic() - started >= cell["timeout_s"]:
                     timed_out = True
-                    _terminate(process, cell["shutdown_grace_s"])
                     break
                 time.sleep(min(interval, max(0, cell["timeout_s"] - (time.monotonic() - started))))
-            record["exit_code"] = process.wait(timeout=cell["shutdown_grace_s"])
+            if not timed_out:
+                phase = "wait"
+                process.wait(timeout=cell["shutdown_grace_s"])
     except KeyboardInterrupt:
         interrupted = True
-        if process is not None:
-            _terminate(process, cell["shutdown_grace_s"])
     except Exception as error:
         record["error_type"] = type(error).__name__
-        if process is not None:
-            _terminate(process, cell["shutdown_grace_s"])
+        record["error_phase"] = phase
     finally:
+        if process is not None and (timed_out or interrupted or record.get("error_type")):
+            cleanup_error = _terminate(process, cell["shutdown_grace_s"])
+            if cleanup_error:
+                record["cleanup_error"] = cleanup_error
+        try:
+            record["exit_code"] = process.poll() if process is not None else None
+        except Exception as error:
+            record["exit_code"] = None
+            record["final_process_error"] = {"type": type(error).__name__, "phase": "poll"}
         record["finished_at"] = _now()
         record["elapsed_s"] = time.monotonic() - started
-        record["exit_code"] = process.poll() if process is not None else None
         if sampler is not None:
-            sample = sampler.sample()
+            try:
+                sample = last_sample = sampler.sample()
+                record["remaining_pids"] = [r["pid"] for r in sample["processes"] if r["group"] == "benchmark"]
+            except Exception as error:
+                sampler.incomplete = True
+                record["final_sample_error"] = {"type": type(error).__name__, "phase": "sample"}
             record.update(peaks=sampler.peaks, sampled_cpu_seconds=sampler.cpu_seconds,
                           minimum_free_bytes=sampler.minimum_free, sampling_incomplete=sampler.incomplete)
-            record["remaining_pids"] = [r["pid"] for r in sample["processes"] if r["group"] == "benchmark"]
         else:
             record.update(peaks={}, sampling_incomplete=True)
+        record["last_observed_pids"] = ([r["pid"] for r in last_sample["processes"] if r["group"] == "benchmark"]
+                                        if last_sample is not None else None)
+        record["cleanup_confirmed"] = (record["exit_code"] is not None and not record.get("cleanup_error")
+                                       and not record["sampling_incomplete"] and record["remaining_pids"] == [])
         failures = []
         if sampler is not None:
             budget = cell["budgets"]
             if sampler.peaks["rss_bytes"] > budget["rss_bytes"]:
                 failures.append("rss_bytes")
-            if sampler.minimum_free < budget["minimum_free_bytes"]:
+            if sampler.minimum_free is not None and sampler.minimum_free < budget["minimum_free_bytes"]:
                 failures.append("minimum_free_bytes")
             failures.extend(f"path_bytes.{label}" for label, maximum in budget["path_bytes"].items()
                             if sampler.peaks["path_bytes"].get(label, 0) > maximum)
         record["budget_failures"] = failures
-        record["formal_result"] = _formal(result_path, cell)
+        record["formal_result"] = (_formal(result_path, cell) if record["cleanup_confirmed"] else
+                                   {"status": "unavailable", "reason": "cleanup_unconfirmed"})
         try:
             _verify(plan)
             record["inputs_unchanged"] = True
         except (ValueError, OSError):
             record["inputs_unchanged"] = False
         record["status"] = ("interrupted" if interrupted else "timed_out" if timed_out else
-                            "process_failed" if record["exit_code"] != 0 else
+                            "incomplete" if record.get("error_type") else
+                            "process_failed" if record["exit_code"] not in (None, 0) else
                             "budget_exceeded" if failures else
                             "run_failed" if any(r["status"] != "succeeded"
                                                 for r in record["formal_result"].get("runs", [])) else
-                            "incomplete" if (record.get("error_type") or record["sampling_incomplete"] or record["remaining_pids"]
+                            "incomplete" if (record.get("error_type") or not record["cleanup_confirmed"]
                                              or not record["inputs_unchanged"]
                                              or record["formal_result"]["status"] != "available") else
                             "evidence_complete")

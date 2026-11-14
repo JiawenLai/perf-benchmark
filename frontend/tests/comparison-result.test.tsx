@@ -24,7 +24,6 @@ function show(data: Comparison) {
         candidate="b"
         baselineTrial={null}
         candidateTrial={null}
-        returnTo="/runs"
         conclusionRef={createRef()}
       />
     </MemoryRouter>,

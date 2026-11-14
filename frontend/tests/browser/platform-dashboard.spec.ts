@@ -126,7 +126,7 @@ for (const width of [1440, 900, 390]) {
       await expect(page.locator(".function-name")).toHaveText(title);
       await expect(page.locator(".workbench-masthead nav")).toHaveCount(0);
       await expect(page.locator("h1")).toHaveCount(1);
-      await page.getByRole("link", { name: "返回主页", exact: true }).click();
+      await page.getByRole("link", { name: "返回首页", exact: true }).click();
       await expect(page).toHaveURL(/#\/dashboard$/);
     }
     await expect(page.locator(".launch-start")).toBeVisible();
@@ -296,7 +296,7 @@ test("Platform dashboard respects reduced motion and keyboard access", async ({
   await expect(page.locator(".launch-start")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#\/control$/);
-  await page.getByRole("link", { name: "返回主页" }).focus();
+  await page.getByRole("link", { name: "返回首页" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#\/dashboard$/);
 });

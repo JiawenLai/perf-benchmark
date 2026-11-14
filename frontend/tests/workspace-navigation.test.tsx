@@ -18,72 +18,81 @@ function Workspace() {
 }
 
 describe("workspace navigation", () => {
-  it("returns a task to the original filtered and paginated list", () => {
-    const list = "/runs?search=model&status=failed&page=3";
+  it.each([
+    "/runs",
+    "/control",
+    "/compare",
+    "/settings",
+    "/runs/task",
+    "/runs/task/results",
+    "/runs/task/requests?trial=t&offset=50",
+    "/runs/task/trace",
+    "/runs/task/diagnostics",
+  ])("returns %s directly to the homepage", (path) => {
     render(
-      <MemoryRouter
-        initialEntries={[
-          `/runs/task?${new URLSearchParams({ return_to: list })}`,
-        ]}
-      >
+      <MemoryRouter initialEntries={[path]}>
         <Workspace />
       </MemoryRouter>,
     );
-    const back = screen.getByRole("link", { name: "返回上一级" });
-    expect(back).toHaveTextContent("返回任务中心");
+    const back = screen.getByRole("link", { name: "返回首页" });
+    expect(back).toHaveTextContent(/^返回$/);
+    expect(back).toHaveAttribute("href", "/dashboard");
     fireEvent.click(back);
-    expect(screen.getByLabelText("当前地址")).toHaveTextContent(list);
+    expect(screen.getByLabelText("当前地址")).toHaveTextContent(
+      /^\/dashboard$/,
+    );
   });
 
   it.each([
+    "/runs?search=model&status=failed&page=3",
     "https://outside.example/runs",
     "//outside.example/runs",
     "/settings",
   ])(
-    "ignores a return destination outside the task list: %s",
+    "keeps the homepage destination regardless of query destination: %s",
     (destination) => {
       render(
         <MemoryRouter
           initialEntries={[
-            `/runs/task?${new URLSearchParams({ return_to: destination })}`,
+            `/runs/task?${new URLSearchParams({ destination })}`,
           ]}
         >
           <Workspace />
         </MemoryRouter>,
       );
-      expect(screen.getByRole("link", { name: "返回上一级" })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: "返回首页" })).toHaveAttribute(
         "href",
-        "/runs",
+        "/dashboard",
       );
     },
   );
 
-  it("keeps the list destination while returning from a scoped request page", () => {
-    const list = "/runs?status=running&page=2";
+  it("returns a scoped request page to the homepage without task query parameters", () => {
     render(
       <MemoryRouter
         initialEntries={[
-          `/runs/task/requests?${new URLSearchParams({ return_to: list, trial: "t", offset: "50" })}`,
+          `/runs/task/requests?${new URLSearchParams({ trial: "t", offset: "50" })}`,
         ]}
       >
         <Workspace />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole("link", { name: "返回上一级" }));
-    expect(screen.getByLabelText("当前地址").textContent).toContain("trial=t");
-    fireEvent.click(screen.getByRole("link", { name: "返回上一级" }));
-    expect(screen.getByLabelText("当前地址")).toHaveTextContent(list);
+    fireEvent.click(screen.getByRole("link", { name: "返回首页" }));
+    expect(screen.getByLabelText("当前地址")).toHaveTextContent(
+      /^\/dashboard$/,
+    );
   });
 
-  it("offers direct routes between working pages without visiting the homepage", () => {
+  it("keeps page identity and return without a global navigation area", () => {
     render(
       <MemoryRouter initialEntries={["/runs"]}>
         <Workspace />
       </MemoryRouter>,
     );
-    const links = screen.getByRole("navigation", { name: "工作区" });
-    expect(links).toBeVisible();
-    fireEvent.click(screen.getByRole("link", { name: /^开始测试$/ }));
-    expect(screen.getByLabelText("当前地址")).toHaveTextContent("/control");
+    expect(screen.getByText("任务中心", { exact: true })).toBeVisible();
+    expect(screen.getByRole("link", { name: "返回首页" })).toBeVisible();
+    expect(
+      screen.queryByRole("navigation", { name: "工作区" }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -78,6 +78,15 @@ uv run python -m benchmarks.long_run_resources run /absolute/frozen.json --outpu
 - 每格 `result.sqlite` 及同源 Parquet：正式结果，使用该格 checkout/interpreter 校验 schema、
   全部 summary/details 校验和。基线 schema 由基线 Reader 处理，不修改生产兼容规则。
 
+采样、进程查询或清理遇到异常时，仍写出失败的 `cell.json` 和 `report.json`，
+并停止后续单元。`error_type` / `error_phase` 记录主流程异常，`cleanup_error`、
+`final_process_error` 和 `final_sample_error` 分别记录清理、最终进程查询和最终采样异常；
+这些诊断只保存异常类型与发生阶段，不保存异常消息或 traceback。
+`remaining_pids` 只来自最终成功采样；无法取得时为 `null`，不以空列表代替未知。
+`last_observed_pids` 保留最近一次成功采样看到的进程，不能证明这些进程仍在运行或已经退出。
+只有确认主进程退出、最终未见残留进程且采样与清理证据完整时，`cleanup_confirmed` 才为 `true`。
+否则正式 Reader 视图标记为 `unavailable / cleanup_unconfirmed`，避免读取可能仍在写入的结果。
+
 CPU 采样可能漏掉短命子进程；RSS 是采样峰值而非绝对峰值。
 macOS 无进程 I/O 计数时明确记录 unavailable。路径大小是逻辑大小，重叠路径不可相加；
 目录扫描达到 100,000 文件或权限不足会令证据不完整。

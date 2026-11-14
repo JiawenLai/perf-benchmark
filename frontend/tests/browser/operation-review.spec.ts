@@ -10,10 +10,10 @@ test("Operation review task list filters and refreshes real task summaries", asy
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await expect(
     page.locator("main").getByRole("link", { name: "开始测试", exact: true }),
-  ).toHaveAttribute("href", "#/control");
+  ).toHaveCount(0);
   await expect(
     page.locator("main").getByRole("link", { name: "对比结果", exact: true }),
-  ).toHaveAttribute("href", /#\/compare\?return_to=/);
+  ).toHaveCount(0);
   const status = page.getByRole("combobox", { name: "状态", exact: true });
   await expect(status).toHaveCSS("appearance", "none");
   expect((await status.boundingBox())!.height).toBeGreaterThanOrEqual(40);
@@ -78,8 +78,12 @@ test("Operation review comparison updates statistics when the chosen metric chan
   await expect(statistic).toHaveValue("p90");
   await statistic.selectOption("p99");
   await expect(statistic).toHaveValue("p99");
-  await page.getByRole("link", { name: "返回任务列表", exact: true }).click();
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
   await expect(metric).toHaveCount(0);
+  await page
+    .getByRole("region", { name: "功能入口", exact: true })
+    .getByRole("link", { name: "任务中心", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: "测试任务", exact: true }),
   ).toBeVisible();

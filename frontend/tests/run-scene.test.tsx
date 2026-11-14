@@ -227,9 +227,7 @@ describe("测试过程多指标监控", () => {
       ),
     ).toBe(true);
     expect(screen.queryByText("更多现场指标")).toBeNull();
-    expect(
-      screen.getByRole("link", { name: "自定义监控曲线" }).getAttribute("href"),
-    ).toBe("#/settings?tab=charts&view=scene");
+    expect(screen.queryByRole("link", { name: "自定义监控曲线" })).toBeNull();
   });
   it("mounts six distinct real series without querying removed stage data", async () => {
     const view = app();

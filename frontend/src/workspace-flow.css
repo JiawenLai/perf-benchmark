@@ -3,8 +3,6 @@
 /* Hallmark · finish-review: subagent · ship · desktop, laptop, phone and setup full-page screenshots checked. */
 /* Hallmark · waive 49b · real task names wrap to at most two lines at 320px · readable source identities are preserved instead of truncating their meaning. */
 /* Hallmark · dismissed 56 · the flagged th cells are adjacent columns in one independently scrolling table; inspected cells do not overlap vertically. */
-/* Hallmark · dropped /settings · the upload link now opens the same settings route directly at tab=scenarios, as approved. */
-/* Hallmark · dropped /runs/, /compare? · existing task and compare links retain their destinations and add the approved return_to query context. */
 /* Hallmark · dropped onChange=, onAllowed=, onClose= · approved URL state, explicit filter application and keyboard focus replace these source handler expressions; behavior remains covered by regression tests. */
 /* Hallmark · dropped onClick=, onSelect= · list reset and task selection use the approved URL context and focus handoff; their original user actions remain available and tested. */
 /* Hallmark · dropped 比较设置, 99%, 0.05, 5% · the initial comparison step now collapses the complete rule form and its examples until rounds are selected; all fields remain available. */
@@ -44,32 +42,6 @@
   padding-left: 16px;
   border-left: 1px solid var(--wb-line);
   font: 400 13px/20px var(--wb-font-body);
-}
-
-.workbench-page .workspace-shortcuts {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  min-width: 0;
-  margin-left: auto;
-}
-
-.workbench-page .workspace-shortcuts a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 40px;
-  color: var(--wb-muted);
-  font: 500 13px/20px var(--wb-font-body);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.workbench-page .workspace-shortcuts a:is(:hover, [aria-current="page"]) {
-  color: var(--wb-accent);
-}
-
-.workbench-page .workspace-link-compact {
-  display: none;
 }
 
 .workbench-page.menu-workspace
@@ -177,29 +149,10 @@
     gap: 8px;
   }
 
-  .workbench-page .workspace-shortcuts {
-    gap: 4px;
-    margin-left: auto;
-  }
-
-  .workbench-page .workspace-shortcuts a {
-    min-height: 44px;
-    min-width: 40px;
-    justify-content: center;
-    padding-inline: 4px;
-  }
-
-  .workbench-page .workspace-link-compact {
-    display: inline;
-  }
-
-  .workbench-page .workspace-link-full,
-  .workbench-page.menu-workspace .function-name {
-    display: none;
-  }
-
   .workbench-page.menu-workspace .task-page-nav {
-    gap: 20px;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    overflow: visible;
   }
 
   .workbench-page.menu-workspace .desk-header .desk-identity {

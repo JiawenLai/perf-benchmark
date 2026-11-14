@@ -122,7 +122,6 @@ export default function ComparisonResult({
   candidate,
   baselineTrial,
   candidateTrial,
-  returnTo,
   conclusionRef,
 }: {
   data: Comparison;
@@ -130,7 +129,6 @@ export default function ComparisonResult({
   candidate: string;
   baselineTrial: string | null;
   candidateTrial: string | null;
-  returnTo: string;
   conclusionRef: RefObject<HTMLDivElement | null>;
 }) {
   const blockers = data.conditions.flatMap((row) => {
@@ -142,7 +140,7 @@ export default function ComparisonResult({
     return reasons;
   });
   const resultLink = (id: string, trial: string | null) =>
-    `/runs/${encodeURIComponent(id)}?${new URLSearchParams({ ...(trial ? { trial } : {}), return_to: returnTo })}`;
+    `/runs/${encodeURIComponent(id)}${trial ? `?${new URLSearchParams({ trial })}` : ""}`;
   const groups = [
     {
       title: "时延",

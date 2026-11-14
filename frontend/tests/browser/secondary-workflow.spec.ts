@@ -79,7 +79,7 @@ test("Secondary workflow: sole trials enter the URL, invalid choices survive his
   ).toBe(true);
 });
 
-test("Secondary workflow: a task returns to its original list after request navigation", async ({
+test("Secondary workflow: a task returns through home after request navigation", async ({
   page,
 }) => {
   const list = "/runs?search=基准&status=succeeded&page=1";
@@ -93,15 +93,13 @@ test("Secondary workflow: a task returns to its original list after request navi
     .getByRole("link", { name: "请求明细", exact: true })
     .click();
   await expect(page.getByTestId("request-summary-row").first()).toBeVisible();
-  await page.getByRole("link", { name: "返回上一级", exact: true }).click();
-  await page.getByRole("link", { name: "返回上一级", exact: true }).click();
-  const params = new URLSearchParams(page.url().split("?")[1]);
-  expect(params.get("search")).toBe("基准");
-  expect(params.get("status")).toBe("succeeded");
-  expect(params.get("page")).toBe("1");
-  await expect(page.getByRole("textbox", { name: "搜索任务" })).toHaveValue(
-    "基准",
-  );
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
+  await page
+    .getByRole("region", { name: "功能入口", exact: true })
+    .getByRole("link", { name: "任务中心", exact: true })
+    .click();
+  await expect(page).toHaveURL(/#\/runs$/);
+  await expect(page.getByRole("textbox", { name: "搜索任务" })).toHaveValue("");
 });
 
 test("Secondary workflow: configuration survives reload, inline upload is ready and scene management stays reachable", async ({
@@ -120,7 +118,12 @@ test("Secondary workflow: configuration survives reload, inline upload is ready 
   ).toBeEnabled();
   await expect(page.getByLabel("场景 YAML", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/control\?config=/);
-  await page.getByRole("link", { name: "管理场景", exact: true }).click();
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
+  await page
+    .getByRole("region", { name: "功能入口", exact: true })
+    .getByRole("link", { name: "设置", exact: true })
+    .click();
+  await page.getByRole("tab", { name: "场景", exact: true }).click();
   await expect(
     page.getByRole("tab", { name: "场景", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
@@ -137,8 +140,9 @@ test("Secondary workflow: display drafts survive leaving, reloading and category
   const initial = await chart.isChecked();
   await chart.setChecked(!initial);
   await expect(page.getByText("有未保存的调整", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
   await page
-    .getByRole("navigation", { name: "工作区" })
+    .getByRole("region", { name: "功能入口", exact: true })
     .getByRole("link", { name: "任务中心", exact: true })
     .click();
   await page.goto("/#/settings?tab=scenarios");

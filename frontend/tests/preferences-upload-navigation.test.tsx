@@ -165,11 +165,11 @@ it("hides the previous import next step when a new file is selected", async () =
   await waitFor(() => expect(uploadCalls(fetch)).toHaveLength(1));
   await act(async () => complete(response({ config: "uploaded.yaml" })));
   expect(
-    await screen.findByRole("link", { name: "使用此场景开始测试" }),
+    await screen.findByRole("status", { name: "场景导入完成" }),
   ).toBeInTheDocument();
   selectFile("next.yaml");
   expect(
-    screen.queryByRole("link", { name: "使用此场景开始测试" }),
+    screen.queryByRole("status", { name: "场景导入完成" }),
   ).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "校验并上传" })).toBeEnabled();
   expect(uploadCalls(fetch)).toHaveLength(1);
@@ -185,8 +185,10 @@ it.each(["tab", "route"] as const)(
     await act(async () => complete(response({ config: "uploaded.yaml" })));
     returnToScenarios(kind);
     expect(
-      await screen.findByRole("link", { name: "使用此场景开始测试" }),
-    ).toHaveAttribute("href", "/control?config=uploaded.yaml");
+      await screen.findByRole("status", { name: "场景导入完成" }),
+    ).toHaveTextContent(
+      "已导入 uploaded.yaml。返回首页，进入“开始测试”选择此场景。",
+    );
     expect(notify.loading).toHaveBeenCalledTimes(1);
     expect(notify.success).toHaveBeenCalledTimes(1);
     expect(uploadCalls(fetch)).toHaveLength(1);

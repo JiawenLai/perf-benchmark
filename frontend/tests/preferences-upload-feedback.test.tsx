@@ -99,7 +99,7 @@ it("updates one loading notification only after the server confirms import and k
   });
   expect(notify.success).not.toHaveBeenCalled();
   expect(
-    screen.queryByRole("link", { name: "使用此场景开始测试" }),
+    screen.queryByRole("status", { name: "场景导入完成" }),
   ).not.toBeInTheDocument();
   expect(
     screen.getByRole("button", { name: "正在校验并上传…" }),
@@ -113,8 +113,10 @@ it("updates one loading notification only after the server confirms import and k
     complete(response({ config: "uploaded.yaml" }));
   });
   expect(
-    await screen.findByRole("link", { name: "使用此场景开始测试" }),
-  ).toHaveAttribute("href", "/control?config=uploaded.yaml");
+    await screen.findByRole("status", { name: "场景导入完成" }),
+  ).toHaveTextContent(
+    "已导入 uploaded.yaml。返回首页，进入“开始测试”选择此场景。",
+  );
   expect(notify.success).toHaveBeenCalledWith("场景已导入", {
     id: notify.loading.mock.lastCall?.[1]?.id,
     description: "uploaded.yaml 已加入可用场景。",
@@ -148,7 +150,7 @@ it("updates the loading notification on server rejection and retains the file an
   expect(notify.success).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "校验并上传" })).toBeEnabled();
   expect(
-    screen.queryByRole("link", { name: "使用此场景开始测试" }),
+    screen.queryByRole("status", { name: "场景导入完成" }),
   ).not.toBeInTheDocument();
 });
 
@@ -175,8 +177,10 @@ it("replaces the failed upload notification with the retry progress and final su
     id,
   });
   expect(
-    await screen.findByRole("link", { name: "使用此场景开始测试" }),
-  ).toHaveAttribute("href", "/control?config=uploaded.yaml");
+    await screen.findByRole("status", { name: "场景导入完成" }),
+  ).toHaveTextContent(
+    "已导入 uploaded.yaml。返回首页，进入“开始测试”选择此场景。",
+  );
   expect(notify.success).toHaveBeenLastCalledWith("场景已导入", {
     id,
     description: "uploaded.yaml 已加入可用场景。",

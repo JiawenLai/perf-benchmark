@@ -169,10 +169,8 @@ function app(route = "/runs/run/requests", first: Row = {}) {
 }
 
 describe("inline request details", () => {
-  it("keeps advanced edits local and applies the complete scope once while retaining the selected request and return route", async () => {
-    const view = app(
-      "/runs/run/requests?selected_turn=turn-a&return_to=%2Fruns%3Fstatus%3Dfailed%26offset%3D50",
-    );
+  it("keeps advanced edits local and applies the complete scope once while retaining the selected request", async () => {
+    const view = app("/runs/run/requests?selected_turn=turn-a");
     await screen.findByRole("region", { name: "请求详情 turn-a" });
     fireEvent.click(screen.getByText(/时间、标识与列表位置（高级）/));
     const before = view.calls("requests").length;
@@ -203,10 +201,9 @@ describe("inline request details", () => {
       "selected_turn=turn-a",
     );
     fireEvent.click(screen.getByText("任务信息", { exact: true }));
-    expect(screen.getByRole("link", { name: "返回测试列表" })).toHaveAttribute(
-      "href",
-      "/runs?status=failed&offset=50",
-    );
+    expect(
+      screen.queryByRole("link", { name: "返回测试列表" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("region", { name: "已应用的请求范围" }),
     ).toHaveTextContent("100 → 200");
@@ -241,9 +238,9 @@ describe("inline request details", () => {
     },
   );
 
-  it("clears applied filters and pagination without closing selected details or losing return context", async () => {
+  it("clears applied filters and pagination without closing selected details", async () => {
     const view = app(
-      "/runs/run/requests?trial=trial&status=failed&from=100&to=now&session_id=session-x&turn_id=turn-a&offset=50&selected_turn=turn-a&return_to=%2Fruns%3Fq%3Dabc",
+      "/runs/run/requests?trial=trial&status=failed&from=100&to=now&session_id=session-x&turn_id=turn-a&offset=50&selected_turn=turn-a",
     );
     await screen.findByRole("region", { name: "当前页外的所选请求" });
     fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
@@ -257,7 +254,6 @@ describe("inline request details", () => {
     );
     expect(Object.fromEntries(search)).toMatchObject({
       selected_turn: "turn-a",
-      return_to: "/runs?q=abc",
       offset: "0",
     });
     for (const key of [

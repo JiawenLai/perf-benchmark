@@ -109,15 +109,12 @@ function setup(query = "", duplicates = false, fail = false, empty = false) {
 it("only lists tasks with bounded paging, status facts and name navigation", async () => {
   const fetch = setup();
   const activeLink = await screen.findByRole("link", { name: "当前负载" });
-  expect(activeLink).toHaveAttribute(
-    "href",
-    "/runs/run-active?return_to=%2Fruns",
-  );
+  expect(activeLink).toHaveAttribute("href", "/runs/run-active");
   const table = screen.getByRole("table", { name: "测试任务列表" });
   expect(within(table).getAllByRole("columnheader")).toHaveLength(6);
   expect(screen.getAllByRole("link", { name: "同名任务" })[0]).toHaveAttribute(
     "href",
-    "/runs/run-1/results?return_to=%2Fruns",
+    "/runs/run-1/results",
   );
   expect(within(activeLink.closest("tr")!).getAllByText("—")).toHaveLength(3);
   expect(
@@ -127,14 +124,12 @@ it("only lists tasks with bounded paging, status facts and name navigation", asy
   expect(
     screen.queryByRole("columnheader", { name: "对比" }),
   ).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "开始测试" })).toHaveAttribute(
-    "href",
-    "/control",
-  );
-  expect(screen.getByRole("link", { name: "对比结果" })).toHaveAttribute(
-    "href",
-    "/compare?return_to=%2Fruns",
-  );
+  expect(
+    screen.queryByRole("link", { name: "开始测试" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "对比结果" }),
+  ).not.toBeInTheDocument();
   expect(
     fetch.mock.calls.every(
       ([url]) =>
@@ -148,10 +143,7 @@ it("only lists tasks with bounded paging, status facts and name navigation", asy
 it("pages through the same list, applies status and resets page", async () => {
   const fetch = setup("?page=2");
   const second = await screen.findByRole("link", { name: "第二页任务" });
-  expect(second).toHaveAttribute(
-    "href",
-    "/runs/run-51/results?return_to=%2Fruns%3Fpage%3D2",
-  );
+  expect(second).toHaveAttribute("href", "/runs/run-51/results");
   expect(within(second.closest("tr")!).getAllByText("0")).toHaveLength(3);
   fireEvent.change(screen.getByRole("combobox", { name: "状态" }), {
     target: { value: "running" },
@@ -264,10 +256,9 @@ it("does not restore removed comparison UI from obsolete selection parameters", 
   await screen.findByRole("link", { name: "当前负载" });
   expect(screen.queryByLabelText("已选测试")).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "对比结果" })).toHaveAttribute(
-    "href",
-    "/compare?return_to=%2Fruns%3Frun%3Drun-1%26run%3Drun-2",
-  );
+  expect(
+    screen.queryByRole("link", { name: "对比结果" }),
+  ).not.toBeInTheDocument();
 });
 
 it("replaces successive search edits while keeping status history and list context", async () => {
@@ -277,10 +268,7 @@ it("replaces successive search edits while keeping status history and list conte
     target: { value: "running" },
   });
   const active = await screen.findByRole("link", { name: "当前负载" });
-  expect(active).toHaveAttribute(
-    "href",
-    "/runs/run-active?return_to=%2Fruns%3Fstatus%3Drunning",
-  );
+  expect(active).toHaveAttribute("href", "/runs/run-active");
   for (const value of ["n", "no", "nothing"])
     fireEvent.change(screen.getByPlaceholderText("任务名称或 ID"), {
       target: { value },
@@ -292,12 +280,13 @@ it("replaces successive search edits while keeping status history and list conte
   expect(screen.getByTestId("location")).toHaveTextContent("?page=2");
 });
 
-it("gives a first test entry when there are no tasks", async () => {
+it("guides the first test through the home page when there are no tasks", async () => {
   setup("", false, false, true);
   const empty = await screen.findByRole("status", { name: "暂无测试任务" });
-  expect(
-    within(empty).getByRole("link", { name: "开始第一次测试" }),
-  ).toHaveAttribute("href", "/control");
+  expect(empty).toHaveTextContent(
+    "返回首页，进入“开始测试”选择场景并启动测试。",
+  );
+  expect(within(empty).queryByRole("link")).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "清除筛选" }),
   ).not.toBeInTheDocument();

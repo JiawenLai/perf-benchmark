@@ -571,7 +571,6 @@ export function SceneMonitoring({
           />
         </label>
         <span>10 秒桶，已记录样本随运行更新</span>
-        <a href="#/settings?tab=charts&view=scene">自定义监控曲线</a>
         <button
           onClick={() =>
             onSettings({

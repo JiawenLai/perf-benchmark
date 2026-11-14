@@ -52,6 +52,23 @@ async function noPlayback(page: Page) {
   ).toHaveCount(0);
 }
 
+async function enableLoadChart(page: Page) {
+  await page.goto("/#/settings?tab=charts&view=scene");
+  await page.getByRole("checkbox", { name: "负载过程", exact: true }).check();
+  await page.getByRole("button", { name: "保存设置", exact: true }).click();
+  await expect(page.getByText("当前设置已应用", { exact: true })).toBeVisible();
+}
+
+async function showLoadChart(page: Page) {
+  // The six default metric cards fill the first page; the selected load chart
+  // is on the next page and must enter the viewport before its data is read.
+  await page
+    .getByRole("region", { name: "现场图表布局", exact: true })
+    .getByRole("button", { name: "下一页图表", exact: true })
+    .click();
+  await page.locator(".scene-traffic").scrollIntoViewIfNeeded();
+}
+
 test("Trace stages committed lifecycle and waterfall keep keyboard expansion and selection on refresh", async ({
   page,
   request,
@@ -65,6 +82,7 @@ test("Trace stages committed lifecycle and waterfall keep keyboard expansion and
   expect(
     stagesDocument.items.find((row: Row) => row.stage === "executor").status,
   ).toBe("failed");
+  await enableLoadChart(page);
   await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
   const stages = page.getByRole("region", { name: "运行阶段", exact: true });
   await expect(stages).toBeVisible();
@@ -97,6 +115,7 @@ test("Trace stages committed lifecycle and waterfall keep keyboard expansion and
   await page.keyboard.press("Space");
   await expect(preparation).toHaveAttribute("aria-expanded", "false");
   await expect(preparation).toBeFocused();
+  await showLoadChart(page);
   await expect(page.locator(".scene-traffic")).toHaveAttribute(
     "data-state",
     "complete",
@@ -151,6 +170,7 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
   // This exercises display behavior, not a live serving/performance claim.
   const initialStages = await (await request.get(`${runPath}/stages`)).json();
   const initialTrials = await (await request.get(`${runPath}/trials`)).json();
+  await enableLoadChart(page);
   let terminal = false;
   let stageError = false;
   await page.route(
@@ -239,6 +259,7 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
   expect(await animationName()).toBe("none");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   expect(await animationName()).toBe("run-stage-pulse");
+  await showLoadChart(page);
   await expect(page.locator(".scene-traffic")).toHaveAttribute(
     "data-state",
     "live",

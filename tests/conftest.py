@@ -15,6 +15,15 @@ from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from perf_benchmark.runtime.cancellation import CancellationToken
 
 
+@pytest.fixture(autouse=True)
+def isolated_result_sealing(tmp_path_factory, monkeypatch):
+    """Share coordination within each test, never with the user's live Runs."""
+    from perf_benchmark.plugins.saver.sqlite import archive
+
+    root = tmp_path_factory.mktemp("result-sealing")
+    monkeypatch.setattr(archive, "_sealing_root", lambda: root)
+
+
 @pytest.fixture
 def private_sealing_root(tmp_path, monkeypatch):
     """Keep immediate-archive assertions independent of other local Run writers."""

@@ -47,9 +47,7 @@ function app(extra = "", range = "&from=100&to=300") {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter
-        initialEntries={[
-          `/runs/run/diagnostics?trial=trial-a${range}&return_to=%2Fruns%3Fstatus%3Dfailed%26offset%3D50${extra}`,
-        ]}
+        initialEntries={[`/runs/run/diagnostics?trial=trial-a${range}${extra}`]}
       >
         <Routes>
           <Route
@@ -185,18 +183,17 @@ describe("diagnostic workflow", () => {
         "viewPanel",
       ),
     ).toBe("95");
-    expect(screen.getByRole("link", { name: "返回测试列表" })).toHaveAttribute(
-      "href",
-      "/runs?status=failed&offset=50",
-    );
+    expect(
+      screen.queryByRole("link", { name: "返回测试列表" }),
+    ).not.toBeInTheDocument();
     for (const link of within(
       screen.getByRole("navigation", { name: "任务页面" }),
     ).getAllByRole("link")) {
       expect(
         new URLSearchParams(link.getAttribute("href")!.split("?")[1]).get(
-          "return_to",
+          "trial",
         ),
-      ).toBe("/runs?status=failed&offset=50");
+      ).toBe("trial-a");
     }
   });
 });

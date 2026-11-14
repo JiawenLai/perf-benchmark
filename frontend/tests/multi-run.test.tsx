@@ -328,41 +328,29 @@ function setup(
 }
 
 describe("comparison workspace", () => {
-  it.each([
-    {
-      returnTo: "/runs?search=model%20A&status=failed&page=2",
-      expected: "/runs?search=model%20A&status=failed&page=2",
-    },
-    { returnTo: "https://external.invalid/runs", expected: "/runs" },
-    { returnTo: "//external.invalid/runs", expected: "/runs" },
-    { returnTo: "/runs?status=failed#section", expected: "/runs" },
-  ])(
-    "keeps both result Trial scopes and a safe list return target from $returnTo",
-    async ({ returnTo, expected }) => {
-      setup(
-        `/compare?baseline=a&candidate=b&baseline_trial=a1&candidate_trial=b1&return_to=${encodeURIComponent(returnTo)}`,
+  it("keeps both result Trial scopes when opening task details", async () => {
+    setup(
+      "/compare?baseline=a&candidate=b&baseline_trial=a1&candidate_trial=b1",
+    );
+    const compare = screen.getByRole("button", { name: "比较结果" });
+    await waitFor(() => expect(compare).toBeEnabled());
+    fireEvent.click(compare);
+    const conclusion = await screen.findByRole("region", {
+      name: "比较结论",
+    });
+    for (const [name, pathname, trial] of [
+      ["查看基准结果", "/runs/a", "a1"],
+      ["查看候选结果", "/runs/b", "b1"],
+    ]) {
+      const link = within(conclusion).getByRole("link", { name });
+      const destination = new URL(
+        link.getAttribute("href")!,
+        "https://workbench.invalid",
       );
-      const compare = screen.getByRole("button", { name: "比较结果" });
-      await waitFor(() => expect(compare).toBeEnabled());
-      fireEvent.click(compare);
-      const conclusion = await screen.findByRole("region", {
-        name: "比较结论",
-      });
-      for (const [name, pathname, trial] of [
-        ["查看基准结果", "/runs/a", "a1"],
-        ["查看候选结果", "/runs/b", "b1"],
-      ]) {
-        const link = within(conclusion).getByRole("link", { name });
-        const destination = new URL(
-          link.getAttribute("href")!,
-          "https://workbench.invalid",
-        );
-        expect(destination.pathname).toBe(pathname);
-        expect(destination.searchParams.get("trial")).toBe(trial);
-        expect(destination.searchParams.get("return_to")).toBe(expected);
-      }
-    },
-  );
+      expect(destination.pathname).toBe(pathname);
+      expect(destination.searchParams.get("trial")).toBe(trial);
+    }
+  });
   it("defaults both sole required Trials in the URL and only posts on explicit comparison", async () => {
     const { posts } = setup("/compare?baseline=a&candidate=b", "", {
       trials: { a: [runs[0].trials[0]] },
@@ -557,7 +545,7 @@ describe("comparison workspace", () => {
     expect(conclusion).toHaveTextContent("候选负载检查未通过");
     expect(
       within(conclusion).getByRole("link", { name: "查看候选结果" }),
-    ).toHaveAttribute("href", "/runs/b?trial=b1&return_to=%2Fruns");
+    ).toHaveAttribute("href", "/runs/b?trial=b1");
     const evidence = screen
       .getByText("测试条件与完整比较依据")
       .closest("details")!;
@@ -673,11 +661,8 @@ describe("comparison workspace", () => {
     expect(posts).toEqual([]);
   });
   it("hands focus from task selection to the candidate, trials, and back to its opener", async () => {
-    setup("/compare?return_to=%2Fruns%3Fstatus%3Dfailed%26page%3D2");
-    expect(screen.getByRole("link", { name: "返回任务列表" })).toHaveAttribute(
-      "href",
-      "/runs?status=failed&page=2",
-    );
+    setup("/compare");
+    expect(screen.queryByRole("link", { name: "返回任务列表" })).toBeNull();
     expect(
       screen.getByRole("status", { name: "比较准备状态" }),
     ).toHaveTextContent("选择基准任务");
@@ -788,9 +773,7 @@ describe("comparison workspace", () => {
     expect(screen.queryByLabelText("基准结果测试任务")).toBeNull();
     expect(screen.queryByRole("button", { name: /添加测试/ })).toBeNull();
     expect(calls.some((url) => url.includes("/runs/c"))).toBe(false);
-    expect(
-      screen.getByRole("link", { name: "返回任务列表" }).getAttribute("href"),
-    ).toBe("/runs");
+    expect(screen.queryByRole("link", { name: "返回任务列表" })).toBeNull();
   });
   it("loads final results and bounded option catalogs without time series and submits one explicit pair", async () => {
     const { calls, posts } = setup(

@@ -2,7 +2,6 @@ import { StrictMode, Suspense, lazy, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   HashRouter,
-  Link,
   Navigate,
   Route,
   Routes,
@@ -152,7 +151,7 @@ function App() {
             path="*"
             element={
               <div className="empty">
-                页面不存在 · <Link to="/runs">返回测试列表</Link>
+                页面不存在。请通过左上角“返回”回到首页。
               </div>
             }
           />

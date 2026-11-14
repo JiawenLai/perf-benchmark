@@ -101,14 +101,19 @@ test("Menu settings uploads consecutive validated YAML files into the launch cat
     );
     await upload.click();
     expect((await submitted).postDataJSON()).toEqual(file);
-    await expect(page.getByRole("status")).toContainText(`已导入 ${file.name}`);
+    await expect(
+      page.getByRole("status", { name: "场景导入完成", exact: true }),
+    ).toContainText(`已导入 ${file.name}`);
     await expect(input).toHaveValue("");
     await expect(upload).toBeDisabled();
   }
   const name = files[1].name;
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
   await page
-    .getByRole("link", { name: "使用此场景开始测试", exact: true })
+    .getByRole("region", { name: "功能入口", exact: true })
+    .getByRole("link", { name: "开始测试", exact: true })
     .click();
+  await page.getByRole("combobox", { name: "测试配置" }).selectOption(name);
   await expect(page.getByRole("combobox", { name: "测试配置" })).toHaveValue(
     name,
   );

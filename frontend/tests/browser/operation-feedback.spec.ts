@@ -22,14 +22,15 @@ test("Sonner feedback: one root container survives navigation and save notificat
   await expect(notice).toHaveCSS("font-family", /IBM Plex Sans/);
   await notice.getByRole("button", { name: "关闭通知", exact: true }).click();
   await expect(notice).toHaveCount(0);
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
   await page
-    .getByRole("navigation", { name: "工作区", exact: true })
+    .getByRole("region", { name: "功能入口", exact: true })
     .getByRole("link", { name: "任务中心", exact: true })
     .click();
   await expect(
     page.getByRole("region", { name: "操作反馈", exact: true }),
   ).toHaveCount(1);
-  await page.getByRole("link", { name: "返回主页", exact: true }).click();
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
   await expect(page.locator(".cobalt-platform")).toBeVisible();
   await expect(page.getByTestId("operation-toast")).toHaveCount(0);
 });
@@ -180,8 +181,8 @@ test("Sonner feedback: upload updates in place, retains a rejected file and retr
   await expect(notice).toHaveCount(1);
   await expect(notice).toHaveAttribute("data-kind", "success");
   await expect(
-    page.getByRole("link", { name: "使用此场景开始测试", exact: true }),
-  ).toHaveAttribute("href", "#/control?config=feedback-upload.yaml");
+    page.getByRole("status", { name: "场景导入完成", exact: true }),
+  ).toContainText("已导入 feedback-upload.yaml。返回首页");
   expect(attempts).toBe(2);
   await page.screenshot({
     path: testInfo.outputPath("upload-success-1440.png"),

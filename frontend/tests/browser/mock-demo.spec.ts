@@ -108,7 +108,7 @@ test("Mock demo: helpers stay collapsed until the demo menu is opened", async ({
     status.getByRole("combobox", { name: "查看状态" }),
   ).not.toBeVisible();
   await expect(
-    status.getByRole("navigation", { name: "模拟场景" }),
+    status.getByText("返回首页，进入对应功能查看模拟数据或启动模拟测试。"),
   ).not.toBeVisible();
   const summary = status.locator("summary");
   await summary.focus();
@@ -117,7 +117,7 @@ test("Mock demo: helpers stay collapsed until the demo menu is opened", async ({
     status.getByRole("combobox", { name: "查看状态" }),
   ).toBeVisible();
   await expect(
-    status.getByRole("navigation", { name: "模拟场景" }),
+    status.getByText("返回首页，进入对应功能查看模拟数据或启动模拟测试。"),
   ).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(
@@ -219,10 +219,11 @@ test("Mock demo: task center stays focused and comparison selects its own tasks"
   await expect(tasks.getByRole("columnheader")).toHaveCount(6);
   await expect(
     page.locator("main").getByRole("link", { name: "开始测试", exact: true }),
-  ).toHaveAttribute("href", "#/control");
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
   await page
-    .locator("main")
-    .getByRole("link", { name: "对比结果", exact: true })
+    .getByRole("region", { name: "功能入口", exact: true })
+    .getByRole("link", { name: "结果对比", exact: true })
     .click();
   await page
     .getByRole("region", { name: "选择基准任务", exact: true })
@@ -235,22 +236,21 @@ test("Mock demo: task center stays focused and comparison selects its own tasks"
   const selection = new URLSearchParams(page.url().split("?")[1]);
   expect(selection.get("baseline")).toBe("demo-baseline");
   expect(selection.get("candidate")).toBe("demo-candidate");
-  expect(selection.get("return_to")).toBe("/runs");
   const pair = page.getByRole("region", { name: "对比任务", exact: true });
   await expect(pair.getByRole("article")).toHaveCount(2);
   await expect(
     pair.getByRole("article").filter({ hasText: "基准任务" }).getByRole("link"),
-  ).toHaveAttribute("href", "#/runs/demo-baseline?return_to=%2Fruns");
+  ).toHaveAttribute("href", "#/runs/demo-baseline");
   await expect(
     pair.getByRole("article").filter({ hasText: "候选任务" }).getByRole("link"),
-  ).toHaveAttribute("href", "#/runs/demo-candidate?return_to=%2Fruns");
+  ).toHaveAttribute("href", "#/runs/demo-candidate");
   await expect(page.getByRole("button", { name: /添加测试/ })).toHaveCount(0);
   await page
     .getByRole("button", { name: "交换基准与候选", exact: true })
     .click();
   await expect(
     pair.getByRole("article").filter({ hasText: "基准任务" }).getByRole("link"),
-  ).toHaveAttribute("href", "#/runs/demo-candidate?return_to=%2Fruns");
+  ).toHaveAttribute("href", "#/runs/demo-candidate");
 });
 
 test("Mock demo: populated results, metric search and both comparison scopes", async ({
@@ -323,9 +323,8 @@ test("Mock demo: recover from empty, unavailable and resource gaps", async ({
   await page.goto("/#/runs");
   const empty = page.getByRole("status", { name: "暂无测试任务", exact: true });
   await expect(empty).toBeVisible();
-  await expect(
-    empty.getByRole("link", { name: "开始第一次测试", exact: true }),
-  ).toHaveAttribute("href", "#/control");
+  await expect(empty).toContainText("返回首页，进入“开始测试”");
+  await expect(empty.getByRole("link")).toHaveCount(0);
   await scenario("error");
   await page.goto("/#/runs");
   await expect(

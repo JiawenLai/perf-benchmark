@@ -99,19 +99,23 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
   const handles: string[] = [];
   const runs: string[] = [];
   try {
-    await page.goto("/control-test/#/control");
-    const start = page.getByRole("button", { name: "启动测试", exact: true });
-    await expect(start).toBeDisabled();
-    await page
-      .getByRole("combobox", { name: "测试配置" })
-      .selectOption("run.yaml");
-    const preview = page.getByRole("region", { name: "配置摘要" });
-    await expect(preview).toContainText("fixture");
-    await expect(preview).toContainText("openai-chat");
-    await expect(preview).toContainText("turn-closed-loop");
-    await expect(start).toBeEnabled();
-    await page.screenshot({ path: testInfo.outputPath("launch-preview.png") });
     for (let i = 0; i < 2; i++) {
+      // A started Run opens its detail page once its ID is available. Establish
+      // a fresh launch scope before each independent CLI Run.
+      await page.goto("/control-test/#/control");
+      const start = page.getByRole("button", { name: "启动测试", exact: true });
+      await expect(start).toBeDisabled();
+      await page
+        .getByRole("combobox", { name: "测试配置" })
+        .selectOption("run.yaml");
+      const preview = page.getByRole("region", { name: "配置摘要" });
+      await expect(preview).toContainText("fixture");
+      await expect(preview).toContainText("openai-chat");
+      await expect(preview).toContainText("turn-closed-loop");
+      await expect(start).toBeEnabled();
+      await page.screenshot({
+        path: testInfo.outputPath(`launch-preview-${i + 1}.png`),
+      });
       const started = page.waitForResponse(
         (response) =>
           response.url().endsWith("/api/control/start") &&

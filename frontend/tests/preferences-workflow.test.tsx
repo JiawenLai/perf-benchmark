@@ -124,7 +124,7 @@ function setup(
   return fetch;
 }
 
-it("opens the requested category and returns from upload with the imported configuration", async () => {
+it("opens the requested category and confirms the imported configuration with home guidance", async () => {
   setup("/settings?tab=scenarios");
   expect(screen.getByRole("tab", { name: "场景" })).toHaveAttribute(
     "aria-selected",
@@ -139,8 +139,10 @@ it("opens the requested category and returns from upload with the imported confi
   });
   fireEvent.click(screen.getByRole("button", { name: "校验并上传" }));
   expect(
-    await screen.findByRole("link", { name: "使用此场景开始测试" }),
-  ).toHaveAttribute("href", "/control?config=uploaded.yaml");
+    await screen.findByRole("status", { name: "场景导入完成" }),
+  ).toHaveTextContent(
+    "已导入 uploaded.yaml。返回首页，进入“开始测试”选择此场景。",
+  );
 });
 
 it("keeps view and category in history and makes pending changes available across categories", () => {
@@ -369,8 +371,10 @@ it.each(["/settings?tab=scenarios", "/control?config=existing.yaml"])(
       );
     } else {
       expect(
-        screen.getByRole("link", { name: "使用此场景开始测试" }),
-      ).toHaveAttribute("href", "/control?config=uploaded.yaml");
+        screen.getByRole("status", { name: "场景导入完成" }),
+      ).toHaveTextContent(
+        "已导入 uploaded.yaml。返回首页，进入“开始测试”选择此场景。",
+      );
     }
   },
 );

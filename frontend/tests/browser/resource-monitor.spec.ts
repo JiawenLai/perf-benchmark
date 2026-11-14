@@ -74,15 +74,25 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
     ],
   };
   let failed = false;
-  await page.route("**/api/runs/edges-64/monitor?*", (route) =>
-    route.fulfill({
+  let deskSuccessGate: Promise<void> | undefined;
+  let deskSuccessWaiting = false;
+  await page.route("**/api/runs/edges-64/monitor?*", async (route) => {
+    if (
+      !failed &&
+      deskSuccessGate &&
+      !new URL(route.request().url()).searchParams.has("group")
+    ) {
+      deskSuccessWaiting = true;
+      await deskSuccessGate;
+    }
+    await route.fulfill({
       status: failed ? 503 : 200,
       contentType: "application/json",
       body: JSON.stringify(
         failed ? { error: "monitor unavailable" } : monitorFixture,
       ),
-    }),
-  );
+    });
+  });
   await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
   await page.getByText("请求与资源诊断", { exact: true }).click();
   const gpu = page.getByRole("region", { name: "GPU监控", exact: true });
@@ -182,32 +192,48 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
     path: testInfo.outputPath("resource-native-mobile.png"),
     fullPage: true,
   });
-  await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  const disclosure = page.getByText("请求与资源诊断", { exact: true });
-  if (
-    !(await disclosure.evaluate((element) =>
-      element.parentElement?.hasAttribute("open"),
-    ))
-  )
-    await disclosure.click();
-  await gpu.scrollIntoViewIfNeeded();
-  failed = true;
-  const refresh = page.getByRole("button", { name: "刷新", exact: true });
-  await refresh.focus();
-  // Refresh only reads visible observers. Keep the cards in view while
-  // activating the focused button so this actually issues a monitor request.
-  await gpu.scrollIntoViewIfNeeded();
-  await expect(gpu).toBeInViewport();
-  await expect(refresh).toBeFocused();
-  const failure = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.endsWith("/monitor") &&
-      response.status() === 503,
-  );
-  await page.keyboard.press("Enter");
-  await failure;
-  await expect(rows).toHaveCount(0);
-  await expect(gpu.locator("svg")).toHaveCount(0);
-  await expect(page.getByText(/^最后成功查询：/)).toBeVisible();
+  let releaseDeskSuccess!: () => void;
+  deskSuccessGate = new Promise<void>((resolve) => {
+    releaseDeskSuccess = resolve;
+  });
+  try {
+    await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const disclosure = page.getByText("请求与资源诊断", { exact: true });
+    if (
+      !(await disclosure.evaluate((element) =>
+        element.parentElement?.hasAttribute("open"),
+      ))
+    )
+      await disclosure.click();
+    await gpu.scrollIntoViewIfNeeded();
+    // Returning to a terminal Run may discard the inactive monitor cache. Hold
+    // this observer's first success until the cards are visible, then wait for
+    // its rendered data before simulating a failed refresh.
+    await expect.poll(() => deskSuccessWaiting).toBe(true);
+    releaseDeskSuccess();
+    deskSuccessGate = undefined;
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0).locator("strong")).toHaveText("0 %");
+    failed = true;
+    const refresh = page.getByRole("button", { name: "刷新", exact: true });
+    await refresh.focus();
+    // Refresh only reads visible observers. Keep the cards in view while
+    // activating the focused button so this actually issues a monitor request.
+    await gpu.scrollIntoViewIfNeeded();
+    await expect(gpu).toBeInViewport();
+    await expect(refresh).toBeFocused();
+    const failure = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname.endsWith("/monitor") &&
+        response.status() === 503,
+    );
+    await page.keyboard.press("Enter");
+    await failure;
+    await expect(rows).toHaveCount(0);
+    await expect(gpu.locator("svg")).toHaveCount(0);
+    await expect(page.getByText(/^最后成功查询：/)).toBeVisible();
+  } finally {
+    releaseDeskSuccess();
+  }
 });

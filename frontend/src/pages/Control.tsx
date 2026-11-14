@@ -276,7 +276,7 @@ export default function Control({ settings }: { settings?: Settings }) {
           <p className="muted">
             如需从网页启动测试，请联系管理员添加测试配置并开放启动功能。
           </p>
-          <Link to="/runs">浏览测试结果</Link>
+          <p>返回首页，进入“任务中心”查看已有测试结果。</p>
         </Panel>
       ) : (
         <>
@@ -301,7 +301,7 @@ export default function Control({ settings }: { settings?: Settings }) {
             )}
             {action.isSuccess && action.data && (
               <div className="notice">
-                <Link to="/runs">浏览测试结果</Link>
+                <p>返回首页，进入“任务中心”查看已有测试结果。</p>
                 <details>
                   <summary>查看操作详情</summary>
                   <p>{action.variables?.target}</p>
@@ -352,7 +352,7 @@ export default function Control({ settings }: { settings?: Settings }) {
             >
               <p className="muted">
                 选择已有场景，或在下方导入 YAML。
-                <Link to="/settings?tab=scenarios">管理场景</Link>
+                需要管理场景时，返回首页，进入“设置”的场景页。
               </p>
               {configs.data?.configs.length === 0 && (
                 <p className="notice">暂无可用配置，可在下方导入 YAML。</p>

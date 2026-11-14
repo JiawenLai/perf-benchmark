@@ -803,12 +803,3 @@ pre {
   outline: 2px solid var(--wb-accent);
   outline-offset: 4px;
 }
-.demo-status nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-  padding: 8px 0;
-}
-.demo-status nav a {
-  padding: 8px 0;
-}

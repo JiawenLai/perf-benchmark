@@ -9,6 +9,7 @@ export const demoTests = [
   "control-feedback-boundaries.spec.ts",
   "copy-keyboard.spec.ts",
   "upload-navigation.spec.ts",
+  "task-navigation.spec.ts",
 ];
 export default defineConfig({
   testDir: "./tests/browser",

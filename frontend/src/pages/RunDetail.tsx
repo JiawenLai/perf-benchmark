@@ -24,7 +24,6 @@ import ResourceMonitor from "../ResourceMonitor";
 import TimeRangeForm from "../TimeRangeForm";
 import { trialLabel } from "../labels";
 import TracePane from "../TracePane";
-import { runListReturn } from "../workspace-navigation";
 import "../run-desk.css";
 import "../task-detail.css";
 
@@ -188,7 +187,6 @@ export default function RunDetail({
             <Link to={`/runs/${encodeURIComponent(id)}?${back}`}>
               ← 返回工作台
             </Link>
-            <Link to={runListReturn(params)}>返回测试列表</Link>
             <small className="muted">{row ? text(row.name) : id}</small>
           </div>
         </div>

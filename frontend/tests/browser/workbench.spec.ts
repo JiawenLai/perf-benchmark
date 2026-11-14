@@ -1373,7 +1373,7 @@ test("comparison history cannot display another identity, including a late respo
   ).toHaveCount(0);
 });
 
-test("terminal manual refresh covers visible queries and comparison starts from task details", async ({
+test("terminal manual refresh covers visible queries and comparison starts through home", async ({
   page,
   request,
 }) => {
@@ -1417,11 +1417,16 @@ test("terminal manual refresh covers visible queries and comparison starts from 
   await page
     .getByRole("combobox", { name: "测试轮次", exact: true })
     .selectOption(trial);
-  await page.getByText("任务信息", { exact: true }).click();
-  await page.getByRole("link", { name: "比较结果 ↗", exact: true }).click();
-  await expect(page).toHaveURL(
-    /#\/compare\?baseline=edges-64&return_to=%2Fruns$/,
-  );
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
+  await page
+    .getByRole("region", { name: "功能入口", exact: true })
+    .getByRole("link", { name: "结果对比", exact: true })
+    .click();
+  await expect(page).toHaveURL(/#\/compare$/);
+  await page
+    .getByRole("region", { name: "选择基准任务", exact: true })
+    .getByRole("button", { name: /选用 .*\(edges-64\)$/ })
+    .click();
   await expect(
     page.getByRole("region", { name: "对比任务", exact: true }),
   ).toContainText("基准任务");

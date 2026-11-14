@@ -79,11 +79,11 @@ for (const kind of ["tab", "route"] as const) {
       );
       await returnToScenarios(page, kind);
       await expect(
-        page.getByRole("link", { name: "使用此场景开始测试", exact: true }),
-      ).toHaveAttribute("href", "#/control?config=navigation-upload.yaml");
+        page.getByRole("status", { name: "场景导入完成", exact: true }),
+      ).toContainText("已导入 navigation-upload.yaml。返回首页");
       await selectFile(page, "next-upload.yaml");
       await expect(
-        page.getByRole("link", { name: "使用此场景开始测试", exact: true }),
+        page.getByRole("status", { name: "场景导入完成", exact: true }),
       ).toHaveCount(0);
       await expect(
         page.getByRole("button", { name: "校验并上传", exact: true }),
@@ -136,8 +136,8 @@ test("a failed import explains file reselection after navigation and retry updat
       "场景已导入",
     );
     await expect(
-      page.getByRole("link", { name: "使用此场景开始测试", exact: true }),
-    ).toHaveAttribute("href", "#/control?config=renamed-upload.yaml");
+      page.getByRole("status", { name: "场景导入完成", exact: true }),
+    ).toContainText("已导入 renamed-upload.yaml。返回首页");
     expect(attempts).toBe(2);
   } finally {
     response.resolve();
@@ -168,7 +168,7 @@ test("confirmed import does not wait for a stalled catalog refresh", async ({
     );
     await expect(page.getByLabel("场景 YAML", { exact: true })).toBeEnabled();
     await expect(
-      page.getByRole("link", { name: "使用此场景开始测试", exact: true }),
+      page.getByRole("status", { name: "场景导入完成", exact: true }),
     ).toBeVisible();
     await selectFile(page, "next-upload.yaml");
     await expect(

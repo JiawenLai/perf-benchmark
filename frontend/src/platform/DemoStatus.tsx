@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { CaretDownIcon } from "@phosphor-icons/react";
 
@@ -64,16 +63,7 @@ export default function DemoStatus() {
               <option value="error">服务异常</option>
             </select>
           </label>
-          <nav aria-label="模拟场景">
-            <Link to="/runs/demo-baseline">基准测试</Link>
-            <Link to="/runs/demo-errors/requests">失败与重试</Link>
-            <Link to="/runs/demo-baseline/trace">请求时间线</Link>
-            <Link to="/runs/demo-expired/requests">过期明细</Link>
-            <Link to="/compare?baseline=demo-baseline&candidate=demo-candidate">
-              结果对比
-            </Link>
-            <Link to="/control">启动 / 取消模拟测试</Link>
-          </nav>
+          <p>返回首页，进入对应功能查看模拟数据或启动模拟测试。</p>
         </div>
         {error && <p role="alert">{error}</p>}
       </details>

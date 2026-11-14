@@ -211,12 +211,12 @@ it("posts the selected YAML and links #/runs only after run_id exists", async ()
   });
 });
 
-it("keeps scenario management reachable and restores configuration from navigation", async () => {
+it("guides scenario management through home and restores configuration from navigation", async () => {
   renderControl({ control_enabled: true, grafana_url: null });
-  expect(screen.getByRole("link", { name: "管理场景" })).toHaveAttribute(
-    "href",
-    "#/settings?tab=scenarios",
-  );
+  expect(
+    screen.queryByRole("link", { name: "管理场景" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText(/需要管理场景时，返回首页/)).toBeInTheDocument();
   await screen.findByRole("option", { name: "nested/run.yaml" });
   fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
     target: { value: "nested/run.yaml" },

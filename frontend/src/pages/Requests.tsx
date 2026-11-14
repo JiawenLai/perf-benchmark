@@ -27,7 +27,6 @@ import {
 } from "../components";
 import DiagnosticFrame, { DiagnosticScopeNote } from "../DiagnosticFrame";
 import { fieldLabel, metricHelp, reasonLabel, stateLabel } from "../labels";
-import { runListReturn } from "../workspace-navigation";
 import "../requests.css";
 import "../task-detail.css";
 
@@ -561,9 +560,6 @@ export default function Requests({ settings }: { settings?: Settings }) {
           <div className="run-task-menu">
             <span className="identity">测试任务编号：{id}</span>
             <CopyButton key={id} value={id} label="复制任务编号" />
-            <Link className="request-back-link" to={runListReturn(params)}>
-              返回测试列表
-            </Link>
             <Link
               className="request-back-link"
               to={`/runs/${encodeURIComponent(id)}?${params}`}

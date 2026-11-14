@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Settings } from "../api";
 import { ErrorMessage } from "../components";
@@ -39,7 +39,7 @@ function Scenarios({ enabled }: { enabled: boolean }) {
         <section className="settings-row">
           <div>
             <h2>可用场景</h2>
-            <p>服务端已保存的场景配置。</p>
+            <p>服务端已保存的场景配置。返回首页，进入“开始测试”使用。</p>
           </div>
           <div>
             <ErrorMessage error={catalog.error} />
@@ -48,9 +48,6 @@ function Scenarios({ enabled }: { enabled: boolean }) {
               {catalog.data?.configs.map((name) => (
                 <li key={name}>
                   <span>{name}</span>
-                  <Link to={`/control?config=${encodeURIComponent(name)}`}>
-                    使用场景
-                  </Link>
                 </li>
               ))}
             </ul>

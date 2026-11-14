@@ -90,7 +90,11 @@ test("Monitoring display saves an independent custom preset and restores it afte
   page,
 }) => {
   await page.goto(scene);
-  await page.getByRole("link", { name: "自定义监控曲线" }).click();
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
+  await page
+    .getByRole("region", { name: "功能入口", exact: true })
+    .getByRole("link", { name: "设置", exact: true })
+    .click();
   await expect(page.getByRole("combobox", { name: "配置视图" })).toHaveValue(
     "scene",
   );
@@ -143,7 +147,11 @@ test("Monitoring display saves an independent custom preset and restores it afte
   expect(new URLSearchParams(page.url().split("?")[1]).get("trial")).toBe(
     "edges-64:trial",
   );
-  await page.getByRole("link", { name: "自定义监控曲线" }).click();
+  await page.getByRole("link", { name: "返回首页", exact: true }).click();
+  await page
+    .getByRole("region", { name: "功能入口", exact: true })
+    .getByRole("link", { name: "设置", exact: true })
+    .click();
   await page.getByRole("button", { name: "使用推荐配置" }).click();
   expect(
     await page.evaluate(

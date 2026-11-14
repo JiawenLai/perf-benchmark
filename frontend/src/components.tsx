@@ -238,9 +238,6 @@ export function RunTitle({ id, title }: { id: string; title: string }) {
   return (
     <header className="page-head">
       <div>
-        <Link className="eyebrow" to="/runs">
-          返回测试列表
-        </Link>
         <h1>{title}</h1>
         <div className="identity">测试任务编号：{id}</div>
         <CopyButton key={id} value={id} label="复制任务编号" />

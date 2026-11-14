@@ -250,29 +250,29 @@ describe("workbench top Back navigation", () => {
   it.each([
     [
       "/runs/run/results?panel=scene&trial=trial-1&window=last30s&from=100&to=200",
-      "/runs/run?panel=scene&trial=trial-1&window=last30s&from=100&to=200",
+      "/dashboard",
     ],
     [
       "/runs/run/trace?panel=scene&trial=trial-1&from=100&to=200&selected_turn=turn&timeline_page=2&source=%2Fexplore",
-      "/runs/run?panel=scene&trial=trial-1&from=100&to=200&selected_turn=turn",
+      "/dashboard",
     ],
     [
       "/runs/run/diagnostics?trial=trial-2&from=100&to=now&section=gpu&source=%2Fd%2Ffoo&selected_turn=turn",
-      "/runs/run?trial=trial-2&from=100&to=now&selected_turn=turn",
+      "/dashboard",
     ],
     [
       "/runs/run/requests?panel=scene&trial=trial-1&from=100&to=200&selected_turn=turn&offset=50&page_size=25&attempt_offset=10",
-      "/runs/run?panel=scene&trial=trial-1&from=100&to=200&selected_turn=turn",
+      "/dashboard",
     ],
     [
       "/runs/run/trace?section=gpu&source=%2Fexplore&timeline_page=2",
-      "/runs/run",
+      "/dashboard",
     ],
-    ["/runs/run?panel=scene&trial=trial-1&from=100&to=200", "/runs"],
+    ["/runs/run?panel=scene&trial=trial-1&from=100&to=200", "/dashboard"],
     ["/runs?sort=created_at&status=failed", "/dashboard"],
     ["/settings?view=results", "/dashboard"],
     ["/compare?baseline=run&candidate=other", "/dashboard"],
-  ])("returns from %s to its scoped parent", (route, expected) => {
+  ])("returns from %s directly to the home page", (route, expected) => {
     render(
       <MemoryRouter initialEntries={[route]}>
         <WorkbenchShell focused>
@@ -281,7 +281,7 @@ describe("workbench top Back navigation", () => {
         <LocationProbe />
       </MemoryRouter>,
     );
-    const back = screen.getByRole("link", { name: /^返回(上一级|主页)$/ });
+    const back = screen.getByRole("link", { name: "返回首页" });
     expect(back).toHaveAttribute("href", expected);
     fireEvent.click(back);
     expect(screen.getByLabelText("页面地址").textContent).toBe(expected);

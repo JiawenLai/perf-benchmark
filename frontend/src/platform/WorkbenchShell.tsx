@@ -1,11 +1,10 @@
 import { useEffect, type ReactNode } from "react";
-import { useLocation, Link, NavLink } from "react-router-dom";
+import { useLocation, Link } from "react-router-dom";
 import { ArrowLeftIcon } from "@phosphor-icons/react";
 import "./workbench.css";
 import "../menu-workspace.css";
 import { isDemo } from "./DemoStatus";
-import { runListReturn } from "../workspace-navigation";
-export function pageNavigation(pathname: string, search: string) {
+export function pageNavigation(pathname: string) {
   const detail = pathname.match(
     /^\/runs\/([^/]+)(?:\/(requests|results|trace|diagnostics))?$/,
   );
@@ -24,25 +23,7 @@ export function pageNavigation(pathname: string, search: string) {
   const name = detail
     ? (detailNames[detail[2]] ?? "测试详情")
     : (names[pathname] ?? "页面");
-  let back = detail
-    ? detail[2]
-      ? `/runs/${detail[1]}`
-      : runListReturn(new URLSearchParams(search))
-    : "/dashboard";
-  if (detail?.[2]) {
-    const scope = new URLSearchParams(search);
-    for (const key of [
-      "section",
-      "source",
-      "timeline_page",
-      "offset",
-      "page_size",
-      "attempt_offset",
-    ])
-      scope.delete(key);
-    if (scope.size) back += `?${scope}`;
-  }
-  return { name, back };
+  return { name, back: "/dashboard" };
 }
 export default function WorkbenchShell({
   children,
@@ -51,8 +32,8 @@ export default function WorkbenchShell({
   children: ReactNode;
   focused: boolean;
 }) {
-  const { pathname, search } = useLocation();
-  const { name, back } = pageNavigation(pathname, search);
+  const { pathname } = useLocation();
+  const { name, back } = pageNavigation(pathname);
   useEffect(() => {
     document.title = `${name} · perf-benchmark`;
   }, [name]);
@@ -88,38 +69,11 @@ export default function WorkbenchShell({
         </div>
       </header>
       <div className="function-heading">
-        <Link
-          className="page-back"
-          to={back}
-          aria-label={back === "/dashboard" ? "返回主页" : "返回上一级"}
-        >
+        <Link className="page-back" to={back} aria-label="返回首页">
           <ArrowLeftIcon size={16} aria-hidden="true" />
-          <span>
-            {back === "/dashboard"
-              ? "返回主页"
-              : back === "/runs" || back.startsWith("/runs?")
-                ? "返回任务中心"
-                : "返回测试详情"}
-          </span>
+          <span>返回</span>
         </Link>
         <p className="function-name">{name}</p>
-        <nav className="workspace-shortcuts" aria-label="工作区">
-          {[
-            ["/runs", "任务中心", "任务"],
-            ["/control", "开始测试", "启动"],
-            ["/compare", "结果对比", "对比"],
-            ["/settings", "设置", "设置"],
-          ].map(([to, label, compact]) => (
-            <NavLink key={to} to={to} aria-label={label}>
-              <span className="workspace-link-full" aria-hidden="true">
-                {label}
-              </span>
-              <span className="workspace-link-compact" aria-hidden="true">
-                {compact}
-              </span>
-            </NavLink>
-          ))}
-        </nav>
       </div>
       <main
         key={pathname}

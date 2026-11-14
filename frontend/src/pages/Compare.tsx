@@ -12,7 +12,6 @@ import {
 } from "../labels";
 import MultiRunCharts from "../MultiRunCharts";
 import { comparisonPair } from "../multi-run-model";
-import { runListReturn } from "../workspace-navigation";
 import "../multi-run.css";
 import "../comparison-page.css";
 import ComparisonRules, {
@@ -498,9 +497,6 @@ export default function Compare() {
           <h1>任务对比</h1>
           <p className="muted">对齐测试条件，查看候选任务相对基准的变化。</p>
         </div>
-        <Link className="compare-back-link" to={runListReturn(params)}>
-          返回任务列表
-        </Link>
       </header>
       <ol className="compare-workflow" aria-label="比较流程">
         {["选择任务", "确认轮次", "设置规则", "查看结论"].map(
@@ -567,9 +563,7 @@ export default function Compare() {
               </div>
               {id ? (
                 <>
-                  <Link
-                    to={`/runs/${encodeURIComponent(id)}?${new URLSearchParams({ return_to: runListReturn(params) })}`}
-                  >
+                  <Link to={`/runs/${encodeURIComponent(id)}`}>
                     <strong>{runLabel(id)}</strong>
                   </Link>
                   <div className="identity" title={id}>
@@ -893,7 +887,6 @@ export default function Compare() {
           candidate={candidate}
           baselineTrial={params.get("baseline_trial")}
           candidateTrial={params.get("candidate_trial")}
-          returnTo={runListReturn(params)}
           conclusionRef={conclusion}
         />
       )}

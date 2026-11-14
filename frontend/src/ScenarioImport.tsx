@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
 import {
   useMutation,
   useMutationState,
@@ -201,16 +200,14 @@ export default function ScenarioImport({
           </div>
         )}
         {uploaded && (
-          <p>
-            {uploaded} ·{" "}
+          <p role="status" aria-label="场景导入完成">
+            已导入 {uploaded}。
             {onImported ? (
               <button type="button" onClick={() => onImported(uploaded)}>
                 使用此场景
               </button>
             ) : (
-              <Link to={`/control?config=${encodeURIComponent(uploaded)}`}>
-                使用此场景开始测试
-              </Link>
+              "返回首页，进入“开始测试”选择此场景。"
             )}
           </p>
         )}

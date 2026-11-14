@@ -1,7 +1,9 @@
 """Exercise the diagnostic launcher with real disposable subprocesses, never a GPU."""
 import json
+import errno
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -131,6 +133,205 @@ def test_timeout_keeps_evidence_and_reaps_launched_process_group(tmp_path):
     assert cell["remaining_pids"] == []
     with pytest.raises(ProcessLookupError):
         os.kill(cell["pid"], 0)
+
+
+@pytest.fixture
+def owned_resource_launchers(monkeypatch):
+    """Keep cleanup independent of the syscall fault injected by these tests."""
+    original_popen, original_killpg = subprocess.Popen, os.killpg
+    launched = []
+
+    def launch(*args, **kwargs):
+        process = original_popen(*args, **kwargs)
+        if kwargs.get("start_new_session"):
+            launched.append((process, psutil.Process(process.pid).create_time()))
+        return process
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    yield launched, original_killpg
+    for process, created in launched:
+        try:
+            current = psutil.Process(process.pid)
+            if current.create_time() == created and current.status() != psutil.STATUS_ZOMBIE:
+                original_killpg(process.pid, signal.SIGKILL)
+        except psutil.NoSuchProcess:
+            pass
+        process.wait(timeout=2)
+
+
+def timeout_manifest(tmp_path, *, timeout=0.2, wait=10):
+    from benchmarks.long_run_resources import freeze_manifest
+
+    template, *_ = plan(tmp_path, wait=wait)
+    value = json.loads(template.read_text())
+    value["cells"][0]["timeout_s"] = timeout
+    value["cells"].append({**value["cells"][0], "name": "must-not-start"})
+    template.write_text(json.dumps(value))
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(freeze_manifest(template)))
+    return manifest
+
+
+@pytest.mark.parametrize("denied_signal, phase", [
+    (signal.SIGTERM, "signal_term"), (0, "probe_group"),
+])
+def test_cleanup_permission_failure_preserves_cell_and_stops_without_retry(
+        tmp_path, monkeypatch, owned_resource_launchers, denied_signal, phase):
+    from benchmarks import long_run_resources as resources
+
+    manifest = timeout_manifest(tmp_path)
+    output = tmp_path / "evidence"
+    launched, original_killpg = owned_resource_launchers
+    signals = []
+
+    def deny_owned_group(pgid, sig):
+        assert pgid in {process.pid for process, _ in launched}
+        signals.append(sig)
+        if sig == denied_signal:
+            raise PermissionError(errno.EPERM, "synthetic private exception content")
+        return original_killpg(pgid, sig)
+
+    monkeypatch.setattr(os, "killpg", deny_owned_group)
+    monkeypatch.setattr(sys, "argv", ["long-run-resources", "run", str(manifest), "--output", str(output)])
+    assert resources.main() == 1
+    report = json.loads((output / "report.json").read_text())
+    cell = json.loads((output / "one" / "cell.json").read_text())
+    assert report["status"] == "incomplete" and report["cells"] == [cell]
+    assert cell["status"] == "timed_out"
+    assert cell["cleanup_error"] == {"type": "PermissionError", "phase": phase}
+    assert cell["cleanup_confirmed"] is False
+    if denied_signal == signal.SIGTERM:
+        assert cell["pid"] in cell["remaining_pids"]
+    assert signals.count(signal.SIGTERM) == 1
+    assert len(launched) == 1 and not (output / "must-not-start").exists()
+    assert (output / "one" / "resources.jsonl").read_text().strip()
+    assert all((output / "one" / name).is_file() for name in ("stdout.log", "stderr.log"))
+    assert "synthetic private exception content" not in json.dumps(report)
+
+
+def test_group_probe_permission_failure_still_kills_term_resistant_descendant(
+        tmp_path, monkeypatch, owned_resource_launchers):
+    from benchmarks.long_run_resources import _terminate
+
+    ready = tmp_path / "descendant.ready"
+    child_code = ("import os, pathlib, signal, sys, time; "
+                  "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                  "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(10)")
+    parent_code = ("import signal, subprocess, sys; "
+                   "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                   "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]).wait()")
+    process = subprocess.Popen([sys.executable, "-c", parent_code, child_code, str(ready)],
+                               start_new_session=True)
+    deadline = time.monotonic() + 2
+    while not ready.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert ready.exists()
+    descendant = psutil.Process(int(ready.read_text()))
+    _, original_killpg = owned_resource_launchers
+    signals = []
+
+    def deny_probe(pgid, sig):
+        assert pgid == process.pid
+        signals.append(sig)
+        if sig == 0:
+            raise PermissionError(errno.EPERM, "synthetic probe detail")
+        return original_killpg(pgid, sig)
+
+    monkeypatch.setattr(os, "killpg", deny_probe)
+    started = time.monotonic()
+    error = _terminate(process, 0.1)
+    assert error == {"type": "PermissionError", "phase": "probe_group"}
+    assert signals.count(signal.SIGTERM) == 1
+    assert signals.count(signal.SIGKILL) == 1
+    assert time.monotonic() - started >= 0.1
+    assert process.returncode == -signal.SIGKILL
+    deadline = time.monotonic() + 2
+    while descendant.is_running() and descendant.status() != psutil.STATUS_ZOMBIE and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not descendant.is_running() or descendant.status() == psutil.STATUS_ZOMBIE
+
+
+@pytest.mark.parametrize("first_sample_fails", [False, True])
+def test_sampling_permission_failure_preserves_unknown_cleanup_and_partial_evidence(
+        tmp_path, monkeypatch, owned_resource_launchers, first_sample_fails):
+    from benchmarks import long_run_resources as resources
+
+    manifest = timeout_manifest(tmp_path)
+    output = tmp_path / "evidence"
+    original_sample = resources.Sampler.sample
+
+    def denied_sample(sampler):
+        if first_sample_fails or not sampler.root.is_running():
+            raise PermissionError(errno.EACCES, "synthetic private sampler content")
+        return original_sample(sampler)
+
+    monkeypatch.setattr(resources.Sampler, "sample", denied_sample)
+    monkeypatch.setattr(sys, "argv", ["long-run-resources", "run", str(manifest), "--output", str(output)])
+    assert resources.main() == 1
+    report = json.loads((output / "report.json").read_text())
+    cell = json.loads((output / "one" / "cell.json").read_text())
+    assert report["status"] == "incomplete" and report["cells"] == [cell]
+    assert cell["final_sample_error"] == {"type": "PermissionError", "phase": "sample"}
+    assert cell["remaining_pids"] is None
+    assert cell["sampling_incomplete"] is True and cell["cleanup_confirmed"] is False
+    samples = (output / "one" / "resources.jsonl").read_text().splitlines()
+    if first_sample_fails:
+        assert cell["status"] == "incomplete"
+        assert cell["error_type"] == "PermissionError" and cell["error_phase"] == "sample"
+        assert cell["minimum_free_bytes"] is None
+        assert cell["peaks"]["rss_bytes"] == 0 and samples == []
+    else:
+        assert cell["status"] == "timed_out"
+        assert cell["pid"] in cell["last_observed_pids"]
+        assert cell["peaks"]["rss_bytes"] > 0 and samples
+    assert len(owned_resource_launchers[0]) == 1 and not (output / "must-not-start").exists()
+    assert "synthetic private sampler content" not in json.dumps(report)
+
+
+def test_final_poll_permission_failure_preserves_unknown_exit_and_stops(
+        tmp_path, monkeypatch, owned_resource_launchers):
+    from benchmarks import long_run_resources as resources
+
+    manifest = timeout_manifest(tmp_path, timeout=5, wait=0.35)
+    output = tmp_path / "evidence"
+    # End the real workload without changing its frozen inputs or waiting for
+    # the timeout; only the launcher's final observation is denied.
+    tracked_launch = subprocess.Popen
+
+    def launch(*args, **kwargs):
+        process = tracked_launch(*args, **kwargs)
+        if not kwargs.get("start_new_session"):
+            return process
+        original_wait, original_poll = process.wait, process.poll
+        waited = False
+
+        def record_wait(*args, **kwargs):
+            nonlocal waited
+            code = original_wait(*args, **kwargs)
+            waited = True
+            return code
+
+        def deny_final_poll():
+            if waited:
+                raise PermissionError(errno.EACCES, "synthetic final poll detail")
+            return original_poll()
+
+        monkeypatch.setattr(process, "wait", record_wait)
+        monkeypatch.setattr(process, "poll", deny_final_poll)
+        return process
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(sys, "argv", ["long-run-resources", "run", str(manifest), "--output", str(output)])
+    assert resources.main() == 1
+    report = json.loads((output / "report.json").read_text())
+    cell = json.loads((output / "one" / "cell.json").read_text())
+    assert report["status"] == "incomplete" and report["cells"] == [cell]
+    assert cell["status"] == "incomplete" and cell["exit_code"] is None
+    assert cell["final_process_error"] == {"type": "PermissionError", "phase": "poll"}
+    assert cell["cleanup_confirmed"] is False and cell["remaining_pids"] == []
+    assert cell["formal_result"] == {"status": "unavailable", "reason": "cleanup_unconfirmed"}
+    assert len(owned_resource_launchers[0]) == 1 and not (output / "must-not-start").exists()
+    assert "synthetic final poll detail" not in json.dumps(report)
 
 
 def test_long_run_label_requires_predeclared_baseline_candidate_c_and_rps_matrix(tmp_path):
