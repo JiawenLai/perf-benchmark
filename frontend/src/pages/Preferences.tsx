@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type Settings } from "../api";
 import { ErrorMessage } from "../components";
 import { notify } from "../operation-feedback";
-import { metricLabel, statisticLabel } from "../labels";
+import { metricHelp, metricLabel, statisticLabel } from "../labels";
 import ChartPages from "../ChartPages";
 import ScenarioImport from "../ScenarioImport";
 import {
@@ -64,6 +64,24 @@ function Scenarios({ enabled }: { enabled: boolean }) {
   );
 }
 
+const COMMON_METRICS = [
+  "ttft",
+  "tpot",
+  "e2e",
+  "itl",
+  "input_tokens",
+  "output_tokens",
+];
+const COMMON_METRIC_HELP: Record<string, string> = {
+  ttft: "等到首个输出的时间",
+  tpot: "首个输出后，每 token 的平均耗时",
+  e2e: "一次请求从开始到接收完成",
+  itl: "相邻输出事件的间隔，并非逐 token 间隔",
+  input_tokens: "每个请求的输入 token 用量",
+  output_tokens: "每个请求的输出 token 用量",
+};
+const VIEW_LABELS = { scene: "运行监控", results: "测试结果" };
+
 function DisplayPreview({
   view,
   preference,
@@ -72,9 +90,36 @@ function DisplayPreview({
   preference: DisplayPreference;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const charts = Object.entries(CHARTS[view]).filter(([key]) =>
-    preference.charts.includes(key),
+  const charts = (
+    view === "scene"
+      ? [
+          ["metrics", CHARTS.scene.metrics],
+          ["load", CHARTS.scene.load],
+        ]
+      : Object.entries(CHARTS.results)
+  )
+    .filter(([key]) => preference.charts.includes(key))
+    .flatMap(([key, label]) =>
+      view === "scene" && key === "metrics"
+        ? preference.metrics.map((metric) => ({
+            key: metric,
+            label: metricLabel(metric),
+            metric,
+          }))
+        : [{ key, label, metric: "" }],
+    );
+  const commonStatistics = preference.statistics.filter(
+    (statistic) => statistic !== "hm",
   );
+  const statistics = (commonStatistics.length ? commonStatistics : ["am"])
+    .map((statistic) =>
+      statistic === "am"
+        ? "均值"
+        : /^p\d+$/.test(statistic)
+          ? statistic.toUpperCase()
+          : statisticLabel(statistic),
+    )
+    .join(" + ");
   return (
     <aside
       className={`settings-live-preview${expanded ? " is-expanded" : ""}`}
@@ -82,7 +127,7 @@ function DisplayPreview({
     >
       <header>
         <span>布局预览</span>
-        <strong>{view === "scene" ? "压测现场" : "测试结果"}</strong>
+        <strong>{VIEW_LABELS[view]}</strong>
         <button
           type="button"
           className="settings-preview-toggle"
@@ -97,27 +142,60 @@ function DisplayPreview({
         className="settings-preview-body"
         id="settings-layout-preview-content"
       >
-        <p>按当前选择预览图表位置。</p>
+        <p>仅展示所选内容与布局，不包含测试数据。窄屏会自动减少列数。</p>
         <div
           className="layout-preview"
           aria-label={`${preference.rows} 行 ${preference.columns} 列布局预览`}
         >
           <ChartPages preference={preference} label="当前设置布局预览">
-            {charts.map(([key, label]) => (
+            {charts.map(({ key, label, metric }) => (
               <figure className="settings-preview-chart" key={key}>
                 <figcaption>{label}</figcaption>
-                <div className="settings-preview-plot" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </div>
+                {COMMON_METRICS.includes(metric) ? (
+                  <p>
+                    {["input_tokens", "output_tokens"].includes(metric)
+                      ? "token"
+                      : "ms"}
+                    <br />
+                    {statistics}
+                  </p>
+                ) : (
+                  <p>
+                    {metric
+                      ? "按指标可用统计值显示"
+                      : view === "scene"
+                        ? "负载与调度信息"
+                        : "按测试轮次展示"}
+                  </p>
+                )}
               </figure>
             ))}
           </ChartPages>
+          {!charts.length && (
+            <p className="settings-preview-empty">
+              尚未选择可展示的图表，可使用推荐配置恢复。
+            </p>
+          )}
         </div>
+        {view === "scene" && preference.charts.includes("details") && (
+          <p>负载明细显示在曲线下方，可按需展开。</p>
+        )}
+        <p>
+          {view === "scene"
+            ? "横轴是运行时间；每个常用指标分别绘制所选统计线。"
+            : "结果图表展示各轮次的正式统计，所选指标与统计值按图表类型应用。"}
+        </p>
+        {view === "results" && (
+          <details className="settings-additional-metrics">
+            <summary>查看已选指标（{preference.metrics.length}）</summary>
+            <p>
+              {preference.metrics.map(metricLabel).join("、") || "未选择指标"}
+            </p>
+          </details>
+        )}
         <dl className="settings-preview-facts">
           <div>
-            <dt>已选图表</dt>
+            <dt>布局图块</dt>
             <dd>{charts.length} 项</dd>
           </div>
           <div>
@@ -185,6 +263,10 @@ export default function Preferences({ settings }: { settings?: Settings }) {
     }
   }, [draft, dirty]);
   const selected = draft[view];
+  const availableMetrics = view === "scene" ? SCENE_METRICS : RESULT_METRICS;
+  const additionalMetrics = availableMetrics.filter(
+    (key) => !COMMON_METRICS.includes(key),
+  );
   const update = (patch: Partial<typeof selected>) => {
     setDraft((prev) => ({ ...prev, [view]: { ...prev[view], ...patch } }));
     setSaveError(null);
@@ -196,11 +278,19 @@ export default function Preferences({ settings }: { settings?: Settings }) {
     if (key === "statistics" && !values.length) return;
     update({ [key]: values });
   };
+  const recommend = () => {
+    setDraft((previous) => ({ ...previous, [view]: DEFAULT_DISPLAY[view] }));
+    setSaveError(null);
+    notify.info("推荐配置已填入草稿", {
+      id: notificationId,
+      description: `仅调整${VIEW_LABELS[view]}，保存设置后应用。`,
+    });
+  };
   return (
     <div className="settings-page setup-page">
       <header className="setup-page-head">
         <h1>设置</h1>
-        <p>配置现场与结果的展示，管理测试场景。</p>
+        <p>配置运行监控与测试结果的展示，管理测试场景。</p>
       </header>
       <div
         className="settings-tabs setup-tabs"
@@ -269,29 +359,179 @@ export default function Preferences({ settings }: { settings?: Settings }) {
         </div>
       ) : (
         <div role="tabpanel" id="settings-panel-charts" aria-label="图表设置">
+          <div className="settings-scope-bar">
+            <label>
+              配置视图
+              <select
+                value={view}
+                aria-describedby="settings-scope-help"
+                onChange={(event) => {
+                  const next = new URLSearchParams(params);
+                  next.set("view", event.target.value);
+                  setParams(next);
+                  setSaveError(null);
+                }}
+              >
+                <option value="scene">运行监控</option>
+                <option value="results">测试结果</option>
+              </select>
+            </label>
+            <p id="settings-scope-help">
+              {view === "scene"
+                ? "“压测现场”中随时间更新的观测曲线。"
+                : "测试后查看正式结果与各轮次比较。"}
+              <span>
+                两个视图独立配置，只保存在本浏览器；不改变压测或统计。
+              </span>
+            </p>
+          </div>
+          <section className="settings-recommendation" aria-label="推荐配置">
+            <div>
+              <strong>
+                {view === "scene" ? "首次使用推荐配置" : "恢复完整的结果视图"}
+              </strong>
+              <p>
+                {view === "scene"
+                  ? "六个常用指标，均值 + P90。"
+                  : "全部结果图表与指标，均值 + P90 + P99。"}
+              </p>
+            </div>
+            <button type="button" onClick={recommend}>
+              使用推荐配置
+            </button>
+          </section>
           <div className="settings-editor">
             <div className="settings-editor-controls">
+              <section className="settings-row settings-metric-options">
+                <div className="settings-section-heading">
+                  <h2>常用指标</h2>
+                  <span>{selected.metrics.length} 项已选</span>
+                </div>
+                <p>
+                  时间单位为 ms，输入/输出用量为 token。缺少观测数据时保留原因。
+                </p>
+                {view === "scene" && !selected.charts.includes("metrics") && (
+                  <div className="settings-choice-notice" role="status">
+                    指标曲线已隐藏，下面的指标选择暂不展示。
+                    <button
+                      type="button"
+                      onClick={() => toggle("charts", "metrics")}
+                    >
+                      显示指标曲线
+                    </button>
+                  </div>
+                )}
+                <div className="settings-checks settings-common-metrics">
+                  {COMMON_METRICS.map((key) => (
+                    <label key={key} title={metricHelp(key)}>
+                      <input
+                        type="checkbox"
+                        aria-label={metricLabel(key)}
+                        aria-describedby={`settings-metric-help-${key}`}
+                        checked={selected.metrics.includes(key)}
+                        onChange={() => toggle("metrics", key)}
+                      />
+                      <span>
+                        {metricLabel(key)}
+                        <small id={`settings-metric-help-${key}`}>
+                          {COMMON_METRIC_HELP[key]}
+                        </small>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <details className="settings-additional-metrics" key={view}>
+                  <summary>
+                    其他指标
+                    <span>
+                      {
+                        additionalMetrics.filter((key) =>
+                          selected.metrics.includes(key),
+                        ).length
+                      }{" "}
+                      / {additionalMetrics.length} 项已选
+                    </span>
+                  </summary>
+                  <div className="settings-checks">
+                    {additionalMetrics.map((key) => (
+                      <label key={key} title={metricHelp(key)}>
+                        <input
+                          type="checkbox"
+                          checked={selected.metrics.includes(key)}
+                          onChange={() => toggle("metrics", key)}
+                        />
+                        {metricLabel(key)}
+                      </label>
+                    ))}
+                  </div>
+                </details>
+                {(!selected.metrics.length || !selected.charts.length) && (
+                  <p className="settings-choice-notice" role="status">
+                    {!selected.charts.length
+                      ? "未选择图表，保存后当前视图将隐藏所有图表。"
+                      : "未选择指标，保存后指标曲线将为空。"}
+                    可用上方“使用推荐配置”恢复。
+                  </p>
+                )}
+              </section>
+            </div>
+            <div className="settings-preview-column">
+              <section className="settings-row settings-statistic-options">
+                <div className="settings-section-heading">
+                  <h2>统计值</h2>
+                  <span>{selected.statistics.length} 项已选</span>
+                </div>
+                <p>
+                  推荐均值 + P90。均值看整体水平；P90 表示 90% 的样本不超过它。
+                </p>
+                <div className="settings-checks">
+                  {STATISTICS.map((key) => (
+                    <label key={key}>
+                      <input
+                        type="checkbox"
+                        checked={selected.statistics.includes(key)}
+                        disabled={
+                          selected.statistics.length === 1 &&
+                          selected.statistics.includes(key)
+                        }
+                        onChange={() => toggle("statistics", key)}
+                      />
+                      {statisticLabel(key)}
+                    </label>
+                  ))}
+                </div>
+                <p className="settings-statistic-help">
+                  至少保留一项。统计值用于耗时、token
+                  用量等分布指标；吞吐、并发等单值指标不拆分统计线。
+                  运行监控的调和平均仅用于输入阶段吞吐、输出阶段吞吐；其他分布指标会忽略它，没有其他统计值时显示均值。
+                </p>
+              </section>
+            </div>
+            <div className="settings-editor-controls">
+              <section className="settings-row settings-chart-options">
+                <div className="settings-section-heading">
+                  <h2>显示图表</h2>
+                  <span>{selected.charts.length} 项已选</span>
+                </div>
+                <div className="settings-checks">
+                  {Object.entries(CHARTS[view]).map(([key, label]) => (
+                    <label key={key}>
+                      <input
+                        type="checkbox"
+                        checked={selected.charts.includes(key)}
+                        onChange={() => toggle("charts", key)}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </section>
               <section className="settings-row settings-layout-panel">
                 <div className="settings-section-heading">
-                  <h2>视图与布局</h2>
-                  <p>现场与结果分别保存，窄屏自动减少列数。</p>
+                  <h2>图表布局</h2>
+                  <p>超出每页容量后分页，窄屏自动减少列数。</p>
                 </div>
                 <div className="settings-fields">
-                  <label>
-                    配置视图
-                    <select
-                      value={view}
-                      onChange={(event) => {
-                        const next = new URLSearchParams(params);
-                        next.set("view", event.target.value);
-                        setParams(next);
-                        setSaveError(null);
-                      }}
-                    >
-                      <option value="scene">压测现场</option>
-                      <option value="results">测试结果</option>
-                    </select>
-                  </label>
                   <label>
                     每页行数
                     <select
@@ -324,71 +564,9 @@ export default function Preferences({ settings }: { settings?: Settings }) {
                   </label>
                 </div>
               </section>
-              <section className="settings-row settings-chart-options">
-                <div className="settings-section-heading">
-                  <h2>显示图表</h2>
-                  <span>{selected.charts.length} 项已选</span>
-                </div>
-                <div className="settings-checks">
-                  {Object.entries(CHARTS[view]).map(([key, label]) => (
-                    <label key={key}>
-                      <input
-                        type="checkbox"
-                        checked={selected.charts.includes(key)}
-                        onChange={() => toggle("charts", key)}
-                      />
-                      {label}
-                    </label>
-                  ))}
-                </div>
-              </section>
-              <section className="settings-row settings-metric-options">
-                <div className="settings-section-heading">
-                  <h2>显示指标</h2>
-                  <span>{selected.metrics.length} 项已选</span>
-                </div>
-                <p>未选指标不绘制，不可观测的数据仍保留原因。</p>
-                <div className="settings-checks">
-                  {(view === "scene" ? SCENE_METRICS : RESULT_METRICS).map(
-                    (key) => (
-                      <label key={key}>
-                        <input
-                          type="checkbox"
-                          checked={selected.metrics.includes(key)}
-                          onChange={() => toggle("metrics", key)}
-                        />
-                        {metricLabel(key)}
-                      </label>
-                    ),
-                  )}
-                </div>
-              </section>
             </div>
             <div className="settings-preview-column">
               <DisplayPreview view={view} preference={selected} />
-              <section className="settings-row settings-statistic-options">
-                <div className="settings-section-heading">
-                  <h2>统计值</h2>
-                  <span>{selected.statistics.length} 项已选</span>
-                </div>
-                <p>用于分布指标，至少保留一项。</p>
-                <div className="settings-checks">
-                  {STATISTICS.map((key) => (
-                    <label key={key}>
-                      <input
-                        type="checkbox"
-                        checked={selected.statistics.includes(key)}
-                        disabled={
-                          selected.statistics.length === 1 &&
-                          selected.statistics.includes(key)
-                        }
-                        onChange={() => toggle("statistics", key)}
-                      />
-                      {statisticLabel(key)}
-                    </label>
-                  ))}
-                </div>
-              </section>
             </div>
           </div>
         </div>
@@ -420,24 +598,6 @@ export default function Preferences({ settings }: { settings?: Settings }) {
           )}
         </div>
         <div className="settings-save-actions">
-          {tab === "charts" && (
-            <button
-              type="button"
-              onClick={() => {
-                setDraft((previous) => ({
-                  ...previous,
-                  [view]: DEFAULT_DISPLAY[view],
-                }));
-                setSaveError(null);
-                notify.info("默认设置已填入草稿", {
-                  id: notificationId,
-                  description: "保存设置后应用。",
-                });
-              }}
-            >
-              恢复当前视图默认
-            </button>
-          )}
           <button
             type="button"
             disabled={!dirty}
@@ -463,7 +623,7 @@ export default function Preferences({ settings }: { settings?: Settings }) {
                 setSaveError(null);
                 notify.success("设置已保存", {
                   id: notificationId,
-                  description: "压测现场与测试结果将使用此设置。",
+                  description: "本浏览器的运行监控与测试结果将使用此设置。",
                 });
               } catch {
                 const failure = new Error(

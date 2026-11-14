@@ -74,7 +74,7 @@ export default function RunScene({
               statistic: "value",
               label: "请求处理速率",
             },
-            { metric: "ttft", statistic: "p99", label: "首个输出耗时 · P99" },
+            { metric: "ttft", statistic: "p90", label: "首个输出耗时 P90" },
           ].map(({ metric, statistic, label }) => {
             const row = scopedMetrics.find(
               (item) => item.metric === metric && item.statistic === statistic,

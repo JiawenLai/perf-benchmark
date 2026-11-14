@@ -406,7 +406,7 @@ describe("benchmark task page navigation", () => {
       expect(screen.queryByTestId("time-plot")).not.toBeInTheDocument();
       view.intersect(true);
       await waitFor(() =>
-        expect(screen.getAllByTestId("time-plot")).toHaveLength(2),
+        expect(screen.getAllByTestId("time-plot")).toHaveLength(6),
       );
       expect(
         within(screen.getByRole("navigation", { name: "任务页面" })).getByRole(
@@ -415,7 +415,7 @@ describe("benchmark task page navigation", () => {
         ),
       ).toHaveAttribute("aria-current", "page");
       expect(screen.queryByTestId("result-overview")).not.toBeInTheDocument();
-      expect(view.urls("series")).toHaveLength(7);
+      expect(view.urls("series")).toHaveLength(12);
       expect(view.urls("stages")).toHaveLength(1);
       expect(
         new Set(
@@ -424,6 +424,11 @@ describe("benchmark task page navigation", () => {
       ).toEqual(
         new Set([
           "ttft",
+          "tpot",
+          "e2e",
+          "itl",
+          "input_tokens",
+          "output_tokens",
           "workload_completion",
           "actual_in_flight_concurrency",
           "offered_rps",
@@ -447,7 +452,7 @@ describe("benchmark task page navigation", () => {
       route: "/runs/run?panel=scene&trial=trial-2&from=100&to=200",
     });
     await waitFor(() =>
-      expect(screen.getAllByTestId("time-plot")).toHaveLength(2),
+      expect(screen.getAllByTestId("time-plot")).toHaveLength(6),
     );
     expect(screen.queryByTestId("result-overview")).not.toBeInTheDocument();
     expect(
@@ -460,21 +465,17 @@ describe("benchmark task page navigation", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("restores scene metrics, statistics and disclosure from the URL after switching views", async () => {
+  it("restores scene metrics and statistics from the URL after switching views", async () => {
     desk({ route: "/runs/run?panel=scene&trial=trial-2" });
     const first = await screen.findByRole("combobox", { name: "监控指标 1" });
     fireEvent.change(first, { target: { value: "e2e" } });
     fireEvent.change(screen.getByRole("combobox", { name: "监控分布曲线" }), {
       target: { value: "p90" },
     });
-    fireEvent.click(screen.getByText("更多现场指标"));
     const fourth = await screen.findByRole("combobox", { name: "监控指标 4" });
     fireEvent.change(fourth, { target: { value: "input_tokens" } });
     expect(screen.getByLabelText("页面地址").textContent).toContain(
       "scene_statistics=p90",
-    );
-    expect(screen.getByLabelText("页面地址").textContent).toContain(
-      "scene_more=true",
     );
     fireEvent.click(
       within(screen.getByRole("navigation", { name: "任务页面" })).getByRole(
@@ -498,13 +499,16 @@ describe("benchmark task page navigation", () => {
     expect(screen.getByRole("combobox", { name: "监控分布曲线" })).toHaveValue(
       "p90",
     );
-    fireEvent.click(screen.getByRole("button", { name: "恢复默认指标" }));
+    fireEvent.click(screen.getByRole("button", { name: "恢复已保存配置" }));
     expect(screen.getByRole("combobox", { name: "监控指标 1" })).toHaveValue(
       "ttft",
     );
-    expect(
-      screen.queryByRole("combobox", { name: "监控指标 4" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "监控指标 4" })).toHaveValue(
+      "itl",
+    );
+    expect(screen.getByRole("combobox", { name: "监控分布曲线" })).toHaveValue(
+      "am,p90",
+    );
   });
 
   it("loads diagnostic summaries only in the viewport and preserves scope across page navigation", async () => {

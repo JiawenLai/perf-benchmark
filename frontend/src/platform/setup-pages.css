@@ -204,15 +204,6 @@
   color: var(--cobalt-ink-2);
   font: 500 12px/1.35 var(--cobalt-font-display);
 }
-.settings-preview-plot {
-  display: grid;
-  gap: 4px;
-}
-.settings-preview-plot span {
-  display: block;
-  height: 1px;
-  background: var(--cobalt-rule);
-}
 .settings-live-preview .chart-pagination {
   gap: 8px;
   margin-top: 12px;
@@ -544,7 +535,6 @@
   }
   .settings-live-preview {
     width: 100%;
-    order: -1;
   }
   .settings-live-preview > header {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -625,5 +615,164 @@
   .setup-page *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* Curve preferences retain the Cobalt system and show actual selections, never sample data. */
+html:has(.settings-page),
+body:has(.settings-page) {
+  overflow-x: clip;
+}
+.workbench-page .settings-page .settings-tabs button[aria-selected="true"] {
+  box-shadow: none;
+}
+.workbench-page.menu-workspace .settings-page button,
+.workbench-page.menu-workspace .settings-page button.primary,
+.workbench-page.menu-workspace .settings-page button:hover,
+.workbench-page.menu-workspace .settings-page button:active {
+  box-shadow: none;
+}
+.workbench-page .settings-page button:active:not(:disabled) {
+  border-color: var(--cobalt-ink-2);
+}
+.workbench-page.menu-workspace .settings-page button:disabled {
+  opacity: 1;
+  background: var(--cobalt-paper-2);
+  color: var(--cobalt-muted);
+  cursor: not-allowed;
+}
+.workbench-page .settings-page button:focus-visible {
+  outline: 2px solid var(--cobalt-focus);
+  outline-offset: 3px;
+}
+.settings-page :is(h1, h2, figcaption) {
+  text-wrap: balance;
+}
+.settings-page .settings-scope-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  margin-bottom: 16px;
+}
+.settings-scope-bar > label {
+  display: grid;
+  gap: 8px;
+  min-width: 180px;
+  color: var(--cobalt-ink);
+  font: 500 13px/1.5 var(--cobalt-font-body);
+}
+.settings-scope-bar > p {
+  flex: 1;
+  min-width: 240px;
+  margin: 0;
+  color: var(--cobalt-ink-2);
+  font: 400 13px/1.6 var(--cobalt-font-body);
+}
+.settings-scope-bar > p > span {
+  display: block;
+  color: var(--cobalt-muted);
+  font-size: 12px;
+}
+.settings-page .settings-recommendation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-bottom: 16px;
+  padding: 16px;
+  border-radius: 6px;
+  background: var(--cobalt-paper-2);
+}
+.settings-recommendation strong {
+  color: var(--cobalt-ink);
+  font: 500 14px/1.5 var(--cobalt-font-body);
+}
+.settings-recommendation p {
+  margin: 4px 0 0;
+  color: var(--cobalt-muted);
+  font: 400 13px/1.5 var(--cobalt-font-body);
+}
+.settings-recommendation button {
+  flex-shrink: 0;
+}
+.settings-page .settings-fields {
+  grid-template-columns: repeat(2, minmax(0, 160px));
+}
+.settings-page .settings-common-metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+}
+.settings-page .settings-common-metrics label {
+  align-items: flex-start;
+  padding-block: 8px;
+}
+.settings-common-metrics input {
+  margin-top: 2px;
+}
+.settings-common-metrics label > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-common-metrics small {
+  display: block;
+  margin-top: 4px;
+  color: var(--cobalt-muted);
+  font: 400 12px/1.5 var(--cobalt-font-body);
+}
+.settings-additional-metrics {
+  margin-top: 12px;
+}
+.settings-additional-metrics summary {
+  min-height: 40px;
+  padding-block: 8px;
+  color: var(--cobalt-ink);
+  font: 500 13px/1.5 var(--cobalt-font-body);
+  cursor: pointer;
+}
+.settings-additional-metrics summary span {
+  margin-left: 12px;
+  color: var(--cobalt-muted);
+  font-weight: 400;
+}
+.settings-additional-metrics summary:focus-visible {
+  outline: 2px solid var(--cobalt-focus);
+  outline-offset: 3px;
+}
+.settings-page .settings-choice-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-block: 8px;
+  padding: 12px;
+  border-radius: 4px;
+  background: var(--cobalt-paper-2);
+  color: var(--cobalt-ink-2);
+  font: 400 13px/1.5 var(--cobalt-font-body);
+}
+.settings-page .settings-statistic-help {
+  margin-top: 12px;
+}
+.settings-preview-chart p {
+  margin: 0;
+  color: var(--cobalt-muted);
+  font: 400 12px/1.5 var(--cobalt-font-body);
+  overflow-wrap: anywhere;
+}
+.settings-preview-empty {
+  color: var(--cobalt-muted);
+  font: 400 13px/1.5 var(--cobalt-font-body);
+}
+@media (max-width: 640px) {
+  .settings-page .settings-common-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-page .settings-fields > label:first-child {
+    grid-column: auto;
+  }
+  .settings-scope-bar > label {
+    width: 100%;
   }
 }

@@ -119,6 +119,10 @@ const help: Record<string, string> = {
   tpot: "首个输出后，每个输出 token 的平均耗时；需要服务返回 token 用量。",
   itl: "相邻输出事件的接收间隔。一个输出事件可能包含多个 token。",
   e2e: "请求开始到响应接收完成的客户端耗时。",
+  input_tokens:
+    "成功请求的服务端 usage 输入 token 数。曲线统计已记录的每请求用量；缺失 usage 不按零计，也不以估算长度替代。",
+  output_tokens:
+    "成功请求的服务端 usage 输出 token 数。曲线统计已记录的每请求用量，不是每秒输出速率；缺失 usage 不按零计。",
   prefill_throughput:
     "按输入 token 和首个输出耗时计算，包含客户端与网络影响，不代表 GPU 内部处理速率。",
   decode_throughput:

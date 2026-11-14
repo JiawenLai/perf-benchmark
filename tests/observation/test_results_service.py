@@ -750,6 +750,32 @@ async def test_metric_series_replacement_clock_range_and_empty_detail(store):
         reader.metric_series(run.id,trial_id=None,metric='ttft',start_ns=0,end_ns=MONO,limit=80001)
 
 
+async def test_session_rate_series_describes_session_offer_intervals(store):
+    from perf_benchmark.core.models import MetricWindowMeasurement
+    from perf_benchmark.pipeline.contracts.results import MetricSeries
+
+    root, _, sink, run, trial = store
+    name = f"timeline:{MONO}"
+    point = MetricPoint("trial", trial.id, name, "actual_session_rate", "value", .5, "sessions/s",
+                        "fixture", "available", None, "session_offers")
+    window = MetricWindowMeasurement(name, MONO, MONO + 10_000_000_000, 10, "available", None)
+    sink.write_results(ComputedResultBatch(series=(MetricSeries(trial.id, window, (point,)),)))
+    await sink.flush()
+    async with TestClient(TestServer(create_app(root))) as client:
+        response = await client.get(f"/api/runs/{run.id}/series", params={
+            "metric": "actual_session_rate", "statistics": "value", "from": BASE, "to": BASE + 10000,
+        })
+        assert response.status == 200
+        data = await response.json()
+        row, = data["items"]
+        assert row["value"] == .5 and row["unit"] == "sessions/s"
+        assert row["source"] == "session_offers"
+        assert row["basis"] == data["summary"][0]["basis"]
+        assert "Session" in row["basis"] and "offered_ns" in row["basis"]
+        assert "(n-1)" in row["basis"] and "max-min" in row["basis"]
+        assert "Attempt" not in row["basis"]
+
+
 async def test_live_and_sealed_series_preserve_full_day_and_reject_selected_overflow(store):
     from perf_benchmark.core.models import MetricWindowMeasurement
     from perf_benchmark.pipeline.contracts.results import MetricSeries

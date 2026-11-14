@@ -16,10 +16,11 @@ test("Menu settings save independent scene and result layouts, persist and rende
     .getByRole("checkbox", { name: "算术平均值", exact: true })
     .uncheck();
   await page
-    .getByRole("checkbox", { name: "P99 分位值", exact: true })
+    .getByRole("checkbox", { name: "P90 分位值", exact: true })
     .uncheck();
   await page.getByRole("button", { name: "保存设置" }).click();
-  await expect(page.getByRole("status")).toContainText("已保存");
+  await expect(page.getByText("当前设置已应用", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存设置" })).toBeDisabled();
   await page.reload();
   await expect(page.getByRole("combobox", { name: "每页行数" })).toHaveValue(
     "1",

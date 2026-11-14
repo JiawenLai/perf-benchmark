@@ -36,6 +36,11 @@ export default function ChartPages({
   const page = Math.min(requested, pages - 1);
   return (
     <section aria-label={label}>
+      {pages > 1 && (
+        <p className="chart-page-summary" role="status">
+          共 {items.length} 张图表，第 {page + 1} / {pages} 页
+        </p>
+      )}
       <div
         className="configured-chart-grid"
         data-columns={columns}

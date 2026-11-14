@@ -80,6 +80,57 @@ afterEach(() => {
 });
 
 describe("final result load and metric semantics", () => {
+  it.each(["scene-only", "invalid-storage"])(
+    "retains the default result layout and statistics with %s preferences",
+    (stored) => {
+      if (stored === "scene-only") {
+        saveDisplay({
+          ...DEFAULT_DISPLAY,
+          scene: {
+            ...DEFAULT_DISPLAY.scene,
+            rows: 1,
+            columns: 1,
+            statistics: ["p95"],
+          },
+        });
+      } else {
+        localStorage.setItem("perf-benchmark.display.v1", "invalid JSON");
+      }
+      const view = render(
+        <ResultDashboard
+          id="run"
+          trials={[trial("a", 2)]}
+          rows={["am", "p90", "p99"].flatMap((statistic, index) => [
+            row("a", "ttft", 0.1 + index, statistic, "s"),
+            row("a", "input_tokens", 100 + index, statistic, "tokens"),
+            row("a", "output_tokens", 20 + index, statistic, "tokens"),
+          ])}
+          scopeLabels={{ a: "A" }}
+        />,
+      );
+      expect(
+        view.container.querySelectorAll(".result-chart-card"),
+      ).toHaveLength(12);
+      expect(screen.queryByRole("region", { name: "结果图表布局" })).toBeNull();
+      expect(screen.getByRole("heading", { name: "负载与产出" })).toBeTruthy();
+      const tokenFigure = JSON.parse(
+        within(screen.getByRole("region", { name: "每请求 Token" }))
+          .getByTestId("dashboard-chart")
+          .getAttribute("data-figure")!,
+      );
+      expect(
+        tokenFigure.series.map((series: { id: string }) => series.id),
+      ).toEqual(["input_tokens:am", "output_tokens:am"]);
+      const latencyFigure = JSON.parse(
+        within(screen.getByRole("region", { name: "TTFT" }))
+          .getByTestId("dashboard-chart")
+          .getAttribute("data-figure")!,
+      );
+      expect(
+        latencyFigure.series.map((series: { id: string }) => series.id),
+      ).toEqual(["ttft:am", "ttft:p90", "ttft:p99"]);
+    },
+  );
   it("applies saved chart, metric, statistic and page layout choices", () => {
     saveDisplay({
       ...DEFAULT_DISPLAY,

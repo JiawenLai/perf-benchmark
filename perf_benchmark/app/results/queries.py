@@ -166,6 +166,7 @@ def query_run(reader, run_id, operation, query):
                  "已提交最终 Turn 的客户端首输出边界时间加权占用，可能回填；不是 GPU 阶段" if metric in {"pre_output_concurrency", "output_concurrency"} else
                  "响应完成时间；token 总量 / 固定10秒" if metric.startswith("workload_") else
                  "桶内实际在途并发的时间加权值" if metric == "actual_in_flight_concurrency" else
+                 "桶内 Session offered_ns 到达间隔：(n-1) / (max-min)，时间以秒计" if metric == "actual_session_rate" else
                  "最终 Attempt 开始于桶内的成功 Turn；原始输出事件间隔" if metric == "itl" else
                  "最终 Attempt 开始于桶内的成功 Turn")
         items = [{**{k: v for k, v in row.items() if k not in {"start_ns", "end_ns"}},

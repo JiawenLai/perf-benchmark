@@ -26,6 +26,9 @@
 .run-scene :is(h2, h3, p) {
   margin: 0;
 }
+.run-scene :is(h2, h3) {
+  text-wrap: balance;
+}
 .run-scene :is(button, select, summary):focus-visible,
 .scene-monitoring :is(select, summary):focus-visible,
 .scene-metric-preview :is(select, summary):focus-visible {
@@ -202,6 +205,7 @@
 }
 .scene-monitor-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -211,6 +215,36 @@
   color: var(--wb-muted);
   font-size: 12px;
   line-height: 16px;
+}
+.run-scene .scene-monitor-scope {
+  padding: 8px 12px;
+  color: var(--wb-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.scene-monitor-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.scene-monitoring .chart-page-summary {
+  padding: 8px 12px;
+  color: var(--wb-muted);
+  font-size: 13px;
+}
+.scene-monitoring :is(a, button):focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 2px;
+}
+.scene-monitoring :is(a, button, select) {
+  min-height: 32px;
+}
+@media (max-width: 700px) {
+  .scene-monitoring :is(a, button, select) {
+    min-height: 44px;
+  }
 }
 .scene-monitor-toolbar label {
   display: flex;
@@ -248,12 +282,38 @@
   max-width: 100%;
   overflow: hidden;
 }
+.scene-monitor-card .d3-chart-bar {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.scene-monitor-card .d3-legend {
+  width: 100%;
+  min-width: 0;
+}
+.scene-monitor-card .d3-legend button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.scene-monitor-card .d3-legend span {
+  flex-shrink: 0;
+}
+.scene-monitor-card .d3-tools {
+  width: 100%;
+  justify-content: flex-end;
+}
+.workbench-page .run-scene :is(button, button:hover, button:active) {
+  box-shadow: none;
+  transform: none;
+}
 .scene-monitor-card .plot.empty,
 .scene-monitor-card .scene-preview-empty {
   min-height: 195px;
 }
 .scene-cursor-values {
   display: flex;
+  font-size: 13px;
   align-items: center;
   gap: 12px;
   min-height: 40px;

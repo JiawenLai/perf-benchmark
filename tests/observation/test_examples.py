@@ -26,7 +26,12 @@ def test_standard_tool_configuration_and_dashboard_references():
     assert dashboard["graphTooltip"] == 2
     panels = [child for panel in dashboard["panels"] for child in [panel, *panel.get("panels", [])]]
     assert any(p.get("datasource", {}).get("uid") == "tempo" for p in panels)
-    assert all(p["gridPos"]["w"] == 12 for p in dashboard["panels"] if p["type"] == "timeseries")
+    for panel in panels:
+        grid = panel["gridPos"]
+        assert grid["x"] >= 0 and grid["y"] >= 0 and grid["h"] > 0
+        assert 0 < grid["w"] <= 24 and grid["x"] + grid["w"] <= 24
+        if panel["type"] == "timeseries":
+            assert grid["w"] in {12, 24}
     assert {json.loads(p.read_text())["uid"] for p in ROOT.glob("*.json")} == {"perf-run", "perf-runs"}
     assert len({p["id"] for p in panels}) == len(panels)
     for path in (ROOT / "targets").glob("*.json"):

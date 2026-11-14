@@ -33,11 +33,11 @@ const metricNames: Record<string, string> = {
 };
 const defaultSceneMetrics = [
   "ttft",
-  "workload_completion",
-  "actual_in_flight_concurrency",
   "tpot",
-  "itl",
   "e2e",
+  "itl",
+  "input_tokens",
+  "output_tokens",
 ];
 const loadSceneMetrics = [
   "actual_in_flight_concurrency",
@@ -58,12 +58,6 @@ const scalarMetrics = new Set([
 ]);
 
 async function assertSceneCharts(page: Page, mainMetric = "ttft", prefix = "") {
-  const more = page.getByText("更多现场指标", { exact: true });
-  if (
-    (await more.getAttribute("aria-expanded")) === "false" ||
-    !(await more.evaluate((el) => el.parentElement?.hasAttribute("open")))
-  )
-    await more.click();
   const panels = page.locator(".scene-monitor-card, .scene-metric-preview");
   await expect(page.locator(".scene-monitor-card")).toHaveCount(6);
   await expect(page.locator(".scene-metric-preview")).toHaveCount(0);
@@ -285,6 +279,12 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
       }
     };
   });
+  // Register instrumentation before the first document; later routes only change
+  // the hash. Workload inspection is optional in the default monitoring preset.
+  await page.goto("/#/settings?tab=charts&view=scene");
+  await page.getByRole("checkbox", { name: "负载过程", exact: true }).check();
+  await page.getByRole("button", { name: "保存设置", exact: true }).click();
+  await expect(page.getByText("当前设置已应用", { exact: true })).toBeVisible();
   let active = 0,
     peak = 0,
     completed = 0;
@@ -318,6 +318,10 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   await expect(
     page.getByRole("region", { name: "测试过程监控", exact: true }),
   ).toBeVisible();
+  await page
+    .getByRole("region", { name: "现场图表布局", exact: true })
+    .getByRole("button", { name: "下一页图表", exact: true })
+    .click();
   const load = page.locator(".traffic-frame").first();
   await load.scrollIntoViewIfNeeded();
   await expect(page.locator(".scene-traffic")).toHaveAttribute(
@@ -569,8 +573,6 @@ test("scene controls stay with their data across desktop layouts", async ({
   await expect(
     scene.getByRole("navigation", { name: "现场轮次", exact: true }),
   ).toBeVisible();
-  await expect(monitoring.locator(".scene-monitor-card")).toHaveCount(2);
-  await page.getByText("更多现场指标", { exact: true }).click();
   await expect(monitoring.locator(".scene-monitor-card")).toHaveCount(6);
   for (const [index, metric] of defaultSceneMetrics.slice(0, 6).entries()) {
     const select = monitoring.getByRole("combobox", {
@@ -582,7 +584,7 @@ test("scene controls stay with their data across desktop layouts", async ({
   }
   await expect(
     monitoring.getByRole("combobox", { name: "监控分布曲线", exact: true }),
-  ).toHaveValue("am,p99");
+  ).toHaveValue("am,p90");
 
   for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: 900 });
@@ -1128,8 +1130,19 @@ test("real series charts, fixed range URL, read-only mode and formal comparison"
   await expect
     .poll(() => new URLSearchParams(page.url().split("?")[1]).get("from"))
     .toBe(String(Date.parse("2026-09-29T07:59:59Z")));
-  await page.getByText("设置精确时段", { exact: true }).click();
+  // Applying the URL remounts the time form. Wait for the applied draft before
+  // editing again so a pending remount cannot replace the second edit.
+  await expect(
+    page.getByRole("button", { name: "应用时段", exact: true }),
+  ).toBeDisabled();
+  await expect(page.locator(".scene-time-editor")).toHaveJSProperty(
+    "open",
+    true,
+  );
   await page.getByLabel("开始时间", { exact: true }).fill("1790639999000");
+  await expect(
+    page.getByRole("button", { name: "应用时段", exact: true }),
+  ).toBeEnabled();
   await page.getByRole("button", { name: "应用时段", exact: true }).click();
   await expect(page).toHaveURL(/from=1790639999000/);
   await page.getByRole("link", { name: "测试结果", exact: true }).click();

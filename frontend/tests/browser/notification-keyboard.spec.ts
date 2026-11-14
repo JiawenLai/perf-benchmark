@@ -144,7 +144,7 @@ test("notification keyboard: the final notice restores Sonner's original control
 }) => {
   await page.goto("/#/settings");
   const origin = page.getByRole("button", {
-    name: "恢复当前视图默认",
+    name: "使用推荐配置",
     exact: true,
   });
   await origin.click();
@@ -159,7 +159,7 @@ test("notification keyboard: reduced motion keeps the close button still during 
 }) => {
   await page.goto("/#/settings");
   const origin = page.getByRole("button", {
-    name: "恢复当前视图默认",
+    name: "使用推荐配置",
     exact: true,
   });
   await origin.click();

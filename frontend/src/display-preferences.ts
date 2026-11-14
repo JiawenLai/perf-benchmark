@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 export const SCENE_METRICS = [
   "ttft",
   "tpot",
-  "itl",
   "e2e",
+  "itl",
   "input_tokens",
   "output_tokens",
   "workload_prompt",
@@ -75,18 +75,11 @@ export type DisplayPreference = {
 export type DisplayPreferences = Record<DisplayView, DisplayPreference>;
 export const DEFAULT_DISPLAY: DisplayPreferences = {
   scene: {
-    rows: 3,
-    columns: 2,
-    charts: Object.keys(CHARTS.scene),
-    metrics: [
-      "ttft",
-      "workload_completion",
-      "actual_in_flight_concurrency",
-      "tpot",
-      "itl",
-      "e2e",
-    ],
-    statistics: ["am", "p99"],
+    rows: 2,
+    columns: 3,
+    charts: ["metrics"],
+    metrics: ["ttft", "tpot", "e2e", "itl", "input_tokens", "output_tokens"],
+    statistics: ["am", "p90"],
   },
   results: {
     rows: 4,

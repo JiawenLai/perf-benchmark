@@ -71,14 +71,15 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   plot.mockClear();
+  localStorage.clear();
 });
 const defaults = [
   "ttft",
   "tpot",
-  "itl",
   "e2e",
-  "workload_completion",
-  "actual_in_flight_concurrency",
+  "itl",
+  "input_tokens",
+  "output_tokens",
 ];
 const trials: Row[] = [
   { trial_id: "first", name: "基准", ordinal: 0, status: "succeeded" },
@@ -94,8 +95,8 @@ function provider(children: React.ReactNode) {
 function app(
   options: {
     selected?: string;
-    metrics?: Row[];
     preview?: boolean;
+    metrics?: Row[];
     observation?: SceneObservation;
     seriesFetch?: (url: URL, signal?: AbortSignal) => Promise<Response>;
   } = {},
@@ -160,7 +161,6 @@ function urls(read: ReturnType<typeof vi.fn>) {
   return read.mock.calls.map(([url]) => url as URL);
 }
 async function ready() {
-  fireEvent.click(screen.getByText("更多现场指标"));
   await waitFor(() =>
     expect(screen.getAllByRole("button", { name: /^框选/ })).toHaveLength(6),
   );
@@ -212,18 +212,24 @@ describe("测试过程多指标监控", () => {
       ),
     ).toBe(false);
   });
-  it("shows two primary metric charts and defers remaining reads until expanded", async () => {
+  it("shows all six recommended metrics immediately with mean and P90", async () => {
     const view = app();
-    await waitFor(() =>
-      expect(screen.getAllByRole("button", { name: /^框选/ })).toHaveLength(2),
-    );
+    await ready();
     expect(
       urls(view.read)
         .map((url) => url.searchParams.get("metric"))
         .sort(),
-    ).toEqual(["ttft", "workload_completion"].sort());
-    await ready();
+    ).toEqual([...defaults].sort());
     expect(urls(view.read)).toHaveLength(6);
+    expect(
+      urls(view.read).every(
+        (url) => url.searchParams.get("statistics") === "am,p90",
+      ),
+    ).toBe(true);
+    expect(screen.queryByText("更多现场指标")).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "自定义监控曲线" }).getAttribute("href"),
+    ).toBe("#/settings?tab=charts&view=scene");
   });
   it("mounts six distinct real series without querying removed stage data", async () => {
     const view = app();
@@ -245,12 +251,8 @@ describe("测试过程多指标监控", () => {
     ).toBe(true);
     expect(
       queries
-        .filter((url) =>
-          ["ttft", "tpot", "itl", "e2e"].includes(
-            url.searchParams.get("metric")!,
-          ),
-        )
-        .every((url) => url.searchParams.get("statistics") === "am,p99"),
+        .filter((url) => defaults.includes(url.searchParams.get("metric")!))
+        .every((url) => url.searchParams.get("statistics") === "am,p90"),
     ).toBe(true);
     expect(
       screen.queryByRole("region", { name: "Run 级阶段状态场景" }),
@@ -259,6 +261,12 @@ describe("测试过程多指标监控", () => {
   it("changes all distribution charts together while retaining scalar value semantics", async () => {
     const view = app();
     await ready();
+    fireEvent.change(screen.getByRole("combobox", { name: "监控指标 5" }), {
+      target: { value: "workload_completion" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "监控指标 6" }), {
+      target: { value: "actual_in_flight_concurrency" },
+    });
     fireEvent.change(screen.getByRole("combobox", { name: "监控分布曲线" }), {
       target: { value: "p90" },
     });
@@ -406,10 +414,10 @@ describe("测试过程多指标监控", () => {
     });
     await waitFor(() => expect(pending).toBeTruthy());
     fireEvent.change(screen.getByRole("combobox", { name: "监控指标 1" }), {
-      target: { value: "input_tokens" },
+      target: { value: "decode_throughput" },
     });
     await screen.findByRole("button", {
-      name: "框选" + metricLabel("input_tokens"),
+      name: "框选" + metricLabel("decode_throughput"),
     });
     expect(pending?.aborted).toBe(true);
   });
@@ -427,7 +435,6 @@ describe("测试过程多指标监控", () => {
         );
       },
     });
-    fireEvent.click(screen.getByText("更多现场指标"));
     await waitFor(() => expect(signals).toHaveLength(4));
     expect(view.read).toHaveBeenCalledTimes(4);
     view.unmount();
@@ -435,16 +442,36 @@ describe("测试过程多指标监控", () => {
       expect(signals.every((signal) => signal.aborted)).toBe(true),
     );
   });
-  it("keeps the auxiliary metric distinct by default and preserves its statistics selector", async () => {
+  it("shares cached input-token reads across cards and sends value for workload metrics", async () => {
+    const view = app();
+    await ready();
+    const metric = screen.getByRole("combobox", { name: "监控指标 1" });
+    fireEvent.change(metric, { target: { value: "input_tokens" } });
+    expect(
+      new Set(urls(view.read).map((url) => url.searchParams.get("metric")))
+        .size,
+    ).toBe(6);
+    expect(view.read).toHaveBeenCalledTimes(6);
+    fireEvent.change(metric, { target: { value: "workload_total" } });
+    await waitFor(() =>
+      expect(
+        urls(view.read).some(
+          (url) =>
+            url.searchParams.get("metric") === "workload_total" &&
+            url.searchParams.get("statistics") === "value",
+        ),
+      ).toBe(true),
+    );
+  });
+  it("preserves the auxiliary metric statistics selector and scalar semantics", async () => {
     const view = app({ preview: true });
-    fireEvent.click(screen.getByText("更多现场指标"));
     await waitFor(() =>
       expect(screen.getAllByRole("button", { name: /^框选/ })).toHaveLength(7),
     );
     expect(
       new Set(urls(view.read).map((url) => url.searchParams.get("metric")))
         .size,
-    ).toBe(7);
+    ).toBe(6);
     expect(
       screen
         .getByRole("combobox", { name: "现场指标" })

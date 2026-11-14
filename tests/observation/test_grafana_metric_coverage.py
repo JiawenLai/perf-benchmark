@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,6 +19,192 @@ from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.windows import WINDOW_ORDER
 from tests.metrics.test_groups import fact as turn_fact
 from tests.observation.test_results_service import BASE, MONO, iso, store as store
+
+
+def _panels(items):
+    for item in items:
+        yield item
+        yield from _panels(item.get("panels", ()))
+
+
+def test_formal_trends_show_all_published_metrics_and_supported_statistics():
+    dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
+    statistics = next(item for item in dashboard["templating"]["list"] if item["name"] == "statistics")
+    assert statistics["current"]["value"] == ["am", "p50", "p90", "p95", "p99", "min", "max", "hm"]
+    assert statistics["multi"] and statistics["hide"] == 0
+    scalar = {
+        "workload_prompt", "workload_completion", "workload_total", "offered_rps", "admitted_rps",
+        "completed_rps", "pre_output_concurrency", "output_concurrency", "actual_session_rate",
+        "actual_in_flight_concurrency",
+    }
+    expected = scalar | {
+        "ttft", "tpot", "e2e", "itl", "input_tokens", "output_tokens", "prefill_throughput",
+        "decode_throughput", "output_tokens_per_event_estimate", "speculative_acceptance_proxy",
+    }
+    trends = [(panel, target) for panel in _panels(dashboard["panels"])
+              if panel["type"] == "timeseries" for target in panel.get("targets", ())
+              if target.get("url", "").endswith("/series")]
+    queried = set()
+    for panel, target in trends:
+        assert panel["datasource"]["uid"] == "benchmark-results"
+        params = {item["key"]: item["value"] for item in target["url_options"]["params"]}
+        metric = params["metric"]
+        queried.add(metric)
+        assert params == {
+            "trial": "${trial:raw}", "metric": metric,
+            "statistics": "value" if metric in scalar else "${statistics:csv}",
+            "from": "${__from}", "to": "${__to}",
+        }
+        defaults = panel["fieldConfig"]["defaults"]
+        assert defaults["custom"]["spanNulls"] is False
+        assert defaults["custom"]["showPoints"] == "auto"
+        assert any(f"var-bucket_metric={metric}&" in link["url"] for link in defaults["links"])
+        if metric.endswith("_tokens"):
+            assert defaults["unit"] == "suffix:tokens"
+            assert defaults["custom"]["axisLabel"] == "tokens / request"
+            assert "缺少 usage" in panel["description"]
+    assert queried == expected
+    note = next(panel for panel in _panels(dashboard["panels"])
+                if panel.get("title") == "运行中趋势与测试后结果")
+    assert note["gridPos"]["y"] < min(panel["gridPos"]["y"] for panel, _ in trends)
+    assert "回填" in note["options"]["content"] and "不能平均" in note["options"]["content"]
+
+
+def test_server_histograms_have_independent_complete_statistics_selection():
+    dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
+    variables = {item["name"]: item for item in dashboard["templating"]["list"]}
+    assert "server_statistics" in variables
+    statistics = variables["server_statistics"]
+    expected = ["am", "p1", "p5", "p10", "p50", "p90", "p95", "p99"]
+    assert statistics["current"]["value"] == expected
+    assert statistics["multi"] and statistics["hide"] == 0
+    panels = [panel for panel in _panels(dashboard["panels"])
+              if any("histogram_quantile(" in target.get("expr", "") for target in panel.get("targets", ()))]
+    assert panels
+    for panel in panels:
+        filters = [item for item in panel["transformations"] if item["id"] == "filterFieldsByName"]
+        template = filters[0]["options"]["include"]["pattern"]
+        assert "${server_statistics:regex}" in template and "${statistics:regex}" not in template
+        pattern = template.replace("${server_statistics:regex}", "(" + "|".join(expected) + ")")
+        visible = [target for target in panel["targets"] if re.search(pattern, target["legendFormat"])]
+        families = {}
+        for target in visible:
+            statistic, family = target["legendFormat"].split(" · ", 1)
+            families.setdefault(family, set()).add(statistic)
+            if statistic != "am":
+                quantile = re.search(r"histogram_quantile\(\s*([.\d]+)\s*,", target["expr"])
+                assert quantile and float(quantile[1]) == int(statistic[1:]) / 100
+        assert families and all(values == set(expected) for values in families.values())
+        labels = [target["legendFormat"].replace("{{model_name}}", "TimeModel")
+                  for target in panel["targets"]]
+        assert {label.split(" · ")[0] for label in labels if re.search(pattern, label)} == set(expected)
+        assert re.search(pattern, "Time")
+        assert all("$__rate_interval" in target["expr"] for target in visible)
+        subset = template.replace("${server_statistics:regex}", "(am|p90)")
+        assert {label.split(" · ")[0] for label in labels if re.search(subset, label)} == {"am", "p90"}
+        assert "近似值" in panel["description"]
+
+
+def test_formal_statistics_tables_show_every_queried_statistic_by_default():
+    dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
+    variables = {item["name"]: item for item in dashboard["templating"]["list"]}
+    assert variables["mean_scope"]["current"]["value"] == "means_all"
+    panel = next(panel for panel in _panels(dashboard["panels"]) if panel["id"] == 111)
+    targets = {target["refId"]: {p["key"]: p["value"] for p in target["url_options"]["params"]}
+               for target in panel["targets"]}
+    columns = {item["field"]["source"]: [] for table in panel["options"]["tables"] for item in table["items"]}
+    for table in panel["options"]["tables"]:
+        for item in table["items"]:
+            columns[item["field"]["source"]].append(item)
+    expected = {
+        "distribution_full": {"n", "am", "p50", "p90", "p95", "p99", "min", "max",
+                              "eligible_n", "std", "p1", "p5", "p10"},
+        "${mean_scope:raw}": {"am", "tm", "hm", "twm"},
+        "scalar": {"value"},
+    }
+    for view, names in expected.items():
+        source, = [source for source, params in targets.items() if params["view"] == view]
+        assert names <= {item["field"]["name"] for item in columns[source] if item["enabled"]}
+
+
+def test_multi_instance_and_gpu_selection_survives_dashboard_data_links():
+    dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
+    variables = {item["name"]: item for item in dashboard["templating"]["list"]}
+    for name in ("instance", "gpu_instance", "gpu"):
+        assert variables[name]["multi"] and variables[name]["includeAll"]
+
+    def urls(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "url" and isinstance(item, str):
+                    yield item
+                else:
+                    yield from urls(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from urls(item)
+
+    links = [url for url in urls(dashboard) if "${gpu:queryparam}" in url]
+    assert links
+    assert all("${gpu_instance:queryparam}" in url for url in links)
+
+
+def test_prometheus_variables_use_datasource_escaping_and_field_filters_use_regex():
+    dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
+    panels = tuple(_panels(dashboard["panels"]))
+    query_contexts = []
+    for panel in panels:
+        for target in panel.get("targets", ()):
+            datasource = target.get("datasource", panel.get("datasource", {}))
+            if datasource.get("type") == "prometheus" and "expr" in target:
+                query_contexts.append((f"panel {panel['id']} {target['refId']}", target["expr"]))
+
+    def strings(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for item in value.values():
+                yield from strings(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from strings(item)
+
+    for variable in dashboard["templating"]["list"]:
+        if variable.get("datasource", {}).get("type") == "prometheus":
+            for field in ("query", "definition"):
+                query_contexts.extend((f"variable {variable['name']} {field}", text)
+                                      for text in strings(variable.get(field)))
+
+    # Browser acceptance with svc.a:8000 found that explicit :regex formatting
+    # left one backslash in a quoted PromQL string: HTTP 400, unknown escape
+    # U+002E. The Prometheus datasource must escape source/trial selections;
+    # Grafana's field-name filters still need JavaScript regex formatting.
+    reference = re.compile(
+        r"\$(?:\{(?P<braced>instance|gpu_instance|gpu|trial)(?P<format>:[^}]*)?\}"
+        r"|(?P<bare>instance|gpu_instance|gpu|trial)\b)"
+    )
+    seen = set()
+    assert query_contexts
+    for context, expression in query_contexts:
+        for match in reference.finditer(expression):
+            name = match["braced"] or match["bare"]
+            assert match[0] == "${" + name + "}", (context, match[0])
+            seen.add(name)
+    assert seen == {"instance", "gpu_instance", "gpu", "trial"}
+
+    statistic_filters = [text for panel in panels
+                         for text in strings(panel.get("transformations", ()))
+                         if "server_statistics" in text]
+    assert statistic_filters
+    assert all("${server_statistics:regex}" in text for text in statistic_filters)
+
+
+def test_overview_has_no_removed_nsight_route_or_capture_variable():
+    serialized = (Path(__file__).parents[2] / "deploy/observation/overview.json").read_text()
+    assert "Nsight" not in serialized
+    assert "/diagnostics" not in serialized
+    assert "${capture" not in serialized
+    assert not any(item["name"] == "capture" for item in json.loads(serialized)["templating"]["list"])
 
 
 def test_overview_has_catalog_independent_formal_table():
@@ -41,7 +228,7 @@ def test_overview_has_catalog_independent_formal_table():
 
 def test_overview_quality_tables_use_distinct_formal_routes_and_bounded_details():
     dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
-    panels = {panel["id"]: panel for panel in dashboard["panels"]}
+    panels = {panel["id"]: panel for panel in _panels(dashboard["panels"])}
     assert panels[194]["type"] == "row"
     summary = panels[195]["targets"][0]
     details = panels[196]["targets"][0]

@@ -12,6 +12,20 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
 });
+it("defaults live monitoring to six per-request metrics and mean/P90 independently of results", () => {
+  const { scene, results } = parseDisplay(null);
+  expect(scene.metrics).toEqual([
+    "ttft",
+    "tpot",
+    "e2e",
+    "itl",
+    "input_tokens",
+    "output_tokens",
+  ]);
+  expect(scene.statistics).toEqual(["am", "p90"]);
+  expect(scene.charts).toEqual(["metrics"]);
+  expect(results.statistics).toEqual(["am", "p90", "p99"]);
+});
 it("recovers corrupt storage and only accepts bounded, known display choices", () => {
   expect(parseDisplay("invalid")).toEqual(DEFAULT_DISPLAY);
   const parsed = parseDisplay(

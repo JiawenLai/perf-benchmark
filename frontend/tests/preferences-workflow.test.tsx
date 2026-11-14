@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -187,7 +188,7 @@ it("recovers drafts after leaving and reloading without applying them until expl
   expect(screen.getByText("当前设置已应用")).toBeInTheDocument();
   expect(notify.success).toHaveBeenCalledWith("设置已保存", {
     id: expect.any(String),
-    description: "压测现场与测试结果将使用此设置。",
+    description: "本浏览器的运行监控与测试结果将使用此设置。",
   });
   expect(
     screen.queryByText("已保存。压测现场与测试结果将使用此设置。"),
@@ -240,7 +241,7 @@ it("retains a recoverable draft when the formal preference save fails", async ()
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(notify.success).toHaveBeenCalledWith("设置已保存", {
     id: expect.any(String),
-    description: "压测现场与测试结果将使用此设置。",
+    description: "本浏览器的运行监控与测试结果将使用此设置。",
   });
 });
 
@@ -253,14 +254,14 @@ it("announces defaults as a draft and applies them only after an explicit save",
     }),
   );
   setup();
-  fireEvent.click(screen.getByRole("button", { name: "恢复当前视图默认" }));
+  fireEvent.click(screen.getByRole("button", { name: "使用推荐配置" }));
   expect(screen.getByRole("combobox", { name: "每页行数" })).toHaveValue(
     String(DEFAULT_DISPLAY.scene.rows),
   );
   expect(screen.getByLabelText("正式现场行数")).toHaveTextContent("1");
-  expect(notify.info).toHaveBeenCalledWith("默认设置已填入草稿", {
+  expect(notify.info).toHaveBeenCalledWith("推荐配置已填入草稿", {
     id: expect.any(String),
-    description: "保存设置后应用。",
+    description: "仅调整运行监控，保存设置后应用。",
   });
   expect(notify.success).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
@@ -373,3 +374,106 @@ it.each(["/settings?tab=scenarios", "/control?config=existing.yaml"])(
     }
   },
 );
+
+it("starts with six explained monitoring metrics and previews their actual units and statistics", () => {
+  setup();
+  expect(screen.getByRole("option", { name: "运行监控" })).toBeInTheDocument();
+  expect(
+    screen.getByText(/两个视图独立配置，只保存在本浏览器/),
+  ).toBeInTheDocument();
+  const preview = within(
+    screen.getByRole("complementary", { name: "图表布局预览" }),
+  );
+  expect(preview.getAllByRole("figure")).toHaveLength(6);
+  expect(preview.getByText("首个输出耗时（TTFT）")).toBeInTheDocument();
+  expect(preview.getByText("输出 token 数")).toBeInTheDocument();
+  expect(preview.getAllByText(/ms/)).toHaveLength(4);
+  expect(preview.getAllByText(/^token/)).toHaveLength(2);
+  expect(preview.getAllByText(/均值.*P90/)).toHaveLength(6);
+  expect(preview.getByText(/不包含测试数据/)).toBeInTheDocument();
+  expect(screen.getByText(/90% 的样本不超过它/)).toBeInTheDocument();
+  expect(screen.getByText("其他指标").closest("details")).not.toHaveAttribute(
+    "open",
+  );
+  expect(
+    screen.getByRole("checkbox", { name: "首个输出耗时（TTFT）" }),
+  ).toBeChecked();
+  expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
+});
+
+it.each([
+  { statistics: ["hm"], displayed: "均值" },
+  { statistics: ["hm", "p90"], displayed: "P90" },
+])(
+  "previews effective common-metric statistics for $statistics",
+  ({ statistics, displayed }) => {
+    localStorage.setItem(
+      "perf-benchmark.display.v1",
+      JSON.stringify({
+        ...DEFAULT_DISPLAY,
+        scene: { ...DEFAULT_DISPLAY.scene, statistics },
+      }),
+    );
+    setup();
+    const preview = within(
+      screen.getByRole("complementary", { name: "图表布局预览" }),
+    );
+    const figures = preview.getAllByRole("figure");
+    expect(figures).toHaveLength(6);
+    for (const figure of figures) {
+      expect(figure).toHaveTextContent(displayed);
+      expect(figure).not.toHaveTextContent("调和平均值");
+    }
+    expect(screen.getByRole("checkbox", { name: /调和平均值/ })).toBeChecked();
+    expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
+  },
+);
+
+it("recovers empty selections with recommendations without modifying the other view or saving early", () => {
+  const results = {
+    ...DEFAULT_DISPLAY.results,
+    rows: 1,
+    columns: 1,
+    metrics: ["ttft"],
+  };
+  localStorage.setItem(
+    "perf-benchmark.display.v1",
+    JSON.stringify({
+      scene: { ...DEFAULT_DISPLAY.scene, charts: [], metrics: [] },
+      results,
+    }),
+  );
+  setup();
+  expect(
+    screen.getByText(/未选择图表，保存后当前视图将隐藏所有图表/),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "使用推荐配置" }));
+  expect(screen.getByRole("checkbox", { name: "指标曲线" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "输入 token 数" })).toBeChecked();
+  expect(
+    JSON.parse(localStorage.getItem("perf-benchmark.display.v1")!).scene
+      .metrics,
+  ).toEqual([]);
+  fireEvent.change(screen.getByRole("combobox", { name: "配置视图" }), {
+    target: { value: "results" },
+  });
+  expect(screen.getByRole("combobox", { name: "每页行数" })).toHaveValue("1");
+  expect(
+    screen.getByRole("checkbox", { name: "输入 token 数" }),
+  ).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+  const saved = JSON.parse(localStorage.getItem("perf-benchmark.display.v1")!);
+  expect(saved.results).toEqual(results);
+  expect(saved.scene).toEqual(DEFAULT_DISPLAY.scene);
+});
+
+it("keeps at least one statistic and lets hidden metric curves be restored in place", () => {
+  setup();
+  fireEvent.click(screen.getByRole("checkbox", { name: /P90/ }));
+  expect(screen.getByRole("checkbox", { name: "算术平均值" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: "指标曲线" }));
+  expect(screen.getByText(/指标曲线已隐藏/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "显示指标曲线" }));
+  expect(screen.getByRole("checkbox", { name: "指标曲线" })).toBeChecked();
+  expect(screen.queryByText(/指标曲线已隐藏/)).not.toBeInTheDocument();
+});

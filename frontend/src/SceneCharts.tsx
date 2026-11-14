@@ -184,16 +184,23 @@ function StatisticsSelect({
     >
       {scalar && <option value="value">数值</option>}
       {!scalar &&
-        !["am,p99", "am,p50,p90,p95,p99", "am", "p90", "p99", "hm"].includes(
-          value,
-        ) && (
+        ![
+          "am,p90",
+          "am,p99",
+          "am,p50,p90,p95,p99",
+          "am",
+          "p90",
+          "p99",
+          "hm",
+        ].includes(value) && (
           <option value={value}>
             {value.split(",").map(statisticLabel).join(" + ")}
           </option>
         )}
-      <option value="am,p99">Mean + P99</option>
+      <option value="am,p90">均值 + P90（推荐）</option>
+      <option value="am,p99">均值 + P99</option>
       <option value="am,p50,p90,p95,p99">全部分位</option>
-      <option value="am">Mean</option>
+      <option value="am">均值</option>
       <option value="p90">P90</option>
       <option value="p99">P99</option>
       {hmAllowed && <option value="hm">HM（调和平均）</option>}
@@ -214,7 +221,7 @@ function recordedTime(times: number[], at: number) {
 
 function briefStatistic(value: string) {
   return value === "am"
-    ? "Mean"
+    ? "均值"
     : /^p\d+$/.test(value)
       ? value.toUpperCase()
       : statisticLabel(value);
@@ -492,7 +499,7 @@ export function SceneMonitoring({
   paused = false,
   ...props
 }: LoadViewProps & { onSettings: (values: Record<string, string>) => void }) {
-  const { preferences, customized } = useDisplayPreferences();
+  const { preferences } = useDisplayPreferences();
   const preference = preferences.scene;
   const [cursor, setCursor] = useState<number | null>(null);
   const trialIdentity = props.params.get("trial");
@@ -508,16 +515,7 @@ export function SceneMonitoring({
     trials,
     paused,
   });
-  const defaults = customized
-    ? preference.metrics
-    : [
-        "ttft",
-        "workload_completion",
-        "actual_in_flight_concurrency",
-        "tpot",
-        "itl",
-        "e2e",
-      ];
+  const defaults = preference.metrics;
   const saved = props.params.get("scene_metrics")?.split(",");
   const validMetrics = new Set(
     chartGroups.flatMap((group) => [...group.metrics]),
@@ -533,7 +531,8 @@ export function SceneMonitoring({
     onSettings({ scene_metrics: next.join(",") });
   const setStatistics = (next: string) =>
     onSettings({ scene_statistics: next });
-  const more = props.params.get("scene_more") === "true";
+  const failedParams = new URLSearchParams(props.params);
+  failedParams.set("status", "failed");
   const metricPanel = (metric: string, index: number) => (
     <MetricPanel
       key={index}
@@ -571,86 +570,49 @@ export function SceneMonitoring({
             hmAllowed
           />
         </label>
-        <span>10 秒桶 · 框选联动时段</span>
+        <span>10 秒桶，已记录样本随运行更新</span>
+        <a href="#/settings?tab=charts&view=scene">自定义监控曲线</a>
         <button
           onClick={() =>
             onSettings({
-              scene_metrics: defaults.join(","),
-              scene_statistics: "am,p99",
-              scene_more: "",
+              scene_metrics: "",
+              scene_statistics: "",
             })
           }
         >
-          恢复默认指标
+          恢复已保存配置
         </button>
       </div>
-      {customized ? (
-        <>
-          <ChartPages preference={preference} label="现场图表布局">
-            {preference.charts.includes("load") && loadView.panel}
-            {preference.charts.includes("metrics") && metrics.map(metricPanel)}
-          </ChartPages>
-          {preference.charts.includes("details") && (
-            <LoadDetails
-              key={`${props.id}-${trialIdentity ?? ""}`}
-              id={props.id}
-              trials={trials}
-              params={props.params}
-              paused={paused}
-              observation={loadView.observation}
-            />
-          )}
-        </>
-      ) : (
-        <>
-          <div className="scene-analysis-grid">
-            {loadView.panel}
-            {metrics.slice(0, 2).map(metricPanel)}
-            <section className="scene-analysis-help">
-              <h3>异常与请求</h3>
-              <p>按当前轮次查看失败请求、慢请求和资源采集状态。</p>
-              <a
-                href={`#/runs/${encodeURIComponent(props.id)}/requests?${props.params}&status=failed`}
-              >
-                查看失败请求
-              </a>
-              <a
-                href={`#/runs/${encodeURIComponent(props.id)}/diagnostics?${props.params}`}
-              >
-                资源诊断
-              </a>
-            </section>
-          </div>
-          <LoadDetails
-            key={`${props.id}-${props.params.get("trial") ?? ""}`}
-            id={props.id}
-            trials={trials}
-            params={props.params}
-            paused={paused}
-            observation={loadView.observation}
-          />
-
-          <details
-            className="scene-load-details"
-            open={more}
-            onToggle={(event) => {
-              if (event.currentTarget.open !== more)
-                onSettings({
-                  scene_more: event.currentTarget.open ? "true" : "",
-                });
-            }}
-          >
-            <summary>更多现场指标</summary>
-            {more && (
-              <div className="scene-monitor-grid">
-                {metrics
-                  .slice(2)
-                  .map((metric, index) => metricPanel(metric, index + 2))}
-              </div>
-            )}
-          </details>
-        </>
+      <p className="scene-monitor-scope">
+        当前是运行过程趋势；测试结果按统计窗口汇总。输入、输出 Token
+        为每请求用量。
+      </p>
+      <ChartPages preference={preference} label="现场图表布局">
+        {preference.charts.includes("metrics") && metrics.map(metricPanel)}
+        {preference.charts.includes("load") && loadView.panel}
+      </ChartPages>
+      {preference.charts.includes("details") && (
+        <LoadDetails
+          key={`${props.id}-${trialIdentity ?? ""}`}
+          id={props.id}
+          trials={trials}
+          params={props.params}
+          paused={paused}
+          observation={loadView.observation}
+        />
       )}
+      <nav className="scene-monitor-links" aria-label="监控相关分析">
+        <a
+          href={`#/runs/${encodeURIComponent(props.id)}/requests?${failedParams}`}
+        >
+          查看失败请求
+        </a>
+        <a
+          href={`#/runs/${encodeURIComponent(props.id)}/diagnostics?${props.params}`}
+        >
+          资源诊断
+        </a>
+      </nav>
     </section>
   );
 }

@@ -2,7 +2,9 @@
 
 本文说明可选诊断页和 Grafana 查询。官方数字与验收数字在 [工作台](workbench.md) `http://127.0.0.1:8088/#/runs`，经 ResultReader 读取 SQLite。`/grafana/` 与 `deploy/observation` 不是这条入口，也不是默认推荐栈。Grafana 面板上的 `histogram_quantile` 分位数是估算，可以和 SQLite 正式分位数不一致；禁止把它当作验收或门禁。没有 Docker、诊断端口冲突、缺少 `observation` extra，或采集器 / OTLP 不可达，都不否定已经提交的官方结果。详见[用户手册第 5 节](user-guide.md#5-查看结果)。
 
-[React 压测工作台](workbench.md)中央切换测试过程与正式结果，运行中默认过程、终态默认结果。过程展示多指标曲线和由已保存统计桶驱动的并发流，下方提供请求 Top 与资源诊断摘要。任务导航分为概览、请求和诊断。监控与排查的推理服务、GPU 和工具自身显示原生趋势，实时 GPU 来自 DCGM；日志与 CPU 分析打开对应面板；完整 Grafana 看板默认收起，展开后才挂载，离开或隐藏页面后卸载。没有 Nsight 分区，也不导入 Nsight 摘要。跳转保留 Run、Trial、时间与请求身份；选择请求后按需读取已提交区间与 Trace 覆盖。
+[React 压测工作台](workbench.md)中央切换测试过程与正式结果，运行中默认过程、终态默认结果。过程默认展示 TTFT、TPOT、E2E、ITL、每请求输入 token 与每请求输出 token 六项曲线，每图为 mean/P90；桌面默认两行三列，窄屏减少列数并分页。由已保存统计桶驱动的并发流、请求 Top 与资源诊断摘要继续可用。任务导航分为概览、请求和诊断。监控与排查的推理服务、GPU 和工具自身显示原生趋势，实时 GPU 来自 DCGM；日志与 CPU 分析打开对应面板；完整 Grafana 看板默认收起，展开后才挂载，离开或隐藏页面后卸载。没有 Nsight 分区，也不导入 Nsight 摘要。跳转保留 Run、Trial、时间与请求身份；选择请求后按需读取已提交区间与 Trace 覆盖。
+
+压测现场的「自定义监控曲线」直达设置 → 图表 → 运行监控，可选择指标、统计值、图表类别及行列布局。调整先保留为草稿，保存后仅影响当前浏览器；「使用推荐配置」仍需保存。「运行监控」与「测试结果」独立配置，已有有效偏好继续保留。现场 URL 的临时选择优先于已保存设置，「恢复已保存配置」只清除该 URL 覆盖。
 
 工作台从 `/#/runs` 进入，这是官方结果列表。内嵌诊断列表是 `/grafana/d/perf-runs`，只在 Observation 已启动时可用。列表来自结果目录的活动 SQLite 与封存 Parquet 汇总，默认按开始时间倒序，支持名称、Run ID 和状态筛选。点击名称打开该 Run，并携带其实际开始/结束时间；运行中结束时间使用 `now`。从列表切换 Run，或使用带完整时间范围的链接。总览的 Run 名称链接恢复完整 Run 时间范围。
 
@@ -80,15 +82,15 @@ Count 与当前页在同一个 SQLite 读事务内获取，稳定排序。Reader
 
 ## 单页四个来源分区与已提交时间桶
 
-当前只部署 `perf-runs` 列表与 `perf-run` 单页。单页按顺序包含测试结果、推理服务、GPU 与互联、压测客户端四个来源分区；桌面双列，小屏由 Grafana 自动堆叠。曲线分布统计默认 mean / p90。所有图表共用 Grafana 时间范围和 tooltip，框选一次作用于全页。页底折叠区包含请求表、画像、所有 Attempt、Trace；请求链接保留 Run、Trial、筛选、页码与所选时段，不切换到另一张分析 Dashboard。
+当前只部署 `perf-runs` 列表与 `perf-run` 单页。单页包含测试结果、推理服务、GPU 与互联、压测客户端四个来源分区；不同单位分别成图，同单位的相关阶段可同图比较，小屏由 Grafana 自动堆叠。客户端正式趋势覆盖当前 20 项已发布指标，默认选择 `am,p50,p90,p95,p99,min,max,hm`；HM 仅用于有持久化点的请求 Prefill/Decode throughput。服务 Histogram 使用独立统计选择器。工作台的六指标 mean/P90 默认值不限制 Grafana。所有曲线共用 Grafana 时间范围，框选不重算正式窗口表。折叠区保留完整统计、请求、质量、所有 Attempt、Trace 及补充诊断；请求链接保留 Run、Trial、筛选、页码与所选时段，不切换到另一张分析 Dashboard。完整布局见 [Grafana 正式指标访问](grafana-metric-access.md)。
 
 Standard Metrics 新增 `timeline:<start_ns>`：按单调时钟对齐的固定 10 秒桶。请求延迟、token 长度和请求 prefill/decode throughput 按**最终 Attempt 请求开始时间**归桶，仅统计成功 Turn；ITL 分布使用该 cohort 的每个原始输出事件间隔，不能用请求均值的分位数替代。请求 prefill throughput 仍是 prompt tokens / TTFT，包含该请求的客户端等待；不声称是 GPU 纯 prefill 速度。总体 token throughput 按响应完成时间归桶，分母固定 10 秒，首尾不满桶的空闲部分也计入；实际在途并发为桶内时间加权值。运行中尚未覆盖完整桶时并发点标记 `bucket_in_progress`，不把最近占用值外推到未来；终态仅在最后占用为 0 时将桶内剩余时间计为空闲。
 
 每个桶含 mean、P50、P90、P95、P99、min、max，以及原有来源、单位、有效/缺失样本数。它们由 Metrics 的既有 DuckDB 输入派生，经原 Metrics → Saver 队列提交 SQLite；HTTP 层不计算指标。最多每秒发布一次、每次最多四个 dirty 桶，Trial 收尾补齐剩余桶。长请求完成后会回填开始桶，因此运行中曲线是已提交样本，不能当作完整终态统计。没有请求的延迟桶为 unavailable；不补零。旧五窗口及 comparison 公式不变，时间桶不参加它们的平均或比较。
 
-`/api/runs/{id}/series` 接受 `metric`、`statistics`（逗号分隔）、`trial`、`from`/`to`。返回真实桶时间和已持久化点。每次最多读取 10,000 点；超过上限明确要求缩短时间范围或选择一个 Trial，拒绝静默截断图表。缺少持久化时钟锚点时返回 `clock_not_observed`，不伪造墙钟位置。时间桶不会再导出为 Prometheus 标签，避免每桶增加永久时间序列；Console/离线 HTML 汇总也不混入时间桶。
+`/api/runs/{id}/series` 接受 `metric`、`statistics`（逗号分隔）、`trial`、`from`/`to`。返回真实桶时间和已持久化点。每次最多读取 80,000 条所选统计点；超过上限明确要求缩短时间范围、减少统计项或选择一个 Trial，拒绝静默截断图表。缺少持久化时钟锚点时返回 `clock_not_observed`，不伪造墙钟位置。时间桶不会再导出为 Prometheus 标签，避免每桶增加永久时间序列；Console/离线 HTML 汇总也不混入时间桶。
 
-分布统计选择同时作用于客户端分布与服务端 Histogram。服务端仅支持 mean 与近似 P50/P90/P95/P99，无原始 min/max；选择不支持的统计会没有曲线。Gauge、Counter rate 保持原生含义，不转换成请求统计。服务面板保留实例、模型、rank 等标签，不跨实例平均分位数。PD 传输、Speculative、HiCache 和 LMCache 只有目标实际暴露对应指标时才显示。当前 LMCache 面板针对 `lmcache:` 原生指标；MP 模式使用独立的 `lmcache_mp_*` 指标及启用方式，不能将二者当作别名。
+服务 Histogram 独立选择 AM 与近似 P1/P5/P10/P50/P90/P95/P99，默认全部启用；无原始 min/max，不用客户端统计项补造服务曲线。Gauge、Counter rate 保持原生含义，不转换成请求统计。服务面板保留实例、模型、rank 等标签，不跨实例平均分位数。PD 传输、Speculative、HiCache 和 LMCache 只有目标实际暴露对应指标时才显示。当前 LMCache 面板针对 `lmcache:` 原生指标；MP 模式使用独立的 `lmcache_mp_*` 指标及启用方式，不能将二者当作别名。
 
 ## 输出事件估计
 

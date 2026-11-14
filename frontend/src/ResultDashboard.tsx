@@ -16,7 +16,7 @@ import {
   type ResultChart,
 } from "./result-dashboard-model";
 import "./result-dashboard.css";
-import { useDisplayPreferences } from "./display-preferences";
+import { DEFAULT_DISPLAY, useDisplayPreferences } from "./display-preferences";
 import ChartPages from "./ChartPages";
 import { statisticLabel } from "./labels";
 function ResultFigure({
@@ -192,8 +192,10 @@ export default function ResultDashboard({
   presentation?: "support";
 }) {
   const [requestedAxis, setRequestedAxis] = useState<LoadAxis | undefined>();
-  const { preferences, customized } = useDisplayPreferences();
+  const { preferences } = useDisplayPreferences();
   const preference = preferences.results;
+  const customized =
+    JSON.stringify(preference) !== JSON.stringify(DEFAULT_DISPLAY.results);
   const [statistic, setStatistic] = useState("p99");
   const axes = useMemo(() => availableAxes(trials), [trials]);
   const axis =

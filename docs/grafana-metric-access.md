@@ -1,12 +1,54 @@
 # Grafana 正式指标访问
 
+## 默认 Run 看板显示什么
+
+内置配置为 [`deploy/observation/overview.json`](../deploy/observation/overview.json)，UID 为 `perf-run`。默认刷新间隔为 5 秒、时间范围为最近 15 分钟；从平台 Run 链接进入时以链接携带的 Run 和时间范围为准。Trial、服务实例、GPU 来源和 GPU 编号默认选择 All；不同 Trial、实例和 rank 保留独立序列，不先合并其分位数。
+
+Grafana 面向技术观测，与前端六指标 mean/P90 的简洁默认值独立。「客户端趋势统计」默认选择全部已发布统计 **mean（`am`）、P50/P90/P95/P99、min/max、HM**；HM 仅适用于请求 Prefill/Decode throughput。独立的「服务 Histogram 统计」默认选择 **AM、P1/P5/P10/P50/P90/P95/P99**。速率、并发和资源 gauge 等标量不因选择器变成分布统计。未持久化的 std、截尾均值等不能凭空变成曲线，完整统计由正式窗口表提供。
+
+默认展开区依次包含：
+
+| 区域 | 面板内容 | 数据来源 |
+| --- | --- | --- |
+| 请求趋势 | Run 时间与状态；服务/GPU/客户端/Trace 采集状态；趋势与测试后结果说明 | Results API |
+| 六项请求指标 | TTFT、TPOT、E2E、ITL、每请求输入 token、每请求输出 token；各自独立图表，默认全部已发布统计 | Results API `/series`，已提交的 10 秒桶 |
+| 负载补充 | offered/admitted/completed RPS 同图；输入/输出/总 token 速率同图；在途/首输出前/输出阶段并发同图；Session 到达率独立；请求 Prefill/Decode throughput | Results API `/series` |
+| 服务端诊断 | 运行/等待/Grammar 队列、KV cache、TTFT、TPOT、E2E、排队时延、Prefill/Decode 阶段时延、输入/输出 token 速率 | Prometheus 中 vLLM/SGLang 原生指标 |
+| GPU 与互联 | GPU 利用率、显存、SM/HBM 活跃度、PCIe、NVLink、功耗、温度 | Prometheus 中 DCGM 指标 |
+| 压测客户端 | CPU、RSS、event-loop lag、在途/等待请求、writer backlog、writer batch duration | Observer 诊断指标 |
+| 全部正式指标 | 所选持久化窗口的指标目录表，包括值、单位、可用性、原因和状态 | ResultReader `/metrics` |
+
+默认折叠区提供：测试后完整窗口统计、请求筛选/时间线/列表、独立回答质量汇总与有界事实、所选请求及全部 Attempt/输出事件/Trace、输出事件估算与代理指标、趋势桶区间及样本数、服务端 ITL/请求长度/缓存/PD/Speculation/采集目标、客户端生命周期/持久化/日志/CPU Profile。日志与 CPU Profile 需要 full 部署。旧 Nsight 采集接口已移除，看板不再保留其失效入口。
+
+正式分布表默认启用 n、eligible_n、AM、std、P1/P5/P10/P50/P90/P95/P99、min/max；均值页默认全部指标，保留 AM/TM/HM/TWM 的各自可用性。Trial 使用稳定 ID，避免单 Trial 响应隐藏名称后身份为空。
+
+### 多实例与多 GPU
+
+服务实例、GPU 来源、GPU 编号支持 All 或多选；Trial 当前支持 All 或单个 Trial。服务查询保留实例、模型、engine/DP rank 等原生标签，不合并不同桶边界的 Histogram，也不平均实例分位数。完成原因、forward overlap 和请求状态在图例中区分。
+
+GPU 以 `(instance, gpu)` 为身份，两个来源都含 GPU 0 时仍为两条序列。利用率、显存、SM/HBM、PCIe、NVLink、功耗、温度沿用相同筛选；桶明细下钻保留 GPU 来源。当前覆盖物理 GPU 的该身份契约，MIG 被排除，NPU 不在 DCGM 面板覆盖范围。
+
+当前 Standard 目录提供 92 指标、331 个指标/统计组合；动态目录无白名单，按实际 Run/Trial/窗口返回全部已提交行，表格行数不固定为 331。运行趋势覆盖现有 20 指标、82 个指标/统计组合。长时段或多 Trial 选择全部统计可能触及每次 `/series` 的 80,000 点上限，需要缩短范围或选择单 Trial，不能合并分位数规避。
+
+### 运行中曲线与测试后结果
+
+六项请求曲线来自 Metrics → Saver → ResultReader 已提交事实，不经过 Prometheus Histogram。每个点是一段 `[开始, 结束)` 的 **10 秒桶**：按成功 Turn 的最终 Attempt 开始时间归桶；TTFT/E2E 单位为秒，TPOT/ITL 为毫秒。输入/输出 token 是服务端 `usage.prompt_tokens` / `usage.completion_tokens` 报告的每请求 token 数，正式单位为 `tokens`，图上轴标为 `tokens / request`，不是 token 速率。缺失 usage 保留不可用原因，不用字符数、输出事件数或零补齐。ITL 汇总原始输出事件间隔，不能解释成逐 token 的时间。
+
+运行中曲线只包含已完成并提交的请求；长请求晚完成时回填原来的开始时间桶，历史值可以变化。曲线保留空缺和孤立样本，可点击查看桶边界、样本数及不可用原因。Run 收尾后，曲线仍是这些 10 秒桶；「测试后统计」读取独立的整体/稳态等正式窗口。不能平均各桶 P90 得到整体 P90，也不能用 Grafana 框选范围冒充重新计算正式窗口。失败和取消保留 partial，成功收尾后才标记 final。
+
+服务端诊断来自另一组时钟边界和采样链路。均值使用 Histogram 的 `rate(_sum) / rate(_count)`，P90 使用 `histogram_quantile(0.9, rate(_bucket))`，按实例/rank 保留序列；其值受桶边界和 `$__rate_interval` 影响。Prometheus 官方说明了[桶分位数的估算误差及不可平均分位数](https://prometheus.io/docs/practices/histograms/)，Grafana 官方说明了 [`$__rate_interval` 与 scrape interval 的关系](https://grafana.com/docs/grafana/latest/datasources/prometheus/template-variables/#use-__rate_interval)。服务/GPU 未配置、未采到或过期时不能替代为正式请求指标。
+
+Prometheus 查询中的 `${instance}`、`${gpu_instance}`、`${gpu}` 与 `${trial}` 使用数据源默认插值，保证单选或多选含点号的主机名时生成合法 PromQL 字符串。`${server_statistics:regex}` / `${statistics:regex}` 仍用于字段筛选，不将两类插值混用。
+
+本仓库配置及 Results API 回归、历史 Run 的实际 Grafana 展示、隔离 mock 的多实例/GPU 筛选证据见 [监控与 Grafana 验证记录](monitoring-grafana-validation-2026-11-14.md)。历史部署与 mock 结果分别记录模板和版本边界，不代表本次候选已部署，也不代表实时发压或真实多机多卡验收。
+
 ## 回答质量（独立于性能指标目录）
 
 质量主开关默认关闭。启用后，`/api/runs/${run}/response-quality?trial=${trial}` 返回 `enabled`、质量阶段 `phase`、`quality_state` 和按检查器分组的 `items`。汇总中的 `expected_count` 是已提交 Attempt × 配置检查器的预期数；`recorded_count` 是匹配到这些 Attempt 的质量事实数。`missing_count`、`unmatched_count`、`error_count`、`not_applicable_count` 与 `inconclusive_count` 分别保留，不能算成通过。`complete_count` 表示完整检查，不等于通过。`reason_counts` 只含固定原因码及次数。没有检查记录不表示全部通过。
 
 `/api/runs/${run}/response-quality-details?trial=${trial}&turn_id=<id>&attempt_no=<n>&checker_id=rules|judge&status=pass|fail|inconclusive|not_applicable|error&offset=0&page_size=50` 提供独立的已提交 Attempt 质量事实，返回 `items`、`total` 和分页信息。筛选参数可省略；单页最多 1000 条。每条包括身份、检查器版本与配置指纹、状态、完整性、`reason_codes`、`matched`、字符覆盖、检查耗时边界和可选分数，不含响应正文或 judge 原文。明细与请求明细同样在 Run 结束七天后失效；永久摘要仍可读取。看板的质量事实表只展示前 1000 条，需核对全量时按 `offset` 分页。
 
-现有 Run 看板的「1.6 · 回答质量」展示结构化汇总和有界事实。质量 `fail` 不改变 HTTP 或请求执行状态；HTTP 成功也不代表质量通过。质量阶段与 `Run.finished_at`、性能窗口和性能指标目录分开，不要把质量计数作为吞吐或成功率公式输入。诊断面板不是正式结果来源，以上 API 来自 ResultReader 的 SQLite/归档事实。
+现有 Run 看板的「6 · 回答质量」展示结构化汇总和有界事实。质量 `fail` 不改变 HTTP 或请求执行状态；HTTP 成功也不代表质量通过。质量阶段与 `Run.finished_at`、性能窗口和性能指标目录分开，不要把质量计数作为吞吐或成功率公式输入。诊断面板不是正式结果来源，以上 API 来自 ResultReader 的 SQLite/归档事实。
 
 Grafana 的 `benchmark-results` Infinity 数据源读取只读 Results 服务。Run 页面新增「指标目录结果」表，查询 `/api/runs/${run}/metrics?window=${result_window}`，保留每个已提交点的 `scope`、`scope_id`、`metric`、`statistic`、`value`、`unit`、`availability`、`reason`、`source` 和 Run 完整性 `state`。此表没有固定指标白名单；新增目录指标只要按正式结果链路提交，就能作为 Table 或 Stat 面板的数据。目录声明支持的统计项不保证每个窗口或 Trial 都已有观测值；查询实际持久化值，不用空结果推断零。
 

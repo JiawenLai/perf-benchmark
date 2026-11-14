@@ -878,7 +878,7 @@ describe("desk diagnostics and detail routes", () => {
     expect(screen.queryByTestId("plot")).toBeNull();
     expect(screen.queryByTestId("load-trend")).toBeNull();
     fireEvent.click(screen.getByRole("link", { name: "压测现场" }));
-    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(6));
     expect(view.container.querySelector("iframe")).toBeNull();
     await openMonitor(view.container);
     await waitFor(() => expect(screen.queryByTestId("plot")).toBeNull());
@@ -945,7 +945,7 @@ describe("desk diagnostics and detail routes", () => {
         ),
       ).toBe(true),
     );
-    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(6));
     expect(
       new Set(
         view.fetch.mock.calls
@@ -955,6 +955,11 @@ describe("desk diagnostics and detail routes", () => {
     ).toEqual(
       new Set([
         "ttft",
+        "tpot",
+        "e2e",
+        "itl",
+        "input_tokens",
+        "output_tokens",
         "workload_completion",
         "actual_in_flight_concurrency",
         "offered_rps",
