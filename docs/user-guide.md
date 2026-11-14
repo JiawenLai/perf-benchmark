@@ -24,7 +24,9 @@
 
 ### 对内分发
 
-对内官方分发是两条，都在本仓库完成。Path A 用源码和 uv。Path B 用 `deploy/benchmark` 在本机构建镜像并 `up`。本里程碑不发布 pip、wheel 或 deb，没有可供 `pip install` 的安装包，也不推送镜像或提供公开镜像地址。
+对内日常使用是两条路径。Path A 用源码和 uv。Path B 用 `deploy/benchmark` 在本机构建镜像并 `up`。本项目不发布公共 PyPI 包、deb 或公开镜像。离线交付可使用同批次的 perf 与共享总首页 wheel，依赖准备要求见 [共用总首页打包](benchmark-hub.md#离线-wheelhouse)。
+
+两条路径都须先按 [构建输入准备步骤](benchmark-hub.md#准备固定版本构建输入)，把共享 `benchmark-hub==0.1.0` wheel 和 manifest 放入 `.build/benchmark-hub/`。总首页只在共享项目维护，perf 构建时使用这份固定产物。
 
 **Path A：源码 + uv。** 在仓库根目录执行。需要本机 Python 3.11+、[uv](https://docs.astral.sh/uv/) 和 [rustup](https://rustup.rs/)（`rust-toolchain.toml` 固定 Rust 1.87.0）。`uv sync` 在仓库根目录调用 Cargo，编译原生扩展。首跑场景写了 `observation.enabled: true`，所以这条命令带上 Observation 可选依赖：
 
@@ -46,7 +48,7 @@ bash deploy/benchmark/deploy.sh smoke
 
 `up` 按宿主机架构在本地构建镜像并启动。只构建、不启动时用 `bash deploy/benchmark/deploy.sh build`。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`。`smoke` 把 LongBench mock 写到 `/work/results`，并确认 `http://127.0.0.1:8088/api/runs` 的响应里有 `02-sweep-single-longbench`。这次 Run 出现在任务中心 `http://127.0.0.1:8088/#/runs`。步骤见 [7. 完整 Docker 部署](#7-完整-docker-部署)。
 
-`scripts/build-release.sh` 只在本地核对前端静态文件是否写进 wheel/sdist，不是这条分发。
+`scripts/build-release.sh` 构建包含前端静态文件的 perf wheel/sdist，并在同一输出目录附带共享总首页 wheel 与 manifest；它不自动收集完整的离线依赖 wheelhouse。
 
 ## 2. 本地 Mock 首跑
 
@@ -132,7 +134,7 @@ uv run perf-benchmark --help
 uv run python examples/scenarios/run.py --help
 ```
 
-- 源码构建报告找不到 Cargo，或 Cargo 低于 1.87：安装 rustup，在仓库根目录确认 `rustc --version` 为 1.87.0，然后重跑 `uv sync --extra observation`。Path A 在本机编译扩展。Path B 的镜像在构建阶段自行编译，宿主机不需要 Cargo。本里程碑不提供 pip、wheel 或 deb。
+- 源码构建报告找不到 Cargo，或 Cargo 低于 1.87：安装 rustup，在仓库根目录确认 `rustc --version` 为 1.87.0，然后重跑 `uv sync --extra observation`。Path A 在本机编译扩展。Path B 的镜像在构建阶段自行编译，宿主机不需要 Cargo。不发布公共 PyPI 包或 deb；同批次离线 wheelhouse 的准备见[共用总首页打包](benchmark-hub.md)。
 - `edition2024` 或 Cargo 1.83：当前 shell 的 `cargo` 没有走 rustup，或没有在仓库根目录看到 `rust-toolchain.toml`。
 - Rust 模块下载失败：检查网络或显式设置 Cargo registry，然后重跑 `uv sync --extra observation`。
 - `Address already in use`：端口 `18080` 被占用；结束占用该端口的进程后重试。

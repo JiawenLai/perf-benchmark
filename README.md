@@ -12,7 +12,7 @@ LLM 性能测试工具。当前提供压测执行、离线负载构造和结果�
 
 **从 [部署、使用与操作手册](docs/user-guide.md) 开始。** 它是新用户的唯一主入口，包含本地 Mock 首跑、真实模型接入、Run YAML、SQLite 官方结果与工作台、可选 Grafana 诊断、Docker、GPU 诊断和常见故障。
 
-对内分发是两条，见手册[对内分发](docs/user-guide.md#对内分发)。**Path A** 是源码 + uv。**Path B** 是 `deploy/benchmark` 本地 build/up。本里程碑不提供 pip、wheel 或 deb。
+对内日常使用有两条路径，见手册[对内分发](docs/user-guide.md#对内分发)。**Path A** 是源码 + uv。**Path B** 是 `deploy/benchmark` 本地 build/up。两者都先准备固定版本的[共享总首页构建输入](docs/benchmark-hub.md)。离线交付使用同批次 wheelhouse；不发布公共 PyPI 包或 deb。
 
 [React 工作台](docs/workbench.md)经 ResultReader 提供 Run、请求明细、曲线和比较。官方数字和验收数字看任务中心 `http://127.0.0.1:8088/#/runs`。任务页的「监控与排查」先显示推理服务、GPU（DCGM）和工具自身的原生趋势；日志、CPU 分析以及展开后的完整看板才使用可选的 `/grafana/`。平台不提供 Nsight 采集、摘要导入或 Nsight 面板。这些诊断不是官方结果入口。
 
@@ -229,7 +229,7 @@ contracts → runtime → metrics → schema/reader 的受控纵向改动。
 
 ## 安装与测试
 
-五个 HTTP 协议通过 PyO3 调用进程内 Rust 扩展。对内分发是上文的 Path A（源码 + uv）和 Path B（`deploy/benchmark` 本地 build/up）。本里程碑不提供 pip、wheel 或 deb。源码路径使用 Rust 1.87.0 和 maturin 在仓库根目录构建 release 扩展，Trial prepare 不再编译。
+五个 HTTP 协议通过 PyO3 调用进程内 Rust 扩展。日常使用是上文的 Path A（源码 + uv）和 Path B（`deploy/benchmark` 本地 build/up）。源码路径使用 Rust 1.87.0 和 maturin 在仓库根目录构建 release 扩展，Trial prepare 不再编译。总首页共享包与离线 wheelhouse 的准备见 [共用总首页打包](docs/benchmark-hub.md)。
 支持目标和原生验收范围见 [执行契约](docs/plugin-runtime.md#rust-http-执行)。
 
     uv sync

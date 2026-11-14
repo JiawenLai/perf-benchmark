@@ -8,6 +8,7 @@ htmlcov/
 .venv/
 dist/
 build/
+.build/
 *.egg-info/
 /results/
 # Generated benchmark artifacts stay local; keep only the directory guide.

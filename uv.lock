@@ -255,6 +255,14 @@ wheels = [
 ]
 
 [[package]]
+name = "benchmark-hub"
+version = "0.1.0"
+source = { path = ".build/benchmark-hub/benchmark_hub-0.1.0-py3-none-any.whl" }
+wheels = [
+    { filename = "benchmark_hub-0.1.0-py3-none-any.whl", hash = "sha256:b83c926061e9d188d2c919eea0cd7276f5957f330f4c943851ecae408d4be7c9" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.7.22"
 source = { registry = "https://pypi.org/simple" }
@@ -1663,6 +1671,7 @@ version = "0.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
+    { name = "benchmark-hub" },
     { name = "datasets" },
     { name = "duckdb" },
     { name = "filelock" },
@@ -1716,6 +1725,7 @@ gpu-deploy = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.1" },
+    { name = "benchmark-hub", path = ".build/benchmark-hub/benchmark_hub-0.1.0-py3-none-any.whl" },
     { name = "datasets", git = "https://github.com/huggingface/datasets.git?rev=684c57edeea9d2f5ecbebfbbe92455f38c94e656" },
     { name = "duckdb", specifier = ">=1.1" },
     { name = "filelock", specifier = ">=3.18" },

@@ -2,6 +2,7 @@
 
 import json
 import configparser
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -27,6 +28,8 @@ def test_benchmark_image_is_built_for_the_host_platform():
     platform = "${BENCHMARK_PLATFORM:?set BENCHMARK_PLATFORM to linux/amd64 or linux/arm64}"
     assert {service["platform"] for service in compose["services"].values()} == {platform}
     dockerfile = (DEPLOY / "benchmark/Dockerfile").read_text(encoding="utf-8")
+    assert "COPY .build/benchmark-hub ./.build/benchmark-hub" in dockerfile
+    assert "RUN python3 scripts/check-benchmark-hub.py" in dockerfile
     assert "check_native_extension.py" in dockerfile
     assert "openssl_armcap.configure()" in dockerfile
     assert "sve-probe.c" in dockerfile
@@ -42,7 +45,8 @@ def test_deploy_readme_locks_source_uv_and_local_docker_paths():
     assert "M5 待定" not in text
     assert "Path A" in text and "uv sync --extra observation" in text
     assert "Path B" in text and "deploy/benchmark" in text
-    assert "不提供 pip、wheel 或 deb" in text
+    assert "不发布公共 PyPI 包或 deb" in text
+    assert ".build/benchmark-hub/" in text
     assert "不推送镜像" in text
 
 
@@ -551,8 +555,51 @@ def test_default_compose_is_read_only_and_web_start_is_opt_in():
     assert enabled["environment"]["PERF_TARGET_API_KEY"] == "${PERF_TARGET_API_KEY:-}"
 
 
-def test_plain_up_stays_read_only_until_web_start_is_explicit(tmp_path):
-    script = DEPLOY / "benchmark/deploy.sh"
+@pytest.fixture
+def benchmark_deployment(tmp_path):
+    project = tmp_path / "checkout"
+    directory = project / "deploy/benchmark"
+    directory.mkdir(parents=True)
+    for name in ("deploy.sh", "run.yaml", "compose.yaml", "compose.web-start.yaml"):
+        (directory / name).write_bytes((DEPLOY / "benchmark" / name).read_bytes())
+    stage = project / ".build/benchmark-hub"
+    stage.mkdir(parents=True)
+    # Docker is stubbed below: these are command-planning inputs, not a wheel build.
+    # Keep the preflight real without relying on the checkout's ignored release files.
+    wheel = stage / "benchmark_hub-0.1.0-py3-none-any.whl"
+    wheel.write_bytes(b"isolated deployment fixture\n")
+    (stage / "manifest.json").write_text(json.dumps({
+        "version": "0.1.0", "wheel": wheel.name,
+        "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
+    }), encoding="utf-8")
+    return directory / "deploy.sh", stage
+
+
+@pytest.mark.parametrize("action", ["up", "build"])
+@pytest.mark.parametrize("missing", ["benchmark_hub-0.1.0-py3-none-any.whl", "manifest.json"])
+def test_benchmark_deploy_requires_both_release_inputs_before_docker(
+    tmp_path, benchmark_deployment, action, missing,
+):
+    script, stage = benchmark_deployment
+    (stage / missing).unlink()
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    log = tmp_path / "docker.log"
+    (fake / "docker").write_text(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$DOCKER_LOG\"\nexit 0\n", encoding="utf-8")
+    (fake / "docker").chmod(0o755)
+    completed = subprocess.run(
+        ["bash", str(script), action], check=False, capture_output=True, text=True, timeout=10,
+        env={**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "DOCKER_LOG": str(log)},
+    )
+    assert completed.returncode == 2
+    assert "Missing benchmark-hub 0.1.0 release input" in completed.stderr
+    assert not log.exists()
+    assert not (script.parent / "config").exists()
+
+
+def test_plain_up_stays_read_only_until_web_start_is_explicit(tmp_path, benchmark_deployment):
+    script, _ = benchmark_deployment
     fake = tmp_path / "bin"
     fake.mkdir()
     log = tmp_path / "docker.log"

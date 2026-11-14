@@ -30,6 +30,9 @@ RUN printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' \
         '[source.vendored-sources]' 'directory = "/opt/cargo-vendor"' \
     > /usr/local/cargo/config.toml
 COPY pyproject.toml uv.lock README.md .gitignore ./
+COPY .build/benchmark-hub ./.build/benchmark-hub
+COPY scripts/check-benchmark-hub.py ./scripts/check-benchmark-hub.py
+RUN python3 scripts/check-benchmark-hub.py
 COPY perf_benchmark ./perf_benchmark
 RUN --mount=type=cache,target=/tmp/uv-cache uv sync --locked --python /usr/local/bin/python3.12 \
         --extra observation --extra test --group dev \

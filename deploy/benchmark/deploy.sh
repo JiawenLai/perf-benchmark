@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 base=$(cd "$(dirname "$0")" && pwd)
+case "${1:-up}" in
+  up|build)
+    hub_stage="$base/../../.build/benchmark-hub"
+    if [[ ! -f "$hub_stage/benchmark_hub-0.1.0-py3-none-any.whl" || ! -f "$hub_stage/manifest.json" ]]; then
+      echo 'Missing benchmark-hub 0.1.0 release input. Prepare it from the shared source:' >&2
+      echo '  python3 /path/to/benchmark-hub/tools/release.py --target /path/to/perf-benchmark-refactored' >&2
+      echo 'See docs/benchmark-hub.md; existing staged wheels are never rebuilt implicitly.' >&2
+      exit 2
+    fi
+    ;;
+esac
 environment_file=${DEPLOY_ENV_FILE:-$base/../.env}
 if [[ -f "$environment_file" ]]; then
   set -a; source "$environment_file"; set +a

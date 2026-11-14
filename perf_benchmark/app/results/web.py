@@ -5,15 +5,14 @@ import re
 from urllib.parse import urlsplit
 
 from aiohttp import ClientError, web
+from benchmark_hub import BenchmarkHub, asset_path
 
-from .benchmark_hub import BenchmarkHub
 from .observation import BACKENDS, CLIENT
 
 WORKBENCH = web.AppKey("workbench", dict)
 GRAFANA_HEALTH = web.AppKey("grafana_health_url", str)
 HUB = web.AppKey("benchmark_hub", BenchmarkHub)
 ASSETS = Path(__file__).parent.parent / "workbench"
-LANDSCAPE = Path(__file__).with_name("benchmark-valley.js")
 
 
 def public_url(value, option="grafana-url"):
@@ -61,25 +60,16 @@ async def index(request):
 
 
 async def benchmarks(request):
-    hub = request.app[HUB]
-    fonts = {}
-    directory = ASSETS / "assets"
-    if not ASSETS.is_symlink() and not directory.is_symlink():
-        for name in hub.font_names:
-            path = next((
-                path for path in directory.glob(f"{name}-latin-wght-normal-*.woff2")
-                if path.is_file() and not path.is_symlink()
-            ), None)
-            if path is not None:
-                fonts[name] = request.app.router["workbench_asset"].url_for(name=path.name).path
-    landscape_url = request.app.router["benchmark_landscape"].url_for().path
-    return web.Response(text=hub.render(font_urls=fonts, landscape_url=landscape_url), content_type="text/html")
+    return web.Response(text=request.app[HUB].render(), content_type="text/html")
 
 
-async def benchmark_landscape(request):
-    if LANDSCAPE.is_symlink() or not LANDSCAPE.is_file():
-        raise web.HTTPNotFound()
-    return web.FileResponse(LANDSCAPE)
+async def benchmark_asset(request):
+    try:
+        path = asset_path(request.match_info["name"])
+    except FileNotFoundError:
+        raise web.HTTPNotFound() from None
+    content_type = "application/javascript" if path.suffix == ".js" else "font/woff2"
+    return web.FileResponse(path, headers={"Content-Type": content_type})
 
 
 async def benchmark_health(request):
@@ -126,7 +116,7 @@ def add_routes(app, *, control_enabled, grafana_url, grafana_health_url=None):
     app[HUB] = BenchmarkHub("perf-benchmark")
     app.router.add_get("/", index)
     app.router.add_get("/benchmarks", benchmarks)
-    app.router.add_get("/benchmarks/landscape.js", benchmark_landscape, name="benchmark_landscape")
+    app.router.add_get("/benchmarks/assets/{name}", benchmark_asset)
     app.router.add_get("/benchmarks/health", benchmark_health)
     app.router.add_get("/benchmarks/open/{service}", open_benchmark)
     app.router.add_get("/assets/{name}", asset, name="workbench_asset")

@@ -19,7 +19,7 @@
 不承担 Run/Trial 生命周期、请求执行、计时、指标公式、队列或可靠结果交接。原有凭据检测从
 `app/evidence.py` 提取后仍计入生产总量，没有移动公共核心能力，也没有改变软限制。
 
-`app/results/benchmark_hub.py` 由工作台 Web 路由调用，负责渲染入口、探测同伴服务和生成跳转地址，按精确路径计入 application。压测执行、测量和结果存储均不依赖此模块。
+总首页由独立的 `benchmark-hub` 包渲染。perf 仓库内的 `app/results/web.py` 负责注册路由，计入 application。
 
 | 类别 | 内容 | 核心预算 |
 | --- | --- | --- |

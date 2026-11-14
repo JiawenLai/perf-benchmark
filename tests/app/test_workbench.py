@@ -94,19 +94,50 @@ async def test_benchmark_portal_serves_the_landscape_and_service_links(tmp_path,
         page = await response.text()
         assert '推理性能测试' in page and 'Agent 效果评测' in page
         assert '<canvas data-valley-weather>' in page
-        assert '<script src="/benchmarks/landscape.js" defer></script>' in page
+        assert '<script src="/benchmarks/assets/benchmark-valley.js" defer></script>' in page
         assert '暂停背景动画' not in page
 
-        script = await client.get('/benchmarks/landscape.js')
-        assert script.status == 200 and 'javascript' in script.content_type
+        script = await client.get('/benchmarks/assets/benchmark-valley.js')
+        assert script.status == 200 and script.content_type == 'application/javascript'
         assert script.headers['Cache-Control'] == 'no-store'
         assert 'prefers-reduced-motion' in await script.text()
+
+        import re
+        fonts = set(re.findall(r'/benchmarks/assets/[A-Za-z0-9_.-]+\.woff2', page))
+        assert len(fonts) == 3
+        for path in fonts:
+            font = await client.get(path)
+            assert font.status == 200
+            assert font.content_type == 'font/woff2'
+            assert (await font.read()).startswith(b'wOF2')
+        for path in ('/benchmarks/assets/missing.js', '/benchmarks/assets/hub.py',
+                     '/benchmarks/assets/%2e%2e%2fhub.py', '/benchmarks/landscape.js',
+                     '/benchmarks/open/unknown'):
+            assert (await client.get(path)).status == 404
 
         own = await client.get('/benchmarks/open/perf-benchmark', allow_redirects=False)
         assert own.status == 302 and own.headers['Location'] == '/'
         peer = await client.get('/benchmarks/open/eval-benchmark')
         assert peer.status == 404
         assert '请检查 eval-benchmark 服务是否启动' in await peer.text()
+
+
+async def test_benchmark_hub_stays_available_without_workbench_build(tmp_path, monkeypatch):
+    monkeypatch.setattr(workbench, 'ASSETS', tmp_path / 'not-built')
+    async with TestClient(TestServer(create_app(tmp_path))) as client:
+        assert (await client.get('/benchmarks')).status == 200
+        assert (await client.get('/benchmarks/assets/benchmark-valley.js')).status == 200
+        assert (await client.head('/benchmarks/health')).status == 503
+        own = await client.get('/benchmarks/open/perf-benchmark', allow_redirects=False)
+        assert own.status == 404
+        assert '请检查 perf-benchmark 服务是否启动' in await own.text()
+
+
+async def test_benchmark_health_identifies_ready_perf_service(tmp_path, assets):
+    async with TestClient(TestServer(create_app(tmp_path))) as client:
+        response = await client.head('/benchmarks/health')
+        assert response.status == 204
+        assert response.headers['X-Benchmark-Service'] == 'perf-benchmark'
 
 
 async def test_static_resources_never_follow_symlink(tmp_path, assets):

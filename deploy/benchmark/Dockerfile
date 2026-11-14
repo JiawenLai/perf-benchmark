@@ -22,6 +22,9 @@ ENV PATH="/opt/venv/bin:/usr/local/cargo/bin:$PATH" \
     CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
 WORKDIR /opt/perf-benchmark
 COPY pyproject.toml uv.lock README.md ./
+COPY .build/benchmark-hub ./.build/benchmark-hub
+COPY scripts/check-benchmark-hub.py ./scripts/check-benchmark-hub.py
+RUN python3 scripts/check-benchmark-hub.py
 COPY perf_benchmark ./perf_benchmark
 COPY --from=frontend /build/perf_benchmark/app/workbench ./perf_benchmark/app/workbench
 COPY deploy/benchmark/aarch64-cargo-config.toml /tmp/aarch64-cargo-config.toml

@@ -3,6 +3,12 @@
 !uv.lock
 !README.md
 !.gitignore
+!.build/
+!.build/benchmark-hub/
+!.build/benchmark-hub/*.whl
+!.build/benchmark-hub/manifest.json
+!scripts/
+!scripts/check-benchmark-hub.py
 !perf_benchmark/
 !perf_benchmark/**
 !benchmarks/

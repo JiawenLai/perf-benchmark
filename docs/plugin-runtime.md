@@ -256,7 +256,7 @@ HTTP 使用 Hyper 和显式连接任务；传输/协议/工具失败、取消或
 进程级 abort 无法保证收尾，不再提供 Worker 故障隔离。
 
 源码安装由 maturin 在仓库根目录构建 release 扩展；sdist 包含完整 workspace、
-Cargo.lock 和固定 toolchain。对内分发不发布 pip、wheel 或 deb。Trial prepare
+Cargo.lock 和固定 toolchain，以及共享总首页的固定 wheel 构建输入；见[总首页打包](benchmark-hub.md)。不发布公共 PyPI 包或 deb。Trial prepare
 只创建执行资源和验证时钟，不编译或下载。
 时钟仍通过 nix（macOS/Linux）与 windows-sys（Windows）访问同源计数器，三次直接调用检查
 Rust 时间是否落在 Python perf_counter_ns 的前后区间，不做偏移校准。
