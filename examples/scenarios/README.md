@@ -3,7 +3,7 @@
 在仓库根目录执行以下命令。依赖由 `uv run --extra observation` 安装；需要 Python ≥3.11 和 rustup（仓库根目录固定 Rust 1.87.0）。
 `run.py` 自动启动并最终关闭本次 mock 子进程，每次创建独立 SQLite 文件，不覆盖上次结果。
 Mock 模式把 `tokenizer_path` 换成已提交的 `fixtures/tokenizer`。`--real` 保留 YAML 中的模型 tokenizer 路径。
-安装检查使用 `bash scripts/smoke-first-run.sh`，它要求最后一行 JSON 的 `status` 为 `succeeded`。Docker 工作台只扫描 `/work/results`：`bash deploy/benchmark/deploy.sh smoke` 才会让 `http://127.0.0.1:8088/#/runs` 列出这次 Run；默认输出目录 `examples/scenarios/debug/` 不会出现在页面上。
+安装检查使用 `bash scripts/smoke-first-run.sh`，它要求最后一行 JSON 的 `status` 为 `succeeded`。Docker 工作台只扫描 `/work/results`：`bash deploy/benchmark/deploy.sh smoke` 才会让 `http://127.0.0.1:8088/#/runs` 列出这次 Run；默认输出目录 `examples/scenarios/debug/` 不会出现在页面上。同一工作台的 `/benchmarks` 可以选择 Perf 或 Eval。Compose 下 `EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`，`EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`。本机 `scripts/start-workbench.sh` 默认通过 `http://127.0.0.1:5001/` 连接 Eval。
 默认监听 mock `127.0.0.1:18080`、Observer `0.0.0.0` 的动态端口，请逐个运行。
 
 | 场景 | 配置 / 命令中的名称 | 默认负载 |

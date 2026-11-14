@@ -10,14 +10,14 @@
 | 首次试跑，确认工具可用 | [2. 本地 Mock 首跑](#2-本地-mock-首跑) | 否 |
 | 对 OpenAI-compatible 服务发压 | [3. 连接真实模型](#3-连接真实模型) | 是 |
 | 生成离线 HTML 报告 | [5. 查看结果](#5-查看结果) | 不需要再连模型 |
-| 在工作台看官方 / 验收数字 | 打开 `:8088` 默认是 Cobalt `#/dashboard`；验收数字在 [5. 查看结果](#5-查看结果) 的 `#/runs`。要在 `:8088` 看到 Mock，见 [7.3](#73-启动平台和工具箱) | 只有发压时需要 |
+| 在工作台看官方 / 验收数字 | 打开 `:8088` 默认是 Cobalt `#/dashboard`；验收数字在 [5. 查看结果](#5-查看结果) 的 `#/runs`。`/benchmarks` 可以选择 Perf 或 Eval，Eval 浏览器地址默认 `http://127.0.0.1:5001/`。要在 `:8088` 看到 Mock，见 [7.3](#73-启动平台和工具箱) | 只有发压时需要 |
 | 可选诊断：Grafana、`/grafana/`、`deploy/observation` | [6. Observation 与 Trace](#6-observation-与-trace) | 否 |
 | 部署远程 GPU 的 DCGM 监控 | [8. GPU 和诊断](#8-gpu-和诊断) | 是 |
 
 工具有三个不同的运行部分：
 
 - `perf-benchmark run`：正式发压入口，读取一份 Run YAML。这次 Run 的官方事实写入 SQLite。
-- `perf-benchmark results serve`：承载 React 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`（开始测试、任务中心、结果对比、Docs 和设置，以及八 Stage 流水线）。首页不展示正式分位数；Stage 示意图是流程说明，不是实测结果。官方结果和验收数字仍从任务中心 `http://127.0.0.1:8088/#/runs` 看；单次 Run 是 `#/runs/<run_id>`，请求样本是 `#/runs/<run_id>/requests`。默认命令不发压。只有本机显式加上 `--config-root`，或 Docker 显式 `bash deploy/benchmark/deploy.sh up web-start` 时，`#/control` 才能选择已有 YAML 并启动 CLI。标准 Docker 的 results 服务没有这个参数，不能从网页开跑。见 [5.3](#53-启动只读结果服务) 与 [7.5](#75-执行正式测试)。
+- `perf-benchmark results serve`：承载 React 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`（开始测试、任务中心、结果对比、Docs 和设置，以及八 Stage 流水线）。首页不展示正式分位数；Stage 示意图是流程说明，不是实测结果。官方结果和验收数字仍从任务中心 `http://127.0.0.1:8088/#/runs` 看；单次 Run 是 `#/runs/<run_id>`，请求样本是 `#/runs/<run_id>/requests`。默认命令不发压。只有本机显式加上 `--config-root`，或 Docker 显式 `bash deploy/benchmark/deploy.sh up web-start` 时，`#/control` 才能选择已有 YAML 并启动 CLI。标准 Docker 的 results 服务没有这个参数，不能从网页开跑。见 [5.3](#53-启动只读结果服务) 与 [7.5](#75-执行正式测试)。打开同一服务的 `/benchmarks` 可以选择 Perf 或 Eval。Docker Compose 的 `EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`，`EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`。本机安装依赖并构建工作台后，`scripts/start-workbench.sh` 默认通过 `http://127.0.0.1:5001/` 连接 Eval。
 - Observation 平台：可选诊断。默认 `bash deploy/observation/deploy.sh up` 是 **minimal**（Grafana、Prometheus、Tempo、Alloy）。日志和 Profile 用 `up full`（再加 Loki、Pyroscope）。浏览器路径是同源 `/grafana/`。官方结果仍是 `http://127.0.0.1:8088/#/runs`，不是 `#/dashboard`，也不是 `/grafana/`。首跑和验收都不启动它。
 
 运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久。验收数字以 SQLite 和工作台为准。Grafana、Trace 和 GPU 数据是独立诊断；没有这些数据，已经提交的官方结果仍然有效。
@@ -46,7 +46,7 @@ bash deploy/benchmark/deploy.sh up
 bash deploy/benchmark/deploy.sh smoke
 ```
 
-`up` 按宿主机架构在本地构建镜像并启动。只构建、不启动时用 `bash deploy/benchmark/deploy.sh build`。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`。`smoke` 把 LongBench mock 写到 `/work/results`，并确认 `http://127.0.0.1:8088/api/runs` 的响应里有 `02-sweep-single-longbench`。这次 Run 出现在任务中心 `http://127.0.0.1:8088/#/runs`。步骤见 [7. 完整 Docker 部署](#7-完整-docker-部署)。
+`up` 按宿主机架构在本地构建镜像并启动。只构建、不启动时用 `bash deploy/benchmark/deploy.sh build`。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`。`smoke` 把 LongBench mock 写到 `/work/results`，并确认 `http://127.0.0.1:8088/api/runs` 的响应里有 `02-sweep-single-longbench`。这次 Run 出现在任务中心 `http://127.0.0.1:8088/#/runs`。步骤见 [7. 完整 Docker 部署](#7-完整-docker-部署)。打开 `http://127.0.0.1:8088/benchmarks` 可以选择 Perf 或 Eval。Compose 的 `EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`，浏览器跳转地址 `EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`。
 
 `scripts/build-release.sh` 构建包含前端静态文件的 perf wheel/sdist，并在同一输出目录附带共享总首页 wheel 与 manifest；它不自动收集完整的离线依赖 wheelhouse。
 
@@ -529,11 +529,11 @@ uv run perf-benchmark results serve \
 ```
 
 它扫描 `--root` 下的 SQLite 和完整 Parquet archive，同一来源只登记一次；明细删除后仍能读取永久汇总。上面这条命令不带 `--config-root`，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。这些地址不可达时，`#/runs` 上的官方结果仍然可读。
-打开 `http://127.0.0.1:8088/` 会进入 Cobalt `#/dashboard`。浏览 Run、请求、曲线及比较请打开 `http://127.0.0.1:8088/#/runs`。这是官方结果入口。源码运行先按[工作台说明](workbench.md)构建静态资源。标准 Docker 镜像带上这些静态资源；Nginx 仅在 Observation 已启动时才能打开同源 `/grafana/`。
+打开 `http://127.0.0.1:8088/` 会进入 Cobalt `#/dashboard`。浏览 Run、请求、曲线及比较请打开 `http://127.0.0.1:8088/#/runs`。这是官方结果入口。同一服务的 `/benchmarks` 可以选择 Perf 或 Eval。本机安装依赖并构建工作台后，可运行 `scripts/start-workbench.sh`，默认通过 `http://127.0.0.1:5001/` 连接 Eval（`EVAL_BENCHMARK_INTERNAL_URL` 与 `EVAL_BENCHMARK_PUBLIC_URL` 都是这个地址）。Docker Compose 的探测地址默认为 `http://eval-benchmark:5000/`，浏览器跳转默认为 `http://127.0.0.1:5001/`。源码运行先按[工作台说明](workbench.md)构建静态资源。标准 Docker 镜像带上这些静态资源；Nginx 仅在 Observation 已启动时才能打开同源 `/grafana/`。
 
 未提供 `--config-root` 时，`#/control` 是只读查看，`/api/control/*` 不存在。要在网页上选已有 YAML 并开跑，给同一命令加上 `--config-root /absolute/configs`，打开 `http://127.0.0.1:8088/#/control`。启动页可以把一份 YAML 导入配置目录根；导入不启动测试。启动立刻返回的是进程句柄，不是 Run ID。页面上的「启动请求已受理」只表示启动请求已被接受，不表示测试成功。留在该页且不更换配置、不离开时，只跟随这一次受理的任务；Saver 写出可读身份后进入 `#/runs/<run_id>`。更换配置、离开页面，或进程退出仍没有 `run_id` 时，不自动跳转，也不自动重试。已有 `run_id` 的记录仍提供「查看测试结果」。关闭网页不取消 Run；取消发送 SIGINT，「取消请求已提交」只表示取消已提交。本地同时运行的进程默认最多 8 个。关掉这个结果服务会取消它自己启动的进程；重启不接管旧 PID。步骤见[工作台说明](workbench.md#从网页启动一次-run)。
 
-标准 Docker 的 `results` 容器不传 `--config-root`，并且只读挂载结果卷，因此不能从网页开跑。容器里的正式 Run 仍在工具箱中执行，见 [7.5](#75-执行正式测试)。要让同一个 `:8088` 工作台从网页开跑，须显式 `bash deploy/benchmark/deploy.sh up web-start`：`results` 可写 `/work/results`，命令带 `--config-root /work/config`，并挂上配置、数据、tokenizer 与 `PERF_TARGET_API_KEY`。`deploy/.env` 不能代替这个命令。契约与本机相同：启动返回进程句柄；留在启动页且不更换配置时，可读的 `run_id` 出现后进入 `#/runs/<run_id>`。差别见 [7.5](#75-执行正式测试) 和[工作台说明](workbench.md#docker-网页起-run)。
+标准 Docker 的 `results` 容器不传 `--config-root`，并且只读挂载结果卷，因此不能从网页开跑。容器里的正式 Run 仍在工具箱中执行，见 [7.5](#75-执行正式测试)。要让同一个 `:8088` 工作台从网页开跑，须显式 `bash deploy/benchmark/deploy.sh up web-start`：`results` 可写 `/work/results`，命令带 `--config-root /work/config`，并挂上配置、数据、tokenizer 与 `PERF_TARGET_API_KEY`。`deploy/.env` 不能代替这个命令。契约与本机相同：启动返回进程句柄；留在启动页且不更换配置时，可读的 `run_id` 出现后进入 `#/runs/<run_id>`。`/benchmarks` 仍可选择 Perf 或 Eval；Eval 地址与 [7.3](#73-启动平台和工具箱) 相同，不随这条命令改变。差别见 [7.5](#75-执行正式测试) 和[工作台说明](workbench.md#docker-网页起-run)。
 
 ## 6. Observation 与 Trace
 
@@ -610,7 +610,7 @@ uv run --extra observation perf-benchmark observe /absolute/results/run-001.db \
 
 ## 7. 完整 Docker 部署
 
-本节是对内分发的 Path B：在本机用 `deploy/benchmark` 构建并启动。官方命令是 `bash deploy/benchmark/deploy.sh up`。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`；任务中心是 `http://127.0.0.1:8088/#/runs`。只构建镜像时用 `bash deploy/benchmark/deploy.sh build`。
+本节是对内分发的 Path B：在本机用 `deploy/benchmark` 构建并启动。官方命令是 `bash deploy/benchmark/deploy.sh up`。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`；任务中心是 `http://127.0.0.1:8088/#/runs`。`/benchmarks` 可以选择 Perf 或 Eval，Eval 地址见 [7.3](#73-启动平台和工具箱)。只构建镜像时用 `bash deploy/benchmark/deploy.sh build`。
 
 Docker 方案包含三类进程：
 
@@ -682,7 +682,7 @@ bash deploy/benchmark/deploy.sh status
 http://127.0.0.1:8088/
 ```
 
-默认进入 Cobalt `#/dashboard`。任务中心运行列表是 `http://127.0.0.1:8088/#/runs`。此时该列表为空。第 2 节的本机 Mock 把 SQLite 写在 `examples/scenarios/debug/`；容器里直接跑场景脚本也写在该目录。工作台只扫描 `/work/results`，所以那两次结果不会出现在 `#/dashboard` 或 `#/runs` 上。要让 `:8088/#/runs` 看到一次成功 Run，且不启动 Observation：
+默认进入 Cobalt `#/dashboard`。任务中心运行列表是 `http://127.0.0.1:8088/#/runs`。此时该列表为空。打开 `http://127.0.0.1:8088/benchmarks` 可以选择 Perf 或 Eval。Compose 通过共享的 `OBSERVATION_NETWORK` 探测 Eval，`EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`。`EVAL_BENCHMARK_PUBLIC_URL` 是浏览器跳转地址，默认为 `http://127.0.0.1:5001/`。通过反向代理访问或修改 Eval 宿主机端口时，设置实际公开地址。本机安装依赖并构建工作台后，可运行 `scripts/start-workbench.sh`，默认通过 `http://127.0.0.1:5001/` 连接 Eval。第 2 节的本机 Mock 把 SQLite 写在 `examples/scenarios/debug/`；容器里直接跑场景脚本也写在该目录。工作台只扫描 `/work/results`，所以那两次结果不会出现在 `#/dashboard` 或 `#/runs` 上。要让 `:8088/#/runs` 看到一次成功 Run，且不启动 Observation：
 
 ```bash
 bash deploy/benchmark/deploy.sh smoke
@@ -759,6 +759,8 @@ perf-benchmark run /work/config/run.yaml 2>/work/logs/run-001.log
 ```bash
 bash deploy/benchmark/deploy.sh up web-start
 ```
+
+`up web-start` 仍打开同一工作台。`http://127.0.0.1:8088/benchmarks` 可以选择 Perf 或 Eval。`EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`，`EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`。
 
 这在标准 `deploy/benchmark/compose.yaml` 之外再加载 `deploy/benchmark/compose.web-start.yaml`。`deploy/.env` 里的变量不能打开这条路径；再执行不带 `web-start` 的 `up` 会回到标准只读 `results`。
 

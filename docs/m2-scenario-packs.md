@@ -11,7 +11,7 @@ uv run perf-benchmark results serve \
   --host 127.0.0.1 --port 8088
 ```
 
-打开 `http://127.0.0.1:8088/` 默认进入 `#/dashboard`。任务中心运行列表是 `http://127.0.0.1:8088/#/runs`。一次 Run 收尾后，请求样本在 `#/runs/<run_id>/requests`。
+打开 `http://127.0.0.1:8088/` 默认进入 `#/dashboard`。任务中心运行列表是 `http://127.0.0.1:8088/#/runs`。一次 Run 收尾后，请求样本在 `#/runs/<run_id>/requests`。同一服务的 `/benchmarks` 可以选择 Perf 或 Eval。本机 `scripts/start-workbench.sh` 默认通过 `http://127.0.0.1:5001/` 连接 Eval。Docker Compose 的 `EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`，`EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`。
 
 ## 1. Chat：`gsm8k` 与 `sharegpt`
 

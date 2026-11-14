@@ -4,7 +4,7 @@
 
 矩阵和结果图上的 P50 / P90 / P95 / P99 是 SQLite 正式分位数。Grafana 面板里由 Prometheus `histogram_quantile` 得到的分位数是估算，可以和 SQLite 不一致。禁止把面板分位数当作验收或门禁。
 
-标准 Docker 部署使用 `http://127.0.0.1:8088/`，默认进入 `#/dashboard`；首页左侧提供开始测试、任务中心、结果对比、Docs 和设置，右侧保留动态背景，详见[平台首页](platform-dashboard.md)。任务中心仍可直接访问 `http://127.0.0.1:8088/#/runs`。运行中默认现场，已完成、失败或取消默认结果。任务内导航分为概览、请求和诊断。监控与排查先显示推理服务、GPU 和工具自身的原生趋势；日志、CPU 分析以及展开后的完整 Grafana 看板才内嵌 iframe。没有 Nsight 分类。
+标准 Docker 部署使用 `http://127.0.0.1:8088/`，默认进入 `#/dashboard`；首页左侧提供开始测试、任务中心、结果对比、Docs 和设置，右侧保留动态背景，详见[平台首页](platform-dashboard.md)。任务中心仍可直接访问 `http://127.0.0.1:8088/#/runs`。同一工作台的 `/benchmarks` 可以选择 Perf 或 Eval。Compose 通过共享的 `OBSERVATION_NETWORK` 探测 Eval，`EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`。`EVAL_BENCHMARK_PUBLIC_URL` 是浏览器跳转地址，默认为 `http://127.0.0.1:5001/`。本机安装依赖并构建工作台后，可运行 `scripts/start-workbench.sh`，默认通过 `http://127.0.0.1:5001/` 连接 Eval。运行中默认现场，已完成、失败或取消默认结果。任务内导航分为概览、请求和诊断。监控与排查先显示推理服务、GPU 和工具自身的原生趋势；日志、CPU 分析以及展开后的完整 Grafana 看板才内嵌 iframe。没有 Nsight 分类。
 
 页面共享浅色背景、字体和控件规范，不显示全局导航栏；功能页左上角是返回与页面名称。设置支持分别保存现场和结果的图表布局、显示项与统计值，窄屏自动减少列数；仅修改展示，不修改正式计算口径。成功、警示和失败保留独立语义颜色。正式结果始终由 ResultReader 提供，专用模拟服务明确标记模拟数据。
 
@@ -30,7 +30,9 @@ uv run perf-benchmark results serve --root /absolute/results \
   --host 127.0.0.1 --port 8088
 ```
 
-打开 `http://127.0.0.1:8088/#/runs`。只读浏览不需要 config-root 或诊断平台。源码目录没有提交静态资源，先完成本节的 `npm run build`。标准 Docker 镜像在构建阶段带上这些文件，运行镜像不需要 Node，也不从 CDN 加载页面。对内分发是源码 + uv 与 `deploy/benchmark` 本地 `up`，见[用户手册](user-guide.md#对内分发)。不发布公共 PyPI 包或 deb；同批次离线 wheelhouse 的准备见[共用总首页打包](benchmark-hub.md)。
+打开 `http://127.0.0.1:8088/#/runs` 浏览结果。只读浏览不需要 config-root 或诊断平台。打开 `http://127.0.0.1:8088/benchmarks` 可以选择 Perf 或 Eval。本机运行 `scripts/start-workbench.sh` 时，`EVAL_BENCHMARK_INTERNAL_URL` 和 `EVAL_BENCHMARK_PUBLIC_URL` 均默认为 `http://127.0.0.1:5001/`。
+
+从源码运行前，先完成本节的 `npm run build`。标准 Docker 镜像在构建阶段包含静态资源，运行镜像不需要 Node，也不从 CDN 加载页面。对内分发支持源码 + uv 和 `deploy/benchmark` 本地 `up`，见[用户手册](user-guide.md#对内分发)。离线安装使用同批次 wheelhouse，见[共用总首页打包](benchmark-hub.md)。公共 PyPI 包和 deb 暂无发布。
 
 ### 从网页启动一次 Run
 
@@ -70,6 +72,8 @@ Docker 网页起 Run 必须显式执行：
 ```bash
 bash deploy/benchmark/deploy.sh up web-start
 ```
+
+`up web-start` 不改变 `/benchmarks`。打开 `http://127.0.0.1:8088/benchmarks` 仍可选择 Perf 或 Eval。`EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`，`EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`。
 
 这会在同一 Compose 项目上再加载 `deploy/benchmark/compose.web-start.yaml`。相对标准文件，只有 `results` 服务被换成可开跑的控制面：
 
@@ -153,7 +157,7 @@ summary永久；SQLite与完整Parquet details从Run.finished_at起保留七天�
 
 本机进程使用相同用户缓存下的`perf-benchmark/result-sealing`。跨用户/容器启动时须保持共享协调目录，不能仅复制活动SQLite。正式格式、七天期限、源身份校验和原子封存不受协调文件位置影响。
 
-复制 `deploy/.env.example` 为 `deploy/.env`。看官方结果只执行 `bash deploy/benchmark/deploy.sh up`，再执行 `bash deploy/benchmark/deploy.sh smoke`。smoke 把 LongBench mock 写入 `/work/results`，`http://127.0.0.1:8088/#/runs` 应出现 `02-sweep-single-longbench`。只执行 `up` 时列表仍为空，因为工作台只扫描该目录。这条路径不启动 Observation。Grafana 密码和 `bash deploy/observation/deploy.sh up` 只在要打开“监控与排查”时才需要。这条 `up` 是 minimal（Grafana、Prometheus、Tempo、Alloy）。日志和 Profile 用 `bash deploy/observation/deploy.sh up full`。官方数字仍在 `http://127.0.0.1:8088/#/runs`；Grafana 不是结果来源。脚本按 `uname -m` 固定 `linux/arm64` 或 `linux/amd64`，并在 SVE 探测失败时设置 `OPENSSL_armcap=0`；细节见[用户手册 7.1](user-guide.md#71-宿主机前置)。`WORKBENCH_PUBLIC_URL` 是唯一浏览器公开 origin，默认 `http://127.0.0.1:8088`；改 `WORKBENCH_PORT` 时同步改公开 URL。该 URL 只允许 HTTP(S) origin 或根 `/`，拒绝非根路径、凭据、query 和 fragment。容器 DNS 不是浏览器地址。
+复制 `deploy/.env.example` 为 `deploy/.env`。看官方结果只执行 `bash deploy/benchmark/deploy.sh up`，再执行 `bash deploy/benchmark/deploy.sh smoke`。smoke 把 LongBench mock 写入 `/work/results`，`http://127.0.0.1:8088/#/runs` 应出现 `02-sweep-single-longbench`。只执行 `up` 时列表仍为空，因为工作台只扫描该目录。这条路径不启动 Observation。Grafana 密码和 `bash deploy/observation/deploy.sh up` 只在要打开“监控与排查”时才需要。这条 `up` 是 minimal（Grafana、Prometheus、Tempo、Alloy）。日志和 Profile 用 `bash deploy/observation/deploy.sh up full`。官方数字仍在 `http://127.0.0.1:8088/#/runs`；Grafana 不是结果来源。打开 `http://127.0.0.1:8088/benchmarks` 可以选择 Perf 或 Eval。Compose 的 `EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`，`EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`。脚本按 `uname -m` 固定 `linux/arm64` 或 `linux/amd64`，并在 SVE 探测失败时设置 `OPENSSL_armcap=0`；细节见[用户手册 7.1](user-guide.md#71-宿主机前置)。`WORKBENCH_PUBLIC_URL` 是唯一浏览器公开 origin，默认 `http://127.0.0.1:8088`；改 `WORKBENCH_PORT` 时同步改公开 URL。该 URL 只允许 HTTP(S) origin 或根 `/`，拒绝非根路径、凭据、query 和 fragment。容器 DNS 不是浏览器地址。
 
 远程访问使用 SSH 隧道或 HTTPS 反向代理到宿主机 loopback 端口。外层代理必须保留工作台 `/` 与 Grafana `/grafana/` 路径，并转发原始 Host、Origin、`X-Forwarded-Proto` 和 WebSocket Upgrade。标准网关不支持工作台 `/bench/` 这类子路径。
 
