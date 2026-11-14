@@ -54,6 +54,7 @@ minimal 或 full 启动后，在工作台切换到 “监控与排查”，首�
 `deploy/benchmark/deploy.sh` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。Compose 文件里的 `platform` 使用同一个值。不需要 `docker buildx` 才能做这次单架构构建。若 Compose 提示 Bake 需要 buildx，它会退回默认构建器，构建仍继续。linux/arm64 使用 Rust 的 `target-cpu=generic`，不传 `target-cpu=native`。构建最后检查 `perf_benchmark._native` 是当前容器的 ELF，再导入 Paramiko、SciPy 和 Pillow。
 Apple Silicon 的 Linux 虚拟机有时会宣告 SVE/SVE2，但执行 `cntb` 会收到 SIGILL。镜像里的 `sve-probe` 只在 aarch64 且 HWCAP 带有 SVE 或 SVE2 时执行这条指令；指令故障才设置 `OPENSSL_armcap=0`，让 Paramiko 依赖的 OpenSSL 跳过 ARM 分派。没有这些能力位、探测成功，或架构不是 aarch64 时不设置该变量。这不改变请求计时。
 镜像安装锁文件中的项目、Observation、生产 Trace 和 GPU 远程部署依赖，安装 release 扩展；运行测试时不编译或下载 Rust 依赖。
+构建阶段安装 Git，用于读取锁文件中固定 revision 的 datasets 依赖；Git 不进入运行镜像。首次构建需要访问 GitHub、PyPI 和 crates.io。系统代理已开启不代表构建进程已使用代理；需要代理时，为 `docker build` 传入 `--build-arg HTTP_PROXY=... --build-arg HTTPS_PROXY=...`，地址须能从容器访问。
 示例位于 `/opt/perf-benchmark/examples`，构建上下文中的本地 `repository/` 会复制到
 `/opt/perf-benchmark/repository`；GPU 远程部署脚本位于 `/opt/perf-benchmark/deploy/gpu`。
 Git 不分发模型 tokenizer 和外部语料，首次 clone 后须自行准备。可在构建前放入本地

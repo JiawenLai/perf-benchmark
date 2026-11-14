@@ -142,6 +142,20 @@ Writer queued为当前等待记录，processing为正在处理的批内记录，
 
 运行期间观测进程退出不取消 Benchmark。Host 记录诊断并停止发送，不自动重启。
 OTLP 失败只影响诊断导出；请求事实、既有 Metrics/Saver 队列过载及 writer 失败语义不变。
+`perf_benchmark_otlp_http_attempt_failures_total{reason,status_code}` 单独记录 SDK 发起的 HTTP 尝试失败：
+连接超时、读取超时、TLS 错误、连接错误、其他请求错误或 HTTP 错误状态。只保存有限分类和
+400–599 状态码（其他错误状态归为 `other`），不保存 URL、响应正文、异常文本或凭据。
+SDK 重试后成功的中间失败仍计数；它不等同于 `trace_export_failures` 的批次失败，也不证明 Span 丢失。
+同一计数和分类随 `observation_summary.observer` 收尾保存，键为
+`perf_benchmark_otlp_http_attempt_failures_total:<reason>:<status_code>`，总数为 `otlp_http_attempt_failures`。
+`perf_benchmark_otlp_http_attempt_diagnostics_available` 和 summary 中的
+`otlp_http_attempt_diagnostics_available` 表示该细分是否启用。配置 SDK 的
+`OTEL_PYTHON_EXPORTER_OTLP_HTTP_CREDENTIAL_PROVIDER` 或 traces 专用 credential provider 时，
+SDK 保留原有 provider 选择、认证、TLS 和加载失败行为，HTTP 细分明确不可用；此时计数为零不能解释为已观测到零失败，
+原有批次导出失败和未确认 Span 计数仍照常记录。
+HTTP 超时可能发生在接收器已经收到正文之后；现有 SDK 或 Alloy 重试因此可能使后端收到相同 Span ID。
+接收器计数和 Tempo 回取用于独立核对，不会把发送端失败或未确认计数改写为成功。
+该记录仅在独立 Observer 的 SDK HTTP 调用中执行，保持现有 2 秒导出预算和 SDK 重试所有权，不增加应用层重试。
 采集平台的 full 档为 Alloy 配置 1GiB hard / 256MiB spike（768MiB soft 拒收边界），仅该进程使用 `GOMEMLIMIT=768MiB` 的 Go 软预算；minimal 保持 256MiB / 64MiB，不注入新预算。它们是采集器资源供给，不能作为容器 RSS 硬限或压测性能门槛。详见[平台内存与数据通路验证](../deploy/observation/README.md)。
 后端健康、readiness 或空 OTLP 返回 200 不证明非空批次已被接收。验收应保存独立非空诊断 Span 的 accepted/refused/exporter 计数增量，并从 Tempo 取回同一 Trace；不得绑定已有 Run 或覆盖旧丢弃、导出失败和未知原因。
 Run 收尾先提交 Metrics/Saver；Observer 继续追赶并保留最终 endpoint 至少 10 秒，父进程总等待最多 15 秒。

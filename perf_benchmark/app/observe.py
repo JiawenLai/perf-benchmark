@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from contextlib import AsyncExitStack, suppress
 import math
+import os
 from pathlib import Path
 from typing import cast
 from perf_benchmark.pipeline.contracts.saver import SaverPlugin
@@ -252,8 +253,15 @@ async def serve(args, settings):
     if settings.trace_mode != "benchmark":
         if settings.trace_export:
             from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+            from perf_benchmark.integrations.observation_otlp import OtlpHttpSession
 
-            exporter = OTLPSpanExporter(endpoint=settings.otlp_endpoint, timeout=2)
+            # Credential providers own their sessions, including authentication and TLS adapters.
+            options = {}
+            if not (os.environ.get("OTEL_PYTHON_EXPORTER_OTLP_HTTP_CREDENTIAL_PROVIDER")
+                    or os.environ.get("OTEL_PYTHON_EXPORTER_OTLP_HTTP_TRACES_CREDENTIAL_PROVIDER")):
+                options["session"] = OtlpHttpSession(telemetry.http_attempt_failures)
+                telemetry.http_attempt_diagnostics_available.set(1)
+            exporter = OTLPSpanExporter(endpoint=settings.otlp_endpoint, timeout=2, **options)
         spans = SpanQueue(exporter, telemetry, slow_rate=settings.slow_spans_per_second)
     observer = ResultObserver(telemetry, spans, settings, replay=args.parent_pid is None)
     snapshot = observer.snapshot
@@ -320,14 +328,20 @@ async def serve(args, settings):
             if snapshot_cleanup_failed:
                 summary['snapshot_cleanup_failed'] = True
             totals = {name: 0.0 for name in ('trace_dropped','trace_export_failures','trace_exported_spans',
-                                           'trace_processed_spans','trace_processed_request_spans','trace_sampled_out','trace_unavailable')}
+                                           'trace_processed_spans','trace_processed_request_spans','trace_sampled_out',
+                                           'trace_unavailable','otlp_http_attempt_failures')}
             for metric in registry.collect():
                 for sample in metric.samples:
+                    if sample.name == 'perf_benchmark_otlp_http_attempt_diagnostics_available':
+                        summary['otlp_http_attempt_diagnostics_available'] = bool(sample.value)
                     if sample.name in {'perf_benchmark_trace_dropped_total','perf_benchmark_trace_export_failures_total',
                                        'perf_benchmark_trace_exported_spans_total','perf_benchmark_trace_processed_spans_total',
                                        'perf_benchmark_trace_processed_request_spans_total',
-                                       'perf_benchmark_trace_sampled_out_total','perf_benchmark_trace_unavailable_total'}:
+                                       'perf_benchmark_trace_sampled_out_total','perf_benchmark_trace_unavailable_total',
+                                       'perf_benchmark_otlp_http_attempt_failures_total'}:
                         key = sample.name + ':' + sample.labels.get('reason','')
+                        if 'status_code' in sample.labels:
+                            key += ':' + sample.labels['status_code']
                         summary[key] = sample.value
                         totals[sample.name.removeprefix('perf_benchmark_').removesuffix('_total')] += sample.value
             summary.update(totals)

@@ -227,6 +227,14 @@ class Telemetry:
         self.final_available = Gauge(PREFIX + "metric_available", "Final point availability", final_labels, registry=registry)
         self.dropped = Counter(PREFIX + "trace_dropped", "Lost or unconfirmed diagnostic spans; only summaries can be replayed", ["reason"], registry=registry)
         self.failures = Counter(PREFIX + "trace_export_failures", "Diagnostic sender or OTLP export/shutdown failures", registry=registry)
+        self.http_attempt_failures = Counter(
+            PREFIX + "otlp_http_attempt_failures", "Failed OTLP HTTP attempts, including SDK retries that later succeed",
+            ["reason", "status_code"], registry=registry,
+        )
+        self.http_attempt_diagnostics_available = Gauge(
+            PREFIX + "otlp_http_attempt_diagnostics_available", "HTTP attempt classification enabled for the built-in SDK session",
+            registry=registry,
+        )
         self.exported = Counter(PREFIX + "trace_exported_spans", "Successfully exported diagnostic spans", registry=registry)
         self.processed = Counter(PREFIX + "trace_processed_spans", "Processed spans, including construction without network export", registry=registry)
         self.processed_requests = Counter(PREFIX + "trace_processed_request_spans", "Processed Attempt spans, including construction without network export", registry=registry)

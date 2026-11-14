@@ -14,7 +14,8 @@ FROM ${PYTHON_IMAGE} AS builder
 COPY --from=rust /usr/local/cargo /usr/local/cargo
 COPY --from=rust /usr/local/rustup /usr/local/rustup
 COPY --from=uv /uv /usr/local/bin/uv
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates \
+# datasets is locked to a Git revision, so uv needs Git in the build stage.
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH="/opt/venv/bin:/usr/local/cargo/bin:$PATH" \
     UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0 \
