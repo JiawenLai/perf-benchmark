@@ -1,0 +1,33 @@
+# Match the actual vLLM endpoint, served model, and generated data in cache-warmup-token-prefix.yaml.
+# The isolated service warmup still runs. The baseline omits active warmup of the formal cache domain.
+# The service's actual initial cache state requires verification.
+name: cache-warmup-cold
+application:
+  preparation:
+    adapter: vllm
+    exclusive: true
+    warmup_requests: 1
+    timeout_seconds: 120
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: parquet, split: train, data_files: generated-tokenid-exact/data.parquet}
+  normalization: {plugin: tokenize-prompt}
+  selector: {plugin: all}
+  executor:
+    plugin: openai-completions
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: benchmark-model
+      stream: true
+      cache_isolation: salt
+      extra_body: {temperature: 0}
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop: {session_count: 100}
+      on_exhausted: error
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/cache-warmup-cold.db}}
+  exporter: {}

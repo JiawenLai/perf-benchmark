@@ -52,7 +52,7 @@ SHA-256 和固定 Hub commit revision 单独记录在 Run 条件中，不会验�
 完整质量正文留在外部报告。SQLite 保存身份、选定汇总指标、分数、门槛和文件位置；
 可选的逐样本分数另表保存，见下文「同一样本的质量分数与延迟」。
 
-每次 Trial，包括扫描与独立重复，先查询模型能力，再从 Selector 已选的 Session 按顺序执行
+启用服务准备后，每次 Trial，包括扫描与独立重复，先查询模型能力，再从 Selector 已选的 Session 按顺序执行
 `warmup_requests` 个 Turn。多 Turn 保留 recorded/live 上下文，允许在 Session 中途停止；不足指定
 Turn 数直接失败。正式 Trial 随后从同一选中数据集开头执行，预热请求不写正式 Attempt/Turn 结果。
 必须配置 `executor.settings.cache_isolation: salt` 或 `first_turn_prefix`。
@@ -61,11 +61,69 @@ Turn 数直接失败。正式 Trial 随后从同一选中数据集开头执行�
 后者只适用于 Chat、Responses 和 Completions。不主动清空服务缓存，准备失败保留已提交结果并停止实验。
 
 预热使用与正式请求相同的 Executor 协议构造和响应校验，包括 Completions 固定输出长度。
-预热成功只证明客户端已发送所选机制，不证明后端缓存已隔离；服务端不支持 salt 字段时直接失败。
+预热成功表示服务接受了该请求，后端是否执行缓存隔离仍待验证。服务端拒绝 salt 字段时准备失败。
 准备事实按实际模式记录 `salt_sent_backend_unverified` 或 `first_turn_prefix_sent_backend_unverified`；
-发送后失败或取消使用对应的 `*_attempted_backend_unverified`，尚未发送则为 `not_sent`。
+开始尝试后失败或取消使用对应的 `*_attempted_backend_unverified`，尚未尝试则为 `not_sent`。
 marker 会修改实际输入文本，不能据此宣称输入 token 数不变。
 未清空的预热缓存仍占服务容量。这些准备动作只应配置在已声明独占的服务上；不自动部署或停止模型服务。
+
+### 主动缓存预热
+
+在 `application.preparation` 下增加 `cache_warmup` 可主动预热正式 Trial 的初始缓存域。
+要求 `adapter: vllm`、`exclusive: true` 和 `pipeline.executor.settings.cache_isolation: salt`。
+原服务预热仍在独立域执行，`warmup_requests` 默认 1。每个 Trial 都独立预检和预热。
+
+| `cache_warmup.source` | 参数 | 请求 |
+| --- | --- | --- |
+| `first_turns` | `sessions` | 取前 N 个已选 Session 的首个已选 Turn。保留完整首轮输入、逐记录 headers、有效参数和原输出预算。 |
+| `token_prefix` | `tokens`、`max_requests` | 取每个普通单 Turn Completions 整数 prompt 的前 K 个原始 ID，按实际序列去重，默认每个不同前缀发送一次，输出预算为 1 token。 |
+
+数量都必须显式填写正整数。范围取 Selector 已选 Session 数与 `stop.session_count` 的较小值，省略
+`stop.session_count` 时取全部已选 Session。仅按 duration 停止时，正式阶段实际会准入哪些 Session
+取决于运行时负载。请求范围限定在初始 cycle 0，后续 cycle 使用各自的缓存域。图重放、causal 和
+非生成输入不支持此准备。首轮缓存预热使用独立 Session，正式 live 历史从正式首轮响应开始。
+
+`token_prefix` 要求 `0 < K < len(prompt)`，正文只含非空非负整数数组 `prompt`。逐记录 headers、
+输入截断或替换参数 `truncate_prompt_tokens`、`prompt_embeds`、`suffix` 以及 `min_tokens > 1`
+会被拒绝。不同前缀数超过 `max_requests` 时预检失败。有效参数包含 Trial Hook 的覆盖。
+
+预检成功后才查询 `/v1/models`，随后依次执行服务预热和主动缓存预热，关闭准备 runtime 后采集
+正式 prefix-cache 基线。准备耗时计入 Run 总时间，正式请求数、token 数和测量窗口从正式流量开始。
+Trial 结果记录准备状态、计划与实际计数、初始范围和 `backend_verification: unverified`。
+尝试数表示客户端进入执行，服务端是否收到该请求仍取决于传输结果。命中、驻留和各 rank 缓存状态
+取决于目标服务的实现、容量、鉴权与路由。配置的 Prometheus 端点用于观测。
+
+可运行示例见[完整首轮配置](../examples/corpus/cache-warmup-first-turns.yaml)和
+[精确 token 前缀配置](../examples/corpus/cache-warmup-token-prefix.yaml)。
+
+两种内容模式都可配置以下发送策略，完整首轮仍保持原预算：
+
+| 字段 | 默认 / 边界 | 含义 |
+| --- | --- | --- |
+| `repeats` | 1，正整数 | 每个输入在每个目的地发送几次 |
+| `concurrency` | 1，1–32 | 全部缓存准备请求共用的最大在途数，不影响正式 Scheduler |
+| `request_limit` | 10000，正整数 | 缓存准备总请求上限；输入数 × 目的地数 × repeats 超限时在 HTTP 前拒绝 |
+| `destinations` | 省略则使用正式共享入口；显式配置 1–32 项 | 每项含 `name`、`base_url`、`replica`，分别唯一；name/replica 是最多 128 字符的字母数字及 `_.:-` 标识，首字符为字母数字。base_url 是无凭据、query、fragment 的 HTTP(S) 推理地址 |
+
+`max_requests` 限制不同原始前缀的数量，`request_limit` 限制复制到各目的地后的总发送数量；
+均不包含独立服务域的 `warmup_requests`。任务按 repeat → input → destination 分配，有并发时
+HTTP 到达和完成顺序不保证。失败或取消立即停止新派发，取消并等待在途请求与正文清理，再关闭 runtime。
+
+显式目的地各自通过 `/v1/models` 检查，协议请求发到该目的地下的相同 API 路径，沿用正式 Executor
+的模型、鉴权、逐记录 Header 与同一个缓存身份 key。目的地不会改变逻辑 Trial 或 salt。
+`replica` 是部署者声明的副本身份，不能通过填入多个名字证明实际存在多个 rank；同一个 URL 的重复项被拒绝。
+配置示例见[三目的地首轮预热](../examples/corpus/cache-warmup-destinations.yaml)。
+
+准备事实新增总耗时、规划/服务预热/缓存预热/清理耗时和缓存准备结束至正式 Trial 启动间隔。
+缓存预热耗时包含请求与 Session 清理，随后 runtime/BlobStore 关闭单独计入清理；总耗时还包含
+正式 counter baseline，启动间隔还包含正式 runtime 初始化。失败与取消记录已消耗时间；未开始的阶段为未知。
+输入/输出 usage 仅累计服务回报的 `prompt_tokens`/`completion_tokens`，并保存各自的可观测请求数。
+覆盖分母为尝试请求数，缺失、取消或失败未回报的部分不补零；已知小计不当作完整总量。
+
+逐目的地 `covered_inputs/input_count` 表示至少成功完成一次的输入数，重复请求不会重复计覆盖。
+它仅验证客户端目的地发送结果；实际 rank 保持 `actual_route_verification: unverified`，
+驻留保持 `backend_verification: unverified`。metrics targets 的采集覆盖另行统计。即使各项发送均成功，
+内部转发、粘性路由、容量淘汰或外部流量仍可能使全 rank 热启动前提不成立；生产报告不输出全热通过。
 
 ## 同一样本的质量分数与延迟
 
@@ -146,6 +204,22 @@ uv run perf-benchmark experiment examples/serial-experiment.yaml
 不复制指标，不维护实验状态数据库。失败后再次执行会创建新目录和 Run，不覆盖旧结果。
 工具异常或准备失败立即停止；普通请求失败和 SLO 不达标保留为结果。没有 SQLite 的条目尚未生成
 可读取结果，不能被当作成功。跨部署使用不同 Run；同一部署的扫描和重复仍使用 Trial。
+
+冷暖串行实验复用同一个整数 prompt corpus、模型、负载和独立域服务预热。先运行关闭主动缓存预热
+的基线，再运行开启 `token_prefix` 的候选。使用目标模型的 tokenizer 生成 corpus，将两个 Run
+配置指向同一份产物和同一个实际 vLLM 端点。[生成配方](../examples/corpus/tokenid-tokenize-prompt.yaml) ·
+[冷暖串行实验](../examples/corpus/cache-warmup-experiment.yaml)
+
+```bash
+uv run perf-benchmark experiment examples/corpus/cache-warmup-experiment.yaml
+```
+
+比较条件 `cache_warmup_policy` 读取 Trial 实际准备事实，包含来源、初始范围、K、完成状态、
+重复次数、并发、请求上限、输出策略与声明的目的地。实际耗时与 usage 是结果证据，不作为策略相等条件。
+规范化目的地 URL 的稳定摘要 `routing_fingerprint` 也参与比较；保持名称和副本标签、仅更换地址仍是策略变化，结果中不保存原始地址。
+该示例只允许这项条件变化，并报告差异。允许变化不会消除后端隔离未知、数据来源未知或负载无效。
+混合策略或未完成的准备会使该条件保持未知。冷基线表示未在正式域主动预热，后端实际初始状态待验证。
+候选启用主动预热后，生成 manifest 的冷启动理论命中率不适用于该 Run。
 
 也可以独立比较两个结果：
 

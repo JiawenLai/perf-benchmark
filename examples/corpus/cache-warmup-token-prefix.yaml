@@ -1,0 +1,43 @@
+# Set model.path in tokenid-tokenize-prompt.yaml to the tokenizer used by the actual vLLM model.
+# From the repository root:
+#   uv run perf-benchmark dataset generate examples/corpus/tokenid-tokenize-prompt.yaml \
+#     --output examples/corpus/generated-tokenid-exact
+#   uv run perf-benchmark run examples/corpus/cache-warmup-token-prefix.yaml
+# Set the actual base_url, served model, data_files, and a fresh SQLite path.
+# The recipe creates four distinct prefixes of 1024 raw token IDs in 100 prompts of length 2048.
+# An existing compatible Parquet works too. Set K, max_requests, and session_count for that corpus.
+# Preparation targets the initial formal cycle. Completion does not certify cache hits or rank coverage.
+name: cache-warmup-token-prefix
+application:
+  preparation:
+    adapter: vllm
+    exclusive: true
+    warmup_requests: 1
+    timeout_seconds: 120
+    cache_warmup:
+      source: token_prefix
+      tokens: 1024
+      max_requests: 4
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: parquet, split: train, data_files: generated-tokenid-exact/data.parquet}
+  normalization: {plugin: tokenize-prompt}
+  selector: {plugin: all}
+  executor:
+    plugin: openai-completions
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: benchmark-model
+      stream: true
+      cache_isolation: salt
+      extra_body: {temperature: 0}
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 1
+      stop: {session_count: 100}
+      on_exhausted: error
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/cache-warmup-token-prefix.db}}
+  exporter: {}

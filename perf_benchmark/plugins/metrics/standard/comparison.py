@@ -12,6 +12,12 @@ _ATTEMPTED_ISOLATION = {
     "salt_attempted_backend_unverified": "salt",
     "first_turn_prefix_attempted_backend_unverified": "first_turn_prefix",
 }
+_CACHE_WARMUP_POLICY_FIELDS = (
+    "source", "status", "selected_sessions", "planned_requests",
+    "attempted_requests", "succeeded_requests", "prefix_tokens", "target_scope",
+    "input_count", "output_policy", "routing_mode", "repeats", "concurrency", "request_limit", "dispatch_order",
+    "routing_fingerprint",
+)
 
 
 def _send_if_unset(entry):
@@ -25,6 +31,20 @@ def _send_if_unset(entry):
     return entry
 
 
+def _cache_warmup_policy(warmups):
+    policies = [
+        {"status": "disabled"} if warmup is None else {
+            **{key: warmup.get(key) for key in _CACHE_WARMUP_POLICY_FIELDS},
+            "destinations": [{key: destination.get(key) for key in ("name", "replica", "planned_requests")}
+                             for destination in warmup.get("destinations", ())],
+        }
+        for warmup in warmups
+    ]
+    observed = (bool(policies) and policies[0]["status"] in {"completed", "disabled"}
+                and all(policy == policies[0] for policy in policies))
+    return {"status": "observed" if observed else "unknown", "value": policies}
+
+
 def comparison_conditions(evidence, trials, trial_id=None):
     """The condition catalog and values used by formal comparison."""
     side = dict(evidence.get("conditions", {}))
@@ -32,13 +52,16 @@ def comparison_conditions(evidence, trials, trial_id=None):
         side["run_conditions"] = {"status": "unknown", "value": None}
     side.setdefault("source_identity", {"status": "unknown", "value": None})
     selected_group = [t for t in trials if t["trial_id"] == trial_id] if trial_id else trials
-    preparations = [t.get("metadata", {}).get("preparation", {}) for t in selected_group]
+    preparations = [t.get("metadata", {}).get("preparation") or {} for t in selected_group]
+    cache_warmups = [preparation.get("cache_warmup") for preparation in preparations]
+    side["cache_warmup_policy"] = _cache_warmup_policy(cache_warmups)
     cache_states = [preparation.get("cache_state") for preparation in preparations]
     if any(state in _ATTEMPTED_ISOLATION for state in cache_states):
         side["cache_isolation"] = {
             "status": "observed" if all(state in _SENT_ISOLATION for state in cache_states) else "unknown",
             "value": sorted({_ATTEMPTED_ISOLATION[state] for state in cache_states if state in _ATTEMPTED_ISOLATION}),
         }
+    if any(state in _ATTEMPTED_ISOLATION for state in cache_states) or any(warmup is not None for warmup in cache_warmups):
         side["backend_cache_isolation"] = {"status": "unknown", "value": None}
     overrides = [t["parameters"].get("request_parameters", {}) for t in selected_group]
     side["effective_generation"] = {"status": "observed" if all(not set(row)-GENERATION_KEYS for row in overrides) else "unknown",
@@ -130,6 +153,6 @@ def compare(baseline, candidate, specification):
             "load_qualified": qualified, "repetitions": repetition_evidence,
             "conditions": rows, "metrics": metric_rows,
             "quality": [{"association": value.get("quality", {"status": "unverified"}),
-                         "effective_trial_statuses": [t.get("metadata", {}).get("preparation", {}).get("quality_status", "unverified")
+                         "effective_trial_statuses": [(t.get("metadata", {}).get("preparation") or {}).get("quality_status", "unverified")
                                                       for t in group]} for value, group in zip(evidence, trials)],
             "source_content": "已核实固定来源身份" if source_verified else "原始数据内容一致性未验证"}

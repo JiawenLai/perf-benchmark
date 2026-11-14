@@ -1,0 +1,54 @@
+# Configure real gateway, direct inference endpoints, served model and tokenizer.
+# Declared replicas are NOT proof of actual routing or KV residency.
+# Each endpoint must support /v1/models and the selected generation API.
+name: cache-warmup-destinations
+application:
+  preparation:
+    adapter: vllm
+    exclusive: true
+    warmup_requests: 1
+    timeout_seconds: 120
+    cache_warmup:
+      source: first_turns
+      sessions: 1
+      repeats: 1
+      concurrency: 3
+      request_limit: 3
+      destinations:
+        - {name: dp-0, base_url: 'http://127.0.0.1:8001', replica: 'worker-a:0'}
+        - {name: dp-1, base_url: 'http://127.0.0.1:8002', replica: 'worker-a:1'}
+        - {name: dp-2, base_url: 'http://127.0.0.1:8003', replica: 'worker-b:0'}
+  prefix_cache:
+    targets:
+      - {name: worker-a, url: 'http://127.0.0.1:9001/metrics'}
+      - {name: worker-b, url: 'http://127.0.0.1:9002/metrics'}
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: json, split: train, data_files: ../data/sharegpt.jsonl}
+  normalization:
+    plugin: sharegpt
+    settings:
+      tokenizer_path: ../../repository/tokenizer/qwen3-5
+      multi_turn: true
+      live_continuation: false
+  selector: {plugin: all}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: benchmark-model
+      stream: true
+      cache_isolation: salt
+      max_tokens: 32
+      extra_body: {temperature: 0}
+  scheduler:
+    plugin: session-closed-loop
+    settings:
+      max_active_sessions: 1
+      max_concurrency: 1
+      stop: {session_count: 1}
+      on_exhausted: error
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/cache-warmup-destinations.db}}
+  exporter: {}

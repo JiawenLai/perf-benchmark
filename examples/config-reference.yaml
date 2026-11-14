@@ -263,7 +263,7 @@ pipeline:
       cache_isolation: none           # none | salt | first_turn_prefix；默认 none，不主动隔离缓存。
       # salt：发送顶层 cache_salt；first_turn_prefix：在有效输入前缀插入文本 marker。
       # 普通回放每个 Trial/cycle 使用独立作用域；agentx-replay 的同一树共享，跨重放更换。
-      # application.preparation 要求 salt 或 first_turn_prefix；服务准备与正式阶段分域，结束后不清空缓存。
+      # 服务预热要求 salt 或 first_turn_prefix，使用独立域。cache_warmup 要求 salt，复用正式 cycle 0 的域。
       # 只记录已发送的机制，不证明后端缓存隔离；这些控制项不得放入 extra_body 或 Trial 参数。
       max_tokens: 256                  # 可选默认输出预算；Turn.requested_output_tokens 优先；两者皆无则请求失败。
       # system_prompt: "You are a terse assistant."  # 与 system_prompt_file 互斥；默认不注入。
@@ -689,14 +689,29 @@ pipeline:
 #   preparation:
 #     adapter: vllm                    # vllm | sglang；独占服务具体适配。
 #     exclusive: true
-#     warmup_requests: 2             # 从已选数据集按 Session/Turn 顺序执行恰好 2 个 Turn；正式仍从头运行。
+#     warmup_requests: 2             # 原服务预热请求数，默认 1；顺序发送已选 Turn，使用独立域。
 #     timeout_seconds: 60
-#   prefix_cache:                    # 可选。普通 Run 可直接启用，与 preparation 同用时在 warmup 后采基线。
+#     cache_warmup:                  # 可选，要求独占 vLLM 与 Executor cache_isolation: salt。
+#       source: first_turns          # 首个已选 Turn 保留完整输入、headers 和原输出预算。
+#       sessions: 8                 # 显式正整数。上限为已选 Session 数与 stop.session_count 的较小值。
+#       repeats: 1                  # 每个输入、每个目的地的发送次数；不保证 rank 覆盖。
+#       concurrency: 1              # 缓存准备的全局在途上限，1–32；正式负载仍由 Scheduler 管理。
+#       request_limit: 10000        # 输入数 × 目的地数 × repeats；超限在 HTTP 前拒绝。
+#       # destinations:             # 可选 1–32 项，省略使用正式共享入口；与 metrics targets 独立。
+#       #   - {name: dp-0, base_url: 'http://127.0.0.1:8001', replica: 'worker-a:0'}
+#       #   - {name: dp-1, base_url: 'http://127.0.0.1:8002', replica: 'worker-a:1'}
+#       # name/base_url/replica 分别唯一；replica 是声明，不是后端路由或驻留验证。
+#     # 精确前缀替代写法：cache_warmup: {source: token_prefix, tokens: 1024, max_requests: 4}
+#     # 仅普通单 Turn Completions 的纯整数 prompt，截取前 K 个 ID，K 必须小于原长度。
+#     # 禁用 per-record headers、截断或替换输入的参数，min_tokens 不能大于 1。
+#     # 按 ID 序列去重，超出 max_requests 时预检失败。两种模式均只针对正式初始 cycle 0。
+#     # 配置和输入预检早于 /v1/models。命中、驻留和各 rank 覆盖需服务侧验证。
+#   prefix_cache:                    # 可选。服务和主动缓存预热完成且 runtime 关闭后采正式基线。
 #     targets:                       # 名称和绝对 HTTP(S) URL 各自唯一。URL 省略凭据、查询参数、片段。
 #       - {name: prefill-0, url: 'http://127.0.0.1:8000/metrics'}
 #       - {name: prefill-1, url: 'http://127.0.0.1:8001/metrics'}
 #     timeout_seconds: 5             # 单个端点每次抓取的超时，默认 5 秒。
-#   # 本地缓存和 KV Connector 分别记录覆盖。全部端点的本地缓存可用时发布 Trial overall。
+#   # 本地缓存和 KV Connector 分别记录观测目标覆盖。全部端点的本地缓存可用时发布 Trial overall。
 #   quality:
 #     report: quality/report.json
 #     config: quality/eval-config.yaml

@@ -125,6 +125,8 @@ class OpenAIChatExecutor(HttpRequestPlugin):
         })
         settings["extra_body"] = {**settings["extra_body"], **parameters}
         settings["_trial_id"] = trial.id
+        if trial.preparation_base_url is not None:
+            settings["base_url"] = trial.preparation_base_url
         settings["system_prompt"] = self.resolved_system_prompt()
         return settings
 

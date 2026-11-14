@@ -11,11 +11,11 @@ from perf_benchmark import _native
 from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_number, positive_int, validate_extra_headers
-from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
+from perf_benchmark.pipeline.contracts.executor import AttemptInput, ExecutorTrial, TurnRequestFacts
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.runtime.http.request import (PreparedBody, HttpRequestPlugin, HttpRequestSpec,
-    execution_fingerprint, json_prefix_segments, merge_extra_body, tool_content_record,
+    cache_phase, execution_fingerprint, json_prefix_segments, merge_extra_body, tool_content_record,
     validate_api_keys, validate_cache_isolation, validate_extra_body)
 
 
@@ -73,7 +73,35 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
         _parameters(parameters)
         settings["extra_body"] = parameters
         settings["_trial_id"] = trial.id
+        if trial.preparation_base_url is not None:
+            settings["base_url"] = trial.preparation_base_url
         return settings
+
+    def build_cache_prefix(self, value: AttemptInput, trial: ExecutorTrial, token_count: int) -> bytes:
+        turn = value.turn
+        if turn.input_kind != "completion" or turn.context_mode != "snapshot":
+            raise ValueError("token_prefix cache warmup requires a completion snapshot")
+        if turn.extra_headers_payload_ref is not None:
+            raise ValueError("token_prefix cache warmup does not support per-record headers")
+        positive_int(token_count, "token_count")
+        parameters = self.settings_for_trial(trial)["extra_body"]
+        for key in ("truncate_prompt_tokens", "prompt_embeds", "suffix"):
+            if key in parameters:
+                raise ValueError(f"token_prefix cache warmup does not support {key}")
+        if positive_int(parameters.get("min_tokens", 0), "min_tokens", allow_zero=True) > 1:
+            raise ValueError("token_prefix cache warmup requires min_tokens <= 1")
+
+        with value.payloads.view(turn.request_payload_ref) as payload:
+            try:
+                document = orjson.loads(payload)
+            except orjson.JSONDecodeError:
+                document = None
+        prompt = document.get("prompt") if isinstance(document, dict) and len(document) == 1 else None
+        if not isinstance(prompt, list) or not prompt or any(type(token) is not int or token < 0 for token in prompt):
+            raise ValueError("token_prefix cache warmup requires a nonempty integer prompt array as the only field")
+        if token_count >= len(prompt):
+            raise ValueError("token_count must be less than the length of the prompt")
+        return orjson.dumps({"prompt": prompt[:token_count]})
 
     def build_request(self, value, settings):
         turn = value.turn
@@ -135,7 +163,7 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
                                   "salt_sent" if "cache_salt" in parameters else "disabled")
                 if marker and profile.text_chars is not None:
                     profile = replace(profile, text_chars=profile.text_chars + len(marker))
-                metadata = ({"cache_salt_applied": True, "cache_phase": "warmup" if value.session.metadata.get("warmup") else "formal",
+                metadata = ({"cache_salt_applied": True, "cache_phase": cache_phase(value),
                              "cache_cycle": value.session.metadata.get("cycle", 0)} if "cache_salt" in parameters else {})
                 if marker:
                     metadata["cache_marker_applied"] = True

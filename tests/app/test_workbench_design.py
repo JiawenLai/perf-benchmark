@@ -15,6 +15,10 @@ async def test_launch_preview_is_allowlisted_and_contains_no_credentials(tmp_pat
     configs = tmp_path / "configs"
     configs.mkdir()
     source = {
+        "application": {"preparation": {"cache_warmup": {
+            "source": "token_prefix", "tokens": 128, "max_requests": 50,
+            "sessions": 999, "unknown": "PRIVATE",
+        }}},
         "pipeline": {
             "executor": {"plugin": "openai-chat", "settings": {
                 "model": "fixture-model", "base_url": "https://user:password@host/v1?token=PRIVATE",
@@ -38,9 +42,31 @@ async def test_launch_preview_is_allowlisted_and_contains_no_credentials(tmp_pat
         assert values["model"] == "fixture-model" and values["protocol"] == "openai-chat"
         assert values["dataset"] == "json" and values["max_concurrency"] == 4
         assert values["session_count"] == 8 and values["ramp_up_s"] == 0
+        assert {key: value for key, value in values.items() if key.startswith("cache_warmup_")} == {
+            "cache_warmup_source": "token_prefix", "cache_warmup_tokens": 128, "cache_warmup_max_requests": 50,
+        }
         assert "PRIVATE" not in json.dumps(data) and "password" not in json.dumps(data)
         assert (await (await client.get("/api/control/jobs")).json())["jobs"] == []
     assert path.read_bytes() == original
+
+
+def test_launch_preview_only_displays_safe_warmup_scalars(tmp_path):
+    from perf_benchmark.app.control_config import config_summary
+
+    path = tmp_path / "preview.yaml"
+
+    def preview(cache_warmup):
+        path.write_text(yaml.safe_dump({"pipeline": {}, "application": {"preparation": {"cache_warmup": cache_warmup}}}))
+        return {row["field"]: row["value"] for row in config_summary(path)["items"]
+                if row["field"].startswith("cache_warmup_")}
+
+    assert preview({"source": "first_turns", "sessions": 6}) == {
+        "cache_warmup_source": "first_turns", "cache_warmup_sessions": 6,
+    }
+    assert preview({"source": "unrecognized secret", "sessions": 3}) == {}
+    assert preview({"source": "first_turns", "sessions": "arbitrary string"}) == {"cache_warmup_source": "first_turns"}
+    assert preview({"source": "first_turns", "sessions": 10**400}) == {"cache_warmup_source": "first_turns"}
+    assert preview(["PRIVATE"]) == {}
 
 
 @pytest.mark.parametrize("contents", ["pipeline: [sk-PRIVATE123456", "pipeline: 8", "[]", "!!python/object:PRIVATE {}"])
@@ -101,7 +127,9 @@ async def test_comparison_options_use_the_selected_identity_and_statistic_metada
         assert body["items"] == [{"metric": "ttft", "statistic": "p99", "unit": "s", "availability": "unavailable", "reason": "non_streaming_response"}]
         assert calls == [("run", "trial", "t1", "hold")]
         assert [row["window"] for row in body["windows"]] == ["overall", "hold"]
-        assert {row["name"] for row in body["conditions"]} == {"model", "source_identity", "effective_generation", "effective_load"}
+        assert {row["name"] for row in body["conditions"]} == {
+            "model", "source_identity", "effective_generation", "effective_load", "cache_warmup_policy",
+        }
         assert "PRIVATE" not in json.dumps(body) and "123" not in json.dumps(body)
         assert (await client.get("/api/runs/run/comparison-options?trial=other")).status == 404
         assert (await client.get("/api/runs/run/comparison-options?raw=1")).status == 400

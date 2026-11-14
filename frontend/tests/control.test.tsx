@@ -11,6 +11,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter } from "react-router-dom";
 import Control from "../src/pages/Control";
+import ControlPreview from "../src/ControlPreview";
 import type { Settings } from "../src/api";
 import { notify } from "../src/operation-feedback";
 
@@ -35,6 +36,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
   window.location.hash = "";
   vi.clearAllMocks();
+});
+
+it("labels cache warmup settings in the launch preview", () => {
+  render(
+    <ControlPreview
+      summary={{
+        config: "run.yaml",
+        items: [
+          { field: "cache_warmup_source", value: "token_prefix" },
+          { field: "cache_warmup_tokens", value: 128 },
+          { field: "cache_warmup_max_requests", value: 50 },
+          { field: "cache_warmup_repeats", value: 2 },
+          { field: "cache_warmup_concurrency", value: 3 },
+          { field: "cache_warmup_request_limit", value: 100 },
+          { field: "cache_warmup_destinations", value: 2 },
+          {
+            field: "cache_warmup_routing_mode",
+            value: "explicit_destinations",
+          },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText("缓存预热来源")).toBeVisible();
+  expect(screen.getByText("精确 token 前缀")).toBeVisible();
+  expect(screen.getByText("预热前缀 token 数")).toBeVisible();
+  expect(screen.getByText("不同前缀请求上限")).toBeVisible();
+  expect(screen.getByText("预热总请求上限")).toBeVisible();
+  expect(screen.getByText("每输入重复次数")).toBeVisible();
+  expect(screen.getByText("预热并发上限")).toBeVisible();
+  expect(screen.getByText("推理目的地数量")).toBeVisible();
+  expect(screen.getByText("指定推理目的地")).toBeVisible();
 });
 
 function renderControl(

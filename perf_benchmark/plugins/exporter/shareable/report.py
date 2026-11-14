@@ -11,6 +11,7 @@ import html
 import math
 from dataclasses import dataclass
 
+from perf_benchmark.app.results.projections import cache_warmup_summary
 from perf_benchmark.plugins.exporter.shareable.redact import redact_text
 
 TEMPLATE_ID = "shareable-v1"
@@ -221,6 +222,8 @@ def _conditions_section(evidence, views) -> Section:
         rows.append((f"{prefix}Concurrency", view["concurrency_status"], view["concurrency"]))
         rows.append((f"{prefix}Duration", view["duration_status"], view["duration"]))
         rows.append((f"{prefix}Warmup", view["warmup_status"], view["warmup"]))
+        if view["cache_warmup"]:
+            rows.append((f"{prefix}Cache warmup", "observed", view["cache_warmup"]))
     redacted = tuple(tuple(redact_text(cell) for cell in row) for row in rows)
     return Section(
         "Experiment conditions",
@@ -277,6 +280,7 @@ def _trial_view(results, run_id, trial, evidence) -> dict:
         "duration_status": duration_status,
         "warmup": warmup,
         "warmup_status": warmup_status,
+        "cache_warmup": cache_warmup_summary(trial.get("metadata") or {}),
         "metadata_recipe": _metadata_recipe(trial),
     }
 
@@ -539,7 +543,7 @@ def _warmup(trial, evidence) -> tuple[str, str]:
     conditions = evidence.get("conditions") if isinstance(evidence, dict) else {}
     if isinstance(conditions, dict):
         for key in sorted(conditions):
-            if "warmup" not in key or not isinstance(conditions[key], dict):
+            if key == "cache_warmup_policy" or "warmup" not in key or not isinstance(conditions[key], dict):
                 continue
             value = conditions[key].get("value")
             if value is None:

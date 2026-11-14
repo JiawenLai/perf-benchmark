@@ -1,0 +1,19 @@
+# Follow the data generation and model/endpoint instructions in cache-warmup-token-prefix.yaml.
+# Keep both Run configurations on the same corpus, vLLM deployment and load settings.
+# From the repository root: uv run perf-benchmark experiment examples/corpus/cache-warmup-experiment.yaml
+# The manifest's cold-start theoretical rate no longer applies to the active warmup candidate.
+# The comparison reports formal metric differences. The token hit rate requires complete server usage.
+# Backend isolation remains unverified.
+output: results/cache-warmup-experiment
+runs:
+  - name: cold
+    config: cache-warmup-cold.yaml
+  - name: warm
+    config: cache-warmup-token-prefix.yaml
+comparisons:
+  - baseline: cold
+    candidate: warm
+    allowed_changes: [cache_warmup_policy]
+    metrics:
+      - {metric: ttft, statistic: p99, direction: lower}
+      - {metric: token_cache_token_hit_rate, statistic: value, direction: higher}

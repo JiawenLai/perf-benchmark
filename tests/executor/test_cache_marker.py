@@ -151,10 +151,12 @@ class _Request:
     profile: RequestProfile
 
 
-async def _prepare(plugin, payloads, session, *, turn=None, trial_id="trial", history=None, attempt=1):
+async def _prepare(plugin, payloads, session, *, turn=None, trial_id="trial", history=None, attempt=1,
+                   cache_domain="formal"):
     current = session.turns[-1] if turn is None else turn
     value = AttemptInput.capture(
         session, current, {} if history is None else history, attempt=attempt, payloads=payloads,
+        cache_domain=cache_domain,
     )
     settings = plugin.settings_for_trial(ExecutorTrial(trial_id))
     spec = plugin.build_request(value, settings)
@@ -253,12 +255,11 @@ async def test_marker_identity_is_per_executor_trial_and_graph_play(payloads, ki
     plugin = _plugin(kind)
 
     async def marker(*, executor=plugin, graph="graph", trial="trial", session_id="root",
-                     plan=AttemptPlan(), service_warmup=False, cycle=0):
-        # AgentX phase belongs to AttemptPlan. Preparation sees its output budget;
-        # Session.metadata.warmup identifies the separate service preparation run.
+                     plan=AttemptPlan(), cache_domain="formal", warmup_metadata=False, cycle=0):
+        # AgentX phase belongs to AttemptPlan. The Executor only sees its output budget.
         turn.requested_output_tokens = 2 if plan.output_tokens is None else plan.output_tokens
-        session = _session([turn], session_id=session_id, graph_id=graph, warmup=service_warmup, cycle=cycle)
-        sent = await _prepare(executor, payloads, session, trial_id=trial)
+        session = _session([turn], session_id=session_id, graph_id=graph, warmup=warmup_metadata, cycle=cycle)
+        sent = await _prepare(executor, payloads, session, trial_id=trial, cache_domain=cache_domain)
         assert sent.encoded.count(b"[rid:") == 1
         return _prefix(_at(sent.payload, path))
 
@@ -268,8 +269,8 @@ async def test_marker_identity_is_per_executor_trial_and_graph_play(payloads, ki
     other_graph = await marker(graph="other-graph")
     other_trial = await marker(trial="other-trial")
     other_executor = await marker(executor=_plugin(kind))
-    service_warmup = await marker(service_warmup=True)
-    assert warmup == profiling == child
+    service_warmup = await marker(cache_domain="service_warmup")
+    assert warmup == profiling == child == await marker(warmup_metadata=True)
     assert len({profiling, other_graph, other_trial, other_executor, service_warmup}) == 5
 
 

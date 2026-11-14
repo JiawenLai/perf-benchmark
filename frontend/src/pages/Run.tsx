@@ -42,7 +42,9 @@ import RunScene from "../RunScene";
 import RunSwitcher from "../RunSwitcher";
 import RunStages from "../RunStages";
 import ResultSummary from "../ResultSummary";
-import PrefixCacheEvidence from "../PrefixCacheEvidence";
+import PrefixCacheEvidence, {
+  CacheWarmupEvidence,
+} from "../PrefixCacheEvidence";
 import MetricExplorer from "../MetricExplorer";
 import ResultMetrics, { RESULT_METRIC_GROUPS } from "../ResultMetrics";
 import "../results.css";
@@ -121,11 +123,18 @@ function Extra({
       ) : (
         <>
           {operation === "evidence" && (
-            <PrefixCacheEvidence
-              trials={result.data.trials}
-              selectedTrial={trial}
-              scopeLabels={scopeLabels}
-            />
+            <>
+              <CacheWarmupEvidence
+                trials={result.data.trials}
+                selectedTrial={trial}
+                scopeLabels={scopeLabels}
+              />
+              <PrefixCacheEvidence
+                trials={result.data.trials}
+                selectedTrial={trial}
+                scopeLabels={scopeLabels}
+              />
+            </>
           )}
           <Json value={result.data} />
         </>

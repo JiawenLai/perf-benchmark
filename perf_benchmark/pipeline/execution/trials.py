@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import json
 from types import MappingProxyType
+from time import perf_counter_ns
 
 from perf_benchmark.core.lifecycle import (METRICS_CALCULATED, TRIAL_BEFORE_START, TRIAL_COMPLETED,
     TRIAL_STARTED,)
@@ -141,6 +142,10 @@ class TrialController:
                     ready = await engine.open()
                     if ready:
                         engine.open_ready_window(plan.resources.ready_capacity)
+                        preparation = trial.metadata.get("preparation")
+                        cache = preparation.get("cache_warmup") if isinstance(preparation, dict) else None
+                        if isinstance(cache, dict) and cache.get("completed_ns") is not None:
+                            cache["formal_start_delay_ms"] = (perf_counter_ns() - cache["completed_ns"]) / 1e6
                         trial.start()
                         await self.sink.write_trial(trial)
                         await emit(TRIAL_STARTED, data={"name": trial.name,

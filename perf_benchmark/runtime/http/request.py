@@ -94,6 +94,10 @@ def validate_cache_isolation(settings: dict, *, prefix: bool = True) -> None:
         raise ValueError("first_turn_prefix requires a text completion, chat or Responses executor")
 
 
+def cache_phase(value: AttemptInput) -> str:
+    return "warmup" if value.cache_domain == "service_warmup" else "formal"
+
+
 def json_prefix_segments(payload: memoryview, offset: int | None, marker: str):
     """Splice a JSON-escaped prefix at a protocol-validated string offset."""
     if offset is None:
@@ -204,7 +208,7 @@ class HttpRequestPlugin(ExecutorPlugin):
         return f"[rid:{self._cache_identity(value, settings).hex()[:12]}]\n\n"
 
     def _cache_identity(self, value: AttemptInput, settings: Mapping[str, object]) -> bytes:
-        phase = "warmup" if value.session.metadata.get("warmup") is True else "formal"
+        phase = cache_phase(value)
         cycle = value.session.metadata.get("cycle", 0) if phase == "formal" else 0
         scope = value.session.metadata.get("replay_graph_id", cycle)
         identity = f"{settings['_trial_id']}:{phase}:{scope}".encode()

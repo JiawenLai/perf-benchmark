@@ -12,6 +12,7 @@ from markupsafe import Markup
 from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.app.pareto import pareto_chart
 from perf_benchmark.app.sweep_capacity import format_rate, sweep_capacity
+from perf_benchmark.app.results.projections import cache_warmup_summary
 
 from perf_benchmark.pipeline.contracts import (
     GroupedMetricRecord,
@@ -219,20 +220,24 @@ def render_report(run_id, results, path, grafana_url=""):
                     "target_pressure": target, "actual_pressure": observations.get("actual_pressure"),
                     "scheduling": trial.get("scheduling") or {}, "repetition": trial.get("repetition"),
                     "preparation": trial["metadata"].get("preparation"),
+                    "cache_warmup_summary": cache_warmup_summary(trial["metadata"], chinese=True),
                     "graph_coverage": (trial.get("scheduling") or {}).get("graph_coverage", [])})
             evidence_template = environment.from_string(
                 '<section><h2>实验条件、质量与图覆盖</h2><p>{{ source_content }}</p>'
                 '<h3>实验条件</h3><pre style="white-space:pre-wrap">{{ evidence }}</pre>'
                 '<h3>Trial 资格与压力</h3><table><tr><th>Trial</th><th>执行</th><th>负载资格</th>'
-                '<th>目标</th><th>实际</th><th>offered / admitted / completed</th><th>原因</th></tr>'
+                '<th>目标</th><th>实际</th><th>offered / admitted / completed</th><th>原因</th>'
+                '{% if has_cache_warmup %}<th>缓存预热</th>{% endif %}</tr>'
                 '{% for row in trial_rows %}<tr><td>{{ row.id }}</td><td>{{ row.execution_status }}</td>'
                 '<td>{{ row.validity.status or "未核实" }}</td><td>{{ row.target_pressure }}</td>'
                 '<td>{{ row.actual_pressure }}</td><td>{{ row.scheduling.offered_attempts }} / '
                 '{{ row.scheduling.admitted_attempts }} / {{ row.scheduling.completed_attempts }}</td>'
-                '<td>{{ row.validity.reasons }}</td></tr>{% endfor %}</table>'
+                '<td>{{ row.validity.reasons }}</td>{% if has_cache_warmup %}'
+                '<td>{{ row.cache_warmup_summary or "—" }}</td>{% endif %}</tr>{% endfor %}</table>'
                 '<h3>完整 Trial 证据</h3><pre style="white-space:pre-wrap">{{ trials }}</pre></section>')
             stream.write(evidence_template.render(source_content=evidence.get("source_content", "原始数据内容一致性未验证"),
                                                  evidence=orjson.dumps(evidence, option=orjson.OPT_INDENT_2).decode(),
+                                                 has_cache_warmup=any(row["cache_warmup_summary"] for row in trial_evidence),
                                                  trial_rows=trial_evidence,
                                                  trials=orjson.dumps(trial_evidence, option=orjson.OPT_INDENT_2).decode()))
             batch = []

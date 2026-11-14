@@ -10,7 +10,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping, Callable, Awaitable
 from dataclasses import dataclass, field, fields
 from types import MappingProxyType
-from typing import Protocol
+from typing import Literal, Protocol
+from urllib.parse import urlsplit
 
 from perf_benchmark.core.models import (ContextMode, InputKind, JsonValue, RequestMeasurements,
     Session, Turn, freeze_snapshot,)
@@ -58,10 +59,26 @@ class ExecutorTrial:
     id: str
     request_parameters: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
     metadata: Mapping[str, JsonValue] = field(default_factory=lambda: MappingProxyType({}))
+    preparation_base_url: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not self.id:
             raise ValueError("ExecutorTrial.id must not be empty")
+        if self.preparation_base_url is not None:
+            value = self.preparation_base_url
+            error = "preparation_base_url must be an absolute HTTP(S) URL without credentials, query or fragment"
+            if (not isinstance(value, str) or not value or "\\" in value or "?" in value or "#" in value
+                    or any(character.isspace() or not character.isprintable() for character in value)):
+                raise ValueError(error)
+            try:
+                url = urlsplit(value)
+                valid = (url.scheme in {"http", "https"} and bool(url.hostname)
+                         and url.username is None and url.password is None
+                         and url.port != 0 and not url.netloc.endswith(":"))
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError(error) from None
         object.__setattr__(self, "request_parameters", freeze_snapshot(self.request_parameters))
         object.__setattr__(self, "metadata", freeze_snapshot(self.metadata))
 
@@ -109,10 +126,16 @@ class AttemptInput:
     is_final_turn: bool
     payloads: PayloadReader = field(repr=False, compare=False)
     trace_context: TraceContext | None = None
+    cache_domain: Literal["formal", "service_warmup"] = "formal"
+
+    def __post_init__(self) -> None:
+        if self.cache_domain not in ("formal", "service_warmup"):
+            raise ValueError("cache_domain must be formal or service_warmup")
 
     @classmethod
     def capture(cls, session: Session, turn: Turn, live_history: Mapping[str, Continuation], *,
         attempt: int, payloads: PayloadReader, trace_context: TraceContext | None = None,
+        cache_domain: Literal["formal", "service_warmup"] = "formal",
     ) -> "AttemptInput":
         positive_int(attempt, "attempt")
         try:
@@ -125,7 +148,7 @@ class AttemptInput:
             previous_turns=tuple(ExecutorTurn.capture(item) for item in session.turns[:index]),
             live_history=MappingProxyType(history), attempt=attempt,
             is_final_turn=index == len(session.turns) - 1, payloads=payloads,
-            trace_context=trace_context,)
+            trace_context=trace_context, cache_domain=cache_domain)
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +226,10 @@ class ExecutorPlugin(ABC):
 
     def validate_observation(self) -> None:
         """Validate managed tracing before any requests are admitted."""
+
+    def build_cache_prefix(self, value: AttemptInput, trial: ExecutorTrial, token_count: int) -> bytes:
+        """Build a standalone token-prefix payload during preparation."""
+        raise ValueError("token_prefix cache warmup is unsupported by this Executor")
 
     @abstractmethod
     async def create_runtime(self, trial: ExecutorTrial, ctx: ExecutorContext

@@ -9,6 +9,8 @@ import pytest
 from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan, ExecutorTrial
 from perf_benchmark.pipeline.coordinator import Coordinator
+from perf_benchmark.pipeline.preparation.payloads import BlobStore
+from perf_benchmark.plugins.executor import openai_chat
 from perf_benchmark.plugins.executor.openai_completions import OpenAICompletionsExecutor, validate
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 from perf_benchmark.runtime.attempt import AttemptSignal
@@ -128,6 +130,110 @@ async def test_first_turn_prefix_rejects_integer_prompt_without_stringifying(tri
         assert str(sentinel) not in repr(failure.value)
     finally:
         ctx.payloads.close()
+
+
+@pytest.fixture
+def cache_prefix_input():
+    stores = []
+
+    def capture(payload, *, with_headers=False, input_kind="completion", context_mode="snapshot"):
+        store = BlobStore()
+        stores.append(store)
+        turn = Turn(store.append(payload), id="turn", input_kind=input_kind, context_mode=context_mode,
+                    requested_output_tokens=8,
+                    extra_headers_payload_ref=store.append(b'{"X-Test":"record"}') if with_headers else None)
+        session = Session(id="session", turns=[turn])
+        session.link()
+        store.seal()
+        return AttemptInput.capture(session, turn, {}, attempt=1, payloads=store)
+
+    yield capture
+    for store in stores:
+        store.close()
+
+
+def _cache_prefix_plugin(**extra_body):
+    return OpenAICompletionsExecutor(validate({
+        "base_url": "http://127.0.0.1:1", "model": "target", "cache_isolation": "salt", "extra_body": extra_body,
+    }))
+
+
+def test_cache_prefix_returns_original_token_ids_in_order(cache_prefix_input):
+    payload = b'{"prompt":[10,11,0,11,21]}'
+    value = cache_prefix_input(payload)
+    plugin = _cache_prefix_plugin(temperature=0, min_tokens=5)
+    trial = ExecutorTrial("trial", {"min_tokens": 1})
+
+    assert json.loads(plugin.build_cache_prefix(value, trial, 4)) == {"prompt": [10, 11, 0, 11]}
+    assert value.turn.requested_output_tokens == 8
+    assert plugin.settings["extra_body"]["min_tokens"] == 5
+    assert trial.request_parameters["min_tokens"] == 1
+    with value.payloads.view(value.turn.request_payload_ref) as original:
+        assert bytes(original) == payload
+
+
+@pytest.mark.parametrize("token_count", [0, -1, 3, 4, True, 2.0])
+def test_cache_prefix_rejects_counts_outside_strict_prefix(cache_prefix_input, token_count):
+    value = cache_prefix_input(b'{"prompt":[10,11,12]}')
+    with pytest.raises(ValueError, match="token_count"):
+        _cache_prefix_plugin().build_cache_prefix(value, ExecutorTrial("trial"), token_count)
+
+
+@pytest.mark.parametrize("payload", [
+    b"null", b"{", b'{"input":[10,11]}', b'{"prompt":"sensitive"}', b'{"prompt":[]}',
+    b'{"prompt":[10,11],"suffix":"sensitive"}', b'{"prompt":[[10,11],[12,13]]}',
+    b'{"prompt":[10,11,-1]}', b'{"prompt":[10,true,12]}', b'{"prompt":[10,1.0,12]}',
+    b'{"prompt":[10,11,"sensitive"]}',
+])
+def test_cache_prefix_rejects_payloads_other_than_one_integer_array(cache_prefix_input, payload):
+    value = cache_prefix_input(payload)
+    with pytest.raises(ValueError, match="integer.*prompt") as failure:
+        _cache_prefix_plugin().build_cache_prefix(value, ExecutorTrial("trial"), 1)
+    assert "sensitive" not in str(failure.value)
+
+
+def test_cache_prefix_rejects_per_record_headers(cache_prefix_input):
+    value = cache_prefix_input(b'{"prompt":[10,11,12]}', with_headers=True)
+    with pytest.raises(ValueError, match="per-record headers"):
+        _cache_prefix_plugin().build_cache_prefix(value, ExecutorTrial("trial"), 1)
+
+
+@pytest.mark.parametrize("input_kind,context_mode", [("chat", "snapshot"), ("completion", "recorded")])
+def test_cache_prefix_requires_completion_snapshot(cache_prefix_input, input_kind, context_mode):
+    value = cache_prefix_input(b'{"prompt":[10,11,12]}', input_kind=input_kind, context_mode=context_mode)
+    with pytest.raises(ValueError, match="completion snapshot"):
+        _cache_prefix_plugin().build_cache_prefix(value, ExecutorTrial("trial"), 1)
+
+
+@pytest.mark.parametrize("from_trial", [False, True])
+@pytest.mark.parametrize("key,value", [
+    ("truncate_prompt_tokens", 8), ("prompt_embeds", "sensitive"), ("suffix", "sensitive"),
+    ("min_tokens", 2), ("min_tokens", "2"), ("min_tokens", True),
+])
+def test_cache_prefix_rejects_conflicting_effective_parameters(cache_prefix_input, from_trial, key, value):
+    parameters = {key: value}
+    plugin = _cache_prefix_plugin(**({} if from_trial else parameters))
+    trial = ExecutorTrial("trial", parameters if from_trial else {})
+    attempt = cache_prefix_input(b'{"prompt":[10,11,12]}')
+    with pytest.raises(ValueError, match=key) as failure:
+        plugin.build_cache_prefix(attempt, trial, 1)
+    assert "sensitive" not in str(failure.value)
+
+
+def test_cache_prefix_uses_normal_completions_parameter_validation(cache_prefix_input):
+    value = cache_prefix_input(b'{"prompt":[10,11,12]}')
+    trial = ExecutorTrial("trial", {"n": 2})
+    with pytest.raises(ValueError, match="n=best_of=1"):
+        _cache_prefix_plugin().build_cache_prefix(value, trial, 1)
+
+
+def test_cache_prefix_unsupported_by_default(cache_prefix_input):
+    plugin = openai_chat.OpenAIChatExecutor(openai_chat.validate({
+        "base_url": "http://127.0.0.1:1", "model": "target",
+    }))
+    value = cache_prefix_input(b'{"messages":[{"role":"user","content":"q"}]}', input_kind="chat")
+    with pytest.raises(ValueError, match="token_prefix"):
+        plugin.build_cache_prefix(value, ExecutorTrial("trial"), 1)
 
 
 @pytest.mark.parametrize('include_done', [True, False])

@@ -799,7 +799,8 @@ async def test_live_process_after_kill_deadline_keeps_spool_owned(tmp_path, monk
         # The short deadline injects the shutdown failure, not teardown failure.
         monkeypatch.setattr(module, '_SHUTDOWN_TIMEOUT_SECONDS', shutdown_timeout)
         terminate()
-        await asyncio.to_thread(runtime._process.join, shutdown_timeout)
+        # The receiver owns late process reaping; concurrent joins can race in waitpid.
         await until(lambda: not runtime._sender.is_alive() and not runtime._receiver.is_alive())
+        await asyncio.to_thread(runtime._process.join, shutdown_timeout)
     assert not runtime._process.is_alive()
     assert runtime._owner is None

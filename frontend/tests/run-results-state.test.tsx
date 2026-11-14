@@ -587,6 +587,7 @@ describe("Run result loading and navigation", () => {
     });
     expect(region).toHaveTextContent("trial-1");
     expect(region).not.toHaveTextContent("trial-2");
+    expect(region).toHaveTextContent("观测目标覆盖");
     expect(region).toHaveTextContent(/本地.*2\/2/);
     expect(region).toHaveTextContent(/KV Connector.*1\/2/);
     const table = within(region).getByRole("table");
@@ -610,6 +611,72 @@ describe("Run result loading and navigation", () => {
     ).toHaveTextContent("查询 token 增量为 0，命中率无定义");
   });
 
+  it("shows completed and failed cache warmups without requiring counter observations", async () => {
+    const completed = {
+      source: "token_prefix",
+      status: "completed",
+      selected_sessions: 8,
+      planned_requests: 2,
+      attempted_requests: 2,
+      succeeded_requests: 2,
+      prefix_tokens: 128,
+      target_scope: "initial_cycle_0",
+      backend_verification: "unverified",
+    };
+    backend({
+      evidence: () =>
+        reply({
+          trials: [
+            { trial_id: "trial-1", preparation: { cache_warmup: completed } },
+            {
+              trial_id: "trial-2",
+              preparation: {
+                cache_warmup: {
+                  ...completed,
+                  source: "first_turns",
+                  status: "failed",
+                  succeeded_requests: 1,
+                  prefix_tokens: null,
+                },
+              },
+            },
+            {
+              trial_id: "trial-3",
+              preparation: {
+                cache_warmup: {
+                  ...completed,
+                  status: "not_started",
+                  selected_sessions: null,
+                  planned_requests: null,
+                  attempted_requests: 0,
+                  succeeded_requests: 0,
+                },
+              },
+            },
+          ],
+        }),
+    });
+    page("/runs/run/results?result_view=details");
+    const details = (
+      await screen.findByText("查看测试条件与结果可信度")
+    ).closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+
+    const region = await screen.findByRole("region", { name: "缓存预热" });
+    expect(region).toHaveTextContent("初始轮次（cycle 0）");
+    expect(region).toHaveTextContent("后端未验证");
+    expect(region).toHaveTextContent("冷启动理论命中率不适用");
+    expect(region).toHaveTextContent(/精确 token 前缀.*已完成.*128/);
+    expect(region).toHaveTextContent(
+      /会话首轮.*失败.*成功 1 \/ 尝试 2 \/ 计划 2/,
+    );
+    expect(region).toHaveTextContent(/未开始.*成功 0 \/ 尝试 0 \/ 计划 未知/);
+    expect(
+      screen.queryByRole("region", { name: "vLLM 前缀缓存观测" }),
+    ).toBeNull();
+  });
+
   it("keeps legacy evidence readable when prefix cache diagnostics were not recorded", async () => {
     backend({
       evidence: () =>
@@ -628,5 +695,6 @@ describe("Run result loading and navigation", () => {
     expect(
       screen.queryByRole("region", { name: "vLLM 前缀缓存观测" }),
     ).toBeNull();
+    expect(screen.queryByRole("region", { name: "缓存预热" })).toBeNull();
   });
 });

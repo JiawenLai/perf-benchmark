@@ -178,6 +178,8 @@ async def test_golden_sample_renders_markdown_and_html(tmp_path, stage_context):
             assert planted not in slo
         assert slo.count("PENDING") >= 16
         assert "TBD" in slo
+
+
         for secret in (
             "sk-testkey-ABCDEFGH12345678",
             "sk-param-SHOULDNOTAPPEAR1234",
@@ -201,6 +203,23 @@ async def test_golden_sample_renders_markdown_and_html(tmp_path, stage_context):
     assert "<script" not in html
     assert "application/json" not in html
     assert "result-page" not in html
+
+
+async def test_shareable_summarizes_cache_warmup_from_trial_metadata(tmp_path, stage_context):
+    reader = GoldenReader()
+    reader.payload["trials"][0]["metadata"] = {"preparation": {"cache_warmup": {
+        "source": "token_prefix", "status": "failed", "target_scope": "initial_cycle_0",
+        "selected_sessions": 8, "planned_requests": 2, "attempted_requests": 2,
+        "succeeded_requests": 1, "prefix_tokens": 128, "backend_verification": "unverified",
+        "failure_reason": "PRIVATE unstructured details", "request_headers": "PRIVATE headers",
+    }}}
+    _, _, markdown, html, _, _ = await _export(tmp_path, stage_context, reader)
+    for report in (markdown, html):
+        for value in ("Cache warmup", "token_prefix", "failed", "initial_cycle_0", "8 selected sessions",
+                      "1 succeeded / 2 attempted / 2 planned", "128 prefix tokens", "backend unverified",
+                      "cold-start theoretical hit rate does not apply"):
+            assert value in report
+        assert "PRIVATE" not in report
 
 
 async def test_goodput_row_is_omitted_when_the_metric_is_absent(tmp_path, stage_context):

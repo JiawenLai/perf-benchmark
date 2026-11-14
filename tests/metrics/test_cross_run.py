@@ -6,9 +6,10 @@ from perf_benchmark.plugins.metrics.standard.comparison import compare
 
 
 class Reader:
-    def __init__(self, value, *, identity='r', valid=True, cache_states=()):
+    def __init__(self, value, *, identity='r', valid=True, cache_states=(), cache_warmups=()):
         self.value, self.identity, self.valid = value, identity, valid
         self.cache_states = cache_states
+        self.cache_warmups = cache_warmups
         self.conditions: dict = {'model': {'status': 'observed', 'value': 'model'},
             'cache': {'status': 'declared', 'value': 'reset'},
             'source_identity': {'status': 'observed', 'value': {'revision': 'a' * 40}}}
@@ -17,8 +18,11 @@ class Reader:
     def trials(self, *args):
         trial = {'trial_id': 't', 'status': 'succeeded', 'validity': {'execution_status': 'succeeded', 'status': 'pass' if self.valid else 'indeterminate'},
                  'parameters': {'request_parameters': {}}, 'load_profile': {'target_concurrency': 1}}
-        return tuple({**trial, 'trial_id': f't-{index}', 'metadata': {'preparation': {'cache_state': state}}}
-                     for index, state in enumerate(self.cache_states)) if self.cache_states else (trial,)
+        if not self.cache_warmups:
+            return tuple({**trial, 'trial_id': f't-{index}', 'metadata': {'preparation': {'cache_state': state}}}
+                         for index, state in enumerate(self.cache_states)) if self.cache_states else (trial,)
+        return tuple({**trial, 'trial_id': f't-{index}', 'metadata': {'preparation': {'cache_warmup': warmup}}}
+                     for index, warmup in enumerate(self.cache_warmups))
     def metric_points(self, *args, **kwargs):
         return {'e2e': {'unit': 's', 'statistics': {'p99': self.value}, 'availability': 'available'}}
 
@@ -119,3 +123,105 @@ def test_partial_preparation_does_not_claim_every_selected_trial_sent_isolation(
     assert conditions['cache_isolation']['baseline']['status'] == 'unknown'
     assert conditions['backend_cache_isolation']['verified'] is False
     assert result['directly_comparable'] is False
+
+
+def _cache_warmup(**updates):
+    return {**{'source': 'token_prefix', 'status': 'completed', 'selected_sessions': 8,
+               'planned_requests': 2, 'attempted_requests': 2, 'succeeded_requests': 2,
+               'prefix_tokens': 256, 'target_scope': 'initial_cycle_0',
+               'input_count': 2, 'output_policy': 'one_token', 'routing_mode': 'shared_endpoint',
+               'repeats': 1, 'concurrency': 1, 'request_limit': 10000,
+               'dispatch_order': 'repeat_input_destination', 'destinations': [],
+               'input_evidence': 'raw_token_prefix_preserved', 'backend_verification': 'unverified',
+               'failure_reason': None}, **updates}
+
+
+def test_cache_warmup_change_requires_permission_and_backend_remains_unknown():
+    baseline, candidate = Reader(1), Reader(2, cache_warmups=(_cache_warmup(),))
+    candidate.conditions['cache_warmup_policy'] = {'status': 'declared', 'value': 'ignored'}
+    spec = {'metrics': [{'metric': 'e2e', 'max_regression_ratio': .1}]}
+    result = compare(baseline, candidate, spec)
+    policy = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
+    assert policy['changed'] and not policy['allowed_change']
+    assert policy['baseline'] == {'status': 'observed', 'value': [{'status': 'disabled'}]}
+    assert policy['candidate'] == {'status': 'observed', 'value': [{
+        'source': 'token_prefix', 'status': 'completed', 'selected_sessions': 8,
+        'planned_requests': 2, 'attempted_requests': 2, 'succeeded_requests': 2,
+        'prefix_tokens': 256, 'target_scope': 'initial_cycle_0',
+        'input_count': 2, 'output_policy': 'one_token', 'routing_mode': 'shared_endpoint',
+        'repeats': 1, 'concurrency': 1, 'request_limit': 10000,
+        'dispatch_order': 'repeat_input_destination', 'destinations': [],
+        'routing_fingerprint': None,
+    }]}
+    spec['allowed_changes'] = ['cache_warmup_policy', 'backend_cache_isolation']
+    result = compare(baseline, candidate, spec)
+    conditions = {row['condition']: row for row in result['conditions']}
+    assert conditions['cache_warmup_policy']['allowed_change'] is True
+    assert conditions['backend_cache_isolation']['candidate']['status'] == 'unknown'
+    assert result['directly_comparable'] is False
+    assert result['metrics'][0]['decision'] == 'indeterminate'
+
+
+@pytest.mark.parametrize('status', ['failed', 'cancelled', 'not_started'])
+def test_incomplete_cache_warmup_is_unknown_with_partial_counts(status):
+    before_plan = status == 'not_started'
+    warmup = _cache_warmup(status=status, selected_sessions=None if before_plan else 8,
+                           planned_requests=None if before_plan else 2,
+                           attempted_requests=0 if before_plan else 2, succeeded_requests=0 if before_plan else 1)
+    reader = Reader(1, cache_warmups=(warmup,))
+    result = compare(reader, reader, {'allowed_changes': ['cache_warmup_policy'],
+                                      'metrics': [{'metric': 'e2e', 'max_regression_ratio': 0}]})
+    policy = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
+    assert policy['baseline']['status'] == 'unknown'
+    observed = policy['baseline']['value'][0]
+    assert observed['status'] == status
+    assert observed['planned_requests'] == warmup['planned_requests']
+    assert observed['succeeded_requests'] == warmup['succeeded_requests']
+    assert result['metrics'][0]['decision'] == 'indeterminate'
+
+
+def test_mixed_trial_cache_warmup_policies_are_preserved_and_selected_individually():
+    reader = Reader(1, cache_warmups=(_cache_warmup(), _cache_warmup(source='first_turns', prefix_tokens=None), None))
+    spec = {'metrics': [{'metric': 'e2e'}]}
+    result = compare(reader, reader, spec)
+    policy = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
+    assert policy['baseline']['status'] == 'unknown'
+    assert [value.get('source') for value in policy['baseline']['value']] == ['token_prefix', 'first_turns', None]
+    result = compare(reader, reader, {**spec, 'baseline_trial': 't-0', 'candidate_trial': 't-2'})
+    policy = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
+    assert policy['baseline']['status'] == 'observed'
+    assert policy['baseline']['value'][0]['source'] == 'token_prefix'
+    assert policy['candidate']['value'] == [{'status': 'disabled'}]
+
+
+def test_warmup_comparison_tracks_routing_policy_but_not_preparation_costs():
+    policy = _cache_warmup(input_count=2, output_policy='preserve', repeats=2, concurrency=2,
+                          request_limit=100, routing_mode='explicit_destinations',
+                          dispatch_order='repeat_input_destination', destinations=[{
+                              'name': 'worker-a', 'replica': 'rank-0', 'planned_requests': 4,
+                              'attempted_requests': 4, 'succeeded_requests': 4, 'covered_inputs': 2,
+                          }])
+    baseline = Reader(1, cache_warmups=({**policy, 'duration_ms': 20},))
+    candidate = Reader(1, cache_warmups=({**policy, 'duration_ms': 40,
+        'usage': {'input_tokens': 100}, 'formal_start_delay_ms': 10},))
+    spec = {'metrics': [{'metric': 'e2e'}]}
+    result = compare(baseline, candidate, spec)
+    condition = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
+    assert condition['changed'] is False
+    value = condition['candidate']['value'][0]
+    assert value['repeats'] == 2 and value['output_policy'] == 'preserve'
+    assert 'duration_ms' not in value and 'usage' not in value
+    assert value['destinations'] == [{'name': 'worker-a', 'replica': 'rank-0', 'planned_requests': 4}]
+    changed = Reader(1, cache_warmups=({**policy, 'destinations': [{
+        **policy['destinations'][0], 'replica': 'rank-1'}]},))
+    result = compare(baseline, changed, spec)
+    condition = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
+    assert condition['changed'] is True
+
+
+def test_changed_endpoint_fingerprint_changes_warmup_condition():
+    baseline = Reader(1, cache_warmups=(_cache_warmup(routing_fingerprint='a' * 64),))
+    candidate = Reader(1, cache_warmups=(_cache_warmup(routing_fingerprint='b' * 64),))
+    result = compare(baseline, candidate, {'metrics': [{'metric': 'e2e'}]})
+    condition = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
+    assert condition['changed'] is True

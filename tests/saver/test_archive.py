@@ -1,6 +1,7 @@
 """Real Standard Metrics -> committed SQLite -> independent permanent Parquet."""
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
+import json
 from unittest.mock import patch
 
 import pytest
@@ -27,9 +28,9 @@ def private_sealing_root(tmp_path, monkeypatch):
     monkeypatch.setattr(archive, '_sealing_root', lambda: root)
 
 
-def fixture(path, *, run_id='run', finished=FINISHED, status='succeeded', unit='s'):
+def fixture(path, *, run_id='run', finished=FINISHED, status='succeeded', unit='s', trial_metadata=None):
     run = Run(id=run_id, name='正式事实一致性')
-    trial = Trial(id='trial', run_id=run_id)
+    trial = Trial(id='trial', run_id=run_id, metadata=trial_metadata or {})
     backend = SQLiteSaver({'path': str(path)}).create_backend(_snapshot(RunRecord, run), SaverContext(path.parent, CancellationToken()))
     backend.open()
     backend.write_batch((MeasurementRecord(run_id, "run", run_id, "observation_mode", {"enabled": False, "trace_mode": "benchmark"}),))
@@ -101,6 +102,49 @@ def test_both_details_expire_summary_and_cross_run_remain(tmp_path):
     assert catalog.runs({})['total'] == 2
     assert catalog.errors == ()
     assert catalog.reader('a').summary('a')['turn_count'] == 16
+
+
+async def test_cache_warmup_evidence_survives_archive_and_detail_expiry(tmp_path):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from perf_benchmark.app.results import create_app
+    from perf_benchmark.pipeline.contracts.preparation import (
+        CacheWarmupDestinationFact, CacheWarmupFact, PreparationFact, PreparationUsage,
+    )
+
+    path = tmp_path / 'warmup.sqlite'
+    fact = CacheWarmupFact('failed', 'token_prefix', selected_sessions=8, planned_requests=2,
+                           attempted_requests=2, succeeded_requests=1, prefix_tokens=128,
+                           input_evidence='raw_token_prefix_preserved', failure_reason='cache_warmup_failed',
+                           input_count=2, output_policy='one_token', routing_mode='explicit_destinations',
+                           repeats=2, concurrency=2, request_limit=100,
+                           duration_ms=123.5, completed_ns=123456, formal_start_delay_ms=None,
+                           usage=PreparationUsage(input_tokens=128, input_observed_requests=1),
+                           destinations=(CacheWarmupDestinationFact('worker-a', 'rank-0', 4, 2, 1, 1),))
+    preparation = json.loads(json.dumps(asdict(PreparationFact(
+        'vllm', 1, 1, 'salt_sent_backend_unverified', cache_warmup=fact,
+        attempted_requests=1, duration_ms=150, planning_duration_ms=3, service_duration_ms=20,
+        cleanup_duration_ms=2, service_usage=PreparationUsage(16, 1, 1, 1),
+    ))))
+    directory = fixture(path, status='failed', trial_metadata={'preparation': preparation})
+    for reader in (SQLiteResultReader(path), SummaryReader(directory)):
+        row, = reader.trials('run')
+        assert row['metadata']['preparation'] == preparation
+        assert 'diagnostics' not in row
+
+    async def evidence():
+        async with TestClient(TestServer(create_app(tmp_path))) as client:
+            response = await client.get('/api/runs/run/evidence')
+            assert response.status == 200
+            row, = (await response.json())['trials']
+            assert 'prefix_cache' not in row
+            return row['preparation']
+
+    assert await evidence() == preparation
+    after_retention = datetime.fromisoformat(FINISHED) + timedelta(days=8)
+    assert archive.cleanup(directory, now=after_retention)['state'] == 'detail_expired'
+    assert not path.exists() and not (directory / 'details').exists()
+    assert await evidence() == preparation
 
 
 def test_live_lease_defers_cleanup_and_missing_sqlite_does_not_use_parquet(tmp_path):

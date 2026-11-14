@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import datetime
+from math import isfinite
 from time import time
 from typing import overload
 from urllib.parse import urlencode
@@ -48,6 +49,101 @@ def run_view(record: RunRecord):
     )
     row["run_url"] = dashboard("perf-run", record.id, start, end if end is not None else "now", trial="$__all")
     return row
+
+
+def cache_warmup_summary(metadata, *, chinese=False):
+    """Render the allowlisted warmup facts for result reports."""
+    preparation = metadata.get("preparation")
+    warmup = preparation.get("cache_warmup") if isinstance(preparation, Mapping) else None
+    if not isinstance(warmup, Mapping):
+        return None
+    source, status, scope = (warmup.get(key) for key in ("source", "status", "target_scope"))
+    if source not in ("first_turns", "token_prefix") or status not in (
+        "not_started", "completed", "failed", "cancelled",
+    ) or scope != "initial_cycle_0":
+        return None
+
+    def count(key):
+        value = warmup.get(key)
+        return str(value) if type(value) is int else "未知" if chinese else "unknown"
+
+    selected = count("selected_sessions")
+    succeeded, attempted, planned = (count(key) for key in (
+        "succeeded_requests", "attempted_requests", "planned_requests",
+    ))
+    prefix = count("prefix_tokens")
+    if chinese:
+        details = [f"{source} · {status} · {scope}", f"选定会话 {selected}",
+                   f"成功 {succeeded} / 尝试 {attempted} / 计划 {planned}"]
+        if source == "token_prefix":
+            details.append(f"前缀 {prefix} token")
+        details.extend(_warmup_costs(preparation, warmup, chinese=True))
+        details.extend(("实际副本未验证", "后端未验证", "冷启动理论命中率不适用"))
+    else:
+        details = [f"{source} · {status} · {scope}", f"{selected} selected sessions",
+                   f"{succeeded} succeeded / {attempted} attempted / {planned} planned"]
+        if source == "token_prefix":
+            details.append(f"{prefix} prefix tokens")
+        details.extend(_warmup_costs(preparation, warmup, chinese=False))
+        details.extend(("actual replica unverified", "backend unverified", "cold-start theoretical hit rate does not apply"))
+    return " · ".join(details)
+
+
+def _warmup_costs(preparation, warmup, *, chinese):
+    """Keep reported usage coverage and client delivery separate from residency."""
+    unknown = "未知" if chinese else "unknown"
+
+    def count(value):
+        return str(value) if type(value) is int and value >= 0 else unknown
+
+    def duration(value):
+        return f"{value:.3f} ms" if type(value) in (int, float) and isfinite(value) and value >= 0 else unknown
+
+    labels = (("指定推理目的地", "共享推理入口", "路由未知") if chinese else
+              ("explicit destinations", "shared endpoint", "routing unknown"))
+    details = [dict(zip(("explicit_destinations", "shared_endpoint"), labels)).get(warmup.get("routing_mode"), labels[2])]
+    for key, label in (("repeats", "重复" if chinese else "repeats"),
+                       ("concurrency", "并发" if chinese else "concurrency"),
+                       ("request_limit", "总请求上限" if chinese else "request limit")):
+        details.append(f"{label} {count(warmup.get(key))}")
+    output = {"preserve": "保留原输出预算" if chinese else "preserve output budget",
+              "one_token": "输出预算 1 token" if chinese else "output budget 1 token"}
+    details.append(output.get(warmup.get("output_policy"), "输出策略未知" if chinese else "output policy unknown"))
+    for owner, key, zh, en in (
+        (preparation, "duration_ms", "准备总耗时", "preparation"),
+        (preparation, "planning_duration_ms", "规划", "planning"),
+        (preparation, "service_duration_ms", "服务预热", "service"),
+        (warmup, "duration_ms", "缓存预热", "cache"),
+        (preparation, "cleanup_duration_ms", "清理", "cleanup"),
+        (warmup, "formal_start_delay_ms", "到正式启动间隔", "formal start gap"),
+    ):
+        details.append(f"{zh if chinese else en} {duration(owner.get(key))}")
+    for usage, attempted, phase in (
+        (preparation.get("service_usage"), preparation.get("attempted_requests"), "服务预热" if chinese else "service"),
+        (warmup.get("usage"), warmup.get("attempted_requests"), "缓存预热" if chinese else "cache"),
+    ):
+        usage = usage if isinstance(usage, Mapping) else {}
+        for key, zh, en in (("input", "输入", "input"), ("output", "输出", "output")):
+            observed, tokens = usage.get(f"{key}_observed_requests"), usage.get(f"{key}_tokens")
+            coverage = f"{count(observed)}/{count(attempted)} {'请求' if chinese else 'requests'}"
+            label = f"{phase} {zh if chinese else en}"
+            if type(observed) is not int or observed <= 0 or type(tokens) is not int or tokens < 0:
+                details.append(f"{label} {unknown} ({coverage})")
+            else:
+                status = ("完整" if chinese else "complete") if observed == attempted else ("部分" if chinese else "partial")
+                details.append(f"{label} {tokens} token ({status}, {coverage})")
+    for destination in warmup.get("destinations", ()):
+        if not isinstance(destination, Mapping):
+            continue
+        name, replica = destination.get("name"), destination.get("replica")
+        name = name if isinstance(name, str) and len(name) <= 128 and "://" not in name else unknown
+        replica = replica if isinstance(replica, str) and len(replica) <= 128 and "://" not in replica else unknown
+        covered = f"{count(destination.get('covered_inputs'))}/{count(warmup.get('input_count'))}"
+        sent = f"{count(destination.get('succeeded_requests'))}/{count(destination.get('planned_requests'))}"
+        details.append(f"{name} ({'声明副本' if chinese else 'declared replica'} {replica}): "
+                       f"{'输入送达' if chinese else 'inputs delivered'} {covered}, "
+                       f"{'成功请求' if chinese else 'successful requests'} {sent}")
+    return details
 
 
 def load_schedule(reader, run_id, trial, clock):

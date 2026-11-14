@@ -23,7 +23,7 @@ from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
 )
 from perf_benchmark.runtime.http.request import PreparedBody, HttpRequestSpec
 from perf_benchmark.runtime.http.request import (
-    execution_fingerprint, json_prefix_segments, merge_extra_body, tool_content_record,
+    cache_phase, execution_fingerprint, json_prefix_segments, merge_extra_body, tool_content_record,
 )
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
@@ -87,7 +87,7 @@ def build_chat_request(value, settings, headers, cache_salt=None, marker=None):
         metadata = {}
         if cache_salt is not None:
             metadata["cache_salt_applied"] = True
-            metadata["cache_phase"] = "warmup" if value.session.metadata.get("warmup") else "formal"
+            metadata["cache_phase"] = cache_phase(value)
             metadata["cache_cycle"] = value.session.metadata.get("cycle", 0)
         if marker:
             metadata["cache_marker_applied"] = True

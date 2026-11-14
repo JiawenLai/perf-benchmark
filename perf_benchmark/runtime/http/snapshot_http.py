@@ -12,7 +12,7 @@ from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_number, validate_extra_headers
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.runtime.http.request import (
-    PreparedBody, HttpRequestSpec, execution_fingerprint, json_prefix_segments, tool_content_record,
+    PreparedBody, HttpRequestSpec, cache_phase, execution_fingerprint, json_prefix_segments, tool_content_record,
     validate_api_keys, validate_cache_isolation, validate_extra_body,)
 
 
@@ -48,6 +48,8 @@ def trial_settings(settings, trial, validate):
     result["extra_body"] = {**result["extra_body"], **overrides}
     validate(result["extra_body"])
     result["_trial_id"] = trial.id
+    if trial.preparation_base_url is not None:
+        result["base_url"] = trial.preparation_base_url
     return result
 
 
@@ -85,7 +87,7 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, headers, 
                               "salt_sent" if "cache_salt" in parameters else "disabled")
             if marker and profile.text_chars is not None:
                 profile = replace(profile, text_chars=profile.text_chars + len(marker))
-            metadata = ({"cache_salt_applied": True, "cache_phase": "warmup" if value.session.metadata.get("warmup") else "formal",
+            metadata = ({"cache_salt_applied": True, "cache_phase": cache_phase(value),
                          "cache_cycle": value.session.metadata.get("cycle", 0)} if "cache_salt" in parameters else {})
             if marker:
                 metadata["cache_marker_applied"] = True

@@ -7,6 +7,9 @@ import yaml
 from .redaction import contains_secret
 
 
+_CACHE_WARMUP_FIELDS = {"first_turns": ("sessions",), "token_prefix": ("tokens", "max_requests")}
+
+
 def config_summary(path):
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -56,4 +59,23 @@ def config_summary(path):
             numeric = all(not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
                           for value in values)
             add("sweep_values", ", ".join(map(str, values)) if numeric else None)
+    application = raw.get("application")
+    preparation = application.get("preparation") if isinstance(application, dict) else None
+    cache_warmup = preparation.get("cache_warmup") if isinstance(preparation, dict) else None
+    source = cache_warmup.get("source") if isinstance(cache_warmup, dict) else None
+    if isinstance(source, str) and source in _CACHE_WARMUP_FIELDS:
+        add("cache_warmup_source", source)
+        for key in _CACHE_WARMUP_FIELDS[source]:
+            value = cache_warmup.get(key)
+            if type(value) is int and abs(value) < 2**53:
+                add(f"cache_warmup_{key}", value)
+        for key in ("repeats", "concurrency", "request_limit"):
+            value = cache_warmup.get(key)
+            if type(value) is int and abs(value) < 2**53:
+                add(f"cache_warmup_{key}", value)
+        if "destinations" in cache_warmup:
+            destinations = cache_warmup["destinations"]
+            if isinstance(destinations, list):
+                add("cache_warmup_destinations", len(destinations))
+                add("cache_warmup_routing_mode", "explicit_destinations")
     return {"items": fields}

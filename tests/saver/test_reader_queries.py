@@ -53,6 +53,23 @@ def store(path, count, trials=1, ties=False, sparse=False, uneven=False, omitted
         backend.close()
 
 
+def test_default_trials_query_does_not_join_trial_diagnostics(tmp_path):
+    class RecordingReader(SQLiteResultReader):
+        def _rows(self, query, parameters=()):
+            self.queries.append(query)
+            return super()._rows(query, parameters)
+
+    path = tmp_path / 'results.db'
+    store(path, 0)
+    reader = RecordingReader(path)
+    reader.queries = []
+    assert len(reader.trials('run')) == 1
+    assert len(reader.queries) == 1 and 'diagnostics' not in reader.queries[0]
+    reader.queries.clear()
+    assert len(reader.trials('run', include_diagnostics=True)) == 1
+    assert len(reader.queries) == 1 and 'diagnostics' in reader.queries[0]
+
+
 @pytest.mark.parametrize('offset,budget', [(0, 50), (1024, 100), (2000, 50), (2040, 50)])
 def test_pages_do_not_join_all_skipped_sessions(tmp_path, monkeypatch, offset, budget):
     path = tmp_path / 'results.db'

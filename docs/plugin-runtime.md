@@ -142,6 +142,16 @@ Trial `close` 必须等待所有清理完成。取消的 Attempt 仍等待自身
 `PreparedAttempt` 携带对应 input 与 `TurnRequestFacts`，`AttemptResult` 返回测量事实、usage、错误、
 retryability、scenario 和可选 continuation，不直接修改 Turn。
 
+`AttemptInput.cache_domain` 默认是 `formal`，原服务预热显式传入 `service_warmup`。
+HTTP 请求的 salt、marker 和已有的 `cache_phase` 请求事实由同一个域映射派生。
+正式执行、AgentX 图内 warmup 和主动缓存预热使用 `formal`。AgentX 的 `AttemptPlan.phase`
+继续描述其 warmup/profiling 测量阶段。Session metadata 仅描述请求用途。
+
+`ExecutorPlugin.build_cache_prefix(value, trial, token_count)` 在预检中生成独立 payload bytes。
+默认实现拒绝该能力。Completions 从纯整数 prompt snapshot 截取原始 ID 序列，校验
+`settings_for_trial(trial)` 合并后的参数。应用层负责选择 Session、去重、临时 BlobStore 和
+发送时的一 token 输出预算。这个入口只做协议正文变换。
+
 `ExecutionEngine` 独占状态收口、Attempt exactly-once release、Session/runtime close、取消和 live
 continuation 生命周期。`runtime/http/request.py` 只拥有分段正文、异步准备任务、Trace 传播和正文释放。
 具体 Plugin 拥有 URL、headers、body、JSON、`[DONE]`、usage、continuation 和协议完成语义；
@@ -663,12 +673,37 @@ TTFT/TPOT/E2E。整 Session 仍由 SessionRunner.run 执行，ready window 不�
 
 `Coordinator.execute(..., evidence=..., preparation=...)` 仅接收无正文关联事实及窄
 `TrialPreparation`。Host 在冻结 EffectiveTrial、登记 Trial 后，正式测量资源与时钟启动前调用
-prepare，并提供已选 PreparedCorpus 与 Executor Plugin；返回 PreparationFact 写入现有 Trial metadata。
-应用层按 Session/Turn 顺序执行指定数量的预热请求，不写正式请求事实。prepare 不接收可变调度对象，
-也不能改变执行参数。实际请求由 Executor 构造和解析；服务准备要求 `cache_isolation` 为
-`salt` 或 `first_turn_prefix`，与正式阶段分域。PreparationFact 按实际模式记录
-`salt_sent_backend_unverified` / `first_turn_prefix_sent_backend_unverified`；发送后失败或取消
-记录对应的 `*_attempted_backend_unverified`，尚未发送记录 `not_sent`。这些事实不作为命中证据。
+prepare，并提供已选 PreparedCorpus 与 Executor Plugin。PreparationFact 写入现有 Trial metadata。
+应用层先预检已选初始输入，再查询模型并顺序执行服务预热与可选的主动缓存预热。两类准备复用
+Executor 的 prepare/execute/release 和 Session/runtime close，准备响应随准备 Session 释放。
+预检对所有输入与目的地逐一调用相应 runtime 的 prepare_attempt 并立即 release/close_session；
+不调用 execute_attempt、不启动 Turn、不增加尝试计数，也不保留全部准备正文。协议或记录 Header
+冲突因此在任何准备 HTTP 之前失败；通过后重新准备并发送请求。
+正式执行重放原 Session，保留原请求参数、正文与历史。正式 Attempt/Turn 与测量窗口从准备结束后开始。
+
+服务准备要求 `cache_isolation` 为 `salt` 或 `first_turn_prefix`，使用独立缓存域。PreparationFact
+按实际模式记录 `salt_sent_backend_unverified` 或 `first_turn_prefix_sent_backend_unverified`，
+尝试后失败或取消记录对应的 `*_attempted_backend_unverified`，尚未尝试记录 `not_sent`。
+主动缓存预热要求独占 vLLM 与 salt，使用正式 cycle 0 的域。其 `cache_warmup` 摘要记录计划、
+尝试、成功、状态及客户端输入证据，随 Trial metadata 持久化。失败或取消保留已知准备事实。
+清理错误以 cleanup_failure_reason 单独保留安全的阶段标识，不覆盖原请求失败；包装异常抑制原始
+异常链，防止清理错误中的正文或凭据经日志泄漏。
+正式 prefix-cache 基线在两类准备及 runtime 关闭后抓取，端点采集失败只影响观测可用性。
+准备成功和观测目标覆盖均不足以确认后端命中或 rank 覆盖。
+
+`ExecutorTrial.preparation_base_url` 是仅由应用准备使用的可选推理目的地，不属于生成参数或 Hook metadata。
+HTTP Executor 将它应用到自己的 runtime settings，仍复用同一 Plugin 的缓存 key 和 Trial ID。
+普通正式 ExecutorTrial 不设置该字段。应用不能直接改写 PreparedRequest 或借 metrics URL 进行推理路由。
+目的地准备使用固定数目的 worker（至多 32）从轻量任务迭代器领取工作，不按总请求数创建任务或正文队列。
+同一时刻只持有在途 worker 的请求副本。发现失败或取消立即通知分发器，在等待 release/session close 前停止新派发；
+所有在途清理完成后才关闭 runtime 和临时 BlobStore。
+
+`PreparationUsage` 仅记录服务返回的已知 input/output token 小计及各自覆盖请求数，不使用本地 tokenizer
+补充服务 usage。`CacheWarmupDestinationFact` 保存声明身份、计划/尝试/成功请求数与成功覆盖输入数，
+不保存 URL、Header、正文、原始前缀或实际 salt。客户端目标成功、实际副本验证及 KV 驻留验证分别表达。
+规范化 URL 列表的 SHA-256 路由指纹保存于 `CacheWarmupFact`，使地址变化进入比较而不暴露原始路由地址。
+准备成本保留单调时钟结束点；Trial Host 在正式 `trial.start()` 前补充 `formal_start_delay_ms`，不会更改
+TTFT/E2E 等公式。总耗时包含基线等待和其取消清理；单项未开始则保留 None。
 
 `MetricsPlugin.compare` 是跨 Run 公式入口，输入 ResultReader 与比较规范；结果是派生报告数据，
 不是第二套 Run 事实。公共 HTTP snapshot 模板只负责配置合并与 mmap 分段正文；Completions、Responses、

@@ -60,6 +60,9 @@ Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟�
 `integrations/observation_export.py` 的 Prometheus/OTLP 转换、`integrations/diagnostic_queries.py` 的有界 Prometheus 数值/来源时间读取和 `app/observe.py` 的消费程序、Alloy 目标格式转换属于具体集成。共享查询模块不拥有 Run 生命周期、采样、缓存或正式指标计算。
 `app/pareto.py` 只从 ResultReader 读取已提交 Trial 指标，为 HTML 报告生成单次 `sweep.values` 的 Pareto 投影。
 它不重算 TTFT、ITL、TPOT，不改吞吐公式，也不参与 Run 生命周期，按精确路径归入 application。
+`app/cache_warmup.py` 承担在线缓存准备计划、输入作用域校验与临时正文资源管理，新增文件按默认规则计入核心。
+`AttemptInput.cache_domain` 与 `CacheWarmupFact` 契约也计入核心；未增加排除项或调整软限制。
+缓存预热的导出摘要复用既有 `app/results/projections.py` 只读展示边界，按原 application 分类计数。
 `app/live_tui.py` 只管理终端显示子进程、只读快照拉取和 Rich 布局，按应用层计入；
 `runtime/observation.py` 与 Coordinator 新增的进程交接仍按公共生命周期计入核心。
 混合文件按核心计入，避免逐行挑选有利范围；不为调整计数移动代码。
@@ -199,3 +202,13 @@ ResultReader 新增的请求排序契约仍计入核心，SQLite 内的正式指
 `5c72e1a6`（#89 只改前端标签与测试；生产源码与 `14042314`、`f62b0a8f` 同为 12,189 行）之后，核心为 10,938 行
 （相对该 tip −1,251）。其中 334 行是把离线 `corpus/agentx_reconstruction.py` 改记入 corpus；
 其余 917 行是折叠公共 Python 括号内原有换行。测量、公式、插件目录和 Run 行为不变。
+
+## 2026-11-14 缓存预热证据与路由
+
+完整首轮/原始 ID 前缀计划、准备成本与目的地事实、Executor 的准备目的地契约以及正式启动间隔
+均按现有职责规则计数。合并主干前核心为 11,291 行，相对当时 HEAD +276 行；比上一轮预热实现的 11,175 行
+增加 116 行，超过 11,000 软限制。本轮未增加排除项、调整阈值或移动公共代码规避计数。
+具体服务 preparation 沿用既有 integration 分类，结果投影与前端仍属应用层；新增计划模块保持核心分类。
+
+集成主干 `ccffa7a7` 后核心为 12,927 行；按相同当前规则统计，该主干为 12,651 行，
+缓存预热改动仍增加 276 行。主干新增的响应质量等公共能力一并计数，11,000 软限制保持不变。

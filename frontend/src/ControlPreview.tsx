@@ -1,3 +1,5 @@
+import { cacheWarmupSourceLabel } from "./labels";
+
 const LABELS: Record<string, string> = {
   model: "模型",
   protocol: "请求协议",
@@ -15,6 +17,15 @@ const LABELS: Record<string, string> = {
   hold_s: "保持时间（秒）",
   sweep_axis: "比较的负载项",
   sweep_values: "负载比较点",
+  cache_warmup_source: "缓存预热来源",
+  cache_warmup_sessions: "预热会话数",
+  cache_warmup_tokens: "预热前缀 token 数",
+  cache_warmup_max_requests: "不同前缀请求上限",
+  cache_warmup_repeats: "每输入重复次数",
+  cache_warmup_concurrency: "预热并发上限",
+  cache_warmup_request_limit: "预热总请求上限",
+  cache_warmup_destinations: "推理目的地数量",
+  cache_warmup_routing_mode: "预热路由",
 };
 export interface ConfigSummary {
   config: string;
@@ -38,7 +49,17 @@ export default function ControlPreview({
         {summary.items.map(({ field, value }) => (
           <div key={field}>
             <dt>{LABELS[field]}</dt>
-            <dd>{value === null ? "未指定或不可展示" : value}</dd>
+            <dd>
+              {value === null
+                ? "未指定或不可展示"
+                : field === "cache_warmup_source"
+                  ? cacheWarmupSourceLabel(value)
+                  : field === "cache_warmup_routing_mode"
+                    ? value === "explicit_destinations"
+                      ? "指定推理目的地"
+                      : "共享推理入口"
+                    : value}
+            </dd>
           </div>
         ))}
       </dl>

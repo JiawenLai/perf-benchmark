@@ -27,13 +27,14 @@ def _runtime(settings, ctx):
     return RustHttpExecutorRuntime(plugin, plugin.settings, ctx.cancellation, "openai-chat")
 
 
-def _attempt_input(session, turn, ctx, *, live_history=None, attempt=1):
+def _attempt_input(session, turn, ctx, *, live_history=None, attempt=1, cache_domain="formal"):
     return AttemptInput.capture(
         session,
         turn,
         live_history if live_history is not None else {},
         attempt=attempt,
         payloads=ctx.payloads,
+        cache_domain=cache_domain,
     )
 
 
@@ -272,7 +273,7 @@ async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
     replay = Session(id="replay-session", turns=[first_turn, second_turn], metadata={"cycle": 1})
     peer = Session(id="peer-session", turns=[peer_turn], metadata={"cycle": 1})
     disabled = Session(id="disabled-session", turns=[disabled_turn], metadata={"cycle": 1})
-    warmup = Session(id="warmup-session", turns=[warmup_turn], metadata={"warmup": True})
+    warmup = Session(id="warmup-session", turns=[warmup_turn])
     for session in (original, replay, peer, disabled, warmup):
         session.link()
 
@@ -292,9 +293,11 @@ async def test_cycle_cache_salt_lifecycle(trial_context, stage_context):
             (replay, first_turn, 2),
             (replay, second_turn, 1),
             (peer, peer_turn, 1),
-            (warmup, warmup_turn, 1),
         ):
             prepared.append(await _prepare(runtime, session, turn, ctx, attempt=attempt))
+        prepared.append(await runtime.prepare_attempt(
+            _attempt_input(warmup, warmup_turn, ctx, cache_domain="service_warmup")
+        ))
         disabled_prepared = await _prepare(
             disabled_runtime, disabled, disabled_turn, ctx, attempt=1
         )

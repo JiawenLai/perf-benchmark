@@ -8,6 +8,7 @@ from rich.table import Table
 from rich.text import Text
 
 from perf_benchmark.pipeline.contracts.results import MetricRecord, ResultReader, TrialRecord
+from perf_benchmark.app.results.projections import cache_warmup_summary
 from perf_benchmark.app.sweep_capacity import (
     SweepCapacity,
     describe_arrival,
@@ -744,3 +745,7 @@ def _render_evidence(console, run_id, results, trials):
                       Text(delivery), Text(str({"reasons": validity.get("reasons", []), "observations": observations, "graph_coverage": coverage,
                                 "preparation": trial["metadata"].get("preparation")})))
     console.print(table)
+    for trial in trials:
+        summary = cache_warmup_summary(trial["metadata"], chinese=True)
+        if summary:
+            console.print(Text(f"缓存预热 · {trial['trial_id']}\n{summary}"))

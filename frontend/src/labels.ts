@@ -184,6 +184,7 @@ const windows: Record<string, string> = {
 
 const states: Record<string, string> = {
   created: "未开始",
+  not_started: "未开始",
   pending: "等待执行",
   preparing: "准备中",
   starting: "启动中",
@@ -327,6 +328,7 @@ const conditions: Record<string, string> = {
   load: "负载设置",
   effective_load: "实际使用的负载设置",
   cache_isolation: "客户端缓存隔离",
+  cache_warmup_policy: "缓存预热策略",
   backend_cache_isolation: "服务端缓存隔离证据",
   run_conditions: "测试条件记录",
   server_version: "服务版本",
@@ -363,3 +365,9 @@ export const reasonLabel = (value: unknown) =>
   reasons[text(value)] ?? text(value);
 export const fieldLabel = (value: string) => fields[value] ?? value;
 export const conditionLabel = (value: string) => conditions[value] ?? value;
+export const cacheWarmupSourceLabel = (source: unknown) =>
+  source === "first_turns"
+    ? "会话首轮"
+    : source === "token_prefix"
+      ? "精确 token 前缀"
+      : "未知";

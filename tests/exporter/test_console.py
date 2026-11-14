@@ -209,6 +209,26 @@ async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> N
     assert result.outputs[0].location == "stdout"
 
 
+async def test_console_renders_cache_warmup_counts_and_scope(stage_context):
+    class WarmupReader(Reader):
+        def trials(self, run_id):
+            trial, = super().trials(run_id)
+            trial["metadata"] = {"preparation": {"cache_warmup": {
+                "source": "first_turns", "status": "completed", "target_scope": "initial_cycle_0",
+                "selected_sessions": 3, "planned_requests": 3, "attempted_requests": 3,
+                "succeeded_requests": 3, "backend_verification": "unverified",
+            }}}
+            return (trial,)
+
+    output = StringIO()
+    console = Console(file=output, width=180, force_terminal=False, color_system=None)
+    await ConsoleExporter({}, console=console).export("run-console", WarmupReader(), stage_context("exporter"))
+    assert "缓存预热" in output.getvalue()
+    assert "first_turns" in output.getvalue() and "completed" in output.getvalue()
+    assert "initial_cycle_0" in output.getvalue() and "后端未验证" in output.getvalue()
+    assert "成功 3 / 尝试 3 / 计划 3" in output.getvalue()
+
+
 async def test_console_prints_goodput_only_when_recorded(stage_context) -> None:
     class GoodputReader(Reader):
         def metric_points(self, run_id, *, scope, scope_id, window, names=None):

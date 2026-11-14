@@ -1,0 +1,45 @@
+# Set the actual vLLM base_url and served model, and set tokenizer_path to that model's tokenizer.
+# Use an exclusive service with prefix caching and cache_salt support. Choose a fresh SQLite path.
+# From the repository root: uv run perf-benchmark run examples/corpus/cache-warmup-first-turns.yaml
+# The bundled ShareGPT fixture has one Session and two Turns. Cache preparation sends
+# its first selected Turn with the same input and output budget. Both formal Turns still run.
+name: cache-warmup-first-turns
+application:
+  preparation:
+    adapter: vllm
+    exclusive: true
+    warmup_requests: 1
+    timeout_seconds: 120
+    cache_warmup:
+      source: first_turns
+      sessions: 1
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: json, split: train, data_files: ../data/sharegpt.jsonl}
+  normalization:
+    plugin: sharegpt
+    settings:
+      tokenizer_path: ../../repository/tokenizer/qwen3-5
+      multi_turn: true
+      live_continuation: false
+  selector: {plugin: all}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: benchmark-model
+      stream: true
+      cache_isolation: salt
+      max_tokens: 32
+      extra_body: {temperature: 0}
+  scheduler:
+    plugin: session-closed-loop
+    settings:
+      max_active_sessions: 1
+      max_concurrency: 1
+      stop: {session_count: 1}
+      on_exhausted: error
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/cache-warmup-first-turns.db}}
+  exporter: {}

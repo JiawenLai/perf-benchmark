@@ -111,12 +111,19 @@ Parquet 的 `prompt` 是整数数组。manifest 写 `delivery: tokenize-prompt`�
 `input.yaml` 绑定 Normalization `tokenize-prompt`。
 Run 必须用 `openai-completions` 把 `prompt: [<int>, …]` 发到 `/v1/completions`，让服务端跳过文本再分词。
 `openai-chat` 会套模板，不能当作这条 exactness 路径。
-`cache_isolation: none` 仍用于共享前缀预热；`first_turn_prefix` 遇到整数数组 prompt 会失败，
-不会把 ID 改写成字符串。`cache_isolation: salt` 仍可给非 exactness 路径用。
+`cache_isolation: none` 可用于普通共享前缀回放，允许跨 Trial 共享缓存。
+`cache_isolation: salt` 发送顶层字段，整数 prompt 保持原样，同一 Trial/cycle 内可共享前缀。
+`first_turn_prefix` 要求文本，遇到整数数组 prompt 会失败。
 示例是 [tokenid-tokenize-prompt.yaml](../examples/corpus/tokenid-tokenize-prompt.yaml) 和
 [run-tokenize-prompt.yaml](../examples/corpus/run-tokenize-prompt.yaml)。
 
-tokenize-prompt 不新增实测命中率，也不把 `theoretical_prefix_hit_rate` 改成服务 KV 命中。
+主动缓存预热可以直接读取这类产物。使用
+[`cache-warmup-token-prefix.yaml`](../examples/corpus/cache-warmup-token-prefix.yaml)，设置
+`application.preparation.cache_warmup.source: token_prefix`，手工填写 `tokens` 与
+`max_requests`。已有 manifest 的 `shared_prefix_tokens` 可作为 K 的配置依据。
+运行时从 Selector 后的初始范围读取实际 prompt，按截取的原始 ID 序列去重，超过不同前缀数上限会
+在发送前失败。现有 Parquet 和 manifest 格式保持原样。完整首轮预热另见
+[`cache-warmup-first-turns.yaml`](../examples/corpus/cache-warmup-first-turns.yaml)。
 
 `target_prefix_hit_rate` 取 0 到 1 的有限数，用来选择整数 PrefixLen，不能和
 `shared_prefix_tokens` 同时设置。顺序发送、每组第一条为冷请求、其后请求复用该组全部
@@ -155,6 +162,11 @@ DP rank，也不发送 `X-data-parallel-rank`。它描述的是「顺序发送�
 按出现顺序落到独立 rank 缓存」时的采样 ID 比例。服务若不是这种路由，理论比例不会变成
 实测命中率。
 
+主动缓存预热会改变初始条件。开启后，manifest 的 `theoretical_prefix_hit_rate` 所依赖的每组、
+每 rank 首次请求冷启动假设不适用于该 Run。该值仍保留生成时的含义。查看正式 Run 的 usage 或
+正式窗口 Prometheus 计数时，分别使用对应的实测口径。准备摘要记录客户端发送事实与初始 cycle
+范围，后端命中、驻留和 rank 覆盖需要另行验证。
+
 可选核对使用两份已经保存的 Prometheus 文本，而不是在生成或 CI 里访问 Prometheus。
 `perf_benchmark.corpus.prefix_cache.prefix_cache_counter_delta(baseline, after)` 对
 vLLM 的 `vllm:prefix_cache_queries` / `vllm:prefix_cache_hits`（含 `_total` 后缀）做
@@ -187,7 +199,8 @@ application:
 同一端点的前后两次抓取应指向同一个计数源。对按请求切换副本的负载均衡入口，填写各副本自己的指标地址。
 
 每个 Trial 在正式流量开始前抓取基线，在正式请求收尾后再次抓取。同一端点的一次响应同时提供
-queries 和 hits。配置了服务准备时，基线在 warmup 完成后抓取，warmup 的计数包含在基线中。
+queries 和 hits。配置了准备时，基线在服务预热、可选的主动缓存预热及准备 runtime 关闭后抓取。
+准备流量的计数已经包含在基线中，正式差分从此开始。
 省略 `application.prefix_cache` 时，独占 vLLM 准备仍从 Executor 对应服务的 `/metrics` 采集。
 该准备方式要求 `application.preparation.adapter: vllm`、`exclusive: true`，以及 Executor 的
 `cache_isolation: salt` 或 `first_turn_prefix`。见[实验、质量关联与交互入口](experiments-and-control.md)。
@@ -195,7 +208,8 @@ queries 和 hits。配置了服务准备时，基线在 warmup 完成后抓取�
 差分按完整标签集核对前后序列，明细按端点、`model_name` 和 `engine` 显示查询 token、命中 token
 和命中率。本地缓存使用 `vllm:prefix_cache_queries_total` 和 `vllm:prefix_cache_hits_total`。
 KV Connector 使用 `vllm:external_prefix_cache_queries_total` 和 `vllm:external_prefix_cache_hits_total`，
-单独记录明细和覆盖。覆盖以对应指标族有有效差分的端点数计，包含查询增量为 0 的端点。
+单独记录明细和覆盖。观测目标覆盖以对应指标族有有效差分的端点数计，包含查询增量为 0 的端点。
+端点覆盖反映采集成功情况，缓存是否预热到各个 rank 需要服务侧证据。
 
 本地缓存覆盖全部配置端点时，Trial overall 的 `prefix_cache_query_tokens` 和
 `prefix_cache_hit_tokens` 汇总各端点的本地 token 增量。`prefix_cache_hit_rate` 用总命中 token
@@ -246,6 +260,11 @@ uv run perf-benchmark dataset generate examples/corpus/tokenid-tokenize-prompt.y
 uv run perf-benchmark run examples/corpus/run-prefix.yaml
 uv run perf-benchmark run examples/corpus/run-tokenize-prompt.yaml
 ```
+
+精确前缀主动预热与冷暖对照复用同一份 `data.parquet`。先将
+[`tokenid-tokenize-prompt.yaml`](../examples/corpus/tokenid-tokenize-prompt.yaml) 的 `model.path`
+设为目标服务实际使用的 tokenizer 目录，再将产物路径、模型和 vLLM 地址填入两个 Run YAML。
+运行步骤见[冷暖串行实验](experiments-and-control.md#串行实验与比较)。
 
 `dataset prepare-trace` 负责六个生产 Trace 的本地来源读取、来源专属请求正文合成、验证与原子
 发布。它输出 Parquet、`manifest.yaml` 与可编辑的 `input.yaml`；用法、下载来源与限制见

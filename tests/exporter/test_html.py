@@ -91,6 +91,24 @@ async def test_html_streams_summaries_without_request_scan_and_escapes_scripts(t
     assert "workload_completion" in output and "decode_throughput" in output
 
 
+async def test_html_renders_cache_warmup_in_trial_evidence_table(tmp_path, stage_context):
+    class WarmupReader(PagedReader):
+        def trials(self, run_id):
+            return ({"trial_id": "t", "status": "failed", "metadata": {"preparation": {"cache_warmup": {
+                "source": "first_turns", "status": "not_started", "target_scope": "initial_cycle_0",
+                "selected_sessions": None, "planned_requests": None, "attempted_requests": 0,
+                "succeeded_requests": 0, "backend_verification": "unverified",
+            }}}},)
+
+    path = tmp_path / "result.html"
+    await HtmlExporter(parse_settings({"output": str(path)})).export("r", WarmupReader(), stage_context("exporter"))
+    table = path.read_text().split("<h3>Trial 资格与压力</h3>", 1)[1].split("</table>", 1)[0]
+    assert "缓存预热" in table
+    assert "first_turns" in table and "not_started" in table
+    assert "initial_cycle_0" in table and "后端未验证" in table
+    assert "成功 0 / 尝试 0 / 计划 未知" in table
+
+
 @pytest.mark.parametrize(
     "url",
     ["javascript:alert(1)", "https://user:password@example.com", "https://host/?token=secret"],
