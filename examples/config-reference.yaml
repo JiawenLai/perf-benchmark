@@ -66,6 +66,8 @@ observation:                           # 可选对象；即使 enabled=false，�
   enabled: true                        # bool；默认 false。true 需安装 observation extra，启动时检查依赖/端口。
   trace_mode: benchmark               # benchmark / observe / debug；默认 benchmark，不创建 TraceContext/Header/Span。
   trace_export: true                  # bool；false 保留 Span 构建并关闭 OTLP 导出，用于开销校准。
+  # gen_ai_provider: vllm             # 按实际提供商填写。observe/debug 使用它导出 GenAI 逻辑调用 Trace。
+  gen_ai_token_metrics: false         # bool；true 导出推理 token 计数和 Embeddings 输入用量直方图，要求 gen_ai_provider。
   # benchmark 保留 SQLite 请求事实、时钟锚点和基础采集；observe 按 sample_rate 采样，debug 全量采集。
   # trace_export 仅控制网络导出；false 时 observe/debug 仍创建 TraceContext、注入 Header 并在 Observer 构建 Span。
   host: 0.0.0.0                        # 默认 "127.0.0.1"；本例为 Docker Alloy 监听宿主机地址。

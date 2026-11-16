@@ -15,7 +15,7 @@ from prometheus_client import Counter, Gauge, Histogram
 from prometheus_client.core import GaugeMetricFamily
 
 from perf_benchmark.core.observation import ClockAnchor, TraceContext
-
+from perf_benchmark.integrations.gen_ai_usage import GenAIUsageCounters
 from perf_benchmark.pipeline.contracts.results import (
     AttemptResultRecord,
     MeasurementRecord,
@@ -27,6 +27,17 @@ from perf_benchmark.pipeline.contracts.results import (
 )
 
 PREFIX = "perf_benchmark_"
+GEN_AI_OPERATIONS = {
+    "openai-chat": "chat",
+    "openai-completions": "text_completion",
+    "openai-responses": "chat",
+    "openai-embeddings": "embeddings",
+}
+GEN_AI_USAGE_ATTRIBUTES = {
+    "prompt_tokens": "gen_ai.usage.input_tokens",
+    "completion_tokens": "gen_ai.usage.output_tokens",
+    "cached_tokens": "gen_ai.usage.cache_read.input_tokens",
+}
 BUCKETS = tuple(0.0001 * 2**k for k in range(21))
 
 
@@ -205,6 +216,7 @@ class ResourceCollector:
 
 class Telemetry:
     def __init__(self, registry):
+        self.registry = registry
         self.ready = Gauge(PREFIX + "observer_ready", "Caught up to committed results", registry=registry)
         self.replay = Gauge(PREFIX + "observer_replay", "Standalone replay, not a live completion clock", registry=registry)
         self.progress = Gauge(PREFIX + "observer_revision", "Committed revision read progress", registry=registry)
@@ -278,15 +290,21 @@ def _number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _operation_error_type(http_status: int | None) -> str:
+    return str(http_status) if type(http_status) is int and 400 <= http_status <= 599 else "_OTHER"
+
+
 class TraceBuilder:
     def __init__(self, slow_seconds, *, sample_rate=.01, reconstruct=False):
         from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.util.instrumentation import InstrumentationScope
 
         self.clock = None
         self.formula_version = None
         self.slow_seconds = slow_seconds
         self.sample_rate, self.reconstruct = sample_rate, reconstruct
         self.resource = Resource.create({"service.name": "perf-benchmark"})
+        self.gen_ai_scope = InstrumentationScope("perf_benchmark.observation.gen_ai")
 
     def _sampled(self, run_id, identity):
         # Replay has no original ordinal/seed sampling decision. Its stable ID
@@ -323,7 +341,8 @@ class TraceBuilder:
                             status=Status(StatusCode.ERROR if row.status == "failed" else StatusCode.UNSET),
                             start_time=self.clock.unix(start), end_time=self.clock.unix(end)), False
 
-    def build(self, row: TurnResultRecord | AttemptResultRecord, run_id: str, trial_id: str):
+    def build(self, row: TurnResultRecord | AttemptResultRecord, run_id: str, trial_id: str, *,
+              operation: str | None = None, provider: str | None = None):
         from opentelemetry.sdk.trace import Event, ReadableSpan
         from opentelemetry.trace import Link, SpanContext, SpanKind, Status, StatusCode, TraceFlags
 
@@ -357,10 +376,22 @@ class TraceBuilder:
         if reason is None:
             return None
         start, end = request["started_ns"], request.get("result_ready_ns")
+        gen_ai = False
         if isinstance(row, TurnResultRecord):
             measurement = row.measurements
-            start = measurement["total_started_ns"] or measurement["lifecycle"]["started_ns"]
+            start = measurement["total_started_ns"]
+            if start is None:
+                start = measurement["lifecycle"]["started_ns"]
             end = measurement["lifecycle"]["completed_ns"]
+            # The Turn starts before the first Attempt. Its final request carries
+            # the protocol boundary, except cancellation can occur during backoff.
+            if operation and provider and request["started_ns"] is not None:
+                call_end = end if row.status == "cancelled" else request["response_completed_ns"]
+                if call_end is None and row.status == "failed":
+                    call_end = request.get("result_ready_ns")
+                if start is not None and call_end is not None and call_end >= start:
+                    end = call_end
+                    gen_ai = True
         else:
             start = start or request["admitted_ns"]
         if start is None or end is None or end < start:
@@ -385,21 +416,37 @@ class TraceBuilder:
             attributes["benchmark.trace_propagated"] = False
         if row.session_id is not None:
             attributes["benchmark.session_id"] = row.session_id
+        http_status = request.get("http_status")
+        if scope == "attempt" and type(http_status) is int and 100 <= http_status <= 599:
+            attributes["http.response.status_code"] = http_status
         for name in ("prompt_tokens", "completion_tokens", "cached_tokens"):
             value = row.usage.get(name)
             if _number(value):
                 attributes["benchmark.usage." + name] = value
         profile = request.get("profile") or {}
-        if scope == "attempt":
-            model = profile.get("model")
-            if isinstance(model, str) and model:
-                attributes["gen_ai.request.model"] = model[:256]
-            for source, target in (("prompt_tokens", "gen_ai.usage.input_tokens"),
-                                   ("completion_tokens", "gen_ai.usage.output_tokens"),
-                                   ("cached_tokens", "gen_ai.usage.cache_read.input_tokens")):
+        model = profile.get("model")
+        model = model if isinstance(model, str) and model else None
+        if model is not None and (scope == "attempt" or gen_ai):
+            attributes["gen_ai.request.model"] = model if gen_ai else model[:256]
+        # A retrying Turn only persists its final Attempt's usage.
+        if scope == "attempt" or (gen_ai and request["attempts"] == 1):
+            for source, target in GEN_AI_USAGE_ATTRIBUTES.items():
                 tokens = row.usage.get(source)
                 if type(tokens) is int and tokens >= 0:
                     attributes[target] = tokens
+        span_name = "benchmark." + scope
+        if gen_ai:
+            attributes["gen_ai.operation.name"] = operation
+            attributes["gen_ai.provider.name"] = provider
+            span_name = f"{operation} {model}" if model else operation
+            if operation != "embeddings":
+                if profile.get("stream") is True:
+                    attributes["gen_ai.request.stream"] = True
+                for field in ("temperature", "top_p", "max_tokens"):
+                    if _number(value := profile.get(field)):
+                        attributes["gen_ai.request." + field] = value
+            if row.status == "failed":
+                attributes["error.type"] = _operation_error_type(http_status)
         for name in ("message_count", "history_message_count", "tool_count", "text_chars",
                      "system_chars", "developer_chars", "system_tokens_estimate",
                      "developer_tokens_estimate", "body_bytes", "model", "stream",
@@ -431,10 +478,11 @@ class TraceBuilder:
             ("result.ready", request.get("result_ready_ns")),
         ) if timestamp is not None and start <= timestamp <= end]
         return ReadableSpan(
-            name="benchmark." + scope, context=context, parent=parent, resource=self.resource,
+            name=span_name, context=context, parent=parent, resource=self.resource,
             attributes=attributes, events=events,
             links=[Link(self._session_context(run_id, row.session_id))] if scope == "turn" and row.session_id is not None else [],
-            kind=SpanKind.CLIENT if scope == "attempt" else SpanKind.INTERNAL,
+            kind=SpanKind.CLIENT if gen_ai or scope == "attempt" else SpanKind.INTERNAL,
+            instrumentation_scope=self.gen_ai_scope if gen_ai else None,
             status=Status(StatusCode.ERROR if row.status == "failed" else StatusCode.UNSET),
             start_time=self.clock.unix(start), end_time=self.clock.unix(end),
         ), reason != "head"
@@ -587,6 +635,30 @@ class ResultObserver:
                                     reconstruct=replay) if settings.trace_mode != "benchmark" else None
         self.position = (0, -1, 0)
         self.snapshot = LiveSnapshot()
+        self.replay = replay
+        self.gen_ai_provider = settings.gen_ai_provider
+        self.gen_ai_operation = None
+        self.gen_ai_usage = (GenAIUsageCounters(telemetry.registry)
+                             if not replay and settings.gen_ai_token_metrics else None)
+
+    def _observe_gen_ai_usage(self, row: TurnResultRecord | AttemptResultRecord) -> None:
+        operation, provider = self.gen_ai_operation, self.gen_ai_provider
+        if self.gen_ai_usage is None or not operation or not provider:
+            return
+        error_type = ""
+        if operation == "embeddings":
+            if not isinstance(row, TurnResultRecord):
+                return
+            request = row.measurements["request"]
+            if row.status == "failed":
+                error_type = _operation_error_type(request.get("http_status"))
+        elif isinstance(row, AttemptResultRecord):
+            request = row.measurements
+        else:
+            return
+        if request["started_ns"] is not None:
+            profile = request.get("profile") or {}
+            self.gen_ai_usage.observe(operation, provider, profile.get("model"), row.usage, error_type=error_type)
 
     async def consume(self, page):
         if self.builder is not None:
@@ -603,6 +675,12 @@ class ResultObserver:
                     raise TypeError("observation measurement must be a mapping")
                 if self.builder is not None:
                     self.builder.clock = ClockAnchor(**row.value["clock"])
+                executor = row.value.get("executor")
+                self.gen_ai_operation = GEN_AI_OPERATIONS.get(executor) if isinstance(executor, str) else None
+                if self.replay:
+                    recorded_settings = row.value.get("settings")
+                    provider = recorded_settings.get("gen_ai_provider") if isinstance(recorded_settings, Mapping) else None
+                    self.gen_ai_provider = provider if isinstance(provider, str) else None
                 self.telemetry.available.set(self.builder is not None)
             elif isinstance(row, (RunRecord, TrialResultRecord)):
                 kind = "runs" if isinstance(row, RunRecord) else "trials"
@@ -625,7 +703,11 @@ class ResultObserver:
                 labels = (change.run_id, change.trial_id, scope, row.status)
                 self.telemetry.groups.add(labels)
                 self.telemetry.requests.labels(*labels).inc()
-                trace = self.builder.build(row, change.run_id, change.trial_id) if self.builder is not None else None
+                if self.gen_ai_usage is not None:
+                    self._observe_gen_ai_usage(row)
+                trace = (self.builder.build(row, change.run_id, change.trial_id,
+                                            operation=self.gen_ai_operation, provider=self.gen_ai_provider)
+                         if self.builder is not None else None)
                 if self.builder is not None and self.builder.clock is None:
                     self.telemetry.trace_missing.labels("clock_not_recorded").inc()
                 accepted = trace and self.traces is not None and self.traces.offer(*trace)

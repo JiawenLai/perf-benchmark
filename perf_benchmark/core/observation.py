@@ -51,6 +51,8 @@ class ObservationSettings:
     enabled: bool = False
     trace_mode: str = "benchmark"
     trace_export: bool = True
+    gen_ai_provider: str | None = None
+    gen_ai_token_metrics: bool = False
     poll_seconds: float = 2.0
     page_size: int = 500
     sample_rate: float = 0.01
@@ -98,8 +100,15 @@ class ObservationSettings:
         if any(getattr(value["targets"], name) for name in endpoint_groups) and directory is None:
             raise ValueError("observation.targets requires discovery_dir")
         result = cls(**value)
-        if any(type(getattr(result, name)) is not bool for name in ("enabled", "trace_export")):
-            raise TypeError("observation.enabled and trace_export must be boolean")
+        for name in ("enabled", "trace_export", "gen_ai_token_metrics"):
+            if type(getattr(result, name)) is not bool:
+                raise TypeError(f"observation.{name} must be boolean")
+        provider = result.gen_ai_provider
+        if provider is not None and (not isinstance(provider, str)
+                or not re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", provider)):
+            raise ValueError("observation.gen_ai_provider must be a lowercase provider identifier")
+        if result.gen_ai_token_metrics and provider is None:
+            raise ValueError("observation.gen_ai_token_metrics requires gen_ai_provider")
         if result.trace_mode not in ("benchmark", "observe", "debug"):
             raise ValueError("observation.trace_mode must be benchmark, observe or debug")
         for name in ("poll_seconds", "slow_seconds", "slow_spans_per_second"):

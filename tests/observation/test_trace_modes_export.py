@@ -9,6 +9,7 @@ import pytest
 pytest.importorskip("opentelemetry.sdk")
 pytest.importorskip("prometheus_client")
 from opentelemetry.sdk.trace.export import SpanExportResult
+from opentelemetry.trace import SpanKind, StatusCode
 from prometheus_client import CollectorRegistry
 
 from perf_benchmark.core.models import RequestMeasurements
@@ -62,7 +63,7 @@ async def test_benchmark_replay_reconstructs_original_ids_without_claiming_propa
     observer = ResultObserver(queue.telemetry, queue, ObservationSettings(trace_mode="debug", trace_export=False),
                               replay=True)
     measurement = MeasurementRecord("run", "run", "run", "observation",
-                                    {"clock": asdict(CLOCK), "settings": {"trace_mode": "benchmark"}})
+                                    {"clock": asdict(CLOCK)})
     record = attempt()
     await observer.consume(page(measurement, record, turn(record)))
     spans = [item[0] for item in queue.normal]
@@ -84,6 +85,124 @@ async def test_benchmark_replay_reconstructs_original_ids_without_claiming_propa
     assert registry.get_sample_value("perf_benchmark_trace_processed_spans_total") == 2
     assert registry.get_sample_value("perf_benchmark_trace_exported_spans_total") == 0
     assert registry.get_sample_value("perf_benchmark_trace_processed_request_spans_total") == 1
+
+
+async def test_replay_uses_recorded_gen_ai_identity_without_a_live_usage_series():
+    registry = CollectorRegistry()
+    queue = SpanQueue(None, Telemetry(registry))
+    settings = ObservationSettings.parse({"trace_mode": "debug", "gen_ai_provider": "vllm",
+                                          "gen_ai_token_metrics": True})
+    observer = ResultObserver(queue.telemetry, queue, settings, replay=True)
+    measurement = MeasurementRecord("run", "run", "run", "observation", {
+        "clock": asdict(CLOCK), "executor": "openai-completions",
+        "settings": {"trace_mode": "benchmark", "gen_ai_provider": "sglang"},
+    })
+    result = attempt(number=2)
+    await observer.consume(page(measurement, result, turn(result)))
+    spans = [span for span, _ in queue.priority]
+    operation = next(span for span in spans if span.name == "text_completion")
+    assert operation.kind is SpanKind.CLIENT
+    assert operation.status.status_code is StatusCode.UNSET
+    assert operation.attributes["gen_ai.provider.name"] == "sglang"
+    assert operation.attributes["gen_ai.operation.name"] == "text_completion"
+    assert "gen_ai.response.model" not in operation.attributes
+    assert "gen_ai.usage.input_tokens" not in operation.attributes
+    assert operation.start_time == CLOCK.unix(0)
+    assert operation.end_time == CLOCK.unix(50)
+    assert not any(metric.name.startswith("gen_ai_") for metric in registry.collect())
+
+
+def test_admitted_turn_cancelled_before_transport_remains_a_benchmark_span():
+    request = replace(attempt(), measurements=asdict(RequestMeasurements(
+        attempts=1, admitted_ns=10, result_ready_ns=60,
+    )))
+    cancelled = replace(turn(request), status="cancelled")
+    span, _ = builder().build(cancelled, "run", "trial", operation="chat", provider="sglang")
+    assert span.name == "benchmark.turn"
+    assert span.kind is SpanKind.INTERNAL
+    assert "gen_ai.operation.name" not in span.attributes
+
+
+def test_failed_gen_ai_span_uses_transport_error_and_exact_request_model():
+    model = "namespace/" + "a" * 256
+    result = attempt()
+    request = {**result.measurements, "http_status": 429, "profile": {"model": model}}
+    failed = replace(turn(replace(result, measurements=request)), status="failed", error="PRIVATE")
+    span, _ = builder().build(failed, "run", "trial", operation="chat", provider="sglang")
+    assert span.attributes["gen_ai.request.model"] == model
+    assert span.attributes["error.type"] == "429"
+    assert span.status.status_code is StatusCode.ERROR
+    assert span.end_time == CLOCK.unix(50)
+    assert "PRIVATE" not in span.to_json()
+
+
+@pytest.mark.parametrize("stream", [True, False, None])
+def test_gen_ai_stream_attribute_is_present_only_for_streaming_requests(stream):
+    result = attempt()
+    request = {**result.measurements, "profile": {"stream": stream}}
+    span, _ = builder().build(turn(replace(result, measurements=request)), "run", "trial",
+                              operation="chat", provider="sglang")
+    if stream is True:
+        assert span.attributes["gen_ai.request.stream"] is True
+    else:
+        assert "gen_ai.request.stream" not in span.attributes
+    if stream is not None:
+        assert span.attributes["benchmark.request.stream"] is stream
+
+
+@pytest.mark.parametrize("http_status", [200, 503, None])
+def test_attempt_span_reports_only_a_recorded_http_status(http_status):
+    result = attempt()
+    result = replace(result, measurements={**result.measurements, "http_status": http_status})
+    span, _ = builder().build(result, "run", "trial")
+    if http_status is None:
+        assert "http.response.status_code" not in span.attributes
+    else:
+        assert span.attributes["http.response.status_code"] == http_status
+    logical, _ = builder().build(turn(result), "run", "trial", operation="chat", provider="sglang")
+    assert "http.response.status_code" not in logical.attributes
+
+
+@pytest.mark.parametrize("successful", [True, False])
+async def test_embedding_usage_projects_one_histogram_observation_per_logical_turn(successful):
+    registry = CollectorRegistry()
+    settings = ObservationSettings.parse({"enabled": True, "gen_ai_provider": "vllm", "gen_ai_token_metrics": True})
+    observer = ResultObserver(Telemetry(registry), None, settings)
+    measurement = MeasurementRecord("run", "run", "run", "observation", {
+        "clock": asdict(CLOCK), "executor": "openai-embeddings",
+    })
+    initial = replace(attempt(), status="failed", usage={"prompt_tokens": 4})
+    final = attempt(number=2)
+    if not successful:
+        final = replace(final, status="failed", usage={}, measurements={**final.measurements, "http_status": 503})
+    completed = replace(turn(final), status=final.status)
+    updates = page(measurement, initial, final, completed)
+    await observer.consume(updates)
+    await observer.consume(updates)
+
+    labels = {"gen_ai_operation_name": "embeddings", "gen_ai_provider_name": "vllm",
+              "gen_ai_request_model": "", "error_type": "" if successful else "503"}
+    metric = "gen_ai_client_embeddings_operation_input_tokens"
+    assert registry.get_sample_value(metric + "_count", labels) == 1
+    assert registry.get_sample_value(metric + "_sum", labels) == (7 if successful else 0)
+
+
+async def test_token_counters_include_reported_failed_usage_once_and_skip_unsent_attempts():
+    registry = CollectorRegistry()
+    settings = ObservationSettings.parse({"enabled": True, "gen_ai_provider": "sglang", "gen_ai_token_metrics": True})
+    observer = ResultObserver(Telemetry(registry), None, settings)
+    measurement = MeasurementRecord("run", "run", "run", "observation", {
+        "clock": asdict(CLOCK), "executor": "openai-chat",
+    })
+    failed = replace(attempt(), status="failed", usage={"prompt_tokens": 12})
+    unsent = replace(attempt(number=2), status="cancelled", usage={"prompt_tokens": 99},
+                     measurements={**attempt().measurements, "started_ns": None})
+    committed = page(measurement, failed, unsent)
+    await observer.consume(committed)
+    await observer.consume(committed)
+    labels = {"gen_ai_operation_name": "chat", "gen_ai_provider_name": "sglang",
+              "gen_ai_request_model": "", "gen_ai_token_modality": "unknown"}
+    assert registry.get_sample_value("gen_ai_client_inference_usage_input_tokens_total", labels) == 12
 
 
 def test_offline_retry_ids_and_selection_are_stable_without_live_context():

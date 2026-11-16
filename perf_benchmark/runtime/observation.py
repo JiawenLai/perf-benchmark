@@ -51,9 +51,11 @@ class ObservationRuntime:
         if not installed:
             raise ValueError("Observation requires: uv sync --extra observation")
 
-    async def start(self, sink, saver_config, run, *, snapshot_socket=None, prometheus_url=None, display_pid=None):
+    async def start(self, sink, saver_config, run, *, executor=None,
+                    snapshot_socket=None, prometheus_url=None, display_pid=None):
         await sink.write_run_measurement("observation", {
-            "clock": asdict(ClockAnchor.capture()), "settings": asdict(self.settings),})
+            "clock": asdict(ClockAnchor.capture()), "settings": asdict(self.settings), "executor": executor,
+        })
         if not self.settings.enabled:
             return
         await sink.flush()

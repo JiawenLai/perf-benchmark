@@ -294,6 +294,7 @@ class Coordinator:
                 await stages.publish()
                 await stages.emit("saver.artifact.created", kind=sink.artifact.kind, location=sink.artifact.location)
                 await observation.start(sink, config["pipeline"]["saver"], run,
+                                        executor=bindings["executor"].name,
                                         snapshot_socket=live_display.socket_path if live_display else None,
                                         prometheus_url=live_display.prometheus_url if live_display else None,
                                         display_pid=live_display.process.pid if live_display else None)

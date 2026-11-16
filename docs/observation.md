@@ -66,6 +66,8 @@ observation:
   enabled: true
   trace_mode: benchmark # benchmark / observe / debug
   trace_export: true    # false 仅用于分离埋点与导出开销
+  # gen_ai_provider: vllm  # 按实际提供商填写，省略时保留原有 Trace 语义
+  gen_ai_token_metrics: false # 置为 true 时要求显式配置 gen_ai_provider
   poll_seconds: 2
   page_size: 500
   sample_rate: 0.01
@@ -187,13 +189,26 @@ Run 收尾先提交 Metrics/Saver；Observer 继续追赶并保留最终 endpoin
 | response.complete | 协议完成、失败或取消的既有边界；不等待 `[DONE]` 后的连接 EOF |
 | result.ready | Engine 得到 Executor 结果后立即记录，先于 release、Hook、Metrics 和 Saver |
 
-Attempt Span 到 result.ready 结束；Turn Span 覆盖生命周期和重试等待。已 admitted 但没有真正发送的
+Attempt Span 到 result.ready 结束。`http.response.status_code` 取该 Attempt 已持久化的最终 HTTP 响应状态码。
+Turn Span 从逻辑调用开始记录，包含重试和退避等待。已 admitted 但没有真正发送的
 失败 Attempt 可以拥有生命周期 Span，却没有 request.start 事件。未 admitted 对象不虚构发送事实。
 Trace 使用 Metrics 计算值、unit、availability、unavailable_reason、source 和持久化的 measurement contract，
 不重新算 TTFT/TPOT/E2E。TPOT 是首次到最后输出区间与 token 数关联的指标，不创建“TPOT 执行阶段”。
-Observer 只在 Attempt Span 上把已提交的 model、实际报告的 prompt/completion/cached token 数
-映射为适用的 `gen_ai.request.model`、`gen_ai.usage.*` 属性。请求画像没有协议及真实提供商身份，
-因此不猜测 `gen_ai.operation.name` 或 `gen_ai.provider.name`；不导出正文。
+
+设置 `observation.gen_ai_provider` 后，Observer 使用已持久化的 Executor 名称识别操作。
+Chat Completions 和 Responses 映射为 `chat`，Completions 映射为 `text_completion`，
+Embeddings 映射为 `embeddings`。配置值表示调用方已知的提供商，比如 `openai`、`vllm` 或 `sglang`。
+同一个 Run 的标准导出使用同一提供商。Rerank 和未映射的 Executor 沿用 `benchmark.turn`。
+
+符合条件的 Turn 用原有父 Span ID 导出 GenAI `CLIENT` Span，按 `操作 请求模型` 命名，并保留 Session 链接。
+末次 Attempt 必须有已记录的发起时间。调用结束取最终协议完成时间，失败时缺少协议完成时间则用 `result.ready`。
+取消取 Turn 取消完成时间，以覆盖在退避期间发生的取消。
+请求模型和生成参数来自实际请求画像。流式推理设置 `gen_ai.request.stream=true`，非流式请求省略该属性。
+响应模型目前没有可信的持久化来源，字段留空。
+Attempt 保留原有已报告用量；单次尝试的逻辑 Span 可复用该用量，重试的逻辑 Span 省略标准用量字段，
+因为 Turn 记录只包含末次尝试的用量。独立回放使用 Run 记录中的提供商和 Executor。
+使用 [OTel GenAI 约定](https://github.com/open-telemetry/semantic-conventions-genai/blob/e6658f14c9d9ea0760825f029cb82e7673f48fab/docs/gen-ai/client-inference.md) 的开发版本。
+
 非流式、非文本、缺 usage、单 token 等继续保留不可观测原因。ITL 仍来自既有 Metrics 统计；
 不持久化原始 chunk 或输出正文。仅 `debug` 模式下，公共 Metrics 后台处理
 临时提取前 512 个输出时间戳并实时导出诊断后端；正式 ITL 仍使用完整原始样本。未采样请求
@@ -273,6 +288,23 @@ Trace 白名单只含 ID、固定状态、usage token 数、指标描述及数�
 不导出正文、异常原文、headers、任意 metadata 或 URL。
 
 ## Prometheus / Grafana 语义
+
+启用 `observation.gen_ai_token_metrics: true` 后，Observer 的 `/metrics` 按
+[OTel GenAI 用量约定](https://github.com/open-telemetry/semantic-conventions-genai/blob/e6658f14c9d9ea0760825f029cb82e7673f48fab/docs/gen-ai/gen-ai-token-metrics.md)
+暴露三个推理计数器，以及 Embeddings 输入 token 直方图：
+
+- `gen_ai_client_inference_usage_input_tokens_total` 包含缓存读取在内的输入 token。
+- `gen_ai_client_inference_usage_output_tokens_total` 是服务报告的输出 token。
+- `gen_ai_client_inference_usage_cache_read_input_tokens_total` 是输入 token 中来自缓存的部分。
+- `gen_ai_client_embeddings_operation_input_tokens` 只为有传输发起时间的 Embeddings 逻辑 Turn 记录一次。
+  样本取末次 Attempt 服务报告的输入 token，重试过程不增加样本数。按 [Embeddings 约定](https://github.com/open-telemetry/semantic-conventions-genai/blob/e6658f14c9d9ea0760825f029cb82e7673f48fab/docs/gen-ai/client-embeddings.md#metric-gen_aiclientembeddingsoperationinput_tokens)，
+  末次响应缺少用量时直方图记录 0，正式 SQLite 结果仍保留未知状态。直方图失败样本带低基数 `error_type`，无需模态标签。
+
+每个已提交且实际发起的推理 Attempt 只累计一次已报告的正整数用量。重试中任何 Attempt 报告的用量都计入，缺失或零用量不增加计数。
+推理计数器标签为 `gen_ai_operation_name`、`gen_ai_provider_name`、`gen_ai_request_model` 和 `gen_ai_token_modality`。
+目前只有跨模态总量，模态标签取 `unknown`。采样率和 Trace 模式独立于这些计数器，独立回放不暴露这些计数器。
+Alloy 抓取时添加 `benchmark_run_id`，可用它和 `observer_replay="0"` 查询指定 Run 的实时诊断序列。
+计数以 Observer 读到提交记录的时间累加，正式 token 吞吐继续使用 ResultReader 的测量窗口。
 
 - completed/ttft_seconds/tpot_seconds_per_token/e2e_seconds 按 run/trial/scope/status 分开；Attempt 与 Turn 不混算。
 - unavailable 计数不填零延迟。默认面板过滤 succeeded，错误/取消另看状态计数。

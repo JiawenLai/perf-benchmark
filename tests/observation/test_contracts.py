@@ -15,6 +15,8 @@ from perf_benchmark.pipeline.contracts import ClockAnchor, ObservationSettings, 
     {"port": -1}, {"host": ""}, {"otlp_endpoint": "https://secret:password@host"},
     {"otlp_endpoint": "https://:password@host"}, {"otlp_endpoint": "https://host?token=secret"},
     {"otlp_endpoint": "http://host:bad"}, {"otlp_endpoint": "http://host:0"},
+    {"gen_ai_token_metrics": True}, {"gen_ai_token_metrics": 1},
+    {"gen_ai_provider": "https://host.example/"}, {"gen_ai_provider": ""},
 ])
 def test_strict_settings(values):
     with pytest.raises((ValueError, TypeError)):
@@ -25,6 +27,8 @@ def test_defaults_and_frozen_configuration():
     settings = ObservationSettings.parse({})
     assert settings.trace_mode == "benchmark"
     assert settings.trace_export
+    assert settings.gen_ai_provider is None
+    assert not settings.gen_ai_token_metrics
     assert not settings.enabled
     assert (settings.poll_seconds, settings.sample_rate, settings.page_size) == (2, .01, 500)
     with pytest.raises(FrozenInstanceError):
