@@ -127,13 +127,24 @@ class ServicePreparation:
         if executor["settings"].get("cache_isolation") not in {"salt", "first_turn_prefix"}:
             raise ValueError("service preparation requires executor.settings.cache_isolation=salt or first_turn_prefix")
         self.cache_settings = CacheWarmupSettings.parse(settings["cache_warmup"]) if "cache_warmup" in settings else None
+        self.chat_prefix = False
         if self.cache_settings is not None:
             if settings["adapter"] != "vllm" or executor["settings"].get("cache_isolation") != "salt":
                 raise ValueError("cache_warmup requires vllm, exclusive=true and cache_isolation=salt")
             if executor["plugin"] not in {"openai-chat", "openai-completions", "openai-responses"}:
                 raise ValueError("cache_warmup requires a generation Executor")
-            if self.cache_settings.source == "token_prefix" and executor["plugin"] != "openai-completions":
-                raise ValueError("token_prefix requires openai-completions")
+            if self.cache_settings.source == "token_prefix":
+                if executor["plugin"] not in {"openai-chat", "openai-completions"}:
+                    raise ValueError("token_prefix requires openai-chat or openai-completions")
+                self.chat_prefix = executor["plugin"] == "openai-chat"
+                sessions = self.cache_settings.sessions
+                if self.chat_prefix:
+                    if sessions is None or sessions < 2:
+                        raise ValueError("Chat token_prefix requires at least two sessions")
+                    if len(executor["settings"].get("api_keys", ())) > 1:
+                        raise ValueError("Chat token_prefix requires at most one configured API key")
+                elif sessions is not None:
+                    raise ValueError("token_prefix sessions is supported only for openai-chat")
         self.settings, self.executor = freeze_snapshot(settings), freeze_snapshot(executor)
         self.observe_prefix_cache = observe_prefix_cache
 
@@ -177,15 +188,23 @@ class ServicePreparation:
         try:
             async with asyncio.timeout(settings.get("timeout_seconds", 60)):
                 if self.cache_settings is not None:
-                    cache_plan = await build_plan(self.cache_settings, trial, cancellation, corpus, executor)
+                    if self.chat_prefix:
+                        async with executor.cache_prefix_renderer(trial.executor_trial(),
+                                                                  self.cache_settings.tokens) as render:
+                            cache_plan = await build_plan(self.cache_settings, trial, cancellation, corpus,
+                                                          executor, render_chat=render)
+                    else:
+                        cache_plan = await build_plan(self.cache_settings, trial, cancellation, corpus, executor)
                     progress.cache = replace(cache_plan.fact, routing_fingerprint=progress.cache.routing_fingerprint)
                     runtime = await executor.create_runtime(trial.executor_trial(), ExecutorContext(cancellation))
                     runtimes.append(runtime)
                     await runtime.prepare()
-                    if self.cache_settings.destinations:
-                        for destination in self.cache_settings.destinations:
-                            routed = await executor.create_runtime(replace(trial.executor_trial(),
-                                preparation_base_url=destination.base_url), ExecutorContext(cancellation))
+                    if self.chat_prefix or self.cache_settings.destinations:
+                        create = executor.create_cache_prefix_runtime if self.chat_prefix else executor.create_runtime
+                        for destination in self.cache_settings.destinations or (None,):
+                            routed_trial = replace(trial.executor_trial(),
+                                preparation_base_url=destination.base_url if destination else None)
+                            routed = await create(routed_trial, ExecutorContext(cancellation))
                             runtimes.append(routed)
                             await routed.prepare()
                             cache_runtimes.append(routed)
@@ -249,7 +268,8 @@ class ServicePreparation:
             if isinstance(error, asyncio.CancelledError):
                 raise PreparationCancelled(progress.failure(True, cancellation.reason)) from None
             reason = str(error) if isinstance(error, DatasetExhausted) or (
-                isinstance(error, ValueError) and str(error).startswith(("warmup request ", "cache warmup request "))
+                isinstance(error, ValueError) and str(error).startswith(
+                    ("warmup request ", "cache warmup request ", "Chat prefix warmup: "))
             ) else ("cache_warmup_preflight_failed" if progress.phase == "planning" else
                     f"{type(error).__name__}: preparation failed after {progress.completed} requests")
             raise PreparationFailed(progress.failure(False, reason)) from None

@@ -127,6 +127,20 @@ def test_invalid_cache_policy_rejected(cache):
         ServicePreparation({"adapter": "vllm", "exclusive": True, "cache_warmup": cache}, executor_config())
 
 
+def test_chat_token_prefix_requires_an_explicit_multi_session_sample():
+    executor = {**executor_config(), "plugin": "openai-chat"}
+    cache = {"source": "token_prefix", "tokens": 4, "max_requests": 3}
+    for sessions in (None, 1):
+        if sessions is not None:
+            cache["sessions"] = sessions
+        with pytest.raises(ValueError, match="at least two sessions"):
+            ServicePreparation({"adapter": "vllm", "exclusive": True, "cache_warmup": cache}, executor)
+    cache["sessions"] = 3
+    assert ServicePreparation(
+        {"adapter": "vllm", "exclusive": True, "cache_warmup": cache}, executor,
+    ).cache_settings.sessions == 3
+
+
 @pytest.mark.parametrize("changes", [{"adapter": "sglang"}, {"isolation": "none"},
                                       {"isolation": "first_turn_prefix"}, {"plugin": "rerank"}])
 def test_cache_policy_rejects_unsupported_protocol_or_isolation(changes):

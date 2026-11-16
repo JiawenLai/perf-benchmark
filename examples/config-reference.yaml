@@ -698,16 +698,21 @@ pipeline:
 #       sessions: 8                 # 显式正整数。上限为已选 Session 数与 stop.session_count 的较小值。
 #       repeats: 1                  # 每个输入、每个目的地的发送次数；不保证 rank 覆盖。
 #       concurrency: 1              # 缓存准备的全局在途上限，1–32；正式负载仍由 Scheduler 管理。
-#       request_limit: 10000        # 输入数 × 目的地数 × repeats；超限在 HTTP 前拒绝。
+#       request_limit: 10000        # 输入数 × 目的地数 × repeats；超限时准备失败。
 #       # destinations:             # 可选 1–32 项，省略使用正式共享入口；与 metrics targets 独立。
 #       #   - {name: dp-0, base_url: 'http://127.0.0.1:8001', replica: 'worker-a:0'}
 #       #   - {name: dp-1, base_url: 'http://127.0.0.1:8002', replica: 'worker-a:1'}
 #       # name/base_url/replica 分别唯一；replica 是声明，不是后端路由或驻留验证。
-#     # 精确前缀替代写法：cache_warmup: {source: token_prefix, tokens: 1024, max_requests: 4}
-#     # 仅普通单 Turn Completions 的纯整数 prompt，截取前 K 个 ID，K 必须小于原长度。
-#     # 禁用 per-record headers、截断或替换输入的参数，min_tokens 不能大于 1。
-#     # 按 ID 序列去重，超出 max_requests 时预检失败。两种模式均只针对正式初始 cycle 0。
-#     # 配置和输入预检早于 /v1/models。命中、驻留和各 rank 覆盖需服务侧验证。
+#     # openai-completions: cache_warmup: {source: token_prefix, tokens: 1024, max_requests: 4}
+#     # 普通单 Turn 的纯整数 prompt 按前 K 个原始 ID 去重。K 必须小于原长度。
+#     # openai-chat: cache_warmup: {source: token_prefix, sessions: 8, tokens: 1024, max_requests: 4}
+#     # 渲染前 N 个已选 Session 的首个已选 Turn（N >= 2），取至少两个 Session 共享的前 K 个实际 ID。
+#     # Chat 要求 vLLM 实际暴露 /v1/chat/completions/render，通常用 vllm serve --enable-scale-out。
+#     # Chat 仅支持纯文本，拒绝 prompt embeddings 和 kv_transfer_params，api_keys 最多一项。
+#     # 长度不大于 K 的候选跳过。
+#     # 两种 token_prefix 都拒绝逐记录 headers，每个前缀的输出预算为 1 token。
+#     # 没有共享前缀或前缀数超过 max_requests 时，Chat 准备失败。预热只针对正式初始 cycle 0。
+#     # 命中、驻留和各 rank 覆盖需服务侧验证。
 #   prefix_cache:                    # 可选。服务和主动缓存预热完成且 runtime 关闭后采正式基线。
 #     targets:                       # 名称和绝对 HTTP(S) URL 各自唯一。URL 省略凭据、查询参数、片段。
 #       - {name: prefill-0, url: 'http://127.0.0.1:8000/metrics'}

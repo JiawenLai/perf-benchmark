@@ -52,7 +52,7 @@ SHA-256 和固定 Hub commit revision 单独记录在 Run 条件中，不会验�
 完整质量正文留在外部报告。SQLite 保存身份、选定汇总指标、分数、门槛和文件位置；
 可选的逐样本分数另表保存，见下文「同一样本的质量分数与延迟」。
 
-启用服务准备后，每次 Trial，包括扫描与独立重复，先查询模型能力，再从 Selector 已选的 Session 按顺序执行
+启用服务准备后，每次 Trial，包括扫描与独立重复，都在查询模型能力后从 Selector 已选的 Session 按顺序执行
 `warmup_requests` 个 Turn。多 Turn 保留 recorded/live 上下文，允许在 Session 中途停止；不足指定
 Turn 数直接失败。正式 Trial 随后从同一选中数据集开头执行，预热请求不写正式 Attempt/Turn 结果。
 必须配置 `executor.settings.cache_isolation: salt` 或 `first_turn_prefix`。
@@ -76,25 +76,39 @@ marker 会修改实际输入文本，不能据此宣称输入 token 数不变。
 | `cache_warmup.source` | 参数 | 请求 |
 | --- | --- | --- |
 | `first_turns` | `sessions` | 取前 N 个已选 Session 的首个已选 Turn。保留完整首轮输入、逐记录 headers、有效参数和原输出预算。 |
-| `token_prefix` | `tokens`、`max_requests` | 取每个普通单 Turn Completions 整数 prompt 的前 K 个原始 ID，按实际序列去重，默认每个不同前缀发送一次，输出预算为 1 token。 |
+| `token_prefix` + `openai-completions` | `tokens`、`max_requests` | 取每个普通单 Turn Completions 整数 prompt 的前 K 个原始 ID，按实际序列去重。 |
+| `token_prefix` + `openai-chat` | `sessions`（至少 2）、`tokens`、`max_requests` | 取前 N 个已选 Session 的首个已选 Turn，以 vLLM 渲染后的前 K 个 ID 分组，仅发送至少两个不同 Session 共享的前缀。 |
 
 数量都必须显式填写正整数。范围取 Selector 已选 Session 数与 `stop.session_count` 的较小值，省略
 `stop.session_count` 时取全部已选 Session。仅按 duration 停止时，正式阶段实际会准入哪些 Session
 取决于运行时负载。请求范围限定在初始 cycle 0，后续 cycle 使用各自的缓存域。图重放、causal 和
 非生成输入不支持此准备。首轮缓存预热使用独立 Session，正式 live 历史从正式首轮响应开始。
 
-`token_prefix` 要求 `0 < K < len(prompt)`，正文只含非空非负整数数组 `prompt`。逐记录 headers、
-输入截断或替换参数 `truncate_prompt_tokens`、`prompt_embeds`、`suffix` 以及 `min_tokens > 1`
-会被拒绝。不同前缀数超过 `max_requests` 时预检失败。有效参数包含 Trial Hook 的覆盖。
+两种 `token_prefix` 都拒绝逐记录 headers，并保留 Executor 的静态鉴权。每个有效前缀默认发送一次，
+输出预算为 1 token。不同有效前缀数超过 `max_requests` 时准备失败。
+Completions 正文只含非空非负整数数组 `prompt`，要求 `0 < K < len(prompt)`。输入截断或替换参数
+`truncate_prompt_tokens`、`prompt_embeds`、`suffix` 及 `min_tokens > 1` 会被拒绝。
 
-预检成功后才查询 `/v1/models`，随后依次执行服务预热和主动缓存预热，关闭准备 runtime 后采集
+Chat 支持纯文本，拒绝 prompt embeddings 和请求中的 `kv_transfer_params`，`api_keys` 最多配置一项。
+工具定义等影响模板的字段与历史随实际请求发给正式入口的
+`POST /v1/chat/completions/render`，包括 Trial Hook 覆盖后的有效参数。部署需暴露该端点，
+通常使用 `vllm serve <model> --enable-scale-out`，并让渲染、正式 Chat 和预热共用相同模型及
+预处理配置。每个共享前缀以原始整数数组发往 `POST /v1/completions`，显式设置
+`add_special_tokens: false`，沿用正式 cycle 0 的模型及 `cache_salt`。分组时跳过长度不大于 K 的
+候选和只有一个 Session 的组，找不到共享前缀时准备失败。正式请求保留全部 Turn、协议及
+recorded/live 历史规则。后续轮次只有在实际 prompt 的前 K 个 ID 一致时才有机会复用该前缀。
+[vLLM Renderer API](https://docs.vllm.ai/en/latest/serving/online_serving/renderer/)
+
+预检包含 Chat render 调用。预检通过后查询 `/v1/models`，随后依次执行服务预热和主动缓存预热，
+关闭准备 runtime 后采集
 正式 prefix-cache 基线。准备耗时计入 Run 总时间，正式请求数、token 数和测量窗口从正式流量开始。
 Trial 结果记录准备状态、计划与实际计数、初始范围和 `backend_verification: unverified`。
 尝试数表示客户端进入执行，服务端是否收到该请求仍取决于传输结果。命中、驻留和各 rank 缓存状态
 取决于目标服务的实现、容量、鉴权与路由。配置的 Prometheus 端点用于观测。
 
-可运行示例见[完整首轮配置](../examples/corpus/cache-warmup-first-turns.yaml)和
-[精确 token 前缀配置](../examples/corpus/cache-warmup-token-prefix.yaml)。
+示例包括[完整首轮](../examples/corpus/cache-warmup-first-turns.yaml)、
+[Completions 精确前缀](../examples/corpus/cache-warmup-token-prefix.yaml)和
+[多轮 Chat 共享前缀](../examples/corpus/cache-warmup-chat-token-prefix.yaml)。
 
 两种内容模式都可配置以下发送策略，完整首轮仍保持原预算：
 
@@ -102,15 +116,15 @@ Trial 结果记录准备状态、计划与实际计数、初始范围和 `backen
 | --- | --- | --- |
 | `repeats` | 1，正整数 | 每个输入在每个目的地发送几次 |
 | `concurrency` | 1，1–32 | 全部缓存准备请求共用的最大在途数，不影响正式 Scheduler |
-| `request_limit` | 10000，正整数 | 缓存准备总请求上限；输入数 × 目的地数 × repeats 超限时在 HTTP 前拒绝 |
+| `request_limit` | 10000，正整数 | 缓存预热推理请求上限；输入数 × 目的地数 × repeats 超限时准备失败 |
 | `destinations` | 省略则使用正式共享入口；显式配置 1–32 项 | 每项含 `name`、`base_url`、`replica`，分别唯一；name/replica 是最多 128 字符的字母数字及 `_.:-` 标识，首字符为字母数字。base_url 是无凭据、query、fragment 的 HTTP(S) 推理地址 |
 
 `max_requests` 限制不同原始前缀的数量，`request_limit` 限制复制到各目的地后的总发送数量；
-均不包含独立服务域的 `warmup_requests`。任务按 repeat → input → destination 分配，有并发时
+均排除独立服务域的 `warmup_requests` 和 Chat render 调用。任务按 repeat → input → destination 分配，有并发时
 HTTP 到达和完成顺序不保证。失败或取消立即停止新派发，取消并等待在途请求与正文清理，再关闭 runtime。
 
-显式目的地各自通过 `/v1/models` 检查，协议请求发到该目的地下的相同 API 路径，沿用正式 Executor
-的模型、鉴权、逐记录 Header 与同一个缓存身份 key。目的地不会改变逻辑 Trial 或 salt。
+显式目的地各自通过 `/v1/models` 检查，预热请求发到该目的地下的对应 API 路径，沿用正式 Executor
+的模型、鉴权与同一个缓存身份 key。完整首轮还保留逐记录 Header。目的地共用同一个逻辑 Trial 和 salt。
 `replica` 是部署者声明的副本身份，不能通过填入多个名字证明实际存在多个 rank；同一个 URL 的重复项被拒绝。
 配置示例见[三目的地首轮预热](../examples/corpus/cache-warmup-destinations.yaml)。
 

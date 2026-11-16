@@ -41,6 +41,8 @@ class CacheWarmupSettings:
         required = ({"source", "sessions"} if source == "first_turns" else
                     {"source", "tokens", "max_requests"} if source == "token_prefix" else None)
         optional = {"repeats", "concurrency", "request_limit", "destinations"}
+        if source == "token_prefix" and "sessions" in value:
+            required.add("sessions")
         if required is None or not required <= set(value) or set(value) - required - optional:
             raise ValueError("cache_warmup requires first_turns/sessions or token_prefix/tokens/max_requests")
         for name in required - {"source"}:
@@ -94,15 +96,17 @@ class CacheWarmupPlan:
             self.owned_payloads = None
 
 
-async def build_plan(settings, trial, cancellation, corpus, executor):
+async def build_plan(settings, trial, cancellation, corpus, executor, *, render_chat=None):
     """Bound one initial corpus traversal, doing payload work off the event loop."""
     if trial.plan.graph_replay is not None or trial.plan.load_profile.mode in {"agentx-replay", "trace-causal"}:
         raise ValueError("cache_warmup does not support causal or graph replay")
     count = corpus.session_count
     if trial.plan.stop.session_count is not None:
         count = min(count, trial.plan.stop.session_count)
-    if count == 0 or (settings.source == "first_turns" and settings.sessions > count):
+    if count == 0 or (settings.sessions is not None and settings.sessions > count):
         raise ValueError("cache_warmup exceeds the selected initial Session count")
+    if render_chat is not None:
+        count = settings.sessions
     store = BlobStore() if settings.source == "token_prefix" else None
     plan = CacheWarmupPlan([], store or corpus.payloads, settings.initial_fact(), store)
     # Digests and offsets only; prefix bodies live in a temporary disk-backed store.
@@ -110,6 +114,18 @@ async def build_plan(settings, trial, cancellation, corpus, executor):
     stream = corpus.session_stream(Trial(id=trial.id), session_count=count, on_exhausted="error")
     batch = []
     position = 0
+
+    def add_session(session, source):
+        ordinal = len(plan.sessions)
+        if (ordinal + 1) * settings.repeats * len(plan.fact.destinations) > settings.request_limit:
+            raise ValueError("cache_warmup exceeds total request_limit")
+        identity = f"{trial.id}:cache-warmup-{ordinal}"
+        source.id = f"{identity}:turn-0"
+        session.id = identity
+        session.turns = [source]
+        session.metadata = {**session.metadata, "warmup": True, "cycle": 0}
+        session.link()
+        plan.sessions.append(session)
 
     def prepare_batch(items):
         for index, session in items:
@@ -140,28 +156,55 @@ async def build_plan(settings, trial, cancellation, corpus, executor):
                 groups[digest] = value
                 source = Turn(ref, id="pending", input_kind="completion", requested_output_tokens=1,
                               estimated_input_tokens=settings.tokens)
-            ordinal = len(plan.sessions)
-            if (ordinal + 1) * settings.repeats * len(plan.fact.destinations) > settings.request_limit:
-                raise ValueError("cache_warmup exceeds total request_limit")
-            identity = f"{trial.id}:cache-warmup-{ordinal}"
-            source.id = f"{identity}:turn-0"
-            session.id = identity
-            session.turns = [source]
-            session.metadata = {**session.metadata, "warmup": True, "cycle": 0}
-            session.link()
-            plan.sessions.append(session)
+            add_session(session, source)
+
+    def add_shared_chat_prefixes(candidates):
+        repeated = {}
+        for digest, ref in candidates:
+            if cancellation.is_cancelled():
+                raise asyncio.CancelledError(cancellation.reason)
+            first, occurrences = repeated.get(digest, (ref, 0))
+            if occurrences:
+                with store.view(first) as original, store.view(ref) as current:
+                    if original != current:
+                        raise ValueError("Chat prefix warmup: prefix digest collision")
+            repeated[digest] = first, occurrences + 1
+        for ref, occurrences in repeated.values():
+            if occurrences < 2:
+                continue
+            if len(plan.sessions) >= settings.max_requests:
+                raise ValueError("Chat prefix warmup: exceeds max_requests")
+            add_session(Session([], id="pending"), Turn(ref, id="pending", input_kind="completion",
+                        requested_output_tokens=1, estimated_input_tokens=settings.tokens))
+        if not plan.sessions:
+            raise ValueError("Chat prefix warmup: no shared prefix of the requested length")
 
     try:
-        async for session in stream:
-            batch.append((position, session))
-            position += 1
-            if len(batch) == 32:
-                await in_worker(prepare_batch, batch)
-                batch = []
-        if batch:
-            await in_worker(prepare_batch, batch)
-        if store is not None:
+        if render_chat is not None:
+            candidates = []
+            async for session in stream:
+                if cancellation.is_cancelled():
+                    raise asyncio.CancelledError(cancellation.reason)
+                if not session.turns or session.turns[0].input_kind != "chat":
+                    raise ValueError("Chat prefix warmup: requires normalized Chat input")
+                if any(turn.causal is not None for turn in session.turns):
+                    raise ValueError("cache_warmup does not support causal input")
+                value = AttemptInput.capture(session, session.turns[0], {}, attempt=1, payloads=corpus.payloads)
+                if (body := await render_chat(value)) is not None:
+                    candidates.append((sha256(body).digest(), await in_worker(store.append, body)))
             await in_worker(store.seal)
+            await in_worker(add_shared_chat_prefixes, candidates)
+        else:
+            async for session in stream:
+                batch.append((position, session))
+                position += 1
+                if len(batch) == 32:
+                    await in_worker(prepare_batch, batch)
+                    batch = []
+            if batch:
+                await in_worker(prepare_batch, batch)
+            if store is not None:
+                await in_worker(store.seal)
         requests_per_destination = len(plan.sessions) * settings.repeats
         total = requests_per_destination * len(plan.fact.destinations)
         if total > settings.request_limit:
@@ -171,7 +214,8 @@ async def build_plan(settings, trial, cancellation, corpus, executor):
             planned_requests=total, input_count=len(plan.sessions),
             destinations=tuple(replace(item, planned_requests=requests_per_destination)
                                for item in plan.fact.destinations),
-            input_evidence="full_request_preserved" if settings.source == "first_turns" else "raw_token_prefix_preserved")
+            input_evidence="rendered_chat_token_prefix" if render_chat is not None else
+            "full_request_preserved" if settings.source == "first_turns" else "raw_token_prefix_preserved")
         return plan
     except BaseException:
         plan.close()

@@ -7,7 +7,7 @@ import yaml
 from .redaction import contains_secret
 
 
-_CACHE_WARMUP_FIELDS = {"first_turns": ("sessions",), "token_prefix": ("tokens", "max_requests")}
+_CACHE_WARMUP_FIELDS = {"first_turns": ("sessions",), "token_prefix": ("tokens", "max_requests", "sessions")}
 
 
 def config_summary(path):

@@ -17,7 +17,7 @@ async def test_launch_preview_is_allowlisted_and_contains_no_credentials(tmp_pat
     source = {
         "application": {"preparation": {"cache_warmup": {
             "source": "token_prefix", "tokens": 128, "max_requests": 50,
-            "sessions": 999, "unknown": "PRIVATE",
+            "sessions": 4, "unknown": "PRIVATE",
         }}},
         "pipeline": {
             "executor": {"plugin": "openai-chat", "settings": {
@@ -43,7 +43,8 @@ async def test_launch_preview_is_allowlisted_and_contains_no_credentials(tmp_pat
         assert values["dataset"] == "json" and values["max_concurrency"] == 4
         assert values["session_count"] == 8 and values["ramp_up_s"] == 0
         assert {key: value for key, value in values.items() if key.startswith("cache_warmup_")} == {
-            "cache_warmup_source": "token_prefix", "cache_warmup_tokens": 128, "cache_warmup_max_requests": 50,
+            "cache_warmup_source": "token_prefix", "cache_warmup_tokens": 128,
+            "cache_warmup_max_requests": 50, "cache_warmup_sessions": 4,
         }
         assert "PRIVATE" not in json.dumps(data) and "password" not in json.dumps(data)
         assert (await (await client.get("/api/control/jobs")).json())["jobs"] == []

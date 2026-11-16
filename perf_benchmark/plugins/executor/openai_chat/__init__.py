@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
+from perf_benchmark.plugins.executor.openai_chat.cache_prefix import chat_prefix_renderer, chat_prefix_runtime
 from perf_benchmark.plugins.executor.openai_chat.qwen_mid_system import parse_mode
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
 from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
@@ -96,6 +97,12 @@ class OpenAIChatExecutor(HttpRequestPlugin):
         return _ChatRuntime(
             self, self.settings_for_trial(trial), ctx.cancellation, 'openai-chat', ctx.quality_capture,
         )
+
+    def cache_prefix_renderer(self, trial, tokens):
+        return chat_prefix_renderer(self, trial, tokens)
+
+    async def create_cache_prefix_runtime(self, trial, ctx):
+        return chat_prefix_runtime(self, trial, ctx)
 
     def bind_run_paths(self, base_dir: Path) -> None:
         """Read system_prompt_file once, before dataset load."""

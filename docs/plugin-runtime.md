@@ -674,11 +674,10 @@ TTFT/TPOT/E2E。整 Session 仍由 SessionRunner.run 执行，ready window 不�
 `Coordinator.execute(..., evidence=..., preparation=...)` 仅接收无正文关联事实及窄
 `TrialPreparation`。Host 在冻结 EffectiveTrial、登记 Trial 后，正式测量资源与时钟启动前调用
 prepare，并提供已选 PreparedCorpus 与 Executor Plugin。PreparationFact 写入现有 Trial metadata。
-应用层先预检已选初始输入，再查询模型并顺序执行服务预热与可选的主动缓存预热。两类准备复用
+应用层预检已选初始输入，查询模型，再顺序执行服务预热与可选的主动缓存预热。两类准备复用
 Executor 的 prepare/execute/release 和 Session/runtime close，准备响应随准备 Session 释放。
-预检对所有输入与目的地逐一调用相应 runtime 的 prepare_attempt 并立即 release/close_session；
-不调用 execute_attempt、不启动 Turn、不增加尝试计数，也不保留全部准备正文。协议或记录 Header
-冲突因此在任何准备 HTTP 之前失败；通过后重新准备并发送请求。
+本地预检对输入与目的地调用相应 runtime 的 prepare_attempt 并立即 release/close_session，
+无需 execute_attempt，也无需启动 Turn、累计尝试数或保留全部准备正文。通过后重新准备并发送请求。
 正式执行重放原 Session，保留原请求参数、正文与历史。正式 Attempt/Turn 与测量窗口从准备结束后开始。
 
 服务准备要求 `cache_isolation` 为 `salt` 或 `first_turn_prefix`，使用独立缓存域。PreparationFact
@@ -686,6 +685,11 @@ Executor 的 prepare/execute/release 和 Session/runtime close，准备响应随
 尝试后失败或取消记录对应的 `*_attempted_backend_unverified`，尚未尝试记录 `not_sent`。
 主动缓存预热要求独占 vLLM 与 salt，使用正式 cycle 0 的域。其 `cache_warmup` 摘要记录计划、
 尝试、成功、状态及客户端输入证据，随 Trial metadata 持久化。失败或取消保留已知准备事实。
+Chat 的 `token_prefix` 在预检中调用远程 render 取得实际 token ID。Chat Executor 使用正式请求构造路径准备
+纯文本首轮，并发给正式入口的 vLLM `/v1/chat/completions/render`。应用层按前 K 个 ID 的实际序列分组，
+仅将至少两个已选 Session 共享的前缀交给预热执行。预热走 `/v1/completions` 的整数 prompt，
+使用与正式 cycle 0 相同的模型及 salt，输出预算为 1 token，禁用额外 special token。
+渲染属于准备阶段，render 调用与响应均排除在预热推理计数、正式请求事实和测量窗口之外。
 清理错误以 cleanup_failure_reason 单独保留安全的阶段标识，不覆盖原请求失败；包装异常抑制原始
 异常链，防止清理错误中的正文或凭据经日志泄漏。
 正式 prefix-cache 基线在两类准备及 runtime 关闭后抓取，端点采集失败只影响观测可用性。

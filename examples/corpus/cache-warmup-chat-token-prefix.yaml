@@ -1,0 +1,50 @@
+# Use an exclusive vLLM service with prefix caching and cache_salt support.
+# The same base URL must expose /v1/chat/completions/render, /v1/chat/completions,
+# and /v1/completions. For vllm serve, enable the renderer with --enable-scale-out.
+# Set base_url and model for that deployment. Choose a fresh SQLite path.
+# Replace the bundled tokenizer_path with the deployment's tokenizer for accurate
+# dataset token estimates. vLLM renders the IDs used for cache warmup.
+# From the repository root:
+#   uv run perf-benchmark run examples/corpus/cache-warmup-chat-token-prefix.yaml
+# The local text fixture contains two Sessions, each with two Turns. The two first Turns
+# share an opening paragraph; verify K for the deployed template and the KV block size
+# when evaluating actual cache reuse. All four formal Turns run as Chat.
+name: cache-warmup-chat-token-prefix
+application:
+  preparation:
+    adapter: vllm
+    exclusive: true
+    cache_warmup:
+      source: token_prefix
+      sessions: 2
+      tokens: 32
+      max_requests: 1
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: json, split: train, data_files: ../data/cache-warmup-chat.jsonl}
+  normalization:
+    plugin: sharegpt
+    settings:
+      tokenizer_path: ../scenarios/fixtures/tokenizer
+      multi_turn: true
+      live_continuation: false
+  selector: {plugin: all}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: benchmark-model
+      stream: true
+      cache_isolation: salt
+      max_tokens: 32
+  scheduler:
+    plugin: session-closed-loop
+    settings:
+      max_active_sessions: 1
+      max_concurrency: 1
+      stop: {session_count: 2}
+      on_exhausted: error
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/cache-warmup-chat-token-prefix.db}}
+  exporter: {}

@@ -8,6 +8,7 @@ from perf_benchmark.core.validation import positive_int, positive_number
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Callable, Awaitable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Literal, Protocol
@@ -230,6 +231,16 @@ class ExecutorPlugin(ABC):
     def build_cache_prefix(self, value: AttemptInput, trial: ExecutorTrial, token_count: int) -> bytes:
         """Build a standalone token-prefix payload during preparation."""
         raise ValueError("token_prefix cache warmup is unsupported by this Executor")
+
+    def cache_prefix_renderer(
+        self, trial: ExecutorTrial, token_count: int,
+    ) -> AbstractAsyncContextManager[Callable[[AttemptInput], Awaitable[bytes | None]]]:
+        """Open a renderer for exact Chat prefix payloads during preparation."""
+        raise ValueError("Chat prefix rendering is unsupported by this Executor")
+
+    async def create_cache_prefix_runtime(self, trial: ExecutorTrial, ctx: ExecutorContext) -> ExecutorRuntime:
+        """Create a preparation-only runtime for rendered prefix payloads."""
+        raise ValueError("Chat prefix execution is unsupported by this Executor")
 
     @abstractmethod
     async def create_runtime(self, trial: ExecutorTrial, ctx: ExecutorContext

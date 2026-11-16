@@ -151,6 +151,7 @@ class StatefulCacheMock:
         self.before_response = before_response
         self.models_checks = 0
         self.requests: list[Request] = []
+        self.render_requests: list[dict] = []
         self.scrapes = {target: [] for target in RANKS}
         self.caches = {(target, rank): PrefixBlocks(capacity) for target, ranks in RANKS.items() for rank in ranks}
         self.connector = PrefixBlocks(capacity)
@@ -160,6 +161,16 @@ class StatefulCacheMock:
     async def models(self, _request):
         self.models_checks += 1
         return web.json_response({"data": [{"id": "mock"}]})
+
+    async def render_chat(self, request):
+        body = await request.json()
+        self.render_requests.append(body)
+        return web.json_response({
+            "token_ids": list(_input_tokens("chat", body)),
+            "features": None,
+            "model": body["model"],
+            "cache_salt": body.get("cache_salt"),
+        })
 
     async def complete(self, request):
         protocol = request.match_info["protocol"]
@@ -201,6 +212,12 @@ class StatefulCacheMock:
             if self.delay:
                 await asyncio.sleep(self.delay)
             output_tokens = body.get("max_tokens", body.get("max_completion_tokens", body.get("max_output_tokens", 1)))
+            if protocol == "completions" and body.get("stream") is False:
+                return web.json_response({
+                    "choices": [{"index": 0, "text": answer, "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": len(tokens), "completion_tokens": output_tokens,
+                              "total_tokens": len(tokens) + output_tokens},
+                })
             return web.Response(text=_sse(protocol, answer, len(tokens), output_tokens), content_type="text/event-stream")
         finally:
             self.active_requests -= 1
@@ -235,6 +252,7 @@ class StatefulCacheMock:
         gateway.router.add_get("/replicas/{target}/{rank}/v1/models", self.models)
         gateway.router.add_post("/v1/{protocol:completions|responses}", self.complete)
         gateway.router.add_post("/v1/{protocol:chat}/completions", self.complete)
+        gateway.router.add_post("/v1/chat/completions/render", self.render_chat)
         gateway.router.add_post("/replicas/{target}/{rank}/v1/{protocol:completions|responses}", self.complete)
         gateway.router.add_post("/replicas/{target}/{rank}/v1/{protocol:chat}/completions", self.complete)
         async with AsyncExitStack() as servers:
