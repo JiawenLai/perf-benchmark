@@ -58,7 +58,7 @@ def cache_warmup_summary(metadata, *, chinese=False):
     if not isinstance(warmup, Mapping):
         return None
     source, status, scope = (warmup.get(key) for key in ("source", "status", "target_scope"))
-    if source not in ("first_turns", "token_prefix") or status not in (
+    if source not in ("first_turns", "token_prefix", "dataset") or status not in (
         "not_started", "completed", "failed", "cancelled",
     ) or scope != "initial_cycle_0":
         return None
@@ -107,7 +107,9 @@ def _warmup_costs(preparation, warmup, *, chinese):
                        ("request_limit", "总请求上限" if chinese else "request limit")):
         details.append(f"{label} {count(warmup.get(key))}")
     output = {"preserve": "保留原输出预算" if chinese else "preserve output budget",
-              "one_token": "输出预算 1 token" if chinese else "output budget 1 token"}
+              "one_token": "输出预算 1 token" if chinese else "output budget 1 token",
+              "limited": (f"输出上限 {count(warmup.get('max_output_tokens'))} token" if chinese else
+                          f"output budget at most {count(warmup.get('max_output_tokens'))} tokens")}
     details.append(output.get(warmup.get("output_policy"), "输出策略未知" if chinese else "output policy unknown"))
     for owner, key, zh, en in (
         (preparation, "duration_ms", "准备总耗时", "preparation"),

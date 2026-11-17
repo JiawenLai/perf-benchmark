@@ -26,6 +26,7 @@ import argparse
 import asyncio
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+import errno
 import heapq
 import json
 import math
@@ -347,7 +348,20 @@ class _Mock:
                 sock, _ = self._listen.accept()
             except BlockingIOError:
                 return
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError as error:
+                try:
+                    # macOS reports EINVAL here when the peer reset before accept.
+                    reset = error.errno == errno.ECONNRESET or (
+                        error.errno == errno.EINVAL
+                        and sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == errno.ECONNRESET
+                    )
+                finally:
+                    sock.close()
+                if reset:
+                    continue
+                raise
             sock.setblocking(False)
             self._ident += 1
             conn = _Conn(sock, self._ident)

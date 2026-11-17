@@ -65,3 +65,20 @@ def test_config_preview_shows_distribution_controls_without_endpoint_urls(tmp_pa
     assert fields["cache_warmup_destinations"] == 1
     assert fields["cache_warmup_routing_mode"] == "explicit_destinations"
     assert "PRIVATE" not in str(summary)
+
+
+def test_dataset_warmup_summary_and_preview_show_the_separate_output_limit(tmp_path):
+    metadata = warmup_metadata()
+    metadata["preparation"]["cache_warmup"].update(source="dataset", output_policy="limited", max_output_tokens=1)
+    assert "output budget at most 1 tokens" in cache_warmup_summary(metadata)
+    assert "输出上限 1 token" in cache_warmup_summary(metadata, chinese=True)
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"pipeline": {}, "application": {"preparation": {"cache_warmup": {
+        "source": "dataset", "sessions": 4, "max_tokens": 1, "concurrency": 2,
+        "dataset": {"loader": {"settings": {"data_files": "PRIVATE"}}},
+    }}}}))
+    fields = {row["field"]: row["value"] for row in config_summary(path)["items"]}
+    assert fields["cache_warmup_source"] == "dataset"
+    assert fields["cache_warmup_max_tokens"] == 1
+    assert fields["cache_warmup_sessions"] == 4
+    assert "PRIVATE" not in str(fields)

@@ -147,7 +147,7 @@ def test_cache_warmup_change_requires_permission_and_backend_remains_unknown():
     assert policy['candidate'] == {'status': 'observed', 'value': [{
         'source': 'token_prefix', 'status': 'completed', 'selected_sessions': 8,
         'planned_requests': 2, 'attempted_requests': 2, 'succeeded_requests': 2,
-        'prefix_tokens': 256, 'target_scope': 'initial_cycle_0',
+        'prefix_tokens': 256, 'max_output_tokens': None, 'target_scope': 'initial_cycle_0',
         'input_count': 2, 'output_policy': 'one_token', 'routing_mode': 'shared_endpoint',
         'repeats': 1, 'concurrency': 1, 'request_limit': 10000,
         'dispatch_order': 'repeat_input_destination', 'destinations': [],
@@ -225,3 +225,14 @@ def test_changed_endpoint_fingerprint_changes_warmup_condition():
     result = compare(baseline, candidate, {'metrics': [{'metric': 'e2e'}]})
     condition = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
     assert condition['changed'] is True
+
+
+def test_changed_dataset_warmup_output_limit_is_a_different_condition():
+    policy = _cache_warmup(source='dataset', prefix_tokens=None, output_policy='limited')
+    baseline = Reader(1, cache_warmups=({**policy, 'max_output_tokens': 1},))
+    candidate = Reader(1, cache_warmups=({**policy, 'max_output_tokens': 16},))
+    result = compare(baseline, candidate, {'metrics': [{'metric': 'e2e'}]})
+    condition = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
+    assert condition['changed'] is True
+    assert condition['baseline']['value'][0]['max_output_tokens'] == 1
+    assert condition['candidate']['value'][0]['max_output_tokens'] == 16

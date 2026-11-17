@@ -19,6 +19,7 @@ const LABELS: Record<string, string> = {
   sweep_values: "负载比较点",
   cache_warmup_source: "缓存预热来源",
   cache_warmup_sessions: "预热会话数",
+  cache_warmup_max_tokens: "预热输出 token 上限",
   cache_warmup_tokens: "预热前缀 token 数",
   cache_warmup_max_requests: "不同前缀请求上限",
   cache_warmup_repeats: "每输入重复次数",

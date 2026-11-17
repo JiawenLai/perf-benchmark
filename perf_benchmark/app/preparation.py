@@ -3,6 +3,7 @@ import asyncio
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from itertools import chain
+from pathlib import Path
 from time import perf_counter_ns
 
 import aiohttp
@@ -117,12 +118,14 @@ class PreparationCancelled(asyncio.CancelledError):
 
 
 class ServicePreparation:
-    def __init__(self, settings, executor, *, observe_prefix_cache=True):
+    def __init__(self, settings, executor, *, observe_prefix_cache=True, base_dir=None, seed=0):
         if set(settings) - {"adapter", "exclusive", "warmup_requests", "timeout_seconds", "cache_warmup"}:
             raise ValueError("unknown service preparation setting")
         if settings.get("adapter") not in {"vllm", "sglang"} or settings.get("exclusive") is not True:
             raise ValueError("service preparation requires adapter vllm/sglang and exclusive=true")
-        positive_int(settings.get("warmup_requests", 1), "warmup_requests")
+        count = settings.get("warmup_requests", 1)
+        if not (type(count) is int and count == 0 and "cache_warmup" in settings):
+            positive_int(count, "warmup_requests")
         positive_number(settings.get("timeout_seconds", 60), "preparation timeout_seconds")
         if executor["settings"].get("cache_isolation") not in {"salt", "first_turn_prefix"}:
             raise ValueError("service preparation requires executor.settings.cache_isolation=salt or first_turn_prefix")
@@ -147,6 +150,7 @@ class ServicePreparation:
                     raise ValueError("token_prefix sessions is supported only for openai-chat")
         self.settings, self.executor = freeze_snapshot(settings), freeze_snapshot(executor)
         self.observe_prefix_cache = observe_prefix_cache
+        self.base_dir, self.seed = Path(base_dir or ".").resolve(), seed
 
     async def prepare(self, trial, cancellation, corpus, executor):
         progress = _Progress(self.settings["adapter"], self.executor["settings"]["cache_isolation"],
@@ -182,19 +186,25 @@ class ServicePreparation:
         runtimes = []
         cache_runtimes = []
         cache_plan = None
+        cache_corpus = None
         base = headers = None
         error = None
         service_started = cache_started = None
         try:
             async with asyncio.timeout(settings.get("timeout_seconds", 60)):
                 if self.cache_settings is not None:
+                    if self.cache_settings.source == "dataset":
+                        from perf_benchmark.app.cache_warmup_dataset import prepare_dataset
+                        cache_corpus = await prepare_dataset(self.cache_settings.dataset, self.base_dir,
+                                                             cancellation, self.seed)
                     if self.chat_prefix:
                         async with executor.cache_prefix_renderer(trial.executor_trial(),
                                                                   self.cache_settings.tokens) as render:
                             cache_plan = await build_plan(self.cache_settings, trial, cancellation, corpus,
                                                           executor, render_chat=render)
                     else:
-                        cache_plan = await build_plan(self.cache_settings, trial, cancellation, corpus, executor)
+                        cache_plan = await build_plan(self.cache_settings, trial, cancellation,
+                                                      cache_corpus or corpus, executor)
                     progress.cache = replace(cache_plan.fact, routing_fingerprint=progress.cache.routing_fingerprint)
                     runtime = await executor.create_runtime(trial.executor_trial(), ExecutorContext(cancellation))
                     runtimes.append(runtime)
@@ -216,8 +226,8 @@ class ServicePreparation:
                 progress.planning_duration_ms = (perf_counter_ns() - progress.started_ns) / 1e6
                 progress.phase = "service"
                 service_started = perf_counter_ns()
-                sessions = corpus.warmup_sessions(Trial(id=trial.id), progress.count)
-                first = next(sessions)  # Validate capacity before contacting the service.
+                sessions = corpus.warmup_sessions(Trial(id=trial.id), progress.count) if progress.count else ()
+                first = next(sessions) if progress.count else None  # Validate capacity before contacting the service.
                 base = target["base_url"].rstrip("/")
                 headers = executor.request_headers(target)
                 timeout = aiohttp.ClientTimeout(total=settings.get("timeout_seconds", 60))
@@ -236,8 +246,9 @@ class ServicePreparation:
                     runtime = await executor.create_runtime(trial.executor_trial(), ExecutorContext(cancellation))
                     runtimes.append(runtime)
                     await runtime.prepare()
-                await self._run_sessions(runtime, chain((first,), sessions), corpus.payloads,
-                                         cancellation, progress, "service_warmup")
+                if progress.count:
+                    await self._run_sessions(runtime, chain((first,), sessions), corpus.payloads,
+                                             cancellation, progress, "service_warmup")
                 progress.service_duration_ms = (perf_counter_ns() - service_started) / 1e6
                 if cache_plan is not None:
                     progress.phase = "cache"
@@ -262,6 +273,12 @@ class ServicePreparation:
                     cache_plan.close()
                 except BaseException as exc:
                     progress.cleanup_errors.append("cache_payload_close_failed")
+                    error = error or exc
+            if cache_corpus is not None:
+                try:
+                    cache_corpus.payloads.close()
+                except BaseException as exc:
+                    progress.cleanup_errors.append("cache_dataset_close_failed")
                     error = error or exc
             progress.cleanup_duration_ms = (perf_counter_ns() - ended) / 1e6
         if error is not None:

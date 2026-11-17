@@ -71,18 +71,56 @@ marker 会修改实际输入文本，不能据此宣称输入 token 数不变。
 
 在 `application.preparation` 下增加 `cache_warmup` 可主动预热正式 Trial 的初始缓存域。
 要求 `adapter: vllm`、`exclusive: true` 和 `pipeline.executor.settings.cache_isolation: salt`。
-原服务预热仍在独立域执行，`warmup_requests` 默认 1。每个 Trial 都独立预检和预热。
+原服务预热仍在独立域执行，`warmup_requests` 默认 1。配置 `cache_warmup` 时可显式设为 0，
+只执行缓存预热；未配置缓存预热时仍要求正整数。每个 Trial 都独立预检和预热。
 
 | `cache_warmup.source` | 参数 | 请求 |
 | --- | --- | --- |
 | `first_turns` | `sessions` | 取前 N 个已选 Session 的首个已选 Turn。保留完整首轮输入、逐记录 headers、有效参数和原输出预算。 |
+| `dataset` | `sessions`、`dataset`，可选 `max_tokens` | 从独立配置的 Loader / Normalization / Selector 读取前 N 个单 Turn Session；保留输入，可单独覆盖预热输出预算。 |
 | `token_prefix` + `openai-completions` | `tokens`、`max_requests` | 取每个普通单 Turn Completions 整数 prompt 的前 K 个原始 ID，按实际序列去重。 |
 | `token_prefix` + `openai-chat` | `sessions`（至少 2）、`tokens`、`max_requests` | 取前 N 个已选 Session 的首个已选 Turn，以 vLLM 渲染后的前 K 个 ID 分组，仅发送至少两个不同 Session 共享的前缀。 |
 
-数量都必须显式填写正整数。范围取 Selector 已选 Session 数与 `stop.session_count` 的较小值，省略
+数量都必须显式填写正整数。从正式数据集取输入时，范围取 Selector 已选 Session 数与 `stop.session_count` 的较小值，省略
 `stop.session_count` 时取全部已选 Session。仅按 duration 停止时，正式阶段实际会准入哪些 Session
 取决于运行时负载。请求范围限定在初始 cycle 0，后续 cycle 使用各自的缓存域。图重放、causal 和
 非生成输入不支持此准备。首轮缓存预热使用独立 Session，正式 live 历史从正式首轮响应开始。
+
+#### 一份 YAML 配置预热和正式压测
+
+已有独立前缀输入时，使用[完整示例](../examples/corpus/cache-warmup-dataset.yaml)：
+
+```bash
+uv run perf-benchmark run examples/corpus/cache-warmup-dataset.yaml
+```
+
+这条命令只创建一个 Run。`application.preparation.cache_warmup` 配置预热，
+`pipeline` 配置正式压测；两阶段使用同一个 Executor、模型和正式 cycle 0 的 `cache_salt`。
+示例先以并发 2 完成 4 条、每条最多输出 1 token 的预热，再以并发 2 完成 8 条、
+每条最多输出 1024 tokens 的正式请求。准备失败或取消时不进入正式阶段。
+
+| 要调整的内容 | YAML 字段 |
+| --- | --- |
+| 预热数据 | `application.preparation.cache_warmup.dataset`，显式指定 loader、normalization、selector |
+| 预热输入数 / 并发 / 输出预算 | `application.preparation.cache_warmup.sessions` / `concurrency` / `max_tokens` |
+| 正式数据 | `pipeline.loader`、`pipeline.normalization`、`pipeline.selector` |
+| 正式会话数 / 请求并发 | `pipeline.scheduler.settings.stop.session_count` / `max_concurrency`；本例每会话只有一个请求 |
+| 正式默认输出预算 | `pipeline.executor.settings.max_tokens`；逐记录 `requested_output_tokens` 若存在则优先 |
+| 缓存隔离 | `pipeline.executor.settings.cache_isolation: salt`，预热与正式初始 cycle 共用身份 |
+
+`source: dataset` 的 `sessions` 只受独立预热数据集大小约束，可以大于正式请求数。
+每个选中的预热 Session 必须只有一个 Turn，避免默默丢弃后续轮次；正式数据仍可多轮。
+它不绑定 SWE 等具体数据集，也不调用 Chat render 接口、不自动截取或去重输入。
+如果文件已经包含为多个 rank 重复的输入，保持 `repeats: 1`；重复发送本身不证明 rank 覆盖。
+`max_tokens` 为可选正整数，填写时覆盖预热记录的输出预算，省略时保留原预算。
+示例正式输入未填写逐记录输出预算，可直接在 YAML 修改正式输出长度。
+输入文件和 tokenizer 等相对路径均相对该 YAML 所在目录解析。
+
+预热请求及 usage 记入同一份结果的 preparation 事实，不写正式 Attempt/Turn，也不加入正式
+TTFT、TPOT、ITL、E2E、吞吐的统计窗口。该模式保留用户提供的预热输入；文本前缀相同不自动
+证明服务端 Chat 模板后的 token 前缀完全一致，实际命中、驻留与 rank 路由仍需服务端观测。
+
+#### 从正式输入提取精确 token 前缀
 
 两种 `token_prefix` 都拒绝逐记录 headers，并保留 Executor 的静态鉴权。每个有效前缀默认发送一次，
 输出预算为 1 token。不同有效前缀数超过 `max_requests` 时准备失败。
@@ -99,7 +137,7 @@ Chat 支持纯文本，拒绝 prompt embeddings 和请求中的 `kv_transfer_par
 recorded/live 历史规则。后续轮次只有在实际 prompt 的前 K 个 ID 一致时才有机会复用该前缀。
 [vLLM Renderer API](https://docs.vllm.ai/en/latest/serving/online_serving/renderer/)
 
-预检包含 Chat render 调用。预检通过后查询 `/v1/models`，随后依次执行服务预热和主动缓存预热，
+Chat `token_prefix` 预检包含 render 调用。预检通过后查询 `/v1/models`，随后依次执行服务预热和主动缓存预热，
 关闭准备 runtime 后采集
 正式 prefix-cache 基线。准备耗时计入 Run 总时间，正式请求数、token 数和测量窗口从正式流量开始。
 Trial 结果记录准备状态、计划与实际计数、初始范围和 `backend_verification: unverified`。
@@ -108,9 +146,10 @@ Trial 结果记录准备状态、计划与实际计数、初始范围和 `backen
 
 示例包括[完整首轮](../examples/corpus/cache-warmup-first-turns.yaml)、
 [Completions 精确前缀](../examples/corpus/cache-warmup-token-prefix.yaml)和
-[多轮 Chat 共享前缀](../examples/corpus/cache-warmup-chat-token-prefix.yaml)。
+[多轮 Chat 共享前缀](../examples/corpus/cache-warmup-chat-token-prefix.yaml)，以及
+[独立预热数据与正式数据](../examples/corpus/cache-warmup-dataset.yaml)。
 
-两种内容模式都可配置以下发送策略，完整首轮仍保持原预算：
+所有内容模式都可配置以下发送策略，完整首轮仍保持原预算：
 
 | 字段 | 默认 / 边界 | 含义 |
 | --- | --- | --- |
@@ -229,7 +268,7 @@ uv run perf-benchmark experiment examples/corpus/cache-warmup-experiment.yaml
 ```
 
 比较条件 `cache_warmup_policy` 读取 Trial 实际准备事实，包含来源、初始范围、K、完成状态、
-重复次数、并发、请求上限、输出策略与声明的目的地。实际耗时与 usage 是结果证据，不作为策略相等条件。
+重复次数、并发、请求上限、输出策略、显式输出预算与声明的目的地。实际耗时与 usage 是结果证据，不作为策略相等条件。
 规范化目的地 URL 的稳定摘要 `routing_fingerprint` 也参与比较；保持名称和副本标签、仅更换地址仍是策略变化，结果中不保存原始地址。
 该示例只允许这项条件变化，并报告差异。允许变化不会消除后端隔离未知、数据来源未知或负载无效。
 混合策略或未完成的准备会使该条件保持未知。冷基线表示未在正式域主动预热，后端实际初始状态待验证。

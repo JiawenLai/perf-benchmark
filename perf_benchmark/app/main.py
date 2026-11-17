@@ -176,7 +176,8 @@ async def execute_config(config, base_dir, cancellation=None, live_display=None)
     apply_gpu_count(config)
     evidence["quality"] = await asyncio.to_thread(quality, application.get("quality", {}), config, base_dir)
     service = (ServicePreparation(application["preparation"], config["pipeline"]["executor"],
-               observe_prefix_cache=prefix_cache is None) if "preparation" in application else None)
+               observe_prefix_cache=prefix_cache is None, base_dir=base_dir,
+               seed=config.get("seed", 0)) if "preparation" in application else None)
     prepare = None
     if service is not None or prefix_cache is not None or "quality" in application or evidence["quality"]["status"] == "not_applicable":
         prepare = ApplicationPreparation(service, evidence["quality"], prefix_cache)

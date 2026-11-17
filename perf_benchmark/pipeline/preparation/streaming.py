@@ -474,6 +474,11 @@ class PreparedCorpus:
         self.max_graph_branches = _validate_causal_plans(plans)
         self.execution_tool_content = None
 
+    @classmethod
+    async def from_selected(cls, payloads: BlobStore, selected: SelectedDataset) -> PreparedCorpus:
+        """Decode validated selected batches; the caller owns the sealed payload store."""
+        return cls(payloads, await in_worker(_decode_session_plans, selected.batches))
+
     @property
     def requires_start_notifications(self):
         return any(edge.event == "started" for p in self.plans for t in p.turns if t.causal for edge in t.causal.dependencies)

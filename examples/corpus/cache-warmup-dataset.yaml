@@ -1,0 +1,60 @@
+# 一份 YAML、一次 perf-benchmark run：预热成功后自动执行正式压测。
+# uv run perf-benchmark run examples/corpus/cache-warmup-dataset.yaml
+# 修改服务地址、模型和 tokenizer；以下小数据用于说明配置，不代表 256k 工作负载。
+# 正式输入未声明 requested_output_tokens，因此输出预算可直接在本文件中修改。
+name: chat-prefix-warmup-and-formal
+seed: 2402
+application:
+  preparation:
+    adapter: vllm
+    exclusive: true
+    warmup_requests: 0             # 只执行下面的缓存预热，不额外发送独立域的服务预热。
+    timeout_seconds: 900           # 整个准备阶段的超时。
+    cache_warmup:
+      source: dataset
+      sessions: 4                 # 预热输入数，独立于正式请求数。
+      max_tokens: 1               # 覆盖预热输入的输出预算，不修改正式请求。
+      concurrency: 2              # 预热最大并发。
+      repeats: 1
+      request_limit: 4
+      dataset:
+        loader:
+          plugin: hf-datasets
+          settings:
+            dataset: json
+            data_files: ../data/cache-warmup-prefix-requests.jsonl
+            split: train
+        normalization: &normalization
+          plugin: openai-messages
+          settings:
+            tokenizer_path: ../scenarios/fixtures/tokenizer
+        selector: {plugin: all}
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: ../data/cache-warmup-formal-requests.jsonl
+      split: train
+  normalization: *normalization
+  selector: {plugin: all}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: benchmark-model
+      stream: true
+      cache_isolation: salt       # 预热和正式请求使用同一个 cycle-0 salt。
+      max_tokens: 1024            # 正式输出预算；逐记录 requested_output_tokens 若存在则优先。
+      timeout_seconds: 900
+      connection_scope: trial
+      extra_body: {temperature: 0, ignore_eos: true}
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: 2          # 正式最大并发。
+      stop: {session_count: 8}    # 正式会话数，本例每会话一个请求，不包含预热。
+      on_exhausted: error
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/cache-warmup-dataset.sqlite}}
+  exporter: {}

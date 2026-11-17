@@ -374,4 +374,6 @@ export const cacheWarmupSourceLabel = (source: unknown) =>
     ? "会话首轮"
     : source === "token_prefix"
       ? "精确 token 前缀"
-      : "未知";
+      : source === "dataset"
+        ? "独立预热数据集"
+        : "未知";

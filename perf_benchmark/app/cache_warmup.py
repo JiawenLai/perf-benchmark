@@ -32,6 +32,8 @@ class CacheWarmupSettings:
     concurrency: int = 1
     request_limit: int = 10000
     destinations: tuple[CacheDestination, ...] = ()
+    dataset: Mapping | None = None
+    max_tokens: int | None = None
 
     @classmethod
     def parse(cls, value):
@@ -39,16 +41,25 @@ class CacheWarmupSettings:
             raise ValueError("cache_warmup must be a mapping")
         source = value.get("source")
         required = ({"source", "sessions"} if source == "first_turns" else
-                    {"source", "tokens", "max_requests"} if source == "token_prefix" else None)
+                    {"source", "tokens", "max_requests"} if source == "token_prefix" else
+                    {"source", "sessions", "dataset"} if source == "dataset" else None)
         optional = {"repeats", "concurrency", "request_limit", "destinations"}
+        if source == "dataset":
+            optional.add("max_tokens")
         if source == "token_prefix" and "sessions" in value:
             required.add("sessions")
         if required is None or not required <= set(value) or set(value) - required - optional:
-            raise ValueError("cache_warmup requires first_turns/sessions or token_prefix/tokens/max_requests")
-        for name in required - {"source"}:
+            raise ValueError("cache_warmup requires first_turns/sessions, token_prefix/tokens/max_requests, or dataset/sessions/dataset")
+        for name in required - {"source", "dataset"}:
             positive_int(value[name], f"cache_warmup.{name}")
-        for name in optional - {"destinations"}:
+        for name in optional - {"destinations", "max_tokens"}:
             positive_int(value.get(name, 10000 if name == "request_limit" else 1), f"cache_warmup.{name}")
+        if "max_tokens" in value:
+            positive_int(value["max_tokens"], "cache_warmup.max_tokens")
+        dataset = None
+        if source == "dataset":
+            from perf_benchmark.app.cache_warmup_dataset import validate_dataset
+            dataset = validate_dataset(value["dataset"])
         if value.get("concurrency", 1) > 32:
             raise ValueError("cache_warmup.concurrency must not exceed 32")
         destinations = []
@@ -68,15 +79,17 @@ class CacheWarmupSettings:
             for name in ("name", "base_url", "replica"):
                 if len({getattr(item, name) for item in destinations}) != len(destinations):
                     raise ValueError(f"cache_warmup destination {name} must be unique")
-        return cls(**{key: item for key, item in value.items() if key != "destinations"},
-                   destinations=tuple(destinations))
+        return cls(**{key: item for key, item in value.items() if key not in {"destinations", "dataset"}},
+                   destinations=tuple(destinations), dataset=dataset)
 
     def initial_fact(self, shared_base_url=None):
         targets = tuple(CacheWarmupDestinationFact(item.name, item.replica) for item in self.destinations)
         urls = [item.base_url for item in self.destinations] or ([shared_base_url] if shared_base_url else [])
         fingerprint = sha256("\0".join(str(URL(url)).rstrip("/") for url in urls).encode()).hexdigest() if urls else None
         return CacheWarmupFact("not_started", self.source, prefix_tokens=self.tokens,
-            output_policy="preserve" if self.source == "first_turns" else "one_token",
+            max_output_tokens=1 if self.source == "token_prefix" else self.max_tokens,
+            output_policy="one_token" if self.source == "token_prefix" else
+            "limited" if self.max_tokens is not None else "preserve",
             routing_mode="explicit_destinations" if targets else "shared_endpoint",
             routing_fingerprint=fingerprint,
             repeats=self.repeats, concurrency=self.concurrency, request_limit=self.request_limit,
@@ -101,7 +114,7 @@ async def build_plan(settings, trial, cancellation, corpus, executor, *, render_
     if trial.plan.graph_replay is not None or trial.plan.load_profile.mode in {"agentx-replay", "trace-causal"}:
         raise ValueError("cache_warmup does not support causal or graph replay")
     count = corpus.session_count
-    if trial.plan.stop.session_count is not None:
+    if settings.source != "dataset" and trial.plan.stop.session_count is not None:
         count = min(count, trial.plan.stop.session_count)
     if count == 0 or (settings.sessions is not None and settings.sessions > count):
         raise ValueError("cache_warmup exceeds the selected initial Session count")
@@ -135,9 +148,14 @@ async def build_plan(settings, trial, cancellation, corpus, executor, *, render_
                 raise ValueError("cache_warmup does not support causal input")
             if not session.turns or session.turns[0].input_kind not in {"chat", "completion", "responses"}:
                 raise ValueError("cache_warmup requires generation input")
-            if settings.source == "first_turns" and index >= settings.sessions:
+            if settings.source in {"first_turns", "dataset"} and index >= settings.sessions:
                 continue
             source = session.turns[0]
+            if settings.source == "dataset":
+                if len(session.turns) != 1:
+                    raise ValueError("dataset cache_warmup requires single-Turn Sessions")
+                if settings.max_tokens is not None:
+                    source.requested_output_tokens = settings.max_tokens
             if store is not None:
                 if len(session.turns) != 1:
                     raise ValueError("token_prefix requires single-Turn Sessions")
@@ -210,11 +228,12 @@ async def build_plan(settings, trial, cancellation, corpus, executor, *, render_
         if total > settings.request_limit:
             raise ValueError("cache_warmup exceeds total request_limit")
         plan.fact = replace(plan.fact,
-            selected_sessions=settings.sessions if settings.source == "first_turns" else count,
+            selected_sessions=settings.sessions if settings.source in {"first_turns", "dataset"} else count,
             planned_requests=total, input_count=len(plan.sessions),
             destinations=tuple(replace(item, planned_requests=requests_per_destination)
                                for item in plan.fact.destinations),
             input_evidence="rendered_chat_token_prefix" if render_chat is not None else
+            "dataset_requests_preserved" if settings.source == "dataset" else
             "full_request_preserved" if settings.source == "first_turns" else "raw_token_prefix_preserved")
         return plan
     except BaseException:

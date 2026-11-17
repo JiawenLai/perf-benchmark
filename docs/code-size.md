@@ -61,6 +61,8 @@ Observation 的边界按职责拆分：`core/observation.py` 的事实与时钟�
 `app/pareto.py` 只从 ResultReader 读取已提交 Trial 指标，为 HTML 报告生成单次 `sweep.values` 的 Pareto 投影。
 它不重算 TTFT、ITL、TPOT，不改吞吐公式，也不参与 Run 生命周期，按精确路径归入 application。
 `app/cache_warmup.py` 承担在线缓存准备计划、输入作用域校验与临时正文资源管理，新增文件按默认规则计入核心。
+`app/cache_warmup_dataset.py` 复用已有输入 Host 准备独立预热数据并管理其正文生命周期，
+同样按默认规则计入核心；`PreparedCorpus.from_selected` 的公共解码入口也计入核心。
 `AttemptInput.cache_domain` 与 `CacheWarmupFact` 契约也计入核心；未增加排除项或调整软限制。
 缓存预热的导出摘要复用既有 `app/results/projections.py` 只读展示边界，按原 application 分类计数。
 `app/live_tui.py` 只管理终端显示子进程、只读快照拉取和 Rich 布局，按应用层计入；

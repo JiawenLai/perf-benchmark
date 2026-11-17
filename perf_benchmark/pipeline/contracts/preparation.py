@@ -33,6 +33,7 @@ class CacheWarmupFact:
     attempted_requests: int = 0
     succeeded_requests: int = 0
     prefix_tokens: int | None = None
+    max_output_tokens: int | None = None
     target_scope: str = "initial_cycle_0"
     input_evidence: str | None = None
     backend_verification: str = "unverified"

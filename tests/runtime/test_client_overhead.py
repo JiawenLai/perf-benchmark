@@ -5,11 +5,43 @@ import json
 import socket
 from itertools import count
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from benchmarks import client_overhead
 from benchmarks.client_overhead import annotate, calibrate, main, strip_overhead
+
+
+@pytest.mark.parametrize("option_errno,pending_errno,reset", [
+    (errno.EINVAL, errno.ECONNRESET, True),
+    (errno.ECONNRESET, 0, True),
+    (errno.EINVAL, 0, False),
+    (errno.EPERM, 0, False),
+])
+def test_mock_discards_reset_peer_before_accepting_next_connection(option_errno, pending_errno, reset):
+    broken, healthy = Mock(), Mock()
+    broken.setsockopt.side_effect = OSError(option_errno, "socket option failed")
+    broken.getsockopt.return_value = pending_errno
+    server = client_overhead._Mock.__new__(client_overhead._Mock)
+    server._listen = Mock()
+    server._listen.accept.side_effect = [(broken, ()), (healthy, ()), BlockingIOError()]
+    server._sel, server._ident, server._conns = Mock(), 0, {}
+    server.ledger = client_overhead._Ledger()
+    if reset:
+        server._accept()
+        assert server.ledger.connections_accepted() == 1
+        connection, = server._conns.values()
+        assert connection.sock is healthy
+        server._sel.register.assert_called_once()
+        healthy.close.assert_not_called()
+    else:
+        with pytest.raises(OSError) as caught:
+            server._accept()
+        assert caught.value.errno == option_errno
+        assert not server._conns and server.ledger.connections_accepted() == 0
+        server._sel.register.assert_not_called()
+    broken.close.assert_called_once()
 
 
 def test_client_intervals_read_received_ns_not_the_following_field():

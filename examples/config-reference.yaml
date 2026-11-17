@@ -692,6 +692,7 @@ pipeline:
 #     adapter: vllm                    # vllm | sglang；独占服务具体适配。
 #     exclusive: true
 #     warmup_requests: 2             # 原服务预热请求数，默认 1；顺序发送已选 Turn，使用独立域。
+#     # 配置 cache_warmup 时可设为 0，仅执行与正式请求共域的缓存预热。
 #     timeout_seconds: 60
 #     cache_warmup:                  # 可选，要求独占 vLLM 与 Executor cache_isolation: salt。
 #       source: first_turns          # 首个已选 Turn 保留完整输入、headers 和原输出预算。
@@ -713,6 +714,22 @@ pipeline:
 #     # 两种 token_prefix 都拒绝逐记录 headers，每个前缀的输出预算为 1 token。
 #     # 没有共享前缀或前缀数超过 max_requests 时，Chat 准备失败。预热只针对正式初始 cycle 0。
 #     # 命中、驻留和各 rank 覆盖需服务侧验证。
+#     # 独立预热数据：与正式 pipeline 放在本 YAML 中，只需一次 perf-benchmark run。
+#     # cache_warmup:
+#     #   source: dataset
+#     #   sessions: 4                # 独立预热数据的前 N 个单 Turn Session，不受正式 stop 限制。
+#     #   max_tokens: 1              # 可选，覆盖预热输出预算；省略保留记录/Executor 原预算。
+#     #   concurrency: 2
+#     #   dataset:
+#     #     loader:
+#     #       plugin: hf-datasets
+#     #       settings: {dataset: json, data_files: data/prefix.jsonl, split: train}
+#     #     normalization:
+#     #       plugin: openai-messages
+#     #       settings: {tokenizer_path: /models/target}
+#     #     selector: {plugin: all}
+#     # 数据与 tokenizer 相对路径以本 YAML 为基准，不要求 Chat render 接口。
+#     # 完整可执行示例：examples/corpus/cache-warmup-dataset.yaml。
 #   prefix_cache:                    # 可选。服务和主动缓存预热完成且 runtime 关闭后采正式基线。
 #     targets:                       # 名称和绝对 HTTP(S) URL 各自唯一。URL 省略凭据、查询参数、片段。
 #       - {name: prefill-0, url: 'http://127.0.0.1:8000/metrics'}
