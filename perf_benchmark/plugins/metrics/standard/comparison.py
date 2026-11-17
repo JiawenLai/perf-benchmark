@@ -15,8 +15,8 @@ _ATTEMPTED_ISOLATION = {
 _CACHE_WARMUP_POLICY_FIELDS = (
     "source", "status", "selected_sessions", "planned_requests",
     "attempted_requests", "succeeded_requests", "prefix_tokens", "max_output_tokens", "target_scope",
-    "input_count", "output_policy", "routing_mode", "repeats", "concurrency", "request_limit", "dispatch_order",
-    "routing_fingerprint",
+    "input_count", "covered_inputs", "output_policy", "repeats", "concurrency", "request_limit", "dispatch_order",
+    "endpoint_fingerprint",
 )
 
 
@@ -33,11 +33,8 @@ def _send_if_unset(entry):
 
 def _cache_warmup_policy(warmups):
     policies = [
-        {"status": "disabled"} if warmup is None else {
-            **{key: warmup.get(key) for key in _CACHE_WARMUP_POLICY_FIELDS},
-            "destinations": [{key: destination.get(key) for key in ("name", "replica", "planned_requests")}
-                             for destination in warmup.get("destinations", ())],
-        }
+        {"status": "disabled"} if warmup is None else
+        {key: warmup.get(key) for key in _CACHE_WARMUP_POLICY_FIELDS}
         for warmup in warmups
     ]
     observed = (bool(policies) and policies[0]["status"] in {"completed", "disabled"}

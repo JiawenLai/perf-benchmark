@@ -64,7 +64,7 @@ flowchart TD
 
 ## 配置与部署边界
 
-可直接从[三目的地完整首轮配置](../../examples/corpus/cache-warmup-destinations.yaml)开始。生产配置解析已验证；需填入实际推理入口、模型、tokenizer 和 metrics 地址。详细字段在[实验控制文档](../experiments-and-control.md#主动缓存预热)。
+本节记录当时的[三目的地完整首轮配置](https://github.com/Loading-Universe/perf-benchmark/blob/c77060e8e3a21c593104201402abaeedbd7ce77c/examples/corpus/cache-warmup-destinations.yaml)。该配置现已移除；当前版本统一使用正式推理服务入口，参见[单入口前缀池示例](../../examples/corpus/cache-warmup-dataset.yaml)与[实验控制文档](../experiments-and-control.md#主动缓存预热)。历史验证结果保持原样。
 
 - 默认共享入口、单次、并发 1；新增 `repeats`、`concurrency`（最多 32）、`request_limit`（默认 10000）。
 - 显式 `destinations` 最多 32 项，name、规范化 base_url、声明 replica 分别唯一。每个目的地使用同一协议路径并通过 `/v1/models` 检查；其 URL 与 metrics targets 完全独立。

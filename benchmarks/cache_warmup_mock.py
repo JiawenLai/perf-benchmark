@@ -139,11 +139,9 @@ def _counter_text(family, series):
 
 class StatefulCacheMock:
     def __init__(self, *, routes=(), capacity=64, fault=None, fail_requests=(), delay=0,
-                 before_response=None, direct_routes=None, hidden_ranks=()):
+                 before_response=None, hidden_ranks=()):
         self.routes = tuple(routes)
-        self.direct_routes = dict(direct_routes or {})
         self.hidden_ranks = frozenset(hidden_ranks)
-        self.destinations = []
         self.active_requests = self.max_active_requests = 0
         self.fault = fault
         self.fail_requests = frozenset(fail_requests)
@@ -177,15 +175,7 @@ class StatefulCacheMock:
         body = await request.json()
         tokens = _input_tokens(protocol, body)
         number = len(self.requests)
-        declared = (request.match_info.get("target"), request.match_info.get("rank"))
-        if declared[0] is None:
-            target, rank = self.routes[number] if number < len(self.routes) else FIRST_RANK
-            destination = "shared_endpoint"
-        else:
-            if declared not in self.caches:
-                raise web.HTTPNotFound()
-            target, rank = self.direct_routes.get(declared, declared)
-            destination = "/".join(declared)
+        target, rank = self.routes[number] if number < len(self.routes) else FIRST_RANK
         model, salt = body["model"], body.get("cache_salt")
         failed = number in self.fail_requests
         local_hits = external_hits = 0
@@ -201,7 +191,7 @@ class StatefulCacheMock:
                 external[1] += external_hits
         answer = f"answer-{number}"
         self.requests.append(Request(protocol, body, target, rank, len(tokens), local_hits, external_hits,
-                                     answer, datetime.now(timezone.utc), perf_counter_ns(), destination))
+                                     answer, datetime.now(timezone.utc), perf_counter_ns()))
         self.active_requests += 1
         self.max_active_requests = max(self.max_active_requests, self.active_requests)
         try:
@@ -249,19 +239,11 @@ class StatefulCacheMock:
     async def listen(self):
         gateway = web.Application()
         gateway.router.add_get("/v1/models", self.models)
-        gateway.router.add_get("/replicas/{target}/{rank}/v1/models", self.models)
         gateway.router.add_post("/v1/{protocol:completions|responses}", self.complete)
         gateway.router.add_post("/v1/{protocol:chat}/completions", self.complete)
         gateway.router.add_post("/v1/chat/completions/render", self.render_chat)
-        gateway.router.add_post("/replicas/{target}/{rank}/v1/{protocol:completions|responses}", self.complete)
-        gateway.router.add_post("/replicas/{target}/{rank}/v1/{protocol:chat}/completions", self.complete)
         async with AsyncExitStack() as servers:
             model = await servers.enter_async_context(TestServer(gateway))
-            self.destinations = [
-                {"name": f"{target}-{rank}", "replica": f"{target}-rank-{rank}",
-                 "base_url": str(model.make_url(f"/replicas/{target}/{rank}"))}
-                for target, ranks in RANKS.items() for rank in ranks
-            ]
             targets = []
             for target in RANKS:
                 exporter = await servers.enter_async_context(self.exporter(target))
@@ -381,12 +363,11 @@ async def check_multinode(directory, *, warm, fault=None, open_loop=False):
     }
     if warm:
         assert {key: fact[key] for key in retained} == retained
-        assert fact["routing_mode"] == "shared_endpoint"
         assert fact["actual_route_verification"] == "unverified"
         assert fact["input_count"] == 2
         assert fact["usage"] == {"input_tokens": 16, "output_tokens": 2,
                                  "input_observed_requests": 2, "output_observed_requests": 2}
-        assert fact["destinations"][0]["covered_inputs"] == 2
+        assert fact["covered_inputs"] == 2
     else:
         assert fact is None
     diagnostics = trial["diagnostics"]["prefix_cache"]
@@ -431,31 +412,28 @@ async def check_multinode(directory, *, warm, fault=None, open_loop=False):
     }
 
 
-async def check_routed_multinode(directory, *, mode):
+async def check_gateway_multinode(directory, *, mode):
     """Distinguish delivery, actual mocked rank coverage, and cache residency."""
     directory.mkdir(exist_ok=True)
     source, database = directory / "input.jsonl", directory / "run.sqlite"
     prompts = [list(range(12)), list(range(100, 112))] * 3
     write_rows(source, token_rows(prompts))
     formal_routes = (FIRST_RANK, FIRST_RANK, SECOND_RANK, SECOND_RANK, OTHER_NODE, OTHER_NODE)
-    forwarding = ({rank: FIRST_RANK for rank in (FIRST_RANK, SECOND_RANK, OTHER_NODE)}
-                  if mode == "forwarded" else None)
-    mock = StatefulCacheMock(routes=(FIRST_RANK,) * 7 + formal_routes,
-        capacity=3 if mode == "evicted" else 64, direct_routes=forwarding,
+    fill_routes = ((FIRST_RANK,) * 6 if mode == "shared-skew" else
+                   (FIRST_RANK, SECOND_RANK, OTHER_NODE) * 2)
+    mock = StatefulCacheMock(routes=(FIRST_RANK,) + fill_routes + formal_routes,
+        capacity=3 if mode == "evicted" else 64,
         hidden_ranks=(SECOND_RANK,) if mode == "missing-rank" else (), delay=0.005)
     policy = ({"source": "first_turns", "sessions": 2} if mode == "evicted" else
               {"source": "token_prefix", "tokens": 8, "max_requests": 2})
-    if mode == "shared-skew":
-        policy["repeats"] = 3
-    policy["concurrency"] = 1 if mode == "evicted" else 2
+    policy["repeats"] = 3
+    policy["concurrency"] = 1
     async with mock.listen() as (base_url, targets):
-        if mode != "shared-skew":
-            policy["destinations"] = mock.destinations
         settings = config(source, database, base_url, targets, cache_warmup=policy, sessions=6)
         run = await execute_config(settings, directory)
     assert run.status == "succeeded", run.error
     fills, formal = mock.requests[1:7], mock.requests[7:]
-    expected_hits = ([8, 8, 0, 0, 0, 0] if mode in {"shared-skew", "forwarded"} else
+    expected_hits = ([8, 8, 0, 0, 0, 0] if mode == "shared-skew" else
                      [0] * 6 if mode == "evicted" else [8] * 6)
     assert [row.local_hits for row in formal] == expected_hits
     assert len({row.body["cache_salt"] for row in fills + formal}) == 1
@@ -466,7 +444,7 @@ async def check_routed_multinode(directory, *, mode):
     fact = trial["metadata"]["preparation"]["cache_warmup"]
     assert fact["succeeded_requests"] == 6
     assert fact["actual_route_verification"] == fact["backend_verification"] == "unverified"
-    assert all(target["covered_inputs"] == 2 for target in fact["destinations"])
+    assert fact["covered_inputs"] == 2
     assert fact["formal_start_delay_ms"] > 0
     assert len(tuple(reader.iter_turn_records(run.id))) == 6
     points = reader.metric_points(run.id, scope="trial", scope_id=trial["trial_id"], window="overall")
@@ -479,7 +457,7 @@ async def check_routed_multinode(directory, *, mode):
     actual_pairs = {(row.target, row.rank, tuple(row.body["prompt"])) for row in fills}
     return {"mode": mode, "status": run.status, "formal_local_hits": expected_hits,
             "mock_actual_input_rank_pairs": len(actual_pairs), "configured_inputs": fact["input_count"],
-            "successful_destination_input_pairs": sum(row["covered_inputs"] for row in fact["destinations"]),
+            "successfully_delivered_inputs": fact["covered_inputs"],
             "actual_route_verification": fact["actual_route_verification"],
             "backend_verification": fact["backend_verification"], "cache_usage": fact["usage"],
             "cache_duration_ms": fact["duration_ms"], "formal_start_delay_ms": fact["formal_start_delay_ms"],
@@ -498,9 +476,9 @@ async def main():
             with redirect_stdout(StringIO()):
                 result = await check_multinode(directory / name, warm=warm, fault=fault)
             print(json.dumps({"case": name, **result}), flush=True)
-        for mode in ("direct", "shared-skew", "forwarded", "evicted", "missing-rank"):
+        for mode in ("balanced", "shared-skew", "evicted", "missing-rank"):
             with redirect_stdout(StringIO()):
-                result = await check_routed_multinode(directory / mode, mode=mode)
+                result = await check_gateway_multinode(directory / mode, mode=mode)
             print(json.dumps({"case": mode, **result}), flush=True)
 
 

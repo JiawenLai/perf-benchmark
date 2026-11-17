@@ -194,9 +194,11 @@ async def test_cancelling_dataset_warmup_never_starts_formal_requests(
     assert trial["metadata"]["preparation"]["cache_warmup"]["status"] == "cancelled"
 
 
-async def test_shipped_yaml_runs_warmup_and_formal_with_relative_inputs(tmp_path, private_sealing_root):
+@pytest.mark.parametrize("concurrency", [1, 4])
+async def test_shipped_yaml_expands_same_prefix_pool_before_formal_load(tmp_path, private_sealing_root, concurrency):
     path = Path(__file__).resolve().parents[2] / "examples/corpus/cache-warmup-dataset.yaml"
     settings = yaml.safe_load(path.read_text(encoding="utf-8"))
+    settings["application"]["preparation"]["cache_warmup"]["concurrency"] = concurrency
     mock = StatefulCacheMock()
     async with mock.listen() as (base_url, _targets):
         executor = settings["pipeline"]["executor"]["settings"]
@@ -207,11 +209,43 @@ async def test_shipped_yaml_runs_warmup_and_formal_with_relative_inputs(tmp_path
     assert len(mock.requests) == 12 and not mock.render_requests
     assert [request.body["max_tokens"] for request in mock.requests] == [1] * 4 + [1024] * 8
     assert len({request.body["cache_salt"] for request in mock.requests}) == 1
+    contents = [request.body["messages"][0]["content"] for request in mock.requests]
+    assert sorted(contents[:4]) == ["shared alpha prefix"] * 2 + ["shared beta prefix"] * 2
+    if concurrency == 1:
+        assert contents[:4] == ["shared alpha prefix"] * 2 + ["shared beta prefix"] * 2
+    assert all(text.startswith("shared alpha prefix ") or text.startswith("shared beta prefix ")
+               for text in contents[4:])
+    assert {request.destination for request in mock.requests} == {"shared_endpoint"}
     reader = SQLiteResultReader(tmp_path / "example.sqlite")
     assert len(list(reader.iter_turn_records(run.id))) == 8
     trial, = reader.trials(run.id)
+    assert trial["metadata"]["preparation"]["cache_warmup"]["input_count"] == 2
+    assert trial["metadata"]["preparation"]["cache_warmup"]["covered_inputs"] == 2
     points = reader.metric_points(run.id, scope="trial", scope_id=trial["trial_id"], window="overall")
     assert points["total_completion_tokens"]["statistics"]["value"] == 8192
+
+
+async def test_already_expanded_dataset_preserves_adjacent_duplicate_rows(tmp_path, private_sealing_root, tokenizer_path):
+    mock = StatefulCacheMock()
+    async with mock.listen() as (base_url, targets):
+        settings = settings_for(tmp_path, tokenizer_path, base_url, targets)
+        policy = settings["application"]["preparation"]["cache_warmup"]
+        policy.update(repeats=1, concurrency=1)
+        write_rows(tmp_path / "prefix.jsonl", [
+            {"id": str(i), "token_name": str(i), "created": 0,
+             "messages": [{"role": "user", "content": content}]}
+            for i, content in enumerate(("prefix A", "prefix A", "prefix B", "prefix B"))
+        ])
+        run = await execute_config(settings, tmp_path)
+    assert run.status == "succeeded", run.error
+    assert [row.body["messages"][0]["content"] for row in mock.requests[:4]] == [
+        "prefix A", "prefix A", "prefix B", "prefix B",
+    ]
+    reader = SQLiteResultReader(tmp_path / "run.sqlite")
+    trial, = reader.trials(run.id)
+    fact = trial["metadata"]["preparation"]["cache_warmup"]
+    assert fact["input_count"] == fact["covered_inputs"] == fact["succeeded_requests"] == 4
+    assert len(list(reader.iter_turn_records(run.id))) == 2
 
 
 async def test_cancellation_waits_for_dataset_worker_before_closing_payloads(tmp_path, tokenizer_path, monkeypatch):

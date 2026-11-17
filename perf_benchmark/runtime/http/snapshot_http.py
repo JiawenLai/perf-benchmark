@@ -48,8 +48,6 @@ def trial_settings(settings, trial, validate):
     result["extra_body"] = {**result["extra_body"], **overrides}
     validate(result["extra_body"])
     result["_trial_id"] = trial.id
-    if trial.preparation_base_url is not None:
-        result["base_url"] = trial.preparation_base_url
     return result
 
 

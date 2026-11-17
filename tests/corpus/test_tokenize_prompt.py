@@ -157,6 +157,31 @@ async def test_tokenize_prompt_package_normalizes_to_completion_ids(tmp_path, mo
         assert draft.estimated_input_tokens == len(prompt)
 
 
+async def test_ratio_recipe_roundtrips_through_offline_generation_and_cache(tmp_path, model, offline, monkeypatch):
+    from perf_benchmark.corpus import cache, service
+
+    monkeypatch.setattr(cache, "cache_root", lambda: tmp_path / "cache")
+    recipe = _recipe(model, sessions=5, prefix_groups=2)
+    recipe.pop("shared_prefix_tokens")
+    recipe["shared_prefix_ratio"] = "25%"
+    config = tmp_path / "ratio.yaml"
+    config.write_text(yaml.safe_dump(recipe))
+    destination = tmp_path / "package"
+    first = await service.execute("generate", config, destination)
+    assert first["cache_hit"] is False
+    assert first["shared_prefix_tokens"] == 8
+    assert first["requested_shared_prefix_ratio"] == 0.25
+    assert first["validation"]["exact_input_lengths"] is True
+    assert {len(prompt) for prompt in _prompts(destination)} == {32}
+    second = await service.execute("generate", config, tmp_path / "cached")
+    assert second["cache_hit"] is True
+    assert (destination / "data.parquet").read_bytes() == (tmp_path / "cached/data.parquet").read_bytes()
+    config.write_text(yaml.safe_dump({**recipe, "shared_prefix_tokens": 8}))
+    with pytest.raises(ValueError, match="only one of"):
+        await service.execute("generate", config, tmp_path / "conflicting")
+    assert not (tmp_path / "conflicting").exists()
+
+
 def test_legacy_tokenid_stays_text_when_tokenize_prompt_is_unset(tmp_path, model):
     tokenizer = ModelTokenizer(model["path"])
     recipe = _recipe(model, sessions=3, prefix_groups=1)

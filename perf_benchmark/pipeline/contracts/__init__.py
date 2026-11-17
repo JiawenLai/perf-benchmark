@@ -66,8 +66,7 @@ from .sweep import TrialValidity as TrialValidity
 from perf_benchmark.core.profiles import RequestProfile as RequestProfile, Continuation as Continuation
 
 from .preparation import (PreparationFact as PreparationFact, TrialPreparation as TrialPreparation,
-                         CacheWarmupFact as CacheWarmupFact, PreparationUsage as PreparationUsage,
-                         CacheWarmupDestinationFact as CacheWarmupDestinationFact)
+                         CacheWarmupFact as CacheWarmupFact, PreparationUsage as PreparationUsage)
 
 from .observation import SampledOutputTrace as SampledOutputTrace
 

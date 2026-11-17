@@ -1,0 +1,17 @@
+# Generate a fixed-length prefix pool without calculating a token count by hand:
+# uv run perf-benchmark dataset generate examples/corpus/prefix-ratio.yaml --output /tmp/prefix-ratio
+# Set model.path to the actual model's tokenizer. These raw token IDs use Completions.
+model:
+  path: ../../repository/tokenizer/qwen3-5
+  context_tokens: 32768
+mode: tokenid
+tokenize_prompt: true
+sessions: 160
+seed: 42
+output_policy: fixed
+input: 10000
+output_tokens: 256
+prefix_groups: 3
+shared_prefix_ratio: "90%"  # Also accepts 0.9; resolves to 9000 shared IDs + 1000 suffix IDs.
+# Alternative: remove shared_prefix_ratio and set shared_prefix_tokens: 9000.
+# Never configure both, even when they describe the same length.

@@ -70,8 +70,9 @@ Rerank 后端对每个 query/document 对的实际工作量。上下文检查分
 | RequestCount | sessions | 单轮请求数量 |
 | TokenIdConfig.RequestSize | input（整数） | 解码前采样 ID 总数 |
 | TokenIdConfig.PrefixLen | shared_prefix_tokens | 每个前缀组共用的采样 ID 数量，默认 0 |
+| — | shared_prefix_ratio | 公共前缀占 input 的比例，接受 0–1 数值或百分比字符串，按十进制比例向下取整 |
 | — | prefix_groups | 不同公共前缀的个数，默认 1；按 `session_index % prefix_groups` 分配。等同 EvalScope `--prefix-count`，不是实测命中率 1/N |
-| target hit rate | target_prefix_hit_rate | 按顺序采样命中比例反推最近的整数 PrefixLen；与 `shared_prefix_tokens` 互斥 |
+| — | target_prefix_hit_rate | 本工具的顺序冷启动模型，按理论命中比例反推最近的整数 PrefixLen |
 | — | block_size | 服务 prefix cache 的 block 大小（token）。设置后 PrefixLen 只取它的整数倍 |
 | — | dp_size | 单入口内独立缓存的 DP rank 数。每个前缀组在每个 rank 上的第一条请求按冷请求计；省略时为 1 |
 | StringConfig.Input | input（整数或分布对象） | 以空格分隔的 A 的重复次数 |
@@ -88,6 +89,22 @@ gaussian 用方差平方根作标准差；gaussian/zipf 先截到上下界再取
 组 0 仍使用请求随机流，因此 `prefix_groups: 1` 与省略该字段的采样顺序相同；其余组使用
 独立种子，不改变请求尾部的随机流。`shared_prefix_tokens` 可从 0 到 input。
 `string` 生成重复的 A 文本，不接受前缀字段。
+
+`shared_prefix_tokens` 和 `shared_prefix_ratio` 二选一，同时配置即报错；它们也不能与
+`target_prefix_hit_rate` 混用。省略全部控制时保持 0 个公共前缀 token。比例只用于固定长度的
+`tokenid` 配方，适用于原始 token IDs 和解码文本两种交付方式。例如：
+
+```yaml
+input: 10000
+shared_prefix_ratio: 0.9  # 或 "90%"；等价于只设置 shared_prefix_tokens: 9000
+```
+
+前缀长度为 `floor(input × ratio)`，剩余长度生成随机尾部，不进行冷启动补偿。
+取整使用十进制数值，避免浮点误差把 `100 × 0.29` 算成 28 个 token。0 / `"0%"` 表示无公共前缀，
+1 / `"100%"` 表示整条输入来自前缀池。布尔值、非有限数、越界比例和不带百分号的字符串均拒绝。
+manifest 的 `requested_shared_prefix_ratio` 保存归一化后的请求比例，`shared_prefix_tokens` 保存实际整数长度；
+其余生成与缓存流程不变。相同 seed 下，比例配方与等价的显式 token 数配方生成相同正文。
+完整示例为 [prefix-ratio.yaml](../examples/corpus/prefix-ratio.yaml)。该比例描述输入结构，不保证服务端缓存命中率。
 
 `prefix_groups`（EvalScope `--prefix-count`）只决定池子里有几段公共前缀。N 必须是 1 到
 sessions 的整数；每段长度是 `shared_prefix_tokens`，第 i 条 session 用第 `i % N` 段。
@@ -125,8 +142,14 @@ Run 必须用 `openai-completions` 把 `prompt: [<int>, …]` 发到 `/v1/comple
 在发送前失败。现有 Parquet 和 manifest 格式保持原样。完整首轮预热另见
 [`cache-warmup-first-turns.yaml`](../examples/corpus/cache-warmup-first-turns.yaml)。
 
+预热与正式请求只使用同一个 `pipeline.executor.settings.base_url`。`repeats` 按每个实际前缀连续
+展开副本：四个前缀、`repeats: 2` 得到 A,A,B,B,C,C,D,D；`concurrency` 独立控制预热在途数（1–32），
+不绑定 DP 数，不发送 rank 路由指令。示例设预热并发 8，正式并发独立设置。已有的
+[Chat 前缀池示例](../examples/corpus/cache-warmup-dataset.yaml)也可以直接读独立输入，并使用同样的重复策略。
+这保留输入池和副本数量；服务端路由与 KV 容量决定实际命中，较高并发的提速必须另做实机对照。
+
 `target_prefix_hit_rate` 取 0 到 1 的有限数，用来选择整数 PrefixLen，不能和
-`shared_prefix_tokens` 同时设置。顺序发送、每组第一条为冷请求、其后请求复用该组全部
+`shared_prefix_tokens` 或 `shared_prefix_ratio` 同时设置。顺序发送、每组第一条为冷请求、其后请求复用该组全部
 采样前缀时，采样 ID 命中比例为：
 
 ```text
@@ -148,7 +171,8 @@ Python `round` 的偶数规则。未设置 `block_size` 和 `dp_size` 时，这�
 - 每个前缀组的请求按出现顺序轮转到 `dp_size` 个独立缓存。组内第 `k` 条（从 0 计）在
   `k < dp_size` 时是冷请求。`dp_size: 1` 时热请求数仍是 `sessions - prefix_groups`。
 - 命中 token 数为 `热请求数 * PrefixLen`，分母仍是 `sessions * input`。
-- `block_size` 要求显式 `shared_prefix_tokens` 是它的整数倍。目标命中率只在
+- `block_size` 要求显式 `shared_prefix_tokens` 或比例计算出的 token 数是它的整数倍；比例不自动对齐，
+  不能整除时直接报错。目标命中率只在
   `0, block_size, 2 * block_size, ...` 里选择，上限是不超过 input 的最大倍数。
   平局仍按 Python `round` 把「连续 PrefixLen / block_size」取到偶数个 block。
 - 目标高于该上限时失败，即使不加 block 对齐时还能达到。

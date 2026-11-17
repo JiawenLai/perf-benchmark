@@ -12,10 +12,10 @@ application:
     timeout_seconds: 900           # 整个准备阶段的超时。
     cache_warmup:
       source: dataset
-      sessions: 4                 # 预热输入数，独立于正式请求数。
+      sessions: 2                 # 前缀池有 A、B 两条输入，独立于正式请求数。
       max_tokens: 1               # 覆盖预热输入的输出预算，不修改正式请求。
-      concurrency: 2              # 预热最大并发。
-      repeats: 1
+      concurrency: 4              # 预热最大并发；独立于副本数和正式并发。
+      repeats: 2                  # A,A,B,B；模拟 AISBench dp=2 的副本数量，不指定 rank。
       request_limit: 4
       dataset:
         loader:
@@ -41,7 +41,7 @@ pipeline:
   executor:
     plugin: openai-chat
     settings:
-      base_url: http://127.0.0.1:8000
+      base_url: http://127.0.0.1:8000 # 唯一推理入口，预热和正式请求共用。
       model: benchmark-model
       stream: true
       cache_isolation: salt       # 预热和正式请求使用同一个 cycle-0 salt。

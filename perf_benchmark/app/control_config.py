@@ -74,9 +74,4 @@ def config_summary(path):
             value = cache_warmup.get(key)
             if type(value) is int and abs(value) < 2**53:
                 add(f"cache_warmup_{key}", value)
-        if "destinations" in cache_warmup:
-            destinations = cache_warmup["destinations"]
-            if isinstance(destinations, list):
-                add("cache_warmup_destinations", len(destinations))
-                add("cache_warmup_routing_mode", "explicit_destinations")
     return {"items": fields}

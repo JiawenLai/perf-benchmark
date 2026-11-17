@@ -41,7 +41,7 @@ class _Progress:
     service_duration_ms: float | None = None
     cleanup_duration_ms: float | None = None
     service_usage: PreparationUsage = field(default_factory=PreparationUsage)
-    covered: dict[int, set[int]] = field(default_factory=dict)
+    covered: set[int] = field(default_factory=set)
     dispatch_error: BaseException | None = None
     dispatch_stopped: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -55,20 +55,13 @@ class _Progress:
             planning_duration_ms=self.planning_duration_ms, service_duration_ms=self.service_duration_ms,
             cleanup_duration_ms=self.cleanup_duration_ms, service_usage=self.service_usage)
 
-    def cache_request(self, destination, input_index, *, succeeded=False):
-        targets = list(self.cache.destinations)
-        target = targets[destination]
+    def cache_request(self, input_index, *, succeeded=False):
         if succeeded:
-            covered = self.covered.setdefault(destination, set())
-            covered.add(input_index)
-            targets[destination] = replace(target, succeeded_requests=target.succeeded_requests + 1,
-                covered_inputs=len(covered))
+            self.covered.add(input_index)
             self.cache = replace(self.cache, succeeded_requests=self.cache.succeeded_requests + 1,
-                                 destinations=tuple(targets))
+                                 covered_inputs=len(self.covered))
         else:
-            targets[destination] = replace(target, attempted_requests=target.attempted_requests + 1)
-            self.cache = replace(self.cache, attempted_requests=self.cache.attempted_requests + 1,
-                                 destinations=tuple(targets))
+            self.cache = replace(self.cache, attempted_requests=self.cache.attempted_requests + 1)
 
     def stop_dispatch(self, error):
         self.dispatch_error = self.dispatch_error or error
@@ -184,7 +177,7 @@ class ServicePreparation:
         settings, target = thaw_snapshot(self.settings), thaw_snapshot(self.executor)["settings"]
         runtime = None
         runtimes = []
-        cache_runtimes = []
+        cache_runtime = None
         cache_plan = None
         cache_corpus = None
         base = headers = None
@@ -205,24 +198,19 @@ class ServicePreparation:
                     else:
                         cache_plan = await build_plan(self.cache_settings, trial, cancellation,
                                                       cache_corpus or corpus, executor)
-                    progress.cache = replace(cache_plan.fact, routing_fingerprint=progress.cache.routing_fingerprint)
+                    progress.cache = replace(cache_plan.fact, endpoint_fingerprint=progress.cache.endpoint_fingerprint)
                     runtime = await executor.create_runtime(trial.executor_trial(), ExecutorContext(cancellation))
                     runtimes.append(runtime)
                     await runtime.prepare()
-                    if self.chat_prefix or self.cache_settings.destinations:
-                        create = executor.create_cache_prefix_runtime if self.chat_prefix else executor.create_runtime
-                        for destination in self.cache_settings.destinations or (None,):
-                            routed_trial = replace(trial.executor_trial(),
-                                preparation_base_url=destination.base_url if destination else None)
-                            routed = await create(routed_trial, ExecutorContext(cancellation))
-                            runtimes.append(routed)
-                            await routed.prepare()
-                            cache_runtimes.append(routed)
+                    if self.chat_prefix:
+                        cache_runtime = await executor.create_cache_prefix_runtime(
+                            trial.executor_trial(), ExecutorContext(cancellation))
+                        runtimes.append(cache_runtime)
+                        await cache_runtime.prepare()
                     else:
-                        cache_runtimes.append(runtime)
-                    for routed in cache_runtimes:
-                        await self._run_sessions(routed, cache_plan.sessions, cache_plan.payloads,
-                                                 cancellation, progress, "formal", execute=False)
+                        cache_runtime = runtime
+                    await self._run_sessions(cache_runtime, cache_plan.sessions, cache_plan.payloads,
+                                             cancellation, progress, "formal", execute=False)
                 progress.planning_duration_ms = (perf_counter_ns() - progress.started_ns) / 1e6
                 progress.phase = "service"
                 service_started = perf_counter_ns()
@@ -233,15 +221,12 @@ class ServicePreparation:
                 timeout = aiohttp.ClientTimeout(total=settings.get("timeout_seconds", 60))
                 async with aiohttp.ClientSession(headers=headers, timeout=timeout,
                     connector=aiohttp.TCPConnector(ssl=target.get("verify_ssl", False))) as client:
-                    bases = [base] + ([item.base_url for item in self.cache_settings.destinations]
-                                      if self.cache_settings else [])
-                    for service_base in dict.fromkeys(bases):
-                        async with client.get(service_base + "/v1/models", allow_redirects=False) as response:
-                            if response.status != 200:
-                                raise ValueError("model readiness failed")
-                            models = await response.json()
-                            if target["model"] not in {model.get("id") for model in models.get("data", [])}:
-                                raise ValueError("configured model was not reported by service")
+                    async with client.get(base + "/v1/models", allow_redirects=False) as response:
+                        if response.status != 200:
+                            raise ValueError("model readiness failed")
+                        models = await response.json()
+                        if target["model"] not in {model.get("id") for model in models.get("data", [])}:
+                            raise ValueError("configured model was not reported by service")
                 if runtime is None:
                     runtime = await executor.create_runtime(trial.executor_trial(), ExecutorContext(cancellation))
                     runtimes.append(runtime)
@@ -253,7 +238,7 @@ class ServicePreparation:
                 if cache_plan is not None:
                     progress.phase = "cache"
                     cache_started = perf_counter_ns()
-                    await self._run_cache(cache_runtimes, cache_plan, cancellation, progress)
+                    await self._run_cache(cache_runtime, cache_plan, cancellation, progress)
                     progress.cache = replace(progress.cache, status="completed")
         except BaseException as exc:
             error = exc
@@ -302,20 +287,20 @@ class ServicePreparation:
                 raise PreparationCancelled(progress.failure(True, cancellation.reason)) from None
         return progress.fact()
 
-    async def _run_cache(self, runtimes, plan, cancellation, progress):
-        jobs = iter((repeat, index, destination) for repeat in range(self.cache_settings.repeats)
-                    for index in range(len(plan.sessions)) for destination in range(len(runtimes)))
+    async def _run_cache(self, runtime, plan, cancellation, progress):
+        jobs = iter((index, repeat) for index in range(len(plan.sessions))
+                    for repeat in range(self.cache_settings.repeats))
         async def worker():
             try:
-                for repeat, index, destination in jobs:
+                for index, repeat in jobs:
                     if progress.dispatch_stopped.is_set():
                         return
                     session = deepcopy(plan.sessions[index])
-                    session.id += f":{repeat}:{destination}"
+                    session.id += f":{repeat}"
                     session.turns[0].id = session.id + ":turn-0"
                     session.link()
-                    await self._run_sessions(runtimes[destination], (session,), plan.payloads,
-                        cancellation, progress, "formal", destination=destination, input_index=index)
+                    await self._run_sessions(runtime, (session,), plan.payloads,
+                        cancellation, progress, "formal", input_index=index)
             except BaseException as exc:
                 progress.stop_dispatch(exc)
                 raise
@@ -337,7 +322,7 @@ class ServicePreparation:
             raise progress.dispatch_error
 
     async def _run_sessions(self, runtime, sessions, payloads, cancellation, progress, domain, *, execute=True,
-                            destination=0, input_index=0):
+                            input_index=0):
         for session in sessions:
             history, session_error = {}, None
             try:
@@ -356,7 +341,7 @@ class ServicePreparation:
                     error = None
                     try:
                         if domain == "formal":
-                            progress.cache_request(destination, input_index)
+                            progress.cache_request(input_index)
                         else:
                             progress.attempted += 1
                         result = await runtime.execute_attempt(prepared, AttemptSignal(AttemptPlan()))
@@ -373,7 +358,7 @@ class ServicePreparation:
                             raise ValueError(f"{label} request {count} failed: {reason}")
                         turn.succeed()
                         if domain == "formal":
-                            progress.cache_request(destination, input_index, succeeded=True)
+                            progress.cache_request(input_index, succeeded=True)
                         else:
                             progress.completed += 1
                             if result.continuation_payload is not None:

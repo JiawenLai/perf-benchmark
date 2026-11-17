@@ -129,9 +129,9 @@ def _cache_warmup(**updates):
     return {**{'source': 'token_prefix', 'status': 'completed', 'selected_sessions': 8,
                'planned_requests': 2, 'attempted_requests': 2, 'succeeded_requests': 2,
                'prefix_tokens': 256, 'target_scope': 'initial_cycle_0',
-               'input_count': 2, 'output_policy': 'one_token', 'routing_mode': 'shared_endpoint',
+               'input_count': 2, 'covered_inputs': 2, 'output_policy': 'one_token',
                'repeats': 1, 'concurrency': 1, 'request_limit': 10000,
-               'dispatch_order': 'repeat_input_destination', 'destinations': [],
+               'dispatch_order': 'input_repeat',
                'input_evidence': 'raw_token_prefix_preserved', 'backend_verification': 'unverified',
                'failure_reason': None}, **updates}
 
@@ -148,10 +148,10 @@ def test_cache_warmup_change_requires_permission_and_backend_remains_unknown():
         'source': 'token_prefix', 'status': 'completed', 'selected_sessions': 8,
         'planned_requests': 2, 'attempted_requests': 2, 'succeeded_requests': 2,
         'prefix_tokens': 256, 'max_output_tokens': None, 'target_scope': 'initial_cycle_0',
-        'input_count': 2, 'output_policy': 'one_token', 'routing_mode': 'shared_endpoint',
+        'input_count': 2, 'covered_inputs': 2, 'output_policy': 'one_token',
         'repeats': 1, 'concurrency': 1, 'request_limit': 10000,
-        'dispatch_order': 'repeat_input_destination', 'destinations': [],
-        'routing_fingerprint': None,
+        'dispatch_order': 'input_repeat',
+        'endpoint_fingerprint': None,
     }]}
     spec['allowed_changes'] = ['cache_warmup_policy', 'backend_cache_isolation']
     result = compare(baseline, candidate, spec)
@@ -194,13 +194,9 @@ def test_mixed_trial_cache_warmup_policies_are_preserved_and_selected_individual
     assert policy['candidate']['value'] == [{'status': 'disabled'}]
 
 
-def test_warmup_comparison_tracks_routing_policy_but_not_preparation_costs():
+def test_warmup_comparison_tracks_dispatch_policy_but_not_preparation_costs():
     policy = _cache_warmup(input_count=2, output_policy='preserve', repeats=2, concurrency=2,
-                          request_limit=100, routing_mode='explicit_destinations',
-                          dispatch_order='repeat_input_destination', destinations=[{
-                              'name': 'worker-a', 'replica': 'rank-0', 'planned_requests': 4,
-                              'attempted_requests': 4, 'succeeded_requests': 4, 'covered_inputs': 2,
-                          }])
+                          request_limit=100, dispatch_order='input_repeat')
     baseline = Reader(1, cache_warmups=({**policy, 'duration_ms': 20},))
     candidate = Reader(1, cache_warmups=({**policy, 'duration_ms': 40,
         'usage': {'input_tokens': 100}, 'formal_start_delay_ms': 10},))
@@ -211,17 +207,16 @@ def test_warmup_comparison_tracks_routing_policy_but_not_preparation_costs():
     value = condition['candidate']['value'][0]
     assert value['repeats'] == 2 and value['output_policy'] == 'preserve'
     assert 'duration_ms' not in value and 'usage' not in value
-    assert value['destinations'] == [{'name': 'worker-a', 'replica': 'rank-0', 'planned_requests': 4}]
-    changed = Reader(1, cache_warmups=({**policy, 'destinations': [{
-        **policy['destinations'][0], 'replica': 'rank-1'}]},))
+    assert value['covered_inputs'] == 2
+    changed = Reader(1, cache_warmups=({**policy, 'dispatch_order': 'different_order'},))
     result = compare(baseline, changed, spec)
     condition = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
     assert condition['changed'] is True
 
 
 def test_changed_endpoint_fingerprint_changes_warmup_condition():
-    baseline = Reader(1, cache_warmups=(_cache_warmup(routing_fingerprint='a' * 64),))
-    candidate = Reader(1, cache_warmups=(_cache_warmup(routing_fingerprint='b' * 64),))
+    baseline = Reader(1, cache_warmups=(_cache_warmup(endpoint_fingerprint='a' * 64),))
+    candidate = Reader(1, cache_warmups=(_cache_warmup(endpoint_fingerprint='b' * 64),))
     result = compare(baseline, candidate, {'metrics': [{'metric': 'e2e'}]})
     condition = next(row for row in result['conditions'] if row['condition'] == 'cache_warmup_policy')
     assert condition['changed'] is True

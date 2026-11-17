@@ -73,8 +73,6 @@ class OpenAICompletionsExecutor(HttpRequestPlugin):
         _parameters(parameters)
         settings["extra_body"] = parameters
         settings["_trial_id"] = trial.id
-        if trial.preparation_base_url is not None:
-            settings["base_url"] = trial.preparation_base_url
         return settings
 
     def build_cache_prefix(self, value: AttemptInput, trial: ExecutorTrial, token_count: int) -> bytes:

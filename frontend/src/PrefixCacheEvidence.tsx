@@ -30,7 +30,7 @@ const families = [
 ] as const;
 
 interface CacheWarmup {
-  source: "first_turns" | "token_prefix";
+  source: "first_turns" | "token_prefix" | "dataset";
   status: "not_started" | "completed" | "failed" | "cancelled";
   target_scope: "initial_cycle_0";
   selected_sessions: number | null;
@@ -39,22 +39,15 @@ interface CacheWarmup {
   succeeded_requests: number;
   prefix_tokens: number | null;
   input_count: number | null;
-  output_policy: "preserve" | "one_token";
-  routing_mode: "shared_endpoint" | "explicit_destinations";
+  covered_inputs: number;
+  output_policy: "preserve" | "one_token" | "limited";
+  max_output_tokens: number | null;
   repeats: number;
   concurrency: number;
   request_limit: number;
   duration_ms: number | null;
   formal_start_delay_ms: number | null;
   usage: PreparationUsage;
-  destinations: {
-    name: string;
-    replica: string | null;
-    planned_requests: number;
-    attempted_requests: number;
-    succeeded_requests: number;
-    covered_inputs: number;
-  }[];
 }
 
 interface PreparationUsage {
@@ -138,11 +131,7 @@ export function CacheWarmupEvidence({
             {warmup.planned_requests ?? "未知"}
           </p>
           <p>
-            {warmup.routing_mode === "explicit_destinations"
-              ? "指定推理目的地"
-              : warmup.routing_mode === "shared_endpoint"
-                ? "共享推理入口"
-                : "路由未知"}
+            共享推理入口
             {" · "}重复 {warmup.repeats ?? "未知"} · 并发{" "}
             {warmup.concurrency ?? "未知"}
             {" · "}总请求上限 {warmup.request_limit ?? "未知"}
@@ -151,7 +140,12 @@ export function CacheWarmupEvidence({
               ? "保留原输出预算"
               : warmup.output_policy === "one_token"
                 ? "输出预算 1 token"
-                : "输出策略未知"}
+                : warmup.output_policy === "limited"
+                  ? `输出上限 ${warmup.max_output_tokens ?? "未知"} token`
+                  : "输出策略未知"}
+          </p>
+          <p>
+            输入送达 {warmup.covered_inputs} / {warmup.input_count ?? "未知"}
           </p>
           <p>
             准备总耗时 {duration(preparation?.duration_ms)} · 规划{" "}
@@ -182,39 +176,8 @@ export function CacheWarmupEvidence({
           </p>
           <p className="muted">
             用量仅汇总服务回报的已知部分，不计入正式 token
-            指标。目的地发送覆盖只说明每份输入曾请求成功，实际副本和缓存驻留仍未验证。
+            指标。输入送达只说明请求成功，实际 rank 覆盖和缓存驻留仍未验证。
           </p>
-          {!!warmup.destinations?.length && (
-            <div className="table-scroll">
-              <table aria-label={`轮次 ${id} 预热目的地发送覆盖`}>
-                <thead>
-                  <tr>
-                    <th scope="col">推理目的地</th>
-                    <th scope="col">声明副本</th>
-                    <th scope="col">输入送达</th>
-                    <th scope="col">成功 / 尝试 / 计划请求</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {warmup.destinations.map((destination) => (
-                    <tr key={destination.name}>
-                      <td>{destination.name}</td>
-                      <td>{destination.replica ?? "未知"}</td>
-                      <td>
-                        {destination.covered_inputs}/
-                        {warmup.input_count ?? "未知"}
-                      </td>
-                      <td>
-                        {destination.succeeded_requests} /{" "}
-                        {destination.attempted_requests} /{" "}
-                        {destination.planned_requests}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
         </div>
       ))}
     </section>

@@ -3,23 +3,15 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from hashlib import sha256
-import re
 
 from yarl import URL
 
 from perf_benchmark.core.models import Session, Trial, Turn
 from perf_benchmark.core.validation import positive_int
-from perf_benchmark.pipeline.contracts.executor import AttemptInput, ExecutorTrial
-from perf_benchmark.pipeline.contracts.preparation import CacheWarmupFact, CacheWarmupDestinationFact
+from perf_benchmark.pipeline.contracts.executor import AttemptInput
+from perf_benchmark.pipeline.contracts.preparation import CacheWarmupFact
 from perf_benchmark.pipeline.preparation.cache import in_worker
 from perf_benchmark.pipeline.preparation.payloads import BlobStore
-
-
-@dataclass(frozen=True, slots=True)
-class CacheDestination:
-    name: str
-    base_url: str
-    replica: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,7 +23,6 @@ class CacheWarmupSettings:
     repeats: int = 1
     concurrency: int = 1
     request_limit: int = 10000
-    destinations: tuple[CacheDestination, ...] = ()
     dataset: Mapping | None = None
     max_tokens: int | None = None
 
@@ -43,16 +34,18 @@ class CacheWarmupSettings:
         required = ({"source", "sessions"} if source == "first_turns" else
                     {"source", "tokens", "max_requests"} if source == "token_prefix" else
                     {"source", "sessions", "dataset"} if source == "dataset" else None)
-        optional = {"repeats", "concurrency", "request_limit", "destinations"}
+        optional = {"repeats", "concurrency", "request_limit"}
         if source == "dataset":
             optional.add("max_tokens")
         if source == "token_prefix" and "sessions" in value:
             required.add("sessions")
-        if required is None or not required <= set(value) or set(value) - required - optional:
+        if required is None or not required <= set(value):
             raise ValueError("cache_warmup requires first_turns/sessions, token_prefix/tokens/max_requests, or dataset/sessions/dataset")
+        if unknown := set(value) - required - optional:
+            raise ValueError(f"unknown cache_warmup settings: {sorted(unknown)}")
         for name in required - {"source", "dataset"}:
             positive_int(value[name], f"cache_warmup.{name}")
-        for name in optional - {"destinations", "max_tokens"}:
+        for name in optional - {"max_tokens"}:
             positive_int(value.get(name, 10000 if name == "request_limit" else 1), f"cache_warmup.{name}")
         if "max_tokens" in value:
             positive_int(value["max_tokens"], "cache_warmup.max_tokens")
@@ -62,38 +55,17 @@ class CacheWarmupSettings:
             dataset = validate_dataset(value["dataset"])
         if value.get("concurrency", 1) > 32:
             raise ValueError("cache_warmup.concurrency must not exceed 32")
-        destinations = []
-        if "destinations" in value:
-            raw = value["destinations"]
-            if not isinstance(raw, list) or not 1 <= len(raw) <= 32:
-                raise ValueError("cache_warmup.destinations requires 1 to 32 entries")
-            for item in raw:
-                if not isinstance(item, Mapping) or set(item) != {"name", "base_url", "replica"}:
-                    raise ValueError("cache_warmup destinations require name, base_url and replica")
-                for name in ("name", "replica"):
-                    if not isinstance(item[name], str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", item[name]) is None:
-                        raise ValueError("cache_warmup destination names and replicas must be safe identifiers")
-                ExecutorTrial("validate", preparation_base_url=item["base_url"])
-                destinations.append(CacheDestination(item["name"], str(URL(item["base_url"])).rstrip("/"),
-                                                     item["replica"]))
-            for name in ("name", "base_url", "replica"):
-                if len({getattr(item, name) for item in destinations}) != len(destinations):
-                    raise ValueError(f"cache_warmup destination {name} must be unique")
-        return cls(**{key: item for key, item in value.items() if key not in {"destinations", "dataset"}},
-                   destinations=tuple(destinations), dataset=dataset)
+        return cls(**{key: item for key, item in value.items() if key != "dataset"}, dataset=dataset)
 
     def initial_fact(self, shared_base_url=None):
-        targets = tuple(CacheWarmupDestinationFact(item.name, item.replica) for item in self.destinations)
-        urls = [item.base_url for item in self.destinations] or ([shared_base_url] if shared_base_url else [])
-        fingerprint = sha256("\0".join(str(URL(url)).rstrip("/") for url in urls).encode()).hexdigest() if urls else None
+        fingerprint = (sha256(str(URL(shared_base_url)).rstrip("/").encode()).hexdigest()
+                       if shared_base_url else None)
         return CacheWarmupFact("not_started", self.source, prefix_tokens=self.tokens,
             max_output_tokens=1 if self.source == "token_prefix" else self.max_tokens,
             output_policy="one_token" if self.source == "token_prefix" else
             "limited" if self.max_tokens is not None else "preserve",
-            routing_mode="explicit_destinations" if targets else "shared_endpoint",
-            routing_fingerprint=fingerprint,
-            repeats=self.repeats, concurrency=self.concurrency, request_limit=self.request_limit,
-            destinations=targets or (CacheWarmupDestinationFact("shared_endpoint"),))
+            endpoint_fingerprint=fingerprint,
+            repeats=self.repeats, concurrency=self.concurrency, request_limit=self.request_limit)
 
 
 @dataclass(slots=True)
@@ -130,7 +102,7 @@ async def build_plan(settings, trial, cancellation, corpus, executor, *, render_
 
     def add_session(session, source):
         ordinal = len(plan.sessions)
-        if (ordinal + 1) * settings.repeats * len(plan.fact.destinations) > settings.request_limit:
+        if (ordinal + 1) * settings.repeats > settings.request_limit:
             raise ValueError("cache_warmup exceeds total request_limit")
         identity = f"{trial.id}:cache-warmup-{ordinal}"
         source.id = f"{identity}:turn-0"
@@ -223,15 +195,12 @@ async def build_plan(settings, trial, cancellation, corpus, executor, *, render_
                 await in_worker(prepare_batch, batch)
             if store is not None:
                 await in_worker(store.seal)
-        requests_per_destination = len(plan.sessions) * settings.repeats
-        total = requests_per_destination * len(plan.fact.destinations)
+        total = len(plan.sessions) * settings.repeats
         if total > settings.request_limit:
             raise ValueError("cache_warmup exceeds total request_limit")
         plan.fact = replace(plan.fact,
             selected_sessions=settings.sessions if settings.source in {"first_turns", "dataset"} else count,
             planned_requests=total, input_count=len(plan.sessions),
-            destinations=tuple(replace(item, planned_requests=requests_per_destination)
-                               for item in plan.fact.destinations),
             input_evidence="rendered_chat_token_prefix" if render_chat is not None else
             "dataset_requests_preserved" if settings.source == "dataset" else
             "full_request_preserved" if settings.source == "first_turns" else "raw_token_prefix_preserved")

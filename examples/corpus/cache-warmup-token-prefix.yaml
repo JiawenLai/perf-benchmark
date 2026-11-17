@@ -12,12 +12,15 @@ application:
   preparation:
     adapter: vllm
     exclusive: true
-    warmup_requests: 1
+    warmup_requests: 0
     timeout_seconds: 120
     cache_warmup:
       source: token_prefix
       tokens: 1024
       max_requests: 4
+      repeats: 2                  # A,A,B,B,C,C,D,D；副本数不指定实际 DP rank。
+      concurrency: 8              # 预热并发可单独提高；请求全部走下面的 base_url。
+      request_limit: 8
 pipeline:
   loader:
     plugin: hf-datasets

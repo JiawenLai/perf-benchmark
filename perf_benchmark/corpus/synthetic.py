@@ -1,5 +1,6 @@
 """AISBench-style single-turn synthesis with explicit pre-template length units."""
 
+from decimal import Decimal, InvalidOperation
 from functools import lru_cache, partial
 import math
 import random
@@ -79,6 +80,31 @@ def _unit_rate(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
         raise ValueError("target_prefix_hit_rate must be a finite number from 0 to 1")
     return float(value)
+
+
+def _ratio_prefix_tokens(size, value):
+    error = "shared_prefix_ratio must be a finite number from 0 to 1 or a percentage from 0% to 100%"
+    percentage = isinstance(value, str)
+    if percentage:
+        text = value.strip()
+        if not text.endswith("%"):
+            raise ValueError(error)
+        text = text[:-1]
+    elif isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(error)
+    else:
+        text = str(value)
+    try:
+        ratio = Decimal(text)
+    except InvalidOperation:
+        raise ValueError(error) from None
+    if not ratio.is_finite() or not 0 <= ratio <= (100 if percentage else 1):
+        raise ValueError(error)
+    numerator, denominator = ratio.as_integer_ratio()
+    if percentage:
+        denominator *= 100
+    # Floor the decimal value exactly: 100 * 0.29 must resolve to 29, not 28.
+    return size * numerator // denominator, numerator / denominator
 
 
 def _warm_lanes(sessions, groups, dp_size):
@@ -208,11 +234,13 @@ def generate_synthetic(recipe, tokenizer, directory):
     allowed = {"model", "mode", "sessions", "seed", "output_policy", "input", "output_tokens"}
     if mode == "tokenid":
         allowed.update({
-            "shared_prefix_tokens", "prefix_groups", "target_prefix_hit_rate", "block_size", "dp_size",
+            "shared_prefix_tokens", "shared_prefix_ratio", "prefix_groups", "target_prefix_hit_rate", "block_size", "dp_size",
             "tokenize_prompt",
         })
     if set(recipe) - allowed:
         raise ValueError("unknown or conflicting synthetic recipe fields")
+    if "shared_prefix_ratio" in recipe and {"shared_prefix_tokens", "target_prefix_hit_rate"} & set(recipe):
+        raise ValueError("configure only one of shared_prefix_tokens, shared_prefix_ratio and target_prefix_hit_rate")
     count = _length(recipe.get("sessions"), "sessions")
     context = positive(recipe["model"].get("context_tokens"), "context_tokens")
     seed = random_seed(recipe.get("seed", 0))
@@ -226,13 +254,18 @@ def generate_synthetic(recipe, tokenizer, directory):
     prefix_tokens, prefixes, prefix_ids, prefix_plan = 0, [""], None, None
     if mode == "tokenid":
         size = _length(recipe.get("input"), "input")
+        shared_tokens, requested_ratio = recipe.get("shared_prefix_tokens"), None
+        if "shared_prefix_ratio" in recipe:
+            shared_tokens, requested_ratio = _ratio_prefix_tokens(size, recipe["shared_prefix_ratio"])
         prefix_plan = sequential_prefix_plan(
             count, size, recipe.get("prefix_groups", 1),
-            shared_prefix_tokens=recipe.get("shared_prefix_tokens"),
+            shared_prefix_tokens=shared_tokens,
             target_hit_rate=recipe.get("target_prefix_hit_rate"),
             block_size=recipe.get("block_size"),
             dp_size=recipe.get("dp_size"),
         )
+        if requested_ratio is not None:
+            prefix_plan["requested_shared_prefix_ratio"] = requested_ratio
         prefix_tokens = prefix_plan["shared_prefix_tokens"]
         # Group 0 stays on the request RNG so a single group matches the historical stream.
         sampled = [rng.choices(tokenizer.ordinary, k=prefix_tokens)]

@@ -349,7 +349,7 @@ Attempt / Turn / SQLite / ResultReader 保留该事实，原始 reference 输出
 Standard Metrics 的独立 `agentx_profiling` 窗口仅选择明确分配到 profiling 的请求，包含 drain；
 预热请求仍可靠保存并保留在原有通用统计中。AgentX 派生公式使用独立名称和版本，
 不改变通用 ITL/TPOT/吞吐定义。未验证的场景锁、协议输出资格、context overflow 和缓存隔离
-保持 unknown，不能据普通运行成功宣布官方可提交。当前 SQLite schema 为 22，旧版本直接拒绝。
+保持 unknown，不能据普通运行成功宣布官方可提交。当前 SQLite schema 为 24，旧版本直接拒绝。
 
 #### 全局概率重发与取消
 
@@ -491,7 +491,7 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
-Turn，也不重新实现后台队列。当前 artifact 是 schema 22，measurement contract 是
+Turn，也不重新实现后台队列。当前 artifact 是 schema 24，measurement contract 是
 `standard-window-v14`；旧 schema/contract（包括 v13）立即拒绝，不执行 migration。v14 将合法 choice/text、finish、完整 DONE 和固定 usage 都通过的零输出 Completions 流纳入成功人口，不生成输出事件或首末输出时钟；缺终态仍失败。v13 的预算终态成功人口和空成功人口 token 均值的 unavailable/no_samples 保留，
 三个终态标量复用既有 extension_json，不增加物理列。v12 的冻结负载计划、可靠调度起点、精确 hold 窗口和客户端流量/输出边界占用及既有传输延迟公式不变。窗口和不可用语义见
 [sweep SLO](sweep-slo.md)。v9 增加
@@ -676,7 +676,7 @@ TTFT/TPOT/E2E。整 Session 仍由 SessionRunner.run 执行，ready window 不�
 prepare，并提供已选 PreparedCorpus 与 Executor Plugin。PreparationFact 写入现有 Trial metadata。
 应用层预检已选初始输入，查询模型，再顺序执行服务预热与可选的主动缓存预热。两类准备复用
 Executor 的 prepare/execute/release 和 Session/runtime close，准备响应随准备 Session 释放。
-本地预检对输入与目的地调用相应 runtime 的 prepare_attempt 并立即 release/close_session，
+本地预检对输入调用共享服务 runtime 的 prepare_attempt 并立即 release/close_session，
 无需 execute_attempt，也无需启动 Turn、累计尝试数或保留全部准备正文。通过后重新准备并发送请求。
 正式执行重放原 Session，保留原请求参数、正文与历史。正式 Attempt/Turn 与测量窗口从准备结束后开始。
 
@@ -695,17 +695,21 @@ Chat 的 `token_prefix` 在预检中调用远程 render 取得实际 token ID。
 正式 prefix-cache 基线在两类准备及 runtime 关闭后抓取，端点采集失败只影响观测可用性。
 准备成功和观测目标覆盖均不足以确认后端命中或 rank 覆盖。
 
-`ExecutorTrial.preparation_base_url` 是仅由应用准备使用的可选推理目的地，不属于生成参数或 Hook metadata。
-HTTP Executor 将它应用到自己的 runtime settings，仍复用同一 Plugin 的缓存 key 和 Trial ID。
-普通正式 ExecutorTrial 不设置该字段。应用不能直接改写 PreparedRequest 或借 metrics URL 进行推理路由。
-目的地准备使用固定数目的 worker（至多 32）从轻量任务迭代器领取工作，不按总请求数创建任务或正文队列。
+所有推理只使用 Executor settings 的 `base_url`，准备阶段没有独立 URL 覆盖接口，也不按 rank 选择端点。
+Chat render 与整数 Completions 填充沿用同一服务入口、模型及 salt；协议可使用不同 API 路径。
+应用不能直接改写 PreparedRequest 或借 metrics URL 进行推理路由。
+缓存准备使用固定数目的 worker（至多 32）从 input → repeat 的轻量任务迭代器领取工作，
+不按总请求数创建任务或正文队列。相邻输入副本连续领取，不增加每个前缀的完成屏障；有并发时
+实际网络到达与完成顺序仍由运行时、网络和服务决定。
 同一时刻只持有在途 worker 的请求副本。发现失败或取消立即通知分发器，在等待 release/session close 前停止新派发；
 所有在途清理完成后才关闭 runtime 和临时 BlobStore。
 
 `PreparationUsage` 仅记录服务返回的已知 input/output token 小计及各自覆盖请求数，不使用本地 tokenizer
-补充服务 usage。`CacheWarmupDestinationFact` 保存声明身份、计划/尝试/成功请求数与成功覆盖输入数，
-不保存 URL、Header、正文、原始前缀或实际 salt。客户端目标成功、实际副本验证及 KV 驻留验证分别表达。
-规范化 URL 列表的 SHA-256 路由指纹保存于 `CacheWarmupFact`，使地址变化进入比较而不暴露原始路由地址。
+补充服务 usage。`CacheWarmupFact` 保存计划/尝试/成功请求数与至少成功一次的 `covered_inputs`，
+重复次数不放大输入覆盖。不保存 URL、Header、正文、原始前缀或实际 salt。客户端成功、实际 rank 覆盖及
+KV 驻留验证分别表达。唯一推理 URL 规范化后的 SHA-256 保存为 `endpoint_fingerprint`，使服务地址变化
+进入比较而不暴露原始 URL。单入口准备事实要求 artifact schema 24；旧 schema 立即拒绝，measurement
+contract 与正式指标公式保持不变。
 准备成本保留单调时钟结束点；Trial Host 在正式 `trial.start()` 前补充 `formal_start_delay_ms`，不会更改
 TTFT/E2E 等公式。总耗时包含基线等待和其取消清理；单项未开始则保留 None。
 

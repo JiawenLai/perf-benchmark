@@ -25,8 +25,6 @@ const LABELS: Record<string, string> = {
   cache_warmup_repeats: "每输入重复次数",
   cache_warmup_concurrency: "预热并发上限",
   cache_warmup_request_limit: "预热总请求上限",
-  cache_warmup_destinations: "推理目的地数量",
-  cache_warmup_routing_mode: "预热路由",
 };
 export interface ConfigSummary {
   config: string;
@@ -55,11 +53,7 @@ export default function ControlPreview({
                 ? "未指定或不可展示"
                 : field === "cache_warmup_source"
                   ? cacheWarmupSourceLabel(value)
-                  : field === "cache_warmup_routing_mode"
-                    ? value === "explicit_destinations"
-                      ? "指定推理目的地"
-                      : "共享推理入口"
-                    : value}
+                  : value}
             </dd>
           </div>
         ))}

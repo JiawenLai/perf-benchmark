@@ -109,18 +109,17 @@ async def test_cache_warmup_evidence_survives_archive_and_detail_expiry(tmp_path
 
     from perf_benchmark.app.results import create_app
     from perf_benchmark.pipeline.contracts.preparation import (
-        CacheWarmupDestinationFact, CacheWarmupFact, PreparationFact, PreparationUsage,
+        CacheWarmupFact, PreparationFact, PreparationUsage,
     )
 
     path = tmp_path / 'warmup.sqlite'
-    fact = CacheWarmupFact('failed', 'token_prefix', selected_sessions=8, planned_requests=2,
+    fact = CacheWarmupFact('failed', 'token_prefix', selected_sessions=8, planned_requests=4,
                            attempted_requests=2, succeeded_requests=1, prefix_tokens=128,
                            input_evidence='raw_token_prefix_preserved', failure_reason='cache_warmup_failed',
-                           input_count=2, output_policy='one_token', routing_mode='explicit_destinations',
+                           input_count=2, covered_inputs=1, output_policy='one_token',
                            repeats=2, concurrency=2, request_limit=100,
                            duration_ms=123.5, completed_ns=123456, formal_start_delay_ms=None,
-                           usage=PreparationUsage(input_tokens=128, input_observed_requests=1),
-                           destinations=(CacheWarmupDestinationFact('worker-a', 'rank-0', 4, 2, 1, 1),))
+                           usage=PreparationUsage(input_tokens=128, input_observed_requests=1))
     preparation = json.loads(json.dumps(asdict(PreparationFact(
         'vllm', 1, 1, 'salt_sent_backend_unverified', cache_warmup=fact,
         attempted_requests=1, duration_ms=150, planning_duration_ms=3, service_duration_ms=20,

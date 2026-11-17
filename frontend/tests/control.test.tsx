@@ -50,11 +50,6 @@ it("labels cache warmup settings in the launch preview", () => {
           { field: "cache_warmup_repeats", value: 2 },
           { field: "cache_warmup_concurrency", value: 3 },
           { field: "cache_warmup_request_limit", value: 100 },
-          { field: "cache_warmup_destinations", value: 2 },
-          {
-            field: "cache_warmup_routing_mode",
-            value: "explicit_destinations",
-          },
         ],
       }}
     />,
@@ -66,8 +61,6 @@ it("labels cache warmup settings in the launch preview", () => {
   expect(screen.getByText("预热总请求上限")).toBeVisible();
   expect(screen.getByText("每输入重复次数")).toBeVisible();
   expect(screen.getByText("预热并发上限")).toBeVisible();
-  expect(screen.getByText("推理目的地数量")).toBeVisible();
-  expect(screen.getByText("指定推理目的地")).toBeVisible();
 });
 
 function renderControl(

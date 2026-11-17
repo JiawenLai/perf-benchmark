@@ -99,9 +99,7 @@ def _warmup_costs(preparation, warmup, *, chinese):
     def duration(value):
         return f"{value:.3f} ms" if type(value) in (int, float) and isfinite(value) and value >= 0 else unknown
 
-    labels = (("指定推理目的地", "共享推理入口", "路由未知") if chinese else
-              ("explicit destinations", "shared endpoint", "routing unknown"))
-    details = [dict(zip(("explicit_destinations", "shared_endpoint"), labels)).get(warmup.get("routing_mode"), labels[2])]
+    details = ["共享推理入口" if chinese else "shared inference endpoint"]
     for key, label in (("repeats", "重复" if chinese else "repeats"),
                        ("concurrency", "并发" if chinese else "concurrency"),
                        ("request_limit", "总请求上限" if chinese else "request limit")):
@@ -134,17 +132,8 @@ def _warmup_costs(preparation, warmup, *, chinese):
             else:
                 status = ("完整" if chinese else "complete") if observed == attempted else ("部分" if chinese else "partial")
                 details.append(f"{label} {tokens} token ({status}, {coverage})")
-    for destination in warmup.get("destinations", ()):
-        if not isinstance(destination, Mapping):
-            continue
-        name, replica = destination.get("name"), destination.get("replica")
-        name = name if isinstance(name, str) and len(name) <= 128 and "://" not in name else unknown
-        replica = replica if isinstance(replica, str) and len(replica) <= 128 and "://" not in replica else unknown
-        covered = f"{count(destination.get('covered_inputs'))}/{count(warmup.get('input_count'))}"
-        sent = f"{count(destination.get('succeeded_requests'))}/{count(destination.get('planned_requests'))}"
-        details.append(f"{name} ({'声明副本' if chinese else 'declared replica'} {replica}): "
-                       f"{'输入送达' if chinese else 'inputs delivered'} {covered}, "
-                       f"{'成功请求' if chinese else 'successful requests'} {sent}")
+    covered = f"{count(warmup.get('covered_inputs'))}/{count(warmup.get('input_count'))}"
+    details.append(f"{'输入送达' if chinese else 'inputs delivered'} {covered}")
     return details
 
 

@@ -12,7 +12,6 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Literal, Protocol
-from urllib.parse import urlsplit
 
 from perf_benchmark.core.models import (ContextMode, InputKind, JsonValue, RequestMeasurements,
     Session, Turn, freeze_snapshot,)
@@ -60,26 +59,10 @@ class ExecutorTrial:
     id: str
     request_parameters: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
     metadata: Mapping[str, JsonValue] = field(default_factory=lambda: MappingProxyType({}))
-    preparation_base_url: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not self.id:
             raise ValueError("ExecutorTrial.id must not be empty")
-        if self.preparation_base_url is not None:
-            value = self.preparation_base_url
-            error = "preparation_base_url must be an absolute HTTP(S) URL without credentials, query or fragment"
-            if (not isinstance(value, str) or not value or "\\" in value or "?" in value or "#" in value
-                    or any(character.isspace() or not character.isprintable() for character in value)):
-                raise ValueError(error)
-            try:
-                url = urlsplit(value)
-                valid = (url.scheme in {"http", "https"} and bool(url.hostname)
-                         and url.username is None and url.password is None
-                         and url.port != 0 and not url.netloc.endswith(":"))
-            except ValueError:
-                valid = False
-            if not valid:
-                raise ValueError(error) from None
         object.__setattr__(self, "request_parameters", freeze_snapshot(self.request_parameters))
         object.__setattr__(self, "metadata", freeze_snapshot(self.metadata))
 

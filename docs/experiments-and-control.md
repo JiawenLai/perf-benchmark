@@ -96,13 +96,15 @@ uv run perf-benchmark run examples/corpus/cache-warmup-dataset.yaml
 
 这条命令只创建一个 Run。`application.preparation.cache_warmup` 配置预热，
 `pipeline` 配置正式压测；两阶段使用同一个 Executor、模型和正式 cycle 0 的 `cache_salt`。
-示例先以并发 2 完成 4 条、每条最多输出 1 token 的预热，再以并发 2 完成 8 条、
+示例将同一前缀池的 A、B 各复制两次，以并发 4 完成 4 条、每条最多输出 1 token 的预热，再以并发 2 完成 8 条、
 每条最多输出 1024 tokens 的正式请求。准备失败或取消时不进入正式阶段。
 
 | 要调整的内容 | YAML 字段 |
 | --- | --- |
 | 预热数据 | `application.preparation.cache_warmup.dataset`，显式指定 loader、normalization、selector |
 | 预热输入数 / 并发 / 输出预算 | `application.preparation.cache_warmup.sessions` / `concurrency` / `max_tokens` |
+| 每条预热输入的副本数 | `application.preparation.cache_warmup.repeats`；输入数 × 副本数为总预热请求数 |
+| 唯一推理服务 URL | `pipeline.executor.settings.base_url`，预热和正式请求共用；不配置后端 rank 地址 |
 | 正式数据 | `pipeline.loader`、`pipeline.normalization`、`pipeline.selector` |
 | 正式会话数 / 请求并发 | `pipeline.scheduler.settings.stop.session_count` / `max_concurrency`；本例每会话只有一个请求 |
 | 正式默认输出预算 | `pipeline.executor.settings.max_tokens`；逐记录 `requested_output_tokens` 若存在则优先 |
@@ -111,7 +113,8 @@ uv run perf-benchmark run examples/corpus/cache-warmup-dataset.yaml
 `source: dataset` 的 `sessions` 只受独立预热数据集大小约束，可以大于正式请求数。
 每个选中的预热 Session 必须只有一个 Turn，避免默默丢弃后续轮次；正式数据仍可多轮。
 它不绑定 SWE 等具体数据集，也不调用 Chat render 接口、不自动截取或去重输入。
-如果文件已经包含为多个 rank 重复的输入，保持 `repeats: 1`；重复发送本身不证明 rank 覆盖。
+如果文件已经包含展开的副本（如 AISBench 的 `A,A,B,B`），保持 `repeats: 1`，避免再次放大请求数。
+如果文件只保存前缀池 `A,B`，则用 `repeats: 2` 得到相同的输入序列。副本不绑定实际 rank。
 `max_tokens` 为可选正整数，填写时覆盖预热记录的输出预算，省略时保留原预算。
 示例正式输入未填写逐记录输出预算，可直接在 YAML 修改正式输出长度。
 输入文件和 tokenizer 等相对路径均相对该 YAML 所在目录解析。
@@ -153,19 +156,26 @@ Trial 结果记录准备状态、计划与实际计数、初始范围和 `backen
 
 | 字段 | 默认 / 边界 | 含义 |
 | --- | --- | --- |
-| `repeats` | 1，正整数 | 每个输入在每个目的地发送几次 |
+| `repeats` | 1，正整数 | 每个输入连续派发几份；例如 A、B 各重复两次为 A,A,B,B |
 | `concurrency` | 1，1–32 | 全部缓存准备请求共用的最大在途数，不影响正式 Scheduler |
-| `request_limit` | 10000，正整数 | 缓存预热推理请求上限；输入数 × 目的地数 × repeats 超限时准备失败 |
-| `destinations` | 省略则使用正式共享入口；显式配置 1–32 项 | 每项含 `name`、`base_url`、`replica`，分别唯一；name/replica 是最多 128 字符的字母数字及 `_.:-` 标识，首字符为字母数字。base_url 是无凭据、query、fragment 的 HTTP(S) 推理地址 |
+| `request_limit` | 10000，正整数 | 缓存预热推理请求上限；输入数 × repeats 超限时准备失败 |
 
-`max_requests` 限制不同原始前缀的数量，`request_limit` 限制复制到各目的地后的总发送数量；
-均排除独立服务域的 `warmup_requests` 和 Chat render 调用。任务按 repeat → input → destination 分配，有并发时
+`max_requests` 限制不同原始前缀的数量，`request_limit` 限制展开副本后的总发送数量；
+均排除独立服务域的 `warmup_requests` 和 Chat render 调用。任务按 input → repeat 分配，有并发时
 HTTP 到达和完成顺序不保证。失败或取消立即停止新派发，取消并等待在途请求与正文清理，再关闭 runtime。
 
-显式目的地各自通过 `/v1/models` 检查，预热请求发到该目的地下的对应 API 路径，沿用正式 Executor
-的模型、鉴权与同一个缓存身份 key。完整首轮还保留逐记录 Header。目的地共用同一个逻辑 Trial 和 salt。
-`replica` 是部署者声明的副本身份，不能通过填入多个名字证明实际存在多个 rank；同一个 URL 的重复项被拒绝。
-配置示例见[三目的地首轮预热](../examples/corpus/cache-warmup-destinations.yaml)。
+唯一推理入口由 `pipeline.executor.settings.base_url` 指定。模型检查、Chat render、服务预热、
+缓存预热和正式请求全部使用这个服务地址；具体 API 路径由协议决定。没有后端 rank URL 或准备阶段
+URL 覆盖入口。`destinations` 配置会作为未知字段立即拒绝。`application.prefix_cache.targets`
+仅用于 GET 指标采集，不能参与推理路由。DP 分发完全由推理服务控制。
+
+还原 AISBench 的客户端计划时，复用相同前缀池、最终 messages/token IDs 和输出预算；
+多 DP 的副本数与其 `dp` 相同，预热并发也可设成相同值。然后仅改变 `concurrency` 比较准备成本。
+两个生成器使用相同 seed 不代表输出逐条相同；本工具的 tokenid 前缀池可通过
+[生成配方](../examples/corpus/tokenid-tokenize-prompt.yaml)与[单 Run 配置](../examples/corpus/cache-warmup-token-prefix.yaml)
+从同一份正式整数 prompt 自动提取，不需要另造预热输入。此配方不复刻 GSM8K 抽样算法。
+增加并发可能缩短服务尚未饱和时的准备时间，也可能增加排队、改变实际 rank 分布或触发缓存淘汰。
+实机收益须同时检查预热耗时与正式首批请求的命中、TTFT；不能只比较准备完成速度。
 
 准备事实新增总耗时、规划/服务预热/缓存预热/清理耗时和缓存准备结束至正式 Trial 启动间隔。
 缓存预热耗时包含请求与 Session 清理，随后 runtime/BlobStore 关闭单独计入清理；总耗时还包含
@@ -173,8 +183,8 @@ HTTP 到达和完成顺序不保证。失败或取消立即停止新派发，取
 输入/输出 usage 仅累计服务回报的 `prompt_tokens`/`completion_tokens`，并保存各自的可观测请求数。
 覆盖分母为尝试请求数，缺失、取消或失败未回报的部分不补零；已知小计不当作完整总量。
 
-逐目的地 `covered_inputs/input_count` 表示至少成功完成一次的输入数，重复请求不会重复计覆盖。
-它仅验证客户端目的地发送结果；实际 rank 保持 `actual_route_verification: unverified`，
+`covered_inputs/input_count` 表示至少成功完成一次的选定输入数，重复请求不会重复计覆盖。
+它仅验证共享入口的请求成功结果；实际 rank 保持 `actual_route_verification: unverified`，
 驻留保持 `backend_verification: unverified`。metrics targets 的采集覆盖另行统计。即使各项发送均成功，
 内部转发、粘性路由、容量淘汰或外部流量仍可能使全 rank 热启动前提不成立；生产报告不输出全热通过。
 
@@ -268,8 +278,9 @@ uv run perf-benchmark experiment examples/corpus/cache-warmup-experiment.yaml
 ```
 
 比较条件 `cache_warmup_policy` 读取 Trial 实际准备事实，包含来源、初始范围、K、完成状态、
-重复次数、并发、请求上限、输出策略、显式输出预算与声明的目的地。实际耗时与 usage 是结果证据，不作为策略相等条件。
-规范化目的地 URL 的稳定摘要 `routing_fingerprint` 也参与比较；保持名称和副本标签、仅更换地址仍是策略变化，结果中不保存原始地址。
+重复次数、派发顺序、输入覆盖、并发、请求上限、输出策略与显式输出预算。实际耗时与 usage 是结果证据，不作为策略相等条件。
+规范化推理服务 URL 的稳定摘要 `endpoint_fingerprint` 也参与比较，更换服务地址是策略变化，结果中不保存原始地址。
+单入口准备事实使用 artifact schema 24；旧版本结果立即拒绝，不迁移，正式指标的 measurement contract 不变。
 该示例只允许这项条件变化，并报告差异。允许变化不会消除后端隔离未知、数据来源未知或负载无效。
 混合策略或未完成的准备会使该条件保持未知。冷基线表示未在正式域主动预热，后端实际初始状态待验证。
 候选启用主动预热后，生成 manifest 的冷启动理论命中率不适用于该 Run。

@@ -105,7 +105,7 @@ async def test_chat_warms_only_prefix_shared_by_selected_first_turns(
         assert points["prefix_cache_hit_tokens"]["statistics"]["value"] == formal_hit_tokens
 
 
-async def test_chat_snapshot_render_preserves_tools_and_routes_only_prefix_fills(
+async def test_chat_render_and_repeated_prefix_fills_share_formal_service(
     tmp_path, private_sealing_root, tokenizer_path,
 ):
     source, database = tmp_path / "snapshots.jsonl", tmp_path / "run.sqlite"
@@ -125,7 +125,7 @@ async def test_chat_snapshot_render_preserves_tools_and_routes_only_prefix_fills
         settings = _chat_config(
             source, database, base_url, targets, sessions=2,
             policy={"source": "token_prefix", "tokens": 8, "max_requests": 1, "sessions": 2,
-                    "destinations": mock.destinations},
+                    "repeats": 3},
             normalization={"plugin": "openai-messages", "settings": {
                 "multi_turn": True, "tokenizer_path": str(tokenizer_path),
             }},
@@ -136,7 +136,7 @@ async def test_chat_snapshot_render_preserves_tools_and_routes_only_prefix_fills
     assert run.status == "succeeded", run.error
     service, first_fill, second_fill, third_fill, *formal = mock.requests
     fills = (first_fill, second_fill, third_fill)
-    assert {turn.destination for turn in fills} == {"worker-a/0", "worker-a/1", "worker-b/0"}
+    assert {turn.destination for turn in fills} == {"shared_endpoint"}
     assert {turn.destination for turn in [service, *formal]} == {"shared_endpoint"}
     assert all(turn.protocol == "completions" for turn in fills)
     assert all(turn.body["prompt"] == [2, 347, 379, 290, 358, 373, 366, 355] for turn in fills)
@@ -154,7 +154,8 @@ async def test_chat_snapshot_render_preserves_tools_and_routes_only_prefix_fills
     fact = trial["metadata"]["preparation"]["cache_warmup"]
     assert fact["input_count"] == 1
     assert fact["planned_requests"] == fact["succeeded_requests"] == 3
-    assert [destination["covered_inputs"] for destination in fact["destinations"]] == [1, 1, 1]
+    assert fact["covered_inputs"] == 1
+    assert mock.models_checks == 1
 
 
 @pytest.mark.parametrize("invalid", ["different-prefixes", "short-render", "invalid-id", "features", "salt", "http"])

@@ -1,11 +1,14 @@
 import { afterEach, expect, it } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { CacheWarmupEvidence } from "../src/PrefixCacheEvidence";
 
 afterEach(cleanup);
 
-it("distinguishes partial preparation usage and destination delivery from actual replicas", () => {
+it.each([
+  { source: "first_turns", output_policy: "preserve", max_output_tokens: null, label: "保留原输出预算" },
+  { source: "dataset", output_policy: "limited", max_output_tokens: 1, label: "输出上限 1 token" },
+])("shows single-ingress delivery and usage without claiming rank coverage ($source)", ({ source, output_policy, max_output_tokens, label }) => {
   render(
     <CacheWarmupEvidence
       scopeLabels={{ t: "轮次 1" }}
@@ -25,7 +28,7 @@ it("distinguishes partial preparation usage and destination delivery from actual
               output_observed_requests: 1,
             },
             cache_warmup: {
-              source: "first_turns",
+              source,
               status: "completed",
               target_scope: "initial_cycle_0",
               selected_sessions: 2,
@@ -33,11 +36,12 @@ it("distinguishes partial preparation usage and destination delivery from actual
               planned_requests: 8,
               attempted_requests: 8,
               succeeded_requests: 8,
-              repeats: 2,
+              repeats: 4,
               concurrency: 2,
               request_limit: 100,
-              routing_mode: "explicit_destinations",
-              output_policy: "preserve",
+              covered_inputs: 2,
+              output_policy,
+              max_output_tokens,
               duration_ms: 60,
               formal_start_delay_ms: 12,
               usage: {
@@ -46,16 +50,6 @@ it("distinguishes partial preparation usage and destination delivery from actual
                 input_observed_requests: 4,
                 output_observed_requests: 0,
               },
-              destinations: [
-                {
-                  name: "worker-a",
-                  replica: "rank-0",
-                  planned_requests: 4,
-                  attempted_requests: 4,
-                  succeeded_requests: 4,
-                  covered_inputs: 2,
-                },
-              ],
             },
           },
         },
@@ -63,22 +57,15 @@ it("distinguishes partial preparation usage and destination delivery from actual
     />,
   );
   const evidence = screen.getByRole("region", { name: "缓存预热" });
-  expect(evidence).toHaveTextContent("指定推理目的地");
-  expect(evidence).toHaveTextContent("重复 2 · 并发 2 · 总请求上限 100");
-  expect(evidence).toHaveTextContent("保留原输出预算");
+  expect(evidence).toHaveTextContent("共享推理入口");
+  expect(evidence).toHaveTextContent("重复 4 · 并发 2 · 总请求上限 100");
+  expect(evidence).toHaveTextContent(label);
   expect(evidence).toHaveTextContent("准备总耗时 100.000 ms");
   expect(evidence).toHaveTextContent("到正式启动间隔 12.000 ms");
   expect(evidence).toHaveTextContent("服务预热输入 0 token（完整，1/1 请求）");
   expect(evidence).toHaveTextContent("缓存预热输入 80 token（部分，4/8 请求）");
   expect(evidence).toHaveTextContent("缓存预热输出 未知（0/8 请求）");
-  expect(evidence).toHaveTextContent("实际副本和缓存驻留仍未验证");
-  const table = within(evidence).getByRole("table", {
-    name: "轮次 t 预热目的地发送覆盖",
-  });
-  expect(
-    within(table).getByRole("row", { name: /worker-a/ }),
-  ).toHaveTextContent("rank-0");
-  expect(
-    within(table).getByRole("row", { name: /worker-a/ }),
-  ).toHaveTextContent("2/2");
+  expect(evidence).toHaveTextContent("输入送达 2 / 2");
+  expect(evidence).toHaveTextContent("实际 rank 覆盖和缓存驻留仍未验证");
+  expect(evidence).not.toHaveTextContent("声明副本");
 });

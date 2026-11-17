@@ -1,8 +1,8 @@
 # =============================================================================
-# perf-benchmark Run 配置全参数说明（以 2026-09-09 当前代码为准）
+# perf-benchmark 配置全参数说明（以 2026-11-17 当前代码为准）
 # =============================================================================
-# 范围：perf-benchmark run 的全部内置配置字段、全部 21 个 Stage Plugin、内置 Hook。
-# 不混入独立的 dataset stats/generate/compare 配置或 Docker/Grafana 等外部软件配置。
+# 范围：Run 的公开配置、全部 81 个 Stage Plugin、内置 Hook、离线数据与实验配置、公开 CLI 参数。
+# 第 7–10 节的独立入口均为注释，不能直接作为 Run 顶层字段；Docker/Grafana 的外部配置不在此定义。
 # load_kwargs、extra_body、自定义 Hook settings 是开放字典：外部库/服务可扩展键，
 # 本文件列出工具自身定义的键与常用透传示例，不把外部扩展声称为固定完整枚举。
 #
@@ -14,7 +14,8 @@
 #   布尔值写 true/false；整数/小数不加引号；正数一般还要求有限，不能写 .nan/.inf。
 #   大多数 Plugin settings 拒绝未知键；不要依赖顶层或其他节点忽略拼写错误的行为。
 #
-# 从仓库根目录验证实际运行（两个终端；mock 只做功能演示，usage 是虚构值）：
+# 从仓库根目录验证实际运行（先把 data_files/tokenizer_path 改为本机已有文件；两个终端）：
+# mock 只做功能演示，usage 是虚构值，不作为实机指标。
 #   uv run --extra observation python examples/scenarios/mock_server.py
 #   uv run --extra observation perf-benchmark run examples/config-reference.yaml
 # 这里的 OTLP 地址指向 mock 接收端，不保存 Trace；需把 trace_mode 改为 observe/debug 才会导出。
@@ -23,7 +24,8 @@
 # 普通路径相对本 YAML 的目录 examples/，支持绝对路径和 ~；metrics.temp_directory 例外见下文。
 # ${ENV_NAME} 不会自动在 YAML 字符串中展开；api_keys[].env 是专门的环境变量读取入口。
 #
-# 目录：1 顶层/日志；2 Observation；3 Hooks；4 八阶段 Pipeline；5 SLO 指标目录；6 固定机制。
+# 目录：1 顶层/日志；2 Observation；3 Hooks；4 八阶段 Pipeline；5 SLO 指标目录；6 固定机制与应用扩展；
+#       7 全部数据集/Trace/协议补充；8 dataset 独立配方；9 experiment/compare；10 CLI。
 # =============================================================================
 
 name: config-reference                 # 可选；Run 显示名称，默认 "run"；请用非空字符串。
@@ -75,7 +77,7 @@ observation:                           # 可选对象；即使 enabled=false，�
   port: 0                             # 默认 0；整数 [0,65535]；0 由系统分配，固定端口必须未占用。
   discovery_dir: ../deploy/observation/targets
   advertise_host: host.docker.internal # Alloy 访问 Observer 的地址；与绑定地址 host 分开。
-  targets:                             # 默认三组都为 []；非空时必须同时配置 discovery_dir。
+  targets:                             # 默认四组都为 []；显式 engines/gpu/profiles 非空时需 discovery_dir。
     engines:                           # 引擎 Prometheus 目标；每个元素都接受下列七个字段。
       - address: 127.0.0.1:28000        # 必填 host:port；端口 [1,65535]，不带 scheme/path/凭据。
         service_name: mock-engine       # 必填非空字符串；作为服务关联标识。
@@ -85,6 +87,8 @@ observation:                           # 可选对象；即使 enabled=false，�
         model: mock-model               # 默认 ""；可选模型标签，不代替 executor.model。
         version: ""                     # 默认 ""；可选配置/部署版本标签。
     gpu: []                            # GPU/DCGM Prometheus 目标；字段和校验与 engines 相同。
+    shared_gpu: []                     # 共享采集目标 ID 列表；与非空 gpu 互斥；不是 URL/设备编号。
+    # 每个 ID 匹配 [A-Za-z0-9][A-Za-z0-9_.-]{0,63}，不能重复；采集端预先注册这些目标。
     profiles: []                       # pprof 目标；字段相同，但 metrics_path 必须保持 /metrics。
   # targets 只注册外部诊断目标，不改变压测请求去向；发压地址仍由 executor.base_url 决定。
   poll_seconds: 2.0                    # 默认 2.0；有限数 >0，单位秒；追平后等多久再次查询 SQLite。
@@ -174,7 +178,7 @@ pipeline:
       # 例如 hub 子配置：load_kwargs: {name: main}，是否存在 main 要看目标数据集。
 
   normalization:                       # 定义 Session/Turn、顺序、正文、输入估算与参考输出长度。
-    plugin: openqa                     # 必填；当前八个值见下列备选，不存在 longcodebench_v1 别名。
+    plugin: openqa                     # 必填；全部 57 种 Normalization 及其专用字段见第 7 节。
     settings:
       tokenizer_path: ../repository/tokenizer/qwen3-5  # 可选非空本地目录；没有默认 tokenizer。
       # 当文本仍需计数时实际上必需；必须存在并能加载 fast Transformers tokenizer。
@@ -203,17 +207,16 @@ pipeline:
     #   output_tokens: 256              # 必填整数 >=1，无显式上限；生成 requested_output_tokens。
     #   # 它是请求输出预算，不是数据集参考答案长度；参考输出为空时不要用 token-length 过滤。
     #
-    # 其余五种 Plugin 的 settings 都只接受 tokenizer_path，没有 multi_turn/live_continuation：
+    # 以下五种 Plugin 的 settings 都只接受 tokenizer_path，没有 multi_turn/live_continuation：
     # openqa：非空 question + chatgpt_answers[0] 字符串；参考输出来自第一个答案；当前主配置使用它。
     # gsm8k：非空 question/answer；单轮；会附加逐步推理及 boxed 最终答案提示。
     # longalpaca：非空 instruction/output，可选 input；拼接 instruction 与 input；单轮。
     # embedding：非空 input 字符串或非空字符串列表；输入类型 embedding，参考输出数为 0。
     # rerank：非空 query + 非空字符串 documents 列表；输入类型 rerank，参考输出数为 0。
-    # embedding/rerank 只有 Normalization 支持；当前唯一 Executor openai-chat 拒绝非 chat 输入。
-    # 因而不能仅换 normalization 就声称获得可运行的 embedding/rerank 压测；需相应 Executor 实现。
+    # embedding 配 openai-embeddings Executor；rerank 配 rerank Executor。五协议字段清单见第 7 节。
 
   selector:                            # 在准备阶段筛选、排序；不会更改模型 max_tokens。
-    plugin: all                        # 必填；仅 all | token-length | created-turns，无默认选择。
+    plugin: all                        # 必填；all | token-length | created-turns | trace-timeline | trace-causal。
     settings: {}                       # all 不接受任何键；保留全部完整 Session，并按既定 Turn 顺序组织。
     # 备选 A：按 token 长度筛选完整 Session。用下面内容替换 selector 的 plugin/settings。
     # plugin: token-length
@@ -274,6 +277,9 @@ pipeline:
       # 任意 context_mode=snapshot 的 Turn 会使 Run 在 start 前失败，避免静默丢掉 prompt。
       # 出路：把 system 写进 trace 正文，或改用结构化 Turn。Responses 无此合并，见
       # docs/aiperf-raw-payload-system-prompt.md。对齐 AIPerf #1328 / 3fc7d4c542，不在 aiperf==0.13.0。
+      # qwen_mid_system: "off"         # 默认 off；off | render_in_place，仅 Chat。
+      # render_in_place 保留中途 system 消息位置，附加内置 Qwen 模板供服务端渲染；不与自定义 chat_template 混用。
+      # YAML 中 off 请写成 "off"，避免 YAML 1.1 将裸 off 解析为 false。
       extra_body: {}                   # 默认 {}；增量 JSON 顶层字段，支持服务端自定义键；冲突时报错。
         # model/stream/max_tokens/messages/stream_options 由 Executor 或数据集生成，不能在这里覆盖。
         # temperature: 0.7             # 可选透传；控制采样温度；本工具无固定默认/范围，按目标服务文档填写。
@@ -290,10 +296,10 @@ pipeline:
   scheduler:                           # 决定负载模型、到达、并发、retry/cancel；Session 内 Turn 始终串行。
     # turn-* 调度独立 Turn，每个 Session 恰好一轮；session-* 调度完整会话，允许一轮或多轮。
     # 两类都保留 Session 领域层级；切换 Scheduler 不会自动拆平或合并数据集中的会话。
-    plugin: turn-closed-loop    # 必填；四个值及其专用参数见下面备选；不是旧 sweep-concurrency 名称。
+    plugin: turn-closed-loop    # 必填；四种普通负载见下方，三种 Trace 调度见第 7 节。
     settings:
       max_concurrency: 8               # 单轮闭环必填；整数 >=1，无显式上限；同时 active 的请求上限。
-      repetitions: 1                   # 默认 1；整数 >=1；重复 Trial 次数；sweep 时为每个比较点重复次数。
+      repetitions: 1                   # 普通默认 1，values/search sweep 默认 3；整数 >=1；每点重复 Trial 次数。
       stop:                            # 可选；省略整个 stop 时默认把选择后的数据集运行一遍。
         session_count: 100             # 与 duration_s 二选一；整数 >=1；Session 数，不是 Turn/Attempt 数。
         # duration_s: 1200             # 有限数 >0，秒；20min=1200，7day=604800；不可写 "20min"/"7d"。
@@ -351,9 +357,11 @@ pipeline:
     # plugin: turn-open-loop
     # settings:
     #   request_rate: 5.0                # 必填有限数 >0，requests/s；重试也经过 request admission。
-    #   arrival_distribution: constant   # 默认 constant；仅 constant | poisson；固定间隔或指数间隔到达。
+    #   arrival_distribution: constant   # 默认 constant；constant | poisson | gamma。
+    #   # gamma_shape: 2.0               # gamma 时必填有限数 >0，其他到达分布禁止配置。
     #   max_pending_requests: 256        # 必填整数 >=1；有界 pending 容量；排队溢出使 Run 失败。
     #   max_concurrency: null            # 可选；默认无上限；null 或整数 >=1；设置后仍是带并发上限的开环。
+    #   prefetch: 0                      # 仅 turn-open-loop；0/正整数/all/-1/start，详见第 7 节。
     #   stop: {duration_s: 60}           # 通用停止条件，单位秒。
     #   on_exhausted: cycle              # 通用耗尽规则。
     #   # 其他通用键与上面相同；此 Plugin 不接受 session_rate/max_active_sessions/max_pending_sessions。
@@ -363,7 +371,8 @@ pipeline:
     # settings:
     #   session_rate: 2.0                # 必填有限数 >0，sessions/s；新会话进入负载的目标速率。
     #   request_rate: 8.0                # 必填有限数 >0，requests/s；所有 Turn/重试的请求目标速率。
-    #   arrival_distribution: constant   # 默认 constant；constant | poisson；全局 seed 控制随机性。
+    #   arrival_distribution: constant   # 默认 constant；constant | poisson | gamma；全局 seed 控制随机性。
+    #   # gamma_shape: 2.0               # gamma 时必填有限数 >0；其他分布禁止配置。
     #   max_pending_sessions: 256        # 必填整数 >=1；待入场 Session 队列上限；溢出失败。
     #   max_pending_requests: 256        # 必填整数 >=1；待请求 admission 数上限；溢出失败。
     #   max_active_sessions: null        # 可选，默认无上限；null 或整数 >=1；并非请求并发数。
@@ -443,15 +452,18 @@ pipeline:
       # goodput_qualified/rate/percentage 分别为合格数、合格数/窗口秒数、合格数/request-start cohort admitted。
       # CLI 另有 --goodput KEY:VALUE（毫秒，键仅 ttft|tpot|e2el），例如：
       #   uv run perf-benchmark run CONFIG --goodput ttft:2000 tpot:100 e2el:20000
-      # 成功且每个已列 SLO 都满足才是 good；失败和取消永不 good，但留在 sent。
-      # 写出 request_goodput（num_good/窗口秒，req/s）、slo_attainment（num_good/sent）、
-      # slo_attainment_<key>（该 SLO 满足数/sent）。未传 flag 不写这些指标。
+      # goodput_slos: {ttft: 2000, tpot: 100, e2el: 20000} # 同 CLI，非空；正有限数，毫秒。
+      # CLI 与 YAML 不可重复配置 goodput_slos。成功且全部可观测 SLO 达标才是 combined good。
+      # serving-goodput-v2：失败计入分母并判不达标；取消不进入分母；缺测成功只从相应 SLO 分母排除。
+      # 写出 request_goodput、output_token_goodput、slo_attainment 和 slo_attainment_<key>。
+      # 不配置 CLI/YAML 的 goodput_slos 时不生成这些指标；与 goodput.rules 可独立并用。
       # 这不是上面的 goodput.rules，也不改 TTFT/ITL/TPOT/E2E 公式。output_len<=1 时这条判定的 TPOT 取 0。
       # 窗口固定产生：overall、hold、last30s、drop_first_20pct、steady_occupancy、steady_strip_10pct。
       # last30s=最后最多30秒；drop_first_20pct=裁掉整体时间轴前20%；不是删除前20%的请求数。
       # steady_occupancy=满足阈值的最长连续稳态段；steady_strip_10pct=再裁去其首尾各10%。
       # Scheduler 没有 target_concurrency 时稳态窗口可 unavailable，不能将无稳态误写为 0。
       # 不存在 percentile_list/window_seconds/warmup_seconds 等可配置键。保持时长用 scheduler.load.hold_s。
+      # gpu_count: 2                    # 可选正整数，无默认值；与 application.conditions.gpu_count 同填必须相等。
 
   saver:                               # 每个 Run 一个 SQLite 权威结果；不保存请求/响应正文和凭据。
     plugin: sqlite                     # 必填；当前唯一值 sqlite。
@@ -482,11 +494,10 @@ pipeline:
     #       # SLO 值单元格固定 PENDING。字段与脱敏见 docs/shareable-report.md。
 
 # =============================================================================
-# 5. 当前 Standard Metrics 的完整 SLO 可选目录（代码生成，见下方追加内容）
-# metric 并非配置字段：在 sweep.slo.rules[].metric 中选择其名称。
-# n=有效样本数；eligible_n=符合条件样本数；am=算术均值；std=标准差；tm=截尾均值；
-# p1/p5/p10/p50/p90/p95/p99=分位数；min/max=极值；hm=调和均值；twm=时间加权均值。
-# 单值类只能用 value。具体指标是否可观测仍取决于协议/服务 usage/样本条件，不因列在目录就保证 available。
+# 5. Standard Metrics 的完整 SLO 指标目录（按当前 catalog 生成）
+# metric 用于 sweep.slo.rules[].metric；不是额外配置字段。
+# n/eligible_n=有效/符合条件样本数；am/std/tm=算术均值/标准差/截尾均值；
+# p*=分位数；min/max=极值；hm/twm=调和/时间加权均值。缺测仍保留 availability/reason。
 #
 # 支持 statistic: value
 #   offered: 单位 requests
@@ -500,6 +511,11 @@ pipeline:
 #   success_rate: 单位 ratio
 #   goodput_qualified: 单位 requests
 #   workload_rps: 单位 req/s
+#   offered_rps: 单位 req/s
+#   admitted_rps: 单位 req/s
+#   completed_rps: 单位 req/s
+#   pre_output_concurrency: 单位 requests
+#   output_concurrency: 单位 requests
 #   goodput_rate: 单位 req/s
 #   goodput_percentage: 单位 ratio
 #   total_prompt_tokens: 单位 tokens
@@ -512,10 +528,14 @@ pipeline:
 #   workload_new_prompt: 单位 tok/s
 #   workload_cached_prompt: 单位 tok/s
 #   workload_completion: 单位 tok/s
-#   workload_completion_per_gpu: 单位 tok/s；workload_completion / application.conditions.gpu_count。
-#     未配置 gpu_count 时 unavailable，原因 gpu_count_not_configured，不使 Run 失败。
-#     分母只使用该正整数，不读取 CUDA_VISIBLE_DEVICES。
+#   workload_completion_per_gpu: 单位 tok/s
 #   workload_total: 单位 tok/s
+#   effective_prefill_throughput: 单位 tok/s
+#   active_prefill_throughput: 单位 tok/s
+#   effective_decode_throughput: 单位 tok/s
+#   active_decode_throughput: 单位 tok/s
+#   effective_total_throughput: 单位 tok/s
+#   active_total_throughput: 单位 tok/s
 #   target_concurrency: 单位 requests
 #   target_active_sessions: 单位 sessions
 #   attempts: 单位 attempts
@@ -527,9 +547,13 @@ pipeline:
 #   token_cache_observation_rate: 单位 ratio
 #   token_cache_request_hit_rate: 单位 ratio
 #   token_cache_token_hit_rate: 单位 ratio
+#   prefix_cache_query_tokens: 单位 tokens
+#   prefix_cache_hit_tokens: 单位 tokens
+#   prefix_cache_hit_rate: 单位 ratio
 #   successful_concurrency: 单位 requests
 #   actual_in_flight_concurrency: 单位 requests
 #   actual_active_sessions: 单位 sessions
+#   reserved_sessions: 单位 sessions
 #   sessions_started: 单位 sessions
 #   sessions_completed: 单位 sessions
 #   sessions_failed: 单位 sessions
@@ -541,6 +565,8 @@ pipeline:
 #   target_request_rate: 单位 req/s
 #   actual_request_rate: 单位 req/s
 #   scheduler_lag: 单位 ms
+#   scheduler_lag_max: 单位 ms
+#   window_duration: 单位 s
 #   session_queue_delay: 单位 ms
 #   request_queue_delay: 单位 ms
 #   session_pending_depth: 单位 sessions
@@ -558,6 +584,9 @@ pipeline:
 #   turn_total_duration: 单位 ms
 #   time_to_last_output: 单位 ms
 #   response_drain: 单位 ms
+#   effective_latency: 单位 s
+#   output_tokens_per_event_estimate: 单位 tok/event
+#   speculative_acceptance_proxy: 单位 ratio
 #   session_duration: 单位 ms
 #   session_turns: 单位 turns
 #   session_first_turn_ttft: 单位 s
@@ -570,9 +599,8 @@ pipeline:
 #   prefill_throughput: 单位 tok/s
 #   decode_throughput: 单位 tok/s
 #
-# 支持 statistic: n, eligible_n, am, std, tm, p1, p5, p10, p50, p90, p95, p99, min, max
-#   output_tokens_per_event_estimate: 单位 tok/event；以输出 token/协议输出事件估算，不声称每事件就是一个 token。
-#   speculative_acceptance_proxy: 单位 ratio；仅是基于可观测输出事件的代理量，不是服务端接受率。
+# workload_completion_per_gpu 使用声明的 gpu_count；缺省时 unavailable，不读取 CUDA_VISIBLE_DEVICES。
+# goodput_slos 的动态单项 slo_attainment_ttft/tpot/e2el 仅在配置相应目标时产生。
 #
 # 可绑定的 Hook 事件完整列表（只有 before_start 是 inline，其余均为 background）：
 #   executor.bound: background
@@ -697,13 +725,10 @@ pipeline:
 #     cache_warmup:                  # 可选，要求独占 vLLM 与 Executor cache_isolation: salt。
 #       source: first_turns          # 首个已选 Turn 保留完整输入、headers 和原输出预算。
 #       sessions: 8                 # 显式正整数。上限为已选 Session 数与 stop.session_count 的较小值。
-#       repeats: 1                  # 每个输入、每个目的地的发送次数；不保证 rank 覆盖。
+#       repeats: 1                  # 每个输入连续派发的副本数；不指定或保证 rank 覆盖。
 #       concurrency: 1              # 缓存准备的全局在途上限，1–32；正式负载仍由 Scheduler 管理。
-#       request_limit: 10000        # 输入数 × 目的地数 × repeats；超限时准备失败。
-#       # destinations:             # 可选 1–32 项，省略使用正式共享入口；与 metrics targets 独立。
-#       #   - {name: dp-0, base_url: 'http://127.0.0.1:8001', replica: 'worker-a:0'}
-#       #   - {name: dp-1, base_url: 'http://127.0.0.1:8002', replica: 'worker-a:1'}
-#       # name/base_url/replica 分别唯一；replica 是声明，不是后端路由或驻留验证。
+#       request_limit: 10000        # 输入数 × repeats；超限时准备失败。
+#       # 预热和正式请求只使用 pipeline.executor.settings.base_url；metrics targets 只采集指标。
 #     # openai-completions: cache_warmup: {source: token_prefix, tokens: 1024, max_requests: 4}
 #     # 普通单 Turn 的纯整数 prompt 按前 K 个原始 ID 去重。K 必须小于原长度。
 #     # openai-chat: cache_warmup: {source: token_prefix, sessions: 8, tokens: 1024, max_requests: 4}
@@ -767,3 +792,355 @@ pipeline:
 # 普通 Scheduler.settings.validity 可选：
 # {window: overall, min_samples: 100, min_duration_s: 10, max_scheduler_lag_ms: 20, load_tolerance_ratio: 0.1}
 # Sweep 对应使用 sweep.validity 的后三个字段，window/min_samples 放在 sweep.slo。
+
+# =============================================================================
+# 7. 其余 Plugin 的完整字段与约束（每个 Stage 仍只选择自己的实现）
+# =============================================================================
+# 7.1 Normalization：以下查表的键是 plugin 名，值是 settings 示例；不是 Run 顶层配置。
+# 除六种 prepared trace 插件外，下列全部实现均接受可选 tokenizer_path（无默认值）。
+# 需要对原始文本计数时须提供它；路径与上文规则相同。{} 表示没有其他专用字段。
+# agentx/azure-2024/burstgpt/mooncake/qwen-bailian/servegen 仅接受 {}，不接受 tokenizer_path。
+# 示例中的数值不是默认值；“必填”均不可省略。config/split 是来源约束，loader 仍需单独选择对应来源。
+#   openqa: {}
+#   gsm8k: {}
+#   longalpaca: {}
+#   embedding: {}
+#   rerank: {}
+#   openai-responses: {}
+#   tokenize-prompt: {}                       # 原始整数 prompt，仅单轮；multi_turn=true 拒绝，省略即可。
+#   longbench_v1: {output_tokens: 256}        # output_tokens 必填正整数。
+#   sharegpt: {multi_turn: false, live_continuation: false} # 两项默认 false；live=true 要求 multi_turn=true。
+#   openai-messages: {multi_turn: false, live_continuation: false} # 前者默认 false；后者仅 false。
+#   agentx: {}
+#   azure-2024: {}
+#   burstgpt: {}
+#   mooncake: {}
+#   qwen-bailian: {}
+#   servegen: {}
+#   bfcl: {subset: simple}                   # 必填 simple | live_simple；需 dataset.tool_content=send。
+#   swebench_verified: {max_chars: 20000}     # 必填正整数；限制文本字符数，不是 token 数。
+#   mooncake_hf: {field_mapping: {}, filters: {}} # 均默认 {}；映射与过滤规则见下方。
+#   longbench_v2: {max_context_chars: 100000, truncate_chars: 50000} # 两项必填正整数，truncate<=max。
+#   livecodebench: {version_tag: release_v6, limit: 100} # 必填 release_v1..release_v6；limit 必填整数 [100,200]。
+#   instructcoder: {limit: 200}               # 必填整数 [200,500]。
+#   ifeval: {}
+#   math_500: {}
+#   mbpp: {config: sanitized}                # 必填，仅 sanitized。
+#   bigcodebench: {split: v0.1.4}             # 必填，仅 v0.1.4。
+#   hotpot_qa: {config: distractor, split: validation, max_context_chars: 20000} # 三项必填，字符上限为正整数。
+#   arena_hard: {}
+#   wildbench: {config: v2}                   # 必填，仅 v2。
+#   mmlu_pro: {split: test}                   # 必填，仅 test。
+#   multihop_rag: {config: MultiHopRAG, max_evidence_chars: 20000} # 两项必填，证据字符上限为正整数。
+#   nemotron_agentic: {split: interactive_agent} # 默认且仅 interactive_agent。
+#   terminalbench_traj: {max_isl: 32768}       # 必填正整数；输入 token 上限。
+#   toucan: {config: SFT, max_isl: 32768, max_rows: 100} # config 默认且仅 SFT；其余必填正整数。
+#   tracelab: {revision: v0.0.2}              # 默认且仅 v0.0.2。
+#   ds1000: {split: test}                     # 默认且仅 test。
+#   global_mmlu: {language: zh, split: test}   # 默认 zh/test；split=test|dev；language 使用源码 _LANGUAGES。
+#   toolace: {}
+#   belebele: {language: zho_Hans, split: test} # 默认 zho_Hans/test；split 仅 test；language 使用源码 _LANGUAGES。
+#   hermes_fc: {config: func_calling_singleturn} # 默认且仅 func_calling_singleturn。
+#   numinamath_cot: {split: test, max_rows: 100, source: null} # split 默认 test，可 train；train 必填 max_rows。
+#   frames: {split: test, max_rows: 100}      # 默认且仅 test；max_rows 默认 null，可选正整数。
+#   longwriter: {split: train, max_rows: 100, max_osl: 8192} # 默认且仅 train；两个上限默认 null，至少填一个正整数。
+#   helpsteer3: {config: preference, split: validation, on_tie: skip, max_rows: 100}
+#   cruxeval: {split: test, mode: predict_output, max_rows: 100} # 默认 test/predict_output；mode 另可 predict_input。
+#   aimo_validation_aime: {split: train, max_rows: 100} # 默认且仅 train；max_rows 可选正整数，默认 null。
+#   codeforces: {config: default, split: test, max_rows: 100, max_description_chars: 20000, include_io: true, max_io_chars: 2000}
+#   aya: {config: default, split: test, language_code: zho, language: null, max_rows: 100}
+#   opencode_instruct: {config: train, split: train, max_rows: 100, domain: code}
+#   opencodereasoning: {config: split_0, split: split_0, max_rows: 100, difficulty: easy}
+#   openr1_math: {config: default, split: train, max_rows: 100}
+#   openthoughts: {config: default, split: train, max_rows: 100}
+#   agenttrove: {config: default, split: train, max_rows: 100}
+#   pubmedqa: {config: pqa_labeled, split: train, max_rows: 100}
+#   chinese_r1: {config: default, split: train, max_rows: 100}
+#   qasper: {config: qasper, split: validation, max_rows: 100, max_context_chars: 20000}
+#   codefeedback: {config: default, split: train, max_rows: 100, lang: null}
+#
+# 补充约束与默认值：
+# - mooncake_hf.field_mapping：target -> 非空 dotted source path；target 仅 session_id/messages/tools/
+#   output_length/extra 或 extra.<字段>。filters 为 dotted source path -> 字符串精确匹配，数字/bool 需加引号。
+# - global_mmlu.language：am/ar/bn/cs/de/el/en/es/fa/fil/fr/ha/he/hi/id/ig/it/ja/ko/ky/lt/mg/ms/ne/nl/ny/pl/pt/
+#   ro/ru/si/sn/so/sr/sv/sw/te/tr/uk/vi/yo/zh。belebele/aya 完整语言码分别定义于相应插件的
+#   perf_benchmark/plugins/normalization/<plugin>/__init__.py；这些是语言选择值，不是新增配置字段。
+# - numinamath_cot.source：默认 null，非空字符串按来源筛选；max_rows 可选正整数，train 时必填。
+# - helpsteer3：config 默认且仅 preference；split 默认 validation，可 train；on_tie 默认 skip，
+#   可 response1/response2；max_rows 默认 null，正整数，train 时必填。
+# - cruxeval：split 默认且仅 test；max_rows 默认 null，正整数。
+# - codeforces：config 默认且仅 default；split 默认 test，可 train；max_description_chars 必填正整数；
+#   include_io 默认 true，bool；max_io_chars 默认 2000，正整数；max_rows 默认 null，train 时必填。
+# - aya：config 默认且仅 default（不接受 demographics）；split 默认 test，可 train；language_code 默认 zho；
+#   language 默认 null，可填非空原始语言名；max_rows 默认 null，正整数，train 时必填。
+# - opencode_instruct：config/split 默认且仅 train；domain 非空字符串及 max_rows 正整数必填。
+# - opencodereasoning：config 默认 split_0，可 split_1；split 默认与 config 相同且必须一致；
+#   difficulty 非空字符串及 max_rows 正整数必填。
+# - openr1_math/openthoughts/agenttrove/chinese_r1/codefeedback：config 默认且仅 default；
+#   split 默认且仅 train；max_rows 必填正整数。codefeedback.lang 默认 null，可选非空字符串。
+# - pubmedqa：config 默认 pqa_labeled，另可 pqa_artificial/pqa_unlabeled；split 默认且仅 train；
+#   max_rows 默认 null，后两种 config 必填正整数。
+# - qasper：config 默认且仅 qasper；split 默认 validation，可 train/test；max_rows 默认 null，正整数；
+#   max_context_chars 必填正整数。字符/token/行数上限分别按其名称单位解释，不可互换。
+#
+# 7.2 Executor：下面列出每种实现的全部顶层 settings；开放字典的服务参数不枚举为工具字段。
+# 公共十项：base_url、model、extra_headers、api_keys、api_key_sampling、timeout_seconds、extra_body、
+#           connection_scope、verify_ssl、cache_isolation。必填/默认/约束见第 4 节。
+# openai-chat：公共十项 + endpoint、stream、max_tokens、system_prompt、system_prompt_file、qwen_mid_system。
+# openai-completions：公共十项 + stream（默认 true）、max_tokens（可选）；固定 /v1/completions。
+# openai-responses：公共十项 + stream（默认 true）；固定 /v1/responses；不接受顶层 max_tokens/endpoint。
+#   输出预算来自快照或 extra_body.max_output_tokens；store=false 由协议管理，不可覆盖。
+# openai-embeddings：仅公共十项；固定 /v1/embeddings、非流式、encoding_format=float。
+# rerank：仅公共十项；固定 /v1/rerank、非流式、return_documents=false。
+#   Embeddings/Rerank 不允许 first_turn_prefix；可用 none/salt。stream/encoding_format/return_documents
+#   不是这两种 Executor 的配置字段；dimensions/top_n 等由 extra_body 或数据快照提供。
+# Chat 的 max_completion_tokens 也不是 settings 字段；不能在 extra_body 覆盖其输出预算。
+#
+# 7.3 Selector 与 Trace Scheduler：独立于四种普通负载，不套用普通 stop/cycle/sweep。
+# selector trace-timeline.settings：limit 可选正整数，默认不限制；按 trace 时间选择。
+# selector trace-causal.settings：max_graphs 可选正整数，默认不限制；保留完整因果图。
+# scheduler trace-timeline.settings：max_concurrency/max_pending_requests 必填正整数，time_scale 默认 1.0、>0。
+#   只有限回放一遍，拒绝 stop/load/on_exhausted/retry。还接受 repetitions（默认 1）、validity、
+#   cancel、control、continue_on_cancel、retain_partial，语义同普通 Scheduler；不支持 sweep/arrival_distribution。
+# scheduler trace-causal.settings：仅 max_active_sessions/max_concurrency 必填正整数；
+#   max_pending_requests 默认 max_concurrency，time_scale 默认 1.0，均 >0。
+# scheduler agentx-replay.settings：
+#   max_active_graphs: 4                 # 必填正整数；同时活动的完整图数。
+#   max_concurrency: 8                   # 必填正整数；sticky worker 数。
+#   max_pending_requests: 8              # 默认 max_concurrency，正整数。
+#   duration_s: 600                      # 必填有限数 >0；放在 settings，不能包装进 stop。
+#   time_scale: 1.0                      # 默认 1.0，有限数 >0。
+#   trajectory_start_min_ratio: 0.0      # 可选，但两个 ratio 必须一起设置；0<=min<=max<=1。
+#   trajectory_start_max_ratio: 0.9
+#   cache_warmup_requests_per_lane: 10   # 仅设置 ratio 时可用，默认 10，整数 >=0；0 跳过 lane 预热。
+#   warmup_timeout_s: 1800               # 仅设置 ratio 时可用，默认 1800，有限数 >0。
+#   这是图回放的 lane 预热，不是 application.preparation.cache_warmup，二者不能混用。
+#
+# 7.4 turn-open-loop prefetch / GuideLLM sweep：
+# prefetch 默认 0；正整数预取指定节点数（保持图完整）；all 或 -1 预取全部有限输入；
+# start 按启动并发确定，未知启动并发时为 0。无限 cycle 的 all 被拒绝；预取不计入正式窗口。
+# sweep:
+#   kind: guidellm                       # 仅 turn-open-loop；不与 axis/values/search/slo 混用。
+#   sweep_size: 5                        # 必填整数 >=2。
+#   strategy_type: constant              # 必填 constant | poisson；不接受 gamma。
+#   max_concurrency: 16                  # 可选正整数，默认 null；与外层上限共同确定有界运行。
+# 外层 request_rate/max_pending_requests 仍必填，repetitions 默认 1；load 时必须有有效并发上限。
+# 普通 validity 全字段：window 默认 overall（load 时 hold）、min_samples 默认 1，
+# min_duration_s/max_scheduler_lag_ms/load_tolerance_ratio 默认 null；填入时分别 >0/>=0/[0,1)。
+# window 与 Metrics 窗口一致；min_samples 为正整数；validity 判负载有效性，不改变正式指标。
+#
+# 7.5 应用扩展与响应检查的参数边界：
+# application 只接受 conditions/preparation/prefix_cache/quality 四个对象。
+# conditions 只接受 deployment/cache/quantization/template/server_version/launch_args（默认 unknown）
+# 与 gpu_count（正整数、无默认）。这些是条件声明，不会改变推理服务配置。
+# preparation.adapter 与 exclusive:true 必填；warmup_requests 默认 1；timeout_seconds 默认 60、有限数 >0。
+# 三种 cache_warmup 的 repeats 默认 1、concurrency 默认 1（1–32）、request_limit 默认 10000，均正整数。
+# source=first_turns：sessions 必填；source=token_prefix：tokens/max_requests 必填，Chat 另必填 sessions>=2，
+# Completions 禁止 sessions；source=dataset：sessions/dataset 必填，max_tokens 可选正整数（默认保留原预算）。
+# dataset 下只有 loader/normalization/selector 三个 Stage；禁止添加独立 executor/scheduler/URL。
+# application.quality 的 report/config/tool_version/metric/threshold 必填；direction 默认 higher，可 lower；
+# threshold 为有限数；template_id/samples 可选。samples 行仅 request_id（或 sample_id）、metric、score；
+# score 为有限数，metric 省略时继承 quality.metric。质量报告导入不会发模型请求。
+# response_quality：rules.enabled 默认 true，judge.enabled 默认 true；上面示例显式关闭 judge。
+# allowed_scripts 仅 latin/han/kana/hangul/cyrillic/arabic/greek/hebrew/devanagari，默认 []。
+# repeat_min_chars 默认 32，为正整数；repeat_count 默认 4，为整数 >=2。
+# enabled=true 时所有 bytes/files/concurrency/pending 预算必须显式填写正整数；两个 timeout 必填有限正数。
+# drain_timeout_seconds 必须 <604800；memory_bytes/spool_bytes 至少容纳 max_response_bytes；
+# worker_memory_bytes 至少 32*max_response_bytes+262144；spool_directory 可选，默认使用内部临时目录。
+# judge.enabled=true 且响应检查启用时，endpoint/model/timeout_seconds 必填；api_key_env/enable_thinking 可选。
+
+# =============================================================================
+# 8. dataset 独立 YAML（复制所需小节到另一个文件；不是 Run.application 或 pipeline 字段）
+# =============================================================================
+# 共用 model：path 为本地 tokenizer 目录，context_tokens 为正整数，两者必填。
+# model.template_options 仅接受两个 bool：add_generation_prompt 默认 true，enable_thinking 默认不覆盖模板。
+# stats、Chat random/seed/profile 与 string/解码文本 tokenid 可配置它；原始 token IDs 不应用 Chat 模板。
+# embedding/rerank 禁止 template_options；不把采样 ID 长度伪装成模板后的服务 usage。
+# 路径相对配方文件；生成与画像不向模型服务发送请求，不替代正式压测。
+#
+# 8.1 定长公共前缀：perf-benchmark dataset generate RECIPE --output DIRECTORY
+# model: {path: /models/target, context_tokens: 32768}
+# mode: tokenid                         # 必填；单轮合成采样 ID。其他模式见后续小节。
+# sessions: 160                         # 必填整数 [1,1048576]；正式请求总数，不是并发数。
+# seed: 2048                            # 默认 0；整数，拒绝 bool。
+# input: 10000                          # 必填整数 [1,1048576]；每条请求采样 ID 总数。
+# output_tokens: 1024                   # 必填整数 [1,1048576]；本模式仅定长。
+# output_policy: fixed                  # 默认 fixed；fixed | natural；决定 stop/ignore_eos 输出约定。
+# tokenize_prompt: true                 # 默认 false；true 保留原始整数 IDs，搭配 tokenize-prompt + Completions。
+# prefix_groups: 3                      # 默认 1；整数 [1,sessions]；按 session_index % prefix_groups 轮流使用。
+# shared_prefix_ratio: "90%"            # 或 0.9；0–1 数值 / "0%"–"100%" 字符串。
+# # shared_prefix_tokens: 9000          # 与 ratio 二选一；整数 [0,input]，全部省略时默认 0。
+# # target_prefix_hit_rate: 0.8         # 另一种理论目标，有限数 [0,1]；与上述两项均互斥。
+# # block_size: 16                     # 可选整数 [1,1048576]，默认不要求 block 对齐。
+# # dp_size: 2                         # 默认 1，整数 [1,1048576]；仅理论缓存数，不配置服务路由。
+#
+# ratio 和 tokens 同时出现立即报错，即使都是 0 或表示相同长度；ratio 也拒绝和 target_prefix_hit_rate 混用。
+# ratio 拒绝 bool、NaN/Infinity、越界值和不带百分号的字符串；0/"0%" 无公共前缀，1/"100%" 全部共享。
+# 前缀长度 floor(input × ratio)，使用十进制计算；100×0.29 得 29；尾部长度=input-前缀长度。
+# 配 block_size 时，显式/比例解析后的前缀长度必须整除该大小，否则报错，不静默对齐。
+# target_prefix_hit_rate 属于本工具的冷启动理论模型：每组前 dp_size 次是冷请求，
+# 命中比例=热请求数×前缀长度/(sessions×input)，反推最近可行整数（或完整 block）长度。
+# 不可达到的目标直接报错；它不是 AISBench 的 repeat_rate，也不保证服务端命中率。
+# manifest.requested_shared_prefix_ratio 记录归一化比例，shared_prefix_tokens 记录最终整数长度。
+# 同 seed 和其余参数下，ratio 与等价 tokens 配方生成相同正文；不同工具的同 seed 不保证相同正文。
+# cache_salt/first_turn_prefix 属于 Run Executor 的可选缓存身份机制，不是数据生成必填参数。
+# 当前主动 cache_warmup 仍有第 6 节列出的 vLLM/salt 限制，不能据此省略 Run 的必需前置条件。
+# 先生成数据，再把生成包 data.parquet 配到 Run.loader；预热和正式请求仍在同一个 Run YAML 中配置。
+# Run 当前不会自动执行此配方，也不会自动将 manifest 的前缀长度填入 cache_warmup.tokens。
+#
+# 8.2 string/embedding/rerank 与长度分布
+# string：model/mode/sessions/seed/input/output_tokens/output_policy；mode=string。
+#   input 是空格分隔 A 的重复次数，output_tokens 为预算；二者可为整数或以下分布对象。
+#   sessions 必填整数 [1,1048576]，seed 默认 0，output_policy 默认 fixed；禁止所有前缀字段与 tokenize_prompt。
+# embedding：model/mode/sessions/seed/input/input_items；mode=embedding。
+#   input 必填，表示每段文本采样 ID 长度；input_items 默认 1、正整数，表示每个请求的文本项数。
+# rerank：model/mode/sessions/seed/query_tokens/document_tokens/input_items；mode=rerank。
+#   query_tokens/document_tokens 必填，各自采样长度；input_items 默认 1、正整数，表示每条 query 的文档数。
+# embedding/rerank 的 sessions 为必填正整数；seed 默认 0；不接受 output_tokens/output_policy/前缀字段。
+# 所有分布的 min/max 为整数 [1,1048576]，min<=max；未知键拒绝，没有默认分布参数：
+#   {method: uniform, min: 128, max: 512}
+#   {method: gaussian, min: 128, max: 512, mean: 256, variance: 1024}
+#   {method: zipf, min: 128, max: 512, alpha: 2.0}
+#   {method: lognormal, min: 128, max: 512, mean: 5.5, sigma: 0.5}
+# mean 为有限数，variance/sigma 有限且 >=0；1<alpha<=10。
+# 先采样再截到 min/max，最后截断为整数；lognormal.mean/sigma 是对数空间参数。
+# tokenid 的 input/output_tokens 不接受分布；文本解码再编码的实际 token 数可能不同，服务 usage 仍权威。
+#
+# 8.3 Chat 多轮合成：mode=random | seed | profile
+# model: {path: /models/target, context_tokens: 32768, template_options: {enable_thinking: false}}
+# mode: random
+# sessions: 160                         # 必填正整数；会话数，不是总 Turn 数。
+# seed: 42                              # 默认 0。
+# output_policy: fixed                  # 默认 fixed；fixed | natural。
+# dataset: {tool_content: send}         # 可选，默认 send；text 仅用于 Chat 快照转换。
+# lengths:                             # random/seed 需要非空列表；profile 默认复用画像长度。
+#   - weight: 1                        # 默认 1，有限数 >0；联合选择完整会话，不独立打散每轮长度。
+#     turns:                           # 非空列表；一项一轮。
+#       - {input_tokens: 2048, output_tokens: 256, category: coding}
+#       - {input_tokens: 4096, output_tokens: 256, category: coding}
+# scenarios:                           # 默认 [{name: default}]。
+#   - name: coding                     # 默认 default；内容类别。
+#     weight: 1                        # 默认 1，有限数 >0。
+#     system: [You are a helpful assistant.] # 默认 []；有序字符串列表，组合成 system。
+#     user:                            # 默认 [{}]；非空变体列表，按 weight 选择。
+#       - {prefix: "Context:\n", suffix: "\nAnswer:", weight: 1} # prefix/suffix 默认空字符串。
+#     history: []                      # 默认 []；固定 messages 历史，可包含工具调用与工具结果。
+#     tools: []                        # 可选工具定义，协议透传。
+#     # tool_choice: auto              # 可选，默认不设置。
+#     # user_index: 1                  # 可选；system 拼接后的 messages 索引，必须指向 user，默认最后一个 user。
+#     shared_prefix_tokens: 128        # 默认 0；启用时正整数，按场景生成公共前缀。
+#     prefix_groups: 3                 # 默认 1，正整数；仅决定此场景前缀池。
+# # output_tokens: 256                 # 可选正整数，覆盖所有轮预算；画像无历史输出目标时必须显式给定。
+# # unigram_mix: 0.05                  # 仅 profile 内容模型使用，默认 0.05，有限数 (0,1)。
+# # source: {loader: ..., normalization: ...} # seed 必填，规则同下面 stats.source。
+# # profile: source-profile           # profile 必填，本地画像目录，tokenizer/算法/版本必须匹配。
+# profile 模式拒绝自定义 lengths，保留原始联合会话结构；允许 scenarios 覆盖内容组合。
+# scenario.shared_prefix_tokens 与定长 tokenid 顶层前缀控制不是同一字段；此处不支持 shared_prefix_ratio。
+#
+# 8.4 数据画像：perf-benchmark dataset stats CONFIG --output DIRECTORY
+# model: {path: /models/target, context_tokens: 32768, template_options: {enable_thinking: false}}
+# source:
+#   loader: {plugin: hf-datasets, settings: {dataset: json, data_files: source.jsonl, split: train}}
+#   normalization: {plugin: openai-messages, settings: {multi_turn: true}}
+# baseline: {output_policy: fixed}      # 可选；配置后同时导出原始快照基线，output_policy 必填 fixed|natural。
+# source 复用上述 Loader/Normalization 参数；只支持本地文件或已保存 HF 目录，不支持远端下载、
+# 任意非空 load_kwargs 或 live_continuation=true。未配置 tokenizer_path 时继承 model.path。
+# source 不使用 Selector；不在这里填写正式压测的并发、Executor、Scheduler。
+#
+# 8.5 离线画像/实测比较：perf-benchmark dataset compare CONFIG
+# profiles: {real: source-profile, generated: generated/profile} # 可选，配置时两个本地画像路径必填。
+# runs:                                # 可选；不填只比较画像，不发模型请求。
+#   - side: real                       # 必填 real | generated。
+#     sqlite: results/real-1.sqlite     # 必填结果路径，不能复用同一文件冒充独立重复。
+#     # run_id: explicit-run-id         # 可选；文件含多个 Run 时必填。
+#     conditions_verified: false       # 必须有外部证据才能设 true；默认不算已核实。
+#     conditions:                      # 做性能判定时需完整声明下面五项。
+#       deployment: deployment-v1
+#       scheduler: turn-closed-loop
+#       max_concurrency: 8
+#       output_policy: fixed
+#       cache_state: operator-verified
+# max_relative_deviation: {ttft: 0.1, tpot: 0.1, e2e: 0.1, workload_rps: 0.1} # 可选，各值有限且 >=0。
+# profiles/runs 至少提供一项；阈值键可选 ttft/tpot/e2e/workload_rps/failure_rate。
+# 性能判定至少三组独立配对重复；画像/服务长度/执行条件的不可比证据不会被阈值覆盖。
+#
+# 8.6 生产 Trace 准备：perf-benchmark dataset prepare-trace CONFIG --output DIRECTORY
+# source: agentx                        # 必填 agentx/qwen-bailian/mooncake/burstgpt/azure-2024/servegen。
+# input: trace.jsonl                    # 必填本地源文件或对应源目录。
+# model: {path: /models/target, context_tokens: 32768} # 必须且只能含这两项。
+# seed: 0                              # 默认 0；本入口专用约束：整数 [0,2**64)。
+# source_revision: pinned-revision     # 非 ServeGen 必填非空字符串，来源版本证据。
+# # source_uri: https://example.org/trace # 可选非空来源标识；默认本地输入 URI；不是下载地址。
+# mode: causal                         # 默认 timeline；AgentX 另可 causal；ServeGen 另可 hashed-conversations。
+# text_corpus: text.jsonl               # AgentX 必填本地文本语料；其他 source 禁止。
+# root_interval_s: 1.0                 # AgentX 必填有限数 >0；其他 source 禁止。
+# # workers: 4                         # 默认 4、正整数；AgentX 禁止；hash 重建 worker 数。
+# # queue_capacity: 65536              # 正整数；qwen-bailian 默认 65536，mooncake 2048，其他 32；AgentX 禁止。
+# # cache_max_bytes: 4294967296         # 默认 4 GiB、正整数；AgentX 禁止。
+# # servegen:                          # 仅 ServeGen timeline；hashed-conversations 禁止。
+# #   repo: /path/to/ServeGen           # 必填，本地固定版本源码，工具校验哈希。
+# #   category: language               # 必填 language | reason | multimodal。
+# #   model: model-name                # 必填非空字符串；ServeGen 的负载模型标识。
+# #   duration_s: 60                   # 必填正整数。
+# #   rate_scale: 1.0                  # 默认 1.0，有限数 >0。
+# #   endpoint: chat                   # 默认 chat；chat | responses。
+# #   processor_path: /models/qwen-vl  # multimodal 必填本地 processor，且 model 必须为 mm-image。
+# ServeGen 禁止 source_revision/source_uri/root_interval_s；其余非 AgentX/ServeGen 来源仅 timeline。
+# 准备产物携带来源/配置指纹；各字段不是运行期间的服务路由或可观测缓存命中开关。
+#
+# 8.7 数据结构检查：perf-benchmark dataset inspect CONFIG
+# loader: {plugin: hf-datasets, settings: {dataset: parquet, data_files: data.parquet, split: train}}
+# # normalization: {plugin: openai-messages, settings: {tokenizer_path: /models/target, multi_turn: true}}
+# # selector: {plugin: all, settings: {}}
+# CONFIG 可以是含 pipeline 的 Run YAML、含 source 的离线配置，或直接含 loader 的对象。
+# loader 必填；normalization/selector 同时存在时额外审计完整准备结果；仅 Loader 时检查首批最多 32 行。
+# 字段复用相应 Plugin 设置，不另设 sample_rows/limit 开关；不会自动下载/推断 tokenizer 配置。
+#
+# =============================================================================
+# 9. experiment / compare 独立 YAML（不能放进 Run）
+# =============================================================================
+# experiment CONFIG：串行执行多份 Run，再按比较规则派生报告。
+# output: experiments                  # 默认 experiments，相对本清单；每次创建唯一子目录。
+# runs:                                # 必填非空列表，每项恰好 name/config。
+#   - {name: baseline, config: baseline-run.yaml} # name 必须唯一且非空。
+#   - {name: candidate, config: candidate-run.yaml}
+# comparisons:                         # 默认 []。
+#   - baseline: baseline               # 必填，上面 Run 名称。
+#     candidate: candidate             # 必填，上面 Run 名称。
+#     allowed_changes: [deployment]     # 默认 []；只允许结果中存在的条件名，不代表该条件已验证。
+#     # baseline_trial: trial-id       # 可选，只比较某个 Trial；省略使用 Run 汇总。
+#     # candidate_trial: trial-id       # 同上。
+#     metrics:                         # 必填非空列表。
+#       - metric: tpot                 # 必填，指标目录中的名字。
+#         statistic: p99               # 默认 p99；必须适用于所选指标。
+#         window: overall              # 默认 overall。
+#         direction: lower             # 默认 lower；lower | higher。
+#         max_regression_ratio: 0.05   # 可选有限数 >=0；省略只报告差异，不做回归阈值判定。
+# 单独 compare BASELINE CANDIDATE --config RULES --output REPORT 使用同样规则，
+# RULES 顶层仅 allowed_changes/metrics/baseline_trial/candidate_trial，不含 runs/comparisons/baseline/candidate。
+#
+# =============================================================================
+# 10. 公开命令行参数（仅 CLI，不可作为 YAML 键）
+# =============================================================================
+# 所有命令提供 -h/--help；全局 --version。以下未标默认的路径参数必填或明确可选。
+# run CONFIG [--output-database PATH] [--tui] [--prometheus-url URL] [--goodput KEY:MS ...]
+#   --output-database 覆盖 Saver 路径；--tui 默认关闭；Prometheus 默认 http://127.0.0.1:9090；
+#   --goodput 键为 ttft/tpot/e2el，正有限毫秒数，不能和 YAML goodput_slos 同时设置。
+# tui [--url URL]                       # 默认 http://127.0.0.1:8088，连接工作台服务。
+# experiment CONFIG                    # 实验清单见第 9 节。
+# compare BASELINE CANDIDATE --config RULES --output REPORT
+# report DATABASE --output HTML [--grafana-url URL] # Grafana 默认空字符串。
+# observe DATABASE [--config CONFIG]    # 可选配置中的 observation 段，未指定则用默认 ObservationSettings。
+# results cleanup --root DIRECTORY     # 按结果保留规则清理；不是删除全部 summary。
+# results archive DATABASE             # 封存现有 SQLite。
+# results analyze ARCHIVE... --sql SQL [--details] # --details 默认 false，按需要读取明细。
+# results serve --root DIRECTORY [--config-root DIRECTORY] [--host 127.0.0.1] [--port 8088]
+#   [--prometheus-url http://127.0.0.1:9090] [--tempo-url http://127.0.0.1:3200]
+#   [--grafana-url URL] [--grafana-health-url URL]
+#   --config-root 开启配置/启动控制；Grafana 两个地址默认不设置，分别面向浏览器和内部健康检查。
+# dataset stats CONFIG --output DIRECTORY
+# dataset generate CONFIG --output DIRECTORY
+# dataset compare CONFIG               # 不接受 --output，输出比较结果。
+# dataset prepare-trace CONFIG --output DIRECTORY
+# dataset inspect CONFIG               # Loader/可选准备绑定，见 8.7；不接受 --output。
+# observation 子进程隐藏的 IPC flags 不属于用户接口；不将内部环境变量和外部服务参数伪装为 YAML 字段。

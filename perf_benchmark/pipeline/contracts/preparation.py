@@ -15,16 +15,6 @@ class PreparationUsage:
 
 
 @dataclass(frozen=True, slots=True)
-class CacheWarmupDestinationFact:
-    name: str
-    replica: str | None = None
-    planned_requests: int | None = None
-    attempted_requests: int = 0
-    succeeded_requests: int = 0
-    covered_inputs: int = 0
-
-
-@dataclass(frozen=True, slots=True)
 class CacheWarmupFact:
     status: str
     source: str
@@ -39,14 +29,13 @@ class CacheWarmupFact:
     backend_verification: str = "unverified"
     failure_reason: str | None = None
     input_count: int | None = None
+    covered_inputs: int = 0
     output_policy: str = "preserve"
-    routing_mode: str = "shared_endpoint"
-    routing_fingerprint: str | None = None
+    endpoint_fingerprint: str | None = None
     repeats: int = 1
     concurrency: int = 1
     request_limit: int = 10000
-    dispatch_order: str = "repeat_input_destination"
-    destinations: tuple[CacheWarmupDestinationFact, ...] = ()
+    dispatch_order: str = "input_repeat"
     actual_route_verification: str = "unverified"
     duration_ms: float | None = None
     completed_ns: int | None = None

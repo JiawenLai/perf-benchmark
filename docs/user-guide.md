@@ -9,7 +9,7 @@
 | 拿到可运行的工具 | [对内分发](#对内分发)：Path A 源码 + uv，或 Path B 本地 Docker | 否 |
 | 首次试跑，确认工具可用 | [2. 本地 Mock 首跑](#2-本地-mock-首跑) | 否 |
 | 对 OpenAI-compatible 服务发压 | [3. 连接真实模型](#3-连接真实模型) | 是 |
-| 在一份 YAML 中配置预热和正式压测 | [预热与正式数据示例](../examples/corpus/cache-warmup-dataset.yaml)，[配置说明](experiments-and-control.md#一份-yaml-配置预热和正式压测) | 是，功能验证可用 Mock |
+| 在一份 YAML 中配置预热和正式压测 | [共享入口前缀池示例](../examples/corpus/cache-warmup-dataset.yaml)，[配置说明](experiments-and-control.md#一份-yaml-配置预热和正式压测)；统一使用 Executor 服务 URL，副本数与预热并发独立 | 是，功能验证可用 Mock |
 | 生成离线 HTML 报告 | [5. 查看结果](#5-查看结果) | 不需要再连模型 |
 | 在工作台看官方 / 验收数字 | 打开 `:8088` 默认是 Cobalt `#/dashboard`；验收数字在 [5. 查看结果](#5-查看结果) 的 `#/runs`。`/benchmarks` 可以选择 Perf 或 Eval，Eval 浏览器地址默认 `http://127.0.0.1:5001/`。要在 `:8088` 看到 Mock，见 [7.3](#73-启动平台和工具箱) | 只有发压时需要 |
 | 可选诊断：Grafana、`/grafana/`、`deploy/observation` | [6. Observation 与 Trace](#6-observation-与-trace) | 否 |

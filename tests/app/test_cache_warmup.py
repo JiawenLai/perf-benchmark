@@ -179,6 +179,31 @@ async def test_first_turns_seeds_each_session_once_without_mutating_source(corpu
     assert runtime.closed.count("release") == 5 and runtime.closed.count("runtime") == 1
 
 
+async def test_each_prefix_copies_are_adjacent_without_changing_formal_inputs(corpus_factory):
+    corpus = corpus_factory([[10, 11, 12, 13, 50], [10, 11, 12, 13, 60],
+                             [20, 21, 22, 23, 70]])
+    runtime = RecordingRuntime()
+    fact = await run_prepare(corpus, {"source": "token_prefix", "tokens": 4,
+                             "max_requests": 2, "repeats": 2, "concurrency": 1}, runtime)
+    assert [row[1]["prompt"] for row in runtime.inputs[1:]] == [
+        [10, 11, 12, 13], [10, 11, 12, 13], [20, 21, 22, 23], [20, 21, 22, 23],
+    ]
+    assert [row[2] for row in runtime.inputs] == [7, 1, 1, 1, 1]
+    assert fact.cache_warmup.planned_requests == fact.cache_warmup.succeeded_requests == 4
+    assert fact.cache_warmup.covered_inputs == 2
+    assert fact.cache_warmup.dispatch_order == "input_repeat"
+    assert runtime.closed.count("runtime") == 1
+    assert all(session.turns[0].requested_output_tokens == 7 for session in corpus.sessions)
+
+
+def test_valid_backend_destination_is_rejected_before_preparation():
+    with pytest.raises(ValueError, match="destinations"):
+        ServicePreparation({"adapter": "vllm", "exclusive": True, "cache_warmup": {
+            "source": "first_turns", "sessions": 1,
+            "destinations": [{"name": "dp-0", "base_url": "http://backend:8000", "replica": "rank-0"}],
+        }}, executor_config("http://inference-service:8000"))
+
+
 async def test_costs_partial_usage_and_repeated_input_coverage(corpus_factory):
     class Runtime(RecordingRuntime):
         async def execute_attempt(self, value, signal):
@@ -192,7 +217,7 @@ async def test_costs_partial_usage_and_repeated_input_coverage(corpus_factory):
                              "repeats": 2, "concurrency": 1}, runtime)
     cache = fact.cache_warmup
     assert cache.planned_requests == cache.attempted_requests == cache.succeeded_requests == 4
-    assert cache.input_count == cache.destinations[0].covered_inputs == 2
+    assert cache.input_count == cache.covered_inputs == 2
     assert cache.usage.input_tokens == 12 and cache.usage.output_tokens == 14
     assert cache.usage.input_observed_requests == cache.usage.output_observed_requests == 2
     assert fact.service_usage.input_tokens == 6 and fact.service_usage.output_tokens == 7
@@ -200,8 +225,8 @@ async def test_costs_partial_usage_and_repeated_input_coverage(corpus_factory):
     assert fact.planning_duration_ms >= 0 and fact.service_duration_ms >= 2
     assert fact.cleanup_duration_ms >= 0 and cache.completed_ns > 0
     assert cache.formal_start_delay_ms is None
-    assert cache.output_policy == "preserve" and cache.routing_mode == "shared_endpoint"
-    assert isinstance(cache.routing_fingerprint, str) and len(cache.routing_fingerprint) == 64
+    assert cache.output_policy == "preserve"
+    assert isinstance(cache.endpoint_fingerprint, str) and len(cache.endpoint_fingerprint) == 64
     assert cache.backend_verification == cache.actual_route_verification == "unverified"
 
 
@@ -238,7 +263,7 @@ async def test_cache_failure_stops_dispatch_before_slow_release_finishes(corpus_
             self.releasing = asyncio.Event()
             self.release_allowed = asyncio.Event()
         async def release(self, value):
-            if value.cache_domain == "formal" and value.session.id.endswith("cache-warmup-0:0:0"):
+            if value.cache_domain == "formal" and value.session.id.endswith("cache-warmup-0:0"):
                 self.releasing.set()
                 await self.release_allowed.wait()
             await super().release(value)
@@ -258,25 +283,29 @@ async def test_cache_failure_stops_dispatch_before_slow_release_finishes(corpus_
 async def test_cancelled_target_baseline_includes_wait_in_total_cost(monkeypatch):
     from perf_benchmark.app.preparation import ApplicationPreparation
     from perf_benchmark.pipeline.contracts.preparation import PreparationFact
-    from time import perf_counter_ns
+    now = 1_000_000_000
+    monkeypatch.setattr("perf_benchmark.app.preparation.perf_counter_ns", lambda: now)
     entered = asyncio.Event()
     class Service:
         async def prepare(self, *args):
             return PreparationFact("vllm", 1, 1, "unknown", duration_ms=0)
     async def baseline(*args):
+        nonlocal now
+        now += 25_000_000
         entered.set()
-        await asyncio.Event().wait()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            now += 5_000_000
     monkeypatch.setattr("perf_benchmark.app.preparation.capture_target_baseline", baseline)
     preparation = ApplicationPreparation(Service(), {"status": "unverified"}, object())
     token = CancellationToken()
-    started = perf_counter_ns()
     task = asyncio.create_task(preparation.prepare(effective(), token, None, None))
     await entered.wait()
-    waited_ms = (perf_counter_ns() - started) / 1e6
     token.cancel("stop")
     with pytest.raises(PreparationCancelled) as error:
         await task
-    assert error.value.fact.duration_ms >= waited_ms > 0
+    assert error.value.fact.duration_ms == 30.0
 
 
 async def test_native_cache_cancellation_cancels_inflight_sibling(corpus_factory):
@@ -302,19 +331,14 @@ async def test_native_cache_cancellation_cancels_inflight_sibling(corpus_factory
     assert task in done
 
 
-def test_routing_identity_tracks_normalized_urls_without_persisting_them():
+def test_endpoint_identity_tracks_normalized_urls_without_persisting_them():
     from dataclasses import asdict
     from perf_benchmark.app.cache_warmup import CacheWarmupSettings
     shared = CacheWarmupSettings.parse({"source": "first_turns", "sessions": 1})
     one = shared.initial_fact("http://worker:80/")
-    assert one.routing_fingerprint == shared.initial_fact("http://worker").routing_fingerprint
-    assert one.routing_fingerprint != shared.initial_fact("http://different-worker").routing_fingerprint
+    assert one.endpoint_fingerprint == shared.initial_fact("http://worker").endpoint_fingerprint
+    assert one.endpoint_fingerprint != shared.initial_fact("http://different-worker").endpoint_fingerprint
     assert "http" not in repr(asdict(one)) and "worker" not in repr(asdict(one))
-    def routed(url):
-        return CacheWarmupSettings.parse({"source": "first_turns", "sessions": 1,
-            "destinations": [{"name": "dp-0", "base_url": url, "replica": "rank-0"}]}).initial_fact()
-    assert routed("http://worker").routing_fingerprint == routed("http://worker:80/").routing_fingerprint
-    assert routed("http://worker").routing_fingerprint != routed("http://other").routing_fingerprint
 
 
 async def test_token_prefix_deduplicates_actual_ids_and_preserves_formal_budget(corpus_factory):

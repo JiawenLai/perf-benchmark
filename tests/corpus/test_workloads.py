@@ -722,6 +722,79 @@ def test_single_prefix_group_keeps_the_request_rng(tmp_path, model):
     assert manifest["theoretical_prefix_query_tokens"] == 4 * 16
 
 
+@pytest.mark.parametrize("tokenize_prompt", [False, True])
+@pytest.mark.parametrize("ratio,size,prefix,normalized", [
+    (0.9, 100, 90, 0.9), ("90%", 100, 90, 0.9), (" 90% ", 33, 29, 0.9),
+    (0.29, 100, 29, 0.29), ("29%", 100, 29, 0.29),
+    (0, 32, 0, 0), ("0%", 32, 0, 0), (1, 32, 32, 1), ("100%", 32, 32, 1),
+])
+def test_shared_prefix_ratio_preserves_equivalent_token_payloads(
+    tmp_path, model, tokenize_prompt, ratio, size, prefix, normalized,
+):
+    from perf_benchmark.corpus.synthetic import generate_synthetic
+
+    tokenizer = ModelTokenizer(model["path"])
+    recipe = {"model": model, "mode": "tokenid", "sessions": 6, "seed": 7,
+              "input": size, "output_tokens": 4, "prefix_groups": 3, "tokenize_prompt": tokenize_prompt}
+    explicit, proportional = tmp_path / "explicit", tmp_path / "proportional"
+    explicit.mkdir()
+    proportional.mkdir()
+    expected = generate_synthetic({**recipe, "shared_prefix_tokens": prefix}, tokenizer, explicit)
+    actual = generate_synthetic({**recipe, "shared_prefix_ratio": ratio}, tokenizer, proportional)
+    assert (explicit / "data.parquet").read_bytes() == (proportional / "data.parquet").read_bytes()
+    assert actual["shared_prefix_tokens"] == prefix
+    assert actual["requested_shared_prefix_ratio"] == normalized
+    assert actual["requested_target_hit_rate"] is None
+    assert actual["theoretical_prefix_hit_rate"] == expected["theoretical_prefix_hit_rate"]
+    assert "requested_shared_prefix_ratio" not in expected
+    assert read_yaml(proportional / "manifest.yaml") == actual
+    if tokenize_prompt:
+        assert {len(row["prompt"]) for row in pq.read_table(proportional / "data.parquet").to_pylist()} == {size}
+
+
+@pytest.mark.parametrize("controls", [
+    {"shared_prefix_ratio": 0.9, "shared_prefix_tokens": 90},
+    {"shared_prefix_ratio": 0, "shared_prefix_tokens": 0},
+    {"shared_prefix_ratio": "90%", "shared_prefix_tokens": None},
+    {"shared_prefix_ratio": 0.9, "target_prefix_hit_rate": 0.5},
+    {"shared_prefix_ratio": 0, "shared_prefix_tokens": 0, "target_prefix_hit_rate": 0},
+])
+def test_shared_prefix_ratio_rejects_conflicting_controls_before_writing(tmp_path, model, controls):
+    from perf_benchmark.corpus.synthetic import generate_synthetic
+
+    recipe = {"model": model, "mode": "tokenid", "sessions": 6, "input": 100, "output_tokens": 4, **controls}
+    with pytest.raises(ValueError, match="only one of.*shared_prefix_tokens.*shared_prefix_ratio.*target_prefix_hit_rate"):
+        generate_synthetic(recipe, ModelTokenizer(model["path"]), tmp_path)
+    assert not (tmp_path / "data.parquet").exists()
+    assert not (tmp_path / "manifest.yaml").exists()
+
+
+@pytest.mark.parametrize("ratio", [
+    True, False, None, -0.01, 1.01, float("nan"), float("inf"),
+    "90", "0.9", "-1%", "101%", "NaN%", "Infinity%", "%", "90%%", [], {},
+])
+def test_shared_prefix_ratio_rejects_invalid_values(tmp_path, model, ratio):
+    from perf_benchmark.corpus.synthetic import generate_synthetic
+
+    recipe = {"model": model, "mode": "tokenid", "sessions": 6, "input": 100,
+              "output_tokens": 4, "shared_prefix_ratio": ratio}
+    with pytest.raises(ValueError, match="shared_prefix_ratio must"):
+        generate_synthetic(recipe, ModelTokenizer(model["path"]), tmp_path)
+    assert not (tmp_path / "data.parquet").exists()
+
+
+def test_shared_prefix_ratio_keeps_explicit_block_alignment_rules(tmp_path, model):
+    from perf_benchmark.corpus.synthetic import generate_synthetic
+
+    recipe = {"model": model, "mode": "tokenid", "sessions": 6, "input": 32, "prefix_groups": 2,
+              "output_tokens": 4, "block_size": 16, "dp_size": 2, "shared_prefix_ratio": "50%"}
+    result = generate_synthetic(recipe, ModelTokenizer(model["path"]), tmp_path)
+    assert result["shared_prefix_tokens"] == 16 and result["requested_shared_prefix_ratio"] == 0.5
+    assert result["effective_target_hit_rate"] is None
+    with pytest.raises(ValueError, match="multiple of block_size"):
+        generate_synthetic({**recipe, "shared_prefix_ratio": "90%"}, ModelTokenizer(model["path"]), tmp_path)
+
+
 def test_full_shared_prefix_repeats_once_per_group(tmp_path, model):
     from perf_benchmark.corpus.synthetic import generate_synthetic
 
@@ -771,7 +844,7 @@ def test_prefix_examples_use_the_sequential_plan():
 
 
 @pytest.mark.parametrize("extra", [
-    {"target_prefix_hit_rate": 0.5}, {"block_size": 16}, {"dp_size": 2},
+    {"target_prefix_hit_rate": 0.5}, {"shared_prefix_ratio": 0.5}, {"block_size": 16}, {"dp_size": 2},
 ])
 def test_string_mode_rejects_prefix_controls(tmp_path, model, extra):
     from perf_benchmark.corpus.generation import generate
