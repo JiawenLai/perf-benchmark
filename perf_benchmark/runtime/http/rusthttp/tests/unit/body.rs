@@ -1,6 +1,5 @@
-#[path = "../support/mod.rs"]
-mod support;
 use super::*;
+use crate::test_support as support;
 use pyo3::types::PyBytes;
 
 #[test]

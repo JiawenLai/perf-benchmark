@@ -283,6 +283,9 @@ HTTPS 跳过证书链及主机名校验，并且不要求证书能通过 webpki 
 HTTP 状态和原有时间戳，完整读完消息体才允许复用。HTTP 错误状态本身不等于连接已失效，
 遵循 [RFC 9112 §9.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3) 的消息体完整性要求。
 `[DONE]` 与 HTTP EOF 可以分开发送；EOF 清理不产生响应 samples，也不进入 TTFT / E2E。
+正常 Session 收尾保留已产生结果的 `trial` 域请求的后台清理，让清理完毕的连接归还共享池，并汇合任务的 settled；
+仍在执行的请求和 `session` / `request` 域请求照常取消清理。显式 Attempt 取消、Trial 关闭及工具故障
+仍会中断清理并释放资源。Python Session 收尾继续后台执行，不增加 Scheduler 的串行等待。
 清理最多读取 64 KiB、等待 100 ms，同时受请求 deadline 和父级取消约束；清理取消不改写已冻结事实。
 传输/协议/工具/场景失败、取消，以及 `request` 域的服务错误直接关闭响应体。
 错误响应体不完整或达到清理上限时关闭连接，不等待服务端结束 HTTP 消息，也不改写已冻结的失败事实。

@@ -348,15 +348,17 @@ class _Mock:
                 sock, _ = self._listen.accept()
             except BlockingIOError:
                 return
+            self.ledger.add_connection()
             try:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except OSError as error:
+                reset = error.errno == errno.ECONNRESET
                 try:
                     # macOS reports EINVAL here when the peer reset before accept.
-                    reset = error.errno == errno.ECONNRESET or (
-                        error.errno == errno.EINVAL
-                        and sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == errno.ECONNRESET
-                    )
+                    if error.errno == errno.EINVAL:
+                        reset = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == errno.ECONNRESET
+                except OSError:
+                    pass
                 finally:
                     sock.close()
                 if reset:
@@ -367,7 +369,6 @@ class _Mock:
             conn = _Conn(sock, self._ident)
             self._conns[conn.ident] = conn
             self._sel.register(sock, selectors.EVENT_READ, conn)
-            self.ledger.add_connection()
 
     def _read(self, conn: _Conn) -> None:
         try:
@@ -487,6 +488,9 @@ class _Mock:
             )
             self._arm(conn, target)
             return
+        # Publish the four content emit facts before [DONE]/EOF can make the
+        # client settle and snapshot the ledger, including a partial tail write.
+        self.ledger.add(conn.request_id, conn.origin, conn.emits)
         conn.out += _TAIL
         self._flush(conn)
         if conn.closed:
@@ -508,8 +512,6 @@ class _Mock:
             self._finish(conn)
 
     def _finish(self, conn: _Conn) -> None:
-        if len(conn.emits) == CONTENT_EVENTS:
-            self.ledger.add(conn.request_id, conn.origin, conn.emits)
         conn.emits = []
         conn.busy = False
         conn.blocked = False
@@ -642,7 +644,7 @@ def _performance_gate(
     failed: int,
 ) -> dict[str, object]:
     if failed or ttft_error_p50 is None or itl_error_p50 is None:
-        return {"passed": False, "rule": "every measured request must produce TTFT and ITL"}
+        return {"passed": False, "rule": "every warmup and measured request must produce TTFT and ITL"}
     if concurrency == 1:
         passed = (
             abs(ttft_error_p50) < CONCURRENCY_1_ERROR_LIMIT_MS
@@ -674,14 +676,29 @@ def _intervals(emits: Sequence[float]) -> list[float]:
     return [right - left for left, right in zip(emits, emits[1:])]
 
 
+def _checked_intervals(result, server_record) -> tuple[float, list[float]] | str:
+    parsed = _client_intervals(result)
+    if isinstance(parsed, str):
+        return parsed
+    if server_record is None or len(server_record[1]) != CONTENT_EVENTS:
+        return "mock did not record an emit time for the request"
+    return parsed
+
+
 async def measure_level(
     trial, url: str, ledger: _Ledger, concurrency: int, requests: int, ids: Iterator[str],
 ) -> dict[str, object]:
     if concurrency < 1 or requests < 1:
         raise ValueError("concurrency and requests must be positive")
     connections_before = ledger.connections_accepted()
-    await _wave(trial, url, concurrency, concurrency, ids)
-    ledger.take()
+    warmup_results = await _wave(trial, url, concurrency, concurrency, ids)
+    warmup_server, _ = ledger.take()
+    warmup_records = len(warmup_server)
+    warmup_failures = [
+        f"{request_id}: {parsed}" for request_id, result in warmup_results
+        if isinstance(parsed := _checked_intervals(result, warmup_server.get(request_id)), str)
+    ]
+    del warmup_results, warmup_server
     results = await _wave(trial, url, requests, concurrency, ids)
     server_by_id, connections = ledger.take()
     ttft: list[float] = []
@@ -694,13 +711,10 @@ async def measure_level(
     after_emit_marker: list[float] = []
     failures: list[str] = []
     for request_id, result in results:
-        parsed = _client_intervals(result)
         server_record = server_by_id.get(request_id)
+        parsed = _checked_intervals(result, server_record)
         if isinstance(parsed, str):
             failures.append(f"{request_id}: {parsed}")
-            continue
-        if server_record is None or len(server_record[1]) != CONTENT_EVENTS:
-            failures.append(f"{request_id}: mock did not record an emit time for the request")
             continue
         origin_ns, emits = server_record
         client_ttft, client_itl = parsed
@@ -718,15 +732,19 @@ async def measure_level(
         "concurrency": concurrency,
         "measured_requests": requests,
         "warmup_requests": concurrency,
+        "warmup_failed": len(warmup_failures),
+        "warmup_failure_samples": warmup_failures[:8],
         "failed": len(failures),
         "failure_samples": failures[:8],
         "server": {
+            "warmup_requests": warmup_records,
             "requests": len(server_by_id),
             "connections_seen": connections - connections_before,
         },
     }
     if not ttft or not itl or not server_ttft or not server_itl:
-        level["performance_gate"] = _performance_gate(concurrency, None, None, len(failures) or 1)
+        level["performance_gate"] = _performance_gate(concurrency, None, None,
+                                                      len(failures) + len(warmup_failures) or 1)
         return level
     client = {"ttft": summary(ttft), "itl": summary(itl)}
     server = {"ttft": summary(server_ttft), "itl": summary(server_itl)}
@@ -751,7 +769,8 @@ async def measure_level(
             "itl": annotate(client["itl"], SCHEDULE_ITL_MS),
         },
         "performance_gate": _performance_gate(
-            concurrency, errors["ttft"]["p50_ms"], errors["itl"]["p50_ms"], len(failures),
+            concurrency, errors["ttft"]["p50_ms"], errors["itl"]["p50_ms"],
+            len(failures) + len(warmup_failures),
         ),
     })
     return level

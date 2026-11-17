@@ -58,6 +58,39 @@ def _ipv4_endpoint(value):
     return address, number
 
 
+def _tcp_snapshot():
+    """Read TCP state and IPv4 endpoints without changing socket state."""
+    ipv4_ports, ipv4_rows = [], []
+    if sys.platform == "linux":
+        connections = psutil.net_connections(kind="tcp")
+        states = Counter(item.status for item in connections)
+        ipv4_ports = [(item.laddr.port, item.status) for item in connections
+                      if item.family == socket.AF_INET and item.laddr]
+        ipv4_rows = [(item.laddr.ip, item.laddr.port,
+                      item.raddr.ip if item.raddr else "*", item.raddr.port if item.raddr else 0,
+                      item.status) for item in connections
+                     if item.family == socket.AF_INET and item.laddr and hasattr(item.laddr, "ip")]
+    elif sys.platform == "darwin":
+        result = subprocess.run(["netstat", "-an", "-p", "tcp"], check=True,
+                                capture_output=True, text=True, timeout=2)
+        states = Counter()
+        for line in result.stdout.splitlines():
+            fields = line.split()
+            if fields and fields[0] in {"tcp4", "tcp6"}:
+                if len(fields) < 6:
+                    raise ValueError("incomplete TCP snapshot row")
+                states[fields[5]] += 1
+                if fields[0] == "tcp4":
+                    local, number = _ipv4_endpoint(fields[3])
+                    remote, remote_port = _ipv4_endpoint(fields[4])
+                    ipv4_rows.append((local, number, remote, remote_port, fields[5]))
+                    if number:
+                        ipv4_ports.append((number, fields[5]))
+    else:
+        raise NotImplementedError("TCP snapshot supports Darwin and Linux")
+    return states, ipv4_ports, ipv4_rows
+
+
 def _port_visibility(rows, port_range):
     value = {"tcp_entries": len(rows), "states": dict(Counter(row[4] for row in rows)),
              "distinct_local_ports": len({row[1] for row in rows})}
@@ -156,35 +189,7 @@ def error_snapshot(sockets=()):
     ipv4_rows = None
     try:
         sample_started = perf_counter_ns()
-        ipv4_ports = []
-        ipv4_rows = []
-        if sys.platform == "linux":
-            connections = psutil.net_connections(kind="tcp")
-            states = Counter(item.status for item in connections)
-            ipv4_ports = [(item.laddr.port, item.status) for item in connections
-                          if item.family == socket.AF_INET and item.laddr]
-            ipv4_rows = [(item.laddr.ip, item.laddr.port,
-                          item.raddr.ip if item.raddr else "*", item.raddr.port if item.raddr else 0,
-                          item.status) for item in connections
-                         if item.family == socket.AF_INET and item.laddr and hasattr(item.laddr, "ip")]
-        elif sys.platform == "darwin":
-            result = subprocess.run(["netstat", "-an", "-p", "tcp"], check=True,
-                                    capture_output=True, text=True, timeout=2)
-            states = Counter()
-            for line in result.stdout.splitlines():
-                fields = line.split()
-                if fields and fields[0] in {"tcp4", "tcp6"}:
-                    if len(fields) < 6:
-                        raise ValueError("incomplete TCP snapshot row")
-                    states[fields[5]] += 1
-                    if fields[0] == "tcp4":
-                        local, number = _ipv4_endpoint(fields[3])
-                        remote, remote_port = _ipv4_endpoint(fields[4])
-                        ipv4_rows.append((local, number, remote, remote_port, fields[5]))
-                        if number:
-                            ipv4_ports.append((number, fields[5]))
-        else:
-            raise NotImplementedError("TCP snapshot supports Darwin and Linux")
+        states, ipv4_ports, ipv4_rows = _tcp_snapshot()
         value["system_tcp_states"] = dict(states)
         if port_range is not None:
             first, last = port_range

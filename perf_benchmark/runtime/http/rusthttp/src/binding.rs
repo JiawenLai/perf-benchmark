@@ -22,6 +22,10 @@ use tokio_util::sync::CancellationToken;
 // HTTP polling must never share workers with callbacks that acquire the GIL.
 static HTTP_RUNTIME: OnceLock<Result<tokio::runtime::Runtime, std::io::Error>> = OnceLock::new();
 
+#[cfg(test)]
+#[path = "../tests/unit/session_cleanup.rs"]
+mod session_cleanup_tests;
+
 type Factory = fn(&Command) -> Box<dyn Decoder>;
 #[pyclass(module = "perf_benchmark._native")]
 pub struct PreparedBody {
@@ -43,7 +47,13 @@ struct State {
     closed: bool,
     error: Option<String>,
     sequence: u64,
-    tasks: HashMap<u64, (String, CancellationToken)>,
+    tasks: HashMap<u64, Task>,
+}
+struct Task {
+    session_id: String,
+    cancel: CancellationToken,
+    trial_scope: bool,
+    result_ready: bool,
 }
 struct Trial {
     http: Http,
@@ -56,8 +66,8 @@ impl Trial {
     fn stop(&self) {
         let mut state = self.state.lock().unwrap();
         state.closed = true;
-        for (_, token) in state.tasks.values() {
-            token.cancel();
+        for task in state.tasks.values() {
+            task.cancel.cancel();
         }
     }
 
@@ -67,10 +77,14 @@ impl Trial {
             tokio::pin!(change);
             change.as_mut().enable();
             let mut active = false;
-            for (session, token) in self.state.lock().unwrap().tasks.values() {
-                if session_id.is_none_or(|id| session == id) {
+            for task in self.state.lock().unwrap().tasks.values() {
+                if session_id.is_none_or(|id| task.session_id == id) {
                     active = true;
-                    token.cancel();
+                    // A normal Session boundary does not cancel the bounded EOF
+                    // cleanup of a completed connection owned by the Trial.
+                    if session_id.is_none() || !task.trial_scope || !task.result_ready {
+                        task.cancel.cancel();
+                    }
                 }
             }
             if !active {
@@ -155,9 +169,15 @@ impl NativeTrial {
         if cancelled {
             cancel.cancel();
         }
-        state
-            .tasks
-            .insert(id, (command.session_id.clone(), cancel.clone()));
+        state.tasks.insert(
+            id,
+            Task {
+                session_id: command.session_id.clone(),
+                cancel: cancel.clone(),
+                trial_scope: command.connection_scope == "trial",
+                result_ready: false,
+            },
+        );
         drop(state);
         let (result_tx, result_rx) = oneshot::channel();
         let (start_tx, start_rx) = oneshot::channel();
@@ -199,14 +219,22 @@ impl NativeTrial {
         pyo3_async_runtimes::tokio::get_runtime().spawn(async move {
             tokio::pin!(execution);
             let mut result_rx = result_rx;
+            let deliver = |value| {
+                // Publish readiness before Python can finish its Session. Keep
+                // tracking the task until transport owners and buffers settle.
+                if let Some(task) = inner.state.lock().unwrap().tasks.get_mut(&id) {
+                    task.result_ready = true;
+                }
+                deliver_result(&loop_ref, &result_notify, value)
+            };
             let (outcome, delivered) = tokio::select! {
                 biased;
                 value = &mut result_rx => {
-                    let delivered = deliver_result(&loop_ref, &result_notify, value);
+                    let delivered = deliver(value);
                     (execution.await, delivered)
                 }
                 outcome = &mut execution => {
-                    let delivered = deliver_result(&loop_ref, &result_notify, result_rx.await);
+                    let delivered = deliver(result_rx.await);
                     (outcome, delivered)
                 }
             };
@@ -223,8 +251,8 @@ impl NativeTrial {
                     } else {
                         delivered.unwrap_err()
                     });
-                    for (_, token) in state.tasks.values() {
-                        token.cancel();
+                    for task in state.tasks.values() {
+                        task.cancel.cancel();
                     }
                 }
                 state.tasks.remove(&id);

@@ -22,9 +22,11 @@
 | `reports/` | 验证文档引用的原始数据、源码 hash 和覆盖率记录 |
 
 历史 Go 执行器报告继续作为 Rust 替换和测量结论的证据保留；文件名中的 Go 不代表当前生产后端。
+当前仍使用 Go 编写独立 Mock 服务端；`client_saturation.py` 和 `execution_workers.py` 的验证入口会调用
+`go build`，运行这些测试需要 Go 工具链。产品的请求执行链路是 Python + Rust，部署运行不需要 Go。
 `result_process.py` 实验及 `--result-process` 入口已删除。旧结果进程报告对应历史实验，不代表当前能力。
 
-客户端开销的功能正确性和端口释放由普通测试检查，真实时间性能验收单独启用：
+客户端开销的功能正确性和本轮客户端连接释放由普通测试检查，真实时间性能验收单独启用：
 
 ```bash
 uv run pytest tests/runtime/test_client_overhead.py
@@ -72,6 +74,12 @@ Rust 0.15 ms。该实验使用 4 核 x86_64 Linux VM、输出长度 100，与本
 `(received_ns, delta_chars, output_components)`，index 1 的 `delta_chars` 不是时钟。
 不符合该形状的样本记入带请求 id 的 `failure_samples`，不改写其他请求的实测值。
 `server.connections_seen` 只计当前级别从 warmup 开始新接受的连接，不含更早级别。
+`warmup_failed` / `warmup_failure_samples` 单独保留预热完整性失败；`failed` / `failure_samples`
+仍只统计正式阶段。任一阶段失败都会令 `performance_gate.passed` 为 false，并使校准 CLI 非零退出。
+预热样本不进入正式 TTFT / ITL 的窗口、分布或分母。
+`server.warmup_requests` 和 `server.requests` 分别统计两阶段已完成四个 content emit 的记录数，
+不代表 HTTP 成功数。记录在发送 `[DONE]` / EOF 前发布；尾部写入失败时保留 emit 事实，
+客户端失败仍使完整性判定失败。
 
 校准命令可以独立保存完整报告，正式 TTFT/ITL/E2E 不作校准扣减：
 

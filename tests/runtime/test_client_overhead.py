@@ -11,6 +11,7 @@ import pytest
 
 from benchmarks import client_overhead
 from benchmarks.client_overhead import annotate, calibrate, main, strip_overhead
+from benchmarks.startup_connection_probe import _tcp_snapshot
 
 
 @pytest.mark.parametrize("option_errno,pending_errno,reset", [
@@ -18,11 +19,17 @@ from benchmarks.client_overhead import annotate, calibrate, main, strip_overhead
     (errno.ECONNRESET, 0, True),
     (errno.EINVAL, 0, False),
     (errno.EPERM, 0, False),
+    (errno.EINVAL, errno.EPERM, False),
+    (errno.EINVAL, OSError(errno.EBADF, "inspection failed"), False),
 ])
 def test_mock_discards_reset_peer_before_accepting_next_connection(option_errno, pending_errno, reset):
     broken, healthy = Mock(), Mock()
-    broken.setsockopt.side_effect = OSError(option_errno, "socket option failed")
-    broken.getsockopt.return_value = pending_errno
+    failure = OSError(option_errno, "socket option failed")
+    broken.setsockopt.side_effect = failure
+    if isinstance(pending_errno, OSError):
+        broken.getsockopt.side_effect = pending_errno
+    else:
+        broken.getsockopt.return_value = pending_errno
     server = client_overhead._Mock.__new__(client_overhead._Mock)
     server._listen = Mock()
     server._listen.accept.side_effect = [(broken, ()), (healthy, ()), BlockingIOError()]
@@ -30,7 +37,7 @@ def test_mock_discards_reset_peer_before_accepting_next_connection(option_errno,
     server.ledger = client_overhead._Ledger()
     if reset:
         server._accept()
-        assert server.ledger.connections_accepted() == 1
+        assert server.ledger.connections_accepted() == 2
         connection, = server._conns.values()
         assert connection.sock is healthy
         server._sel.register.assert_called_once()
@@ -38,8 +45,8 @@ def test_mock_discards_reset_peer_before_accepting_next_connection(option_errno,
     else:
         with pytest.raises(OSError) as caught:
             server._accept()
-        assert caught.value.errno == option_errno
-        assert not server._conns and server.ledger.connections_accepted() == 0
+        assert caught.value is failure
+        assert not server._conns and server.ledger.connections_accepted() == 1
         server._sel.register.assert_not_called()
     broken.close.assert_called_once()
 
@@ -118,6 +125,7 @@ async def test_calibration_records_complete_measurements(concurrency, requests):
     report = await calibrate([concurrency], requests=requests)
     level = report["levels"][0]
     details = json.dumps(report, indent=2)
+    assert level["warmup_failed"] == 0, details
     assert level["failed"] == 0, details
     assert level["measured_requests"] == requests, details
     assert level["server"]["requests"] == requests, details
@@ -200,6 +208,42 @@ async def test_connections_seen_excludes_accepts_from_earlier_levels(monkeypatch
     assert level["server"]["connections_seen"] == 2
     assert level["server"]["requests"] == 2
     assert level["failed"] == 0
+
+
+@pytest.mark.parametrize("failure", ["transport", "usage", "missing_server", "partial_server"])
+async def test_warmup_failures_invalidate_calibration_without_changing_measured_metrics(monkeypatch, failure):
+    ledger = client_overhead._Ledger()
+    started_ns = 1_000_000_000
+
+    async def wave(trial, url, count, concurrency, ids):
+        results = []
+        for _ in range(count):
+            request_id = next(ids)
+            warmup = request_id == "0"
+            result = SimpleNamespace(status="succeeded", error=None, started_ns=started_ns,
+                usage={"completion_tokens": 4},
+                samples=[(started_ns + (50 + index * 10) * 1_000_000, 1, 1) for index in range(4)])
+            if warmup and failure == "transport":
+                result.status, result.error = "failed", "TransportError"
+            if warmup and failure == "usage":
+                result.usage = {"completion_tokens": 3}
+            if not (warmup and failure == "missing_server"):
+                emits = [50.0, 60.0, 70.0, 80.0]
+                ledger.add(request_id, started_ns, emits[:2] if warmup and failure == "partial_server" else emits)
+            results.append((request_id, result))
+        return results
+
+    monkeypatch.setattr(client_overhead, "_wave", wave)
+    level = await client_overhead.measure_level(None, "unused", ledger, 1, 2, map(str, count()))
+    assert level["warmup_failed"] == 1
+    assert len(level["warmup_failure_samples"]) == 1
+    assert level["warmup_failure_samples"][0].startswith("0: ")
+    assert level["failed"] == 0 and level["server"]["requests"] == 2
+    assert level["client_ms"]["ttft"]["n"] == 2
+    assert level["client_ms"]["ttft"]["mean_ms"] == 50
+    assert level["client_ms"]["itl"]["n"] == 6
+    assert level["client_ms"]["itl"]["mean_ms"] == 10
+    assert not level["performance_gate"]["passed"]
 
 
 @pytest.mark.parametrize("with_failure", [False, True])
@@ -291,41 +335,46 @@ def test_calibration_cli_keeps_performance_verdict_and_report(monkeypatch, tmp_p
     assert json.loads(output.read_text()) == report
 
 
+def _remaining_client_connections(connections, rows):
+    return [row for row in rows if ((row[0], row[1]), (row[2], row[3])) in connections]
+
+
+@pytest.mark.parametrize("state", ["TIME_WAIT", "CLOSE_WAIT", "ESTABLISHED"])
+def test_release_check_distinguishes_current_connection_from_old_destination(state):
+    client, server = ("127.0.0.1", 50000), ("127.0.0.1", 31000)
+    old = (*client, "127.0.0.1", 32000, "TIME_WAIT")
+    peer = (*server, *client, "TIME_WAIT")
+    current = (*client, *server, state)
+    assert _remaining_client_connections({(client, server)}, [old, peer]) == []
+    assert _remaining_client_connections({(client, server)}, [old, peer, current]) == [current]
+
+
 @pytest.mark.parametrize("concurrency", [1, 1000])
-async def test_calibration_releases_client_source_ports_after_peer_shutdown(monkeypatch, concurrency):
+async def test_calibration_releases_client_connections_after_peer_shutdown(monkeypatch, concurrency):
     peers = set()
     original = client_overhead._Mock._accept
 
     def accepted(server):
         original(server)
-        peers.update(connection.sock.getpeername() for connection in server._conns.values())
+        peers.update((connection.sock.getpeername(), connection.sock.getsockname())
+                     for connection in server._conns.values())
 
     monkeypatch.setattr(client_overhead._Mock, "_accept", accepted)
     requests = 8 if concurrency == 1 else 1000
     report = await calibrate([concurrency], requests=requests)
     level = report["levels"][0]
     details = json.dumps(report, indent=2)
+    assert level["warmup_failed"] == 0, details
     assert level["failed"] == 0, details
     assert level["server"]["requests"] == requests, details
     assert len(peers) == concurrency
-    # FD closure does not synchronously remove the kernel's TCP control block.
-    # Wait for port release, bounded by the fixture's existing shutdown budget;
-    # a client-side TIME_WAIT leak must still fail this check.
-    pending = set(peers)
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 5
-    while pending:
-        for peer in tuple(pending):
-            try:
-                with socket.socket() as candidate:
-                    candidate.bind(peer)
-            except OSError as error:
-                if error.errno != errno.EADDRINUSE:
-                    raise
-            else:
-                pending.remove(peer)
-        if pending:
-            assert loop.time() < deadline, f"client source ports remain occupied: {sorted(pending)}"
+    # Match both endpoints: an old connection to another destination can retain
+    # TIME_WAIT on the same client port. Current client TIME_WAIT still fails.
+    async with asyncio.timeout(5):
+        while True:
+            _, _, rows = await asyncio.to_thread(_tcp_snapshot)
+            if not _remaining_client_connections(peers, rows):
+                break
             await asyncio.sleep(0.01)
 
 
@@ -356,3 +405,38 @@ def test_mock_keeps_deadline_when_selector_wakes_late(monkeypatch, wake_delay_ns
 
     assert len(emitted) == 1
     assert 0 <= emitted[0] - deadline < 1_000_000
+
+
+@pytest.mark.parametrize("tail_mode", ["immediate", "blocked", "failed"])
+def test_mock_publishes_content_emits_before_terminal_bytes(monkeypatch, tail_mode):
+    monkeypatch.setattr(client_overhead, "perf_counter_ns", lambda: 80_000_000)
+    mock = client_overhead._Mock.__new__(client_overhead._Mock)
+    mock.ledger = client_overhead._Ledger()
+    mock._interest = mock._maybe_start = lambda conn: None
+    conn = client_overhead._Conn(Mock(), 1)
+    conn.request_id, conn.busy = "r0", True
+    conn.next_frame = client_overhead.CONTENT_EVENTS
+    conn.emits = [50.0, 60.0, 70.0]
+    observed = []
+
+    def flush(connection):
+        assert connection.out == client_overhead._TAIL
+        observed.append(mock.ledger.take()[0])
+        if tail_mode == "failed":
+            connection.closed = True
+        elif tail_mode != "blocked" or len(observed) == 2:
+            connection.out.clear()
+
+    mock._flush = flush
+    mock._after_frame(conn)
+    assert observed[0] == {"r0": (0, [50.0, 60.0, 70.0, 80.0])}
+    if tail_mode == "blocked":
+        assert conn.blocked == "tail"
+        mock._writable(conn)
+        assert observed[1] == {}
+    assert mock.ledger.take()[0] == {}
+    if tail_mode == "failed":
+        failed = SimpleNamespace(status="failed", error="TransportError")
+        assert client_overhead._checked_intervals(failed, observed[0]["r0"]) == "TransportError"
+    else:
+        assert not conn.busy

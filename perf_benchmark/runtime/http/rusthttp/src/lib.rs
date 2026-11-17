@@ -10,6 +10,10 @@ pub use body::inspect_immutable_bytes;
 use std::collections::BTreeMap;
 pub use types::Command;
 
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod test_support;
+
 #[derive(Default)]
 pub struct Content {
     pub kind: &'static str,
