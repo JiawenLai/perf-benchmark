@@ -54,6 +54,10 @@ Run 的 wall-clock 和 monotonic 结束时钟只记录一次；质量收尾失�
 
 检查期限、资源退出和正式提交是三个边界：进程 terminate/kill 与传输线程退出共用固定两秒等待；目录清理另有两秒等待。Python 无法强制结束卡住的线程，未退出的资源继续持有所有权，不能声称清理成功或提前删除仍在使用的正文。可靠提交回执可超过上述期限；这不延长正式 HTTP 指标窗口。
 
+资源关闭超时后，由单个后台收尾线程继续等待迟退出的子进程、传输线程和已有清理任务；正常关闭不创建此线程。等待期间保留所有权和 `cleanup_pending`。资源退出且正式提交回执全部成功后才删除临时目录；正式写入失败时保留目录，资源退出后仍释放所有权。后台完成不把原来的关闭超时或写入失败改记为成功，也不延长调用方的固定关闭期限。
+
+若后台收尾线程构造或启动失败，撤销其 pending 标记、尝试释放当前已闲置的资源并继续报告失败；仍存活的资源保留所有权和 `cleanup_pending`。此时原有资源回调仍可重试释放，但不能保证后续自动清理完成。
+
 `response_quality_state` 提供 worker PID、实际槽数、每槽预留、当前/峰值副本预留、活动任务、排队总耗时/最长耗时、pending 和 spool 峰值等有界标量。`active_checkers` 表示正在占用槽的回答任务数；预留字节不等同于实测 RSS。进程组 CPU/RSS、FD、临时盘与封存峰值由独立验收采样记录。
 
 SQLite 质量明细和 Parquet details 从 `Run.finished_at` 起保留七天，永久 summary 只保留无正文聚合。`ResultReader.quality_summary()` 与 `quality_page()` 是统一读取边界；旧 schema 直接拒绝，无迁移。正式 SQLite、Parquet、日志和 Trace 不保存回答、prompt 或评分自由文本。

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from contextlib import suppress
 from datetime import datetime
 import multiprocessing
+from multiprocessing.connection import wait
 import fcntl
 import os
 from pathlib import Path
@@ -85,6 +86,7 @@ class ResponseQualityRuntime:
         self._cleanup_done = threading.Event()
         self._cleanup_done.set()
         self._spool_removed = False
+        self._late_cleanup_pending = False
 
     def _start(self):
         context = multiprocessing.get_context("spawn")
@@ -140,9 +142,10 @@ class ResponseQualityRuntime:
             self._cleanup_pending = True
         return stopped
 
-    def _release_owner_if_idle(self):
+    def _release_owner_if_idle(self, *, worker_exited=False):
         with self._lock:
-            if (self._process.is_alive() or not self._cleanup_done.is_set() or any(
+            if (self._late_cleanup_pending or (not worker_exited and self._process.is_alive())
+                    or not self._cleanup_done.is_set() or any(
                     thread is not None and thread.ident is not None and not done.is_set()
                     for thread, done in ((self._sender, self._sender_done),
                                          (self._receiver, self._receiver_done)))):
@@ -156,6 +159,29 @@ class ResponseQualityRuntime:
                 self._jobs.clear()
                 self._bytes = self._files = 0
                 self._cleanup_pending = False
+
+    def _finish_late_cleanup(self, remove_spool):
+        worker_exited = False
+        try:
+            if self._process.pid is not None:
+                wait((self._process.sentinel,))
+                worker_exited = True
+                self._process.join()
+            for thread in (self._sender, self._receiver):
+                if thread is not None and thread.ident is not None:
+                    thread.join()
+            self._cleanup_done.wait()
+            if remove_spool:
+                self._remove_spool()
+        except BaseException as error:
+            with self._lock:
+                self._failure = self._failure or error
+                self._cleanup_pending = True
+        finally:
+            with self._lock:
+                self._late_cleanup_pending = False
+            # The sentinel is authoritative even during another thread's waitpid.
+            self._release_owner_if_idle(worker_exited=worker_exited)
 
     def _remove_spool(self):
         if self._directory is None:
@@ -415,6 +441,7 @@ class ResponseQualityRuntime:
             reason = "worker_exited"
         # Closing the child endpoint also releases a blocked body/ACK sender.
         stopped = self._stop_worker()
+        remove_spool = False
         try:
             with self._lock:
                 for item in self._jobs.values():
@@ -439,6 +466,7 @@ class ResponseQualityRuntime:
                 receipt.result()
             if self._failure is not None:
                 raise self._failure
+            remove_spool = True
             if not stopped:
                 raise RuntimeError("quality resource shutdown deadline exceeded")
             self._remove_spool()
@@ -450,6 +478,18 @@ class ResponseQualityRuntime:
             self._cleanup_pending = self._directory is not None or not stopped
             raise
         finally:
-            self._finished_ns = time.monotonic_ns()
-            self._phase = "finished"
+            with self._lock:
+                # Register deferred ownership before transfer callbacks see finished.
+                self._late_cleanup_pending = not stopped
+                self._finished_ns = time.monotonic_ns()
+                self._phase = "finished"
+            if not stopped:
+                try:
+                    threading.Thread(target=self._finish_late_cleanup, args=(remove_spool,),
+                                     name="quality-late-cleanup", daemon=True).start()
+                except BaseException:
+                    with self._lock:
+                        self._late_cleanup_pending = False
+                    self._release_owner_if_idle()
+                    raise
             self._release_owner_if_idle()

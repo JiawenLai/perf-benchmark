@@ -7,6 +7,7 @@ from aiohttp.test_utils import TestServer
 
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver, archive
+from perf_benchmark.runtime.response_quality import ResponseQualityRuntime
 from tests.core.test_response_quality_settings import enabled_config
 from tests.e2e.test_normalization_plugins import _config
 
@@ -21,6 +22,15 @@ async def test_quality_does_not_gate_load_and_drains_before_sealing(tmp_path, mo
         "input_tokens": 4, "output_tokens": 2}) for i in range(2)))
     judged, requests = [], []
     release_judge, both_sent, judge_started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    quality_ready = asyncio.Event()
+    create_quality = ResponseQualityRuntime.create
+
+    async def start_quality(cls, *args, **kwargs):
+        runtime = await create_quality(*args, **kwargs)
+        quality_ready.set()
+        return runtime
+
+    monkeypatch.setattr(ResponseQualityRuntime, "create", classmethod(start_quality))
 
     async def target(request):
         requests.append(await request.json())
@@ -51,15 +61,31 @@ async def test_quality_does_not_gate_load_and_drains_before_sealing(tmp_path, mo
         config["response_quality"] = enabled_config(spool_directory=str(spool), judge={"enabled": True,
             "endpoint": str(server.make_url("/judge")), "model": "fixture-judge", "timeout_seconds": 10})
         task = asyncio.create_task(Coordinator().execute(config, base_dir=tmp_path))
+        started = asyncio.create_task(quality_ready.wait())
         try:
+            # The 10-second load check starts after real worker startup, rather
+            # than charging dataset preparation and process spawn to judge blocking.
+            # Preparation has its own watchdog so an early hang still fails here.
+            async with asyncio.timeout(30):
+                await asyncio.wait((started, task), return_when=asyncio.FIRST_COMPLETED)
+            if not quality_ready.is_set():
+                run = await task
+                raise AssertionError(f"Run ended before quality startup: {run.status}")
             await asyncio.wait_for(both_sent.wait(), 10)
             await asyncio.wait_for(judge_started.wait(), 10)
             assert not task.done()
             assert not archive.archive_path(database).exists()
             assert list(spool.rglob("*.ready"))
+            release_judge.set()
+            run = await asyncio.wait_for(task, 15)
         finally:
             release_judge.set()
-        run = await asyncio.wait_for(task, 15)
+            # Keep startup, writer and worker ownership inside this test even if
+            # a barrier or assertion fails, before servers/monkeypatches unwind.
+            started.cancel()
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(started, task, return_exceptions=True)
     assert run.status == "succeeded"
     assert len(judged) == 2
     assert all(messages[1] == {"role": "user", "content": answer} for messages in judged)

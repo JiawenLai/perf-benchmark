@@ -62,6 +62,19 @@ async def until(predicate, timeout=5):
             await asyncio.sleep(.01)
 
 
+def _worker_with_controlled_late_exit(connection, config, *, pipe_close, exit_release):
+    from perf_benchmark.runtime.response_quality_spool import Spool
+    spool = Spool(config)
+    (spool.directory / "captured.ready").write_bytes(b"private captured answer")
+    connection.send(("ready", str(spool.directory)))
+    if not pipe_close.wait(10):
+        raise RuntimeError("test pipe-close gate timed out")
+    connection.close()
+    if not exit_release.wait(10):
+        raise RuntimeError("test process-exit gate timed out")
+    # Simulate a child that exits without removing its private spool.
+
+
 def test_fixed_rules_corpus():
     from perf_benchmark.runtime.response_quality_rules import check_rules
     fixture = Path(__file__).parents[1] / "fixtures/response_quality/rules.json"
@@ -683,7 +696,8 @@ async def test_stuck_transfer_retains_owner_and_reports_bounded_cleanup_failure(
         release.set()
         await asyncio.gather(closing, return_exceptions=True)
         await until(lambda: not runtime._sender.is_alive())
-    assert runtime._owner is None
+    await until(lambda: runtime._owner is None)
+    assert not runtime._directory.exists()
     assert body.released
 
 
@@ -799,8 +813,144 @@ async def test_live_process_after_kill_deadline_keeps_spool_owned(tmp_path, monk
         # The short deadline injects the shutdown failure, not teardown failure.
         monkeypatch.setattr(module, '_SHUTDOWN_TIMEOUT_SECONDS', shutdown_timeout)
         terminate()
-        # The receiver owns late process reaping; concurrent joins can race in waitpid.
-        await until(lambda: not runtime._sender.is_alive() and not runtime._receiver.is_alive())
-        await asyncio.to_thread(runtime._process.join, shutdown_timeout)
+        # The late-cleanup thread owns reaping. A competing join can return
+        # after waitpid consumed the exit but before it published returncode,
+        # so transport-thread exit alone is not a completed cleanup boundary.
+        # Owner release precedes connection.close inside the same cleanup.
+        await until(lambda: runtime._owner is None and runtime._connection.closed)
     assert not runtime._process.is_alive()
-    assert runtime._owner is None
+    assert not runtime._sender.is_alive() and not runtime._receiver.is_alive()
+    assert runtime._connection.closed
+    assert not runtime._directory.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("eof_before_close", [False, True])
+@pytest.mark.parametrize("writer_failed", [False, True])
+async def test_late_worker_exit_releases_owner_and_only_removes_committed_spool(
+    tmp_path, monkeypatch, eof_before_close, writer_failed,
+):
+    import fcntl
+    import multiprocessing
+    import os
+    from functools import partial
+    from perf_benchmark.runtime import response_quality as module
+
+    context = multiprocessing.get_context("spawn")
+    pipe_close, exit_release = context.Event(), context.Event()
+    monkeypatch.setattr(module, "_SHUTDOWN_TIMEOUT_SECONDS", .05)
+    monkeypatch.setattr(module, "process_main", partial(
+        _worker_with_controlled_late_exit, pipe_close=pipe_close, exit_release=exit_release,
+    ))
+    sink = Sink(delayed=True)
+    runtime = await module.ResponseQualityRuntime.create(settings(tmp_path), "run", sink)
+    terminate = runtime._process.terminate
+    monkeypatch.setattr(runtime._process, "terminate", lambda: None)
+    monkeypatch.setattr(runtime._process, "kill", lambda: None)
+    runtime.offer("trial", "session", "turn", 1, handle=None, complete=False, reason="no_text")
+    if writer_failed:
+        sink.receipts[0].set_exception(RuntimeError("formal writer failed"))
+    else:
+        sink.receipts[0].set_result(None)
+    try:
+        if eof_before_close:
+            pipe_close.set()
+            await until(lambda: not runtime._receiver.is_alive())
+        with pytest.raises(RuntimeError, match="formal writer failed" if writer_failed else "resource shutdown"):
+            await runtime.close(cancelled=True)
+        pipe_close.set()
+        await until(lambda: not runtime._sender.is_alive() and not runtime._receiver.is_alive())
+        assert runtime._process.is_alive()
+        assert runtime._directory.exists() and runtime._owner is not None
+        assert runtime.diagnostics()["cleanup_pending"]
+        descriptor = os.open(runtime._directory / "owner.lock", os.O_RDWR)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(descriptor)
+
+        exit_release.set()
+        await until(lambda: not runtime._process.is_alive())
+        await until(lambda: runtime._owner is None)
+        assert runtime._connection.closed
+        if writer_failed:
+            assert (runtime._directory / "captured.ready").read_bytes() == b"private captured answer"
+            assert runtime.diagnostics()["cleanup_pending"]
+        else:
+            assert not runtime._directory.exists()
+            assert not runtime.diagnostics()["cleanup_pending"]
+    finally:
+        pipe_close.set()
+        exit_release.set()
+        if runtime._process.is_alive():
+            terminate()
+        await asyncio.to_thread(runtime._process.join, 2)
+        await until(lambda: not runtime._sender.is_alive() and not runtime._receiver.is_alive())
+        runtime._release_owner_if_idle()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_before_start_failure", [False, True])
+async def test_late_cleanup_start_failure_preserves_live_owner_and_releases_idle_owner(
+    tmp_path, monkeypatch, exit_before_start_failure,
+):
+    import multiprocessing
+    from functools import partial
+    from perf_benchmark.runtime import response_quality as module
+
+    context = multiprocessing.get_context("spawn")
+    pipe_close, exit_release = context.Event(), context.Event()
+    monkeypatch.setattr(module, "_SHUTDOWN_TIMEOUT_SECONDS", .05)
+    monkeypatch.setattr(module, "process_main", partial(
+        _worker_with_controlled_late_exit, pipe_close=pipe_close, exit_release=exit_release,
+    ))
+    runtime = await module.ResponseQualityRuntime.create(settings(tmp_path), "run", Sink())
+    terminate = runtime._process.terminate
+    monkeypatch.setattr(runtime._process, "terminate", lambda: None)
+    monkeypatch.setattr(runtime._process, "kill", lambda: None)
+    start = threading.Thread.start
+
+    def fail_late_cleanup(thread):
+        if thread.name != "quality-late-cleanup":
+            return start(thread)
+        if exit_before_start_failure:
+            pipe_close.set()
+            exit_release.set()
+            runtime._process.join(2)
+            runtime._sender.join(2)
+            runtime._receiver.join(2)
+            assert not runtime._process.is_alive()
+            assert not runtime._sender.is_alive() and not runtime._receiver.is_alive()
+        raise RuntimeError("late cleanup start failed")
+
+    monkeypatch.setattr(threading.Thread, "start", fail_late_cleanup)
+    try:
+        with pytest.raises(RuntimeError, match="late cleanup start failed"):
+            await runtime.close(cancelled=True)
+        assert (runtime._directory / "captured.ready").read_bytes() == b"private captured answer"
+        assert runtime.diagnostics()["cleanup_pending"]
+        if exit_before_start_failure:
+            assert runtime._owner is None
+            assert runtime._connection.closed
+        else:
+            assert runtime._process.is_alive()
+            assert runtime._owner is not None
+            pipe_close.set()
+            exit_release.set()
+            await asyncio.to_thread(runtime._process.join, 2)
+            await until(lambda: not runtime._sender.is_alive() and not runtime._receiver.is_alive())
+            # A failed thread start must not prevent later idle-release callbacks.
+            runtime._release_owner_if_idle()
+            assert runtime._owner is None
+        assert runtime._directory.exists()
+        with pytest.raises(RuntimeError, match="resource shutdown"):
+            await runtime.close(cancelled=True)
+    finally:
+        pipe_close.set()
+        exit_release.set()
+        if runtime._process.is_alive():
+            terminate()
+        await asyncio.to_thread(runtime._process.join, 2)
+        await until(lambda: not runtime._sender.is_alive() and not runtime._receiver.is_alive())
+        runtime._release_owner_if_idle()
