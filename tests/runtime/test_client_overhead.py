@@ -3,6 +3,8 @@ import asyncio
 import errno
 import json
 import socket
+import subprocess
+import sys
 from itertools import count
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -12,6 +14,16 @@ import pytest
 from benchmarks import client_overhead
 from benchmarks.client_overhead import annotate, calibrate, main, strip_overhead
 from benchmarks.startup_connection_probe import _tcp_snapshot
+
+
+def _require_mock_listen_capacity(concurrency):
+    if sys.platform != "darwin" or concurrency != 1000:
+        return
+    limit = int(subprocess.check_output(
+        ["/usr/sbin/sysctl", "-n", "kern.ipc.somaxconn"], text=True,
+    ))
+    if limit < concurrency:
+        pytest.skip(f"macOS kern.ipc.somaxconn={limit} is below the C{concurrency} mock connection burst")
 
 
 @pytest.mark.parametrize("option_errno,pending_errno,reset", [
@@ -122,6 +134,7 @@ def test_annotate_cli_strips_a_measured_report(tmp_path, capsys):
 
 @pytest.mark.parametrize("concurrency,requests", [(1, 8), (1000, 1000)])
 async def test_calibration_records_complete_measurements(concurrency, requests):
+    _require_mock_listen_capacity(concurrency)
     report = await calibrate([concurrency], requests=requests)
     level = report["levels"][0]
     details = json.dumps(report, indent=2)
@@ -351,6 +364,7 @@ def test_release_check_distinguishes_current_connection_from_old_destination(sta
 
 @pytest.mark.parametrize("concurrency", [1, 1000])
 async def test_calibration_releases_client_connections_after_peer_shutdown(monkeypatch, concurrency):
+    _require_mock_listen_capacity(concurrency)
     peers = set()
     original = client_overhead._Mock._accept
 
