@@ -487,6 +487,35 @@ Run 成功不等于所有 SLO 通过。使用 Sweep 时还要查看每条 SLO �
 
 传入 `--goodput ttft:<ms> tpot:<ms> e2el:<ms>` 时，console 的 overall 另打印 Goodput 块：`request_goodput`、`output_token_goodput`、联合 `slo_attainment`，以及已列出目标的达标比例和 conforming / determined 计数。失败计入未达标；取消排除；成功请求缺少某项测量时只退出该项和联合分母。达标输出 token 速率只累加同时满足全部已列 SLO 的成功请求的服务端 completion token。不传则没有这块，已有输出不变。它不改 TTFT / ITL / TPOT / E2E 公式。YAML `metrics.settings.goodput.rules` 仍是 `goodput_rate` / `goodput_percentage`。
 
+#### 在同一次 Chat 压测中查看 AISBench 口径
+
+对 `openai-chat` 的流式或非流式请求，在现有配置中开启：
+
+```yaml
+pipeline:
+  metrics:
+    plugin: standard
+    settings:
+      aisbench: true
+```
+
+运行原有压测命令。Console 在每个 Trial 显示 AISBench 的 total 和 stable 表，SQLite 和封存汇总分别以 `aisbench_total`、`aisbench_stable` 保存这两个窗口。原有 overall、hold 和 steady 窗口仍使用 standard 公式。读取指定 Trial 的例子：
+
+```python
+scope = {"scope": "trial", "scope_id": trial_id}
+for window in ("aisbench_total", "aisbench_stable"):
+    rows = reader.metric_points(run_id, **scope, window=window)
+    print(window, rows["TTFT"]["statistics"], rows["TTFT"]["statistic_metadata"]["N"])
+```
+
+参考版本固定为 AISBench `5205238` 的默认统计列。每个 profiling Turn 只计最终尝试。首个 JSON 数据帧可以是 role，末帧可以是 usage；DONE 不计入参考时钟。一个网络读取包含多帧时，客户端为它们保留相同接收时点。区间分布按帧池化，其 N 按上游规则数有非零间隔的请求。TTFT、E2EL、TPOT 和 ITL 在这两张表中均以 ms 展示。stable 从第二次由请求启动达到配置并发上限起选样，样本不足时记录原因。
+
+参考表沿用该版 Chat 客户端的最后一个非空 `usage` 对象。后到的对象只有 `prompt_tokens` 时，先前的 `completion_tokens` 会失效。缺失、null 或为 0 的计数触发上游分词回退。需要复现这类运行时，在 `pipeline.executor.settings.aisbench_tokenizer_path` 指向 AISBench 使用的同一套本地 tokenizer 和模板。工具在接收时钟冻结后对实际发送的 messages 和收到的 prediction 分词。已返回的正数优先。依赖分词的数值标记来源 `aisbench_tokenizer`，Trial 诊断按窗口分别记录需要输入、输出回退的请求数。缺少本地 tokenizer 时，受影响字段保留 unavailable 原因，可核实的请求数、计时和 N 仍能读取。
+
+若服务返回负数、浮点数或字符串作为 token 计数，依赖这个字段的统计项标明 `invalid_input_usage` 或 `invalid_output_usage`。前次失败尝试有无法重建的响应时，只有后来明确覆盖的 usage 可以恢复相应计数；仅有最终一次的文本不足以重分整条 prediction。
+
+这两张表用于单个 Trial 的结果对照。SLO 和重复实验继续使用已有的 standard 统计。上游 stable 在有失败请求时可能用成功明细中的位置索引整批状态，参考表沿用该行为；核对真实失败与重试时请读 Turn 和 Attempt。参考范围是相同请求身份、终态、帧顺序、输入和时钟下的 Chat 报表。单独两次发压的调度、收包时间和缓存状态会影响结果。合法 SSE 中以 id 或注释开头、同一事件内又有 data 的情况按上游跳过。仅含 role、usage、DONE 而没有任何输出的响应可能在两端得到不同终态；专用协议与异常响应的成功判定需分别核对。[参考端验收](../benchmarks/cross_tool_runners/evalscope-aisbench.md#固定-aisbench-源码的逐字段验收)
+
 ### 5.2 离线 HTML
 
 对已经完成的 SQLite 生成报告：

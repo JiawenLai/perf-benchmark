@@ -9,6 +9,7 @@ import pytest
 
 from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.core.profiles import RequestProfile
+from perf_benchmark.pipeline.context import ExecutorContext
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, ExecutorTrial
 from perf_benchmark.plugins.executor import (
     openai_chat, openai_completions, openai_embeddings, openai_responses, rerank,
@@ -184,7 +185,7 @@ async def test_every_protocol_samples_each_attempt_independently(
     session = Session(id='session', turns=[turn])
     ctx.payloads.seal()
     plugin = cls(protocol.validate({**BASE, 'api_keys': KEYS}))
-    runtime = await plugin.create_runtime(ExecutorTrial('trial'), ctx)
+    runtime = await plugin.create_runtime(ExecutorTrial('trial'), ExecutorContext(ctx.cancellation))
     try:
         headers = []
         for attempt in (1, 2, 3):

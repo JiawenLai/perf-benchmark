@@ -61,7 +61,7 @@ Plugin settings 通过构造器注入，不放在 Context。没有通用 `StageC
 | `LoaderContext` | `base_dir`、cancellation |
 | `NormalizationContext` | `base_dir`、cancellation、seed |
 | `SelectorContext` | cancellation |
-| `ExecutorContext` | cancellation |
+| `ExecutorContext` | cancellation、可选质量捕获、`capture_response_frames` |
 | `SchedulerContext` | cancellation |
 | `MetricsContext` | cancellation |
 | `SaverContext` | `base_dir`、cancellation |
@@ -169,6 +169,37 @@ API Key 列表和 Trace 管理的 Header 同样禁止冲突。retry 复用源记
 Chat 是否把该帧记为 streamed output 由 openai_chat decoder 按 vLLM #62341 决定：content-free 帧不推进 TTFT/ITL，渲染为 `""` 的 token 会。HTTP 200 的 Chat SSE 若带非空 `error`，或扁平 `object` 为 `error`（EvalScope [#1887](https://github.com/modelscope/evalscope/pull/1887) / v1.14，含旧 vLLM），该请求是协议失败，不记成功；`error: null` 不是这条失败。详见 [服务压测指标对照](serving-benchmark-metrics.md)。
 公式、结束点和与 vLLM / SGLang bench 的差异见 [架构测量合同](architecture.md#响应测量合同)
 和 [服务压测指标对照](serving-benchmark-metrics.md)。
+
+标准 Metrics 的 `aisbench: true` 通过 `MetricsCapabilities.requires_response_frames` 请求帧时钟。
+Trial Host 将该需求传给正式运行的 `ExecutorContext.capture_response_frames`。当前由 `openai-chat`
+提供采集。请求起点沿用 `request_ns`。单行 `data:` 事件成功解析为 JSON 后，继承该帧结束处的
+应用读取时间，单位为单调时钟纳秒。role、空 delta、内容、finish 和 usage 各占一个位置，
+同一次 read 中的多帧保留相同的时间。AISBench 按空行分组，去掉首尾空白后若组首是
+`id:` 或 `:` 则跳过整组，包括随后同组的 data。采集也跳过这组的时钟和 usage。
+标准 Chat 仍处理组内 data。`[DONE]` 由 Chat decoder 单独处理。非流式 JSON 响应只记录最后一段正文的读取时间。
+
+`ResponseTrace.response_frame_ns` 是按接收顺序排列的不可变整数 tuple，随 Attempt 交给
+Metrics。每个 `AttemptFact` 持有该次尝试的帧时钟，最终 `TurnFact` 持有最后一次尝试的帧时钟。
+未启用或 Executor 未提供时值为 `None`。已启用而没有解析到 JSON 时值为 `()`。
+协议失败和取消保留已解析部分，JSON 错误对象本身有接收时钟，截断或格式错误的 JSON 只保留先前的点。
+该对照适用于有完整空行分隔的响应。标准 framer 接受同组多条 data、其他字段和 data 混排，
+而固定版本 AISBench 尝试将整组作为单个 JSON 解析。检测到这种布局，或组首 id/注释使 AISBench 跳过标准
+Chat 的终止标记时，采集返回 `None`。空 `data:` 组也按不可对照处理。未终止的尾组、非法 UTF-8 及异常响应的成功判定仍分别遵循各自协议实现。
+默认执行路径无需分配这组时间戳。开启时，原生数组和交接给 Metrics 的 tuple 仅含时间，
+在本批消费后释放。标准输出样本和首内容取消触发继续使用 decoder 的输出组件掩码。
+
+同一采集开关还向 `ResponseTrace`、`AttemptFact` 和最终 `TurnFact` 提供
+`response_frame_usage`，它只记录该 Attempt 最后一个非空 usage 对象中的
+`prompt_tokens` 和 `completion_tokens`，保留字段是否出现。空 usage 对象沿用前一次观察。
+帧时钟已启用时，`None` 表示这次尝试没有收到非空 usage 对象，`{}` 表示收到的最后一个非空
+usage 对象只有其他字段。计数显式为 JSON null 时该键对应 `None`，非负有符号 64 位整数保留原值。
+其他类型、负数及超出范围的计数统一记为固定字符串 `"invalid"`，其原始值在 Rust 解码时丢弃。
+Metrics 得到不可变映射，可以区分缺失与覆盖。标准 `usage` 继续逐帧合并各个有效计数。
+
+Chat 配置本地对照 tokenizer 时，原生解码器才在已采集的帧上累积各 choice 的字符串
+reasoning 和 content。流式读取 `delta`，非流式读取 `message`，非空 `reasoning_content` 优先于
+`reasoning`。两个字符串在接收时钟冻结后交给 Chat，用于重试拼接及本地分词。冻结的
+`response_frame_retokenized` 仅保存得到的 token 数，随对应 Attempt 和最终 Turn 进入 Metrics。
 
 Completions 的协议完成与可观测输出分开：合法单 choice 的 `text` 可以为空；只在非空
 `text` 上建立输出样本。合法 finish、完整 `[DONE]` 及固定输出 usage 校验都通过时，

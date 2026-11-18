@@ -77,6 +77,7 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
         self.db: duckdb.DuckDBPyConnection | None = None
         self.temporary: TemporaryDirectory[str] | None = None
         self.occupancy: OccupancyStore | None = None
+        self.aisbench = None
         self._pending = {
             "turns": [],
             "itl": [],
@@ -92,6 +93,9 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
             temporary_root.mkdir(parents=True, exist_ok=True)
         self.temporary = TemporaryDirectory(prefix="perf-benchmark-metrics-", dir=temporary_root)
         self.db = _duckdb_connection(self.settings, self.temporary.name)
+        if self.settings.get("aisbench"):
+            from .aisbench import Profile
+            self.aisbench = Profile(self.db)
         self.occupancy = OccupancyStore(self.temporary.name)
         self.db.execute("""
             CREATE TEMP TABLE turns(
@@ -144,6 +148,8 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
 
     def consume(self, facts):
         from perf_benchmark.pipeline.results.measurement import LoadStartedFact
+        if self.aisbench is not None:
+            self.aisbench.consume(facts)
         turns, attempts, sessions, occupancy, intervals, output = [], [], [], [], [], []
         for fact in facts:
             if isinstance(fact, LoadStartedFact):
@@ -386,9 +392,15 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
             overall.get(("tpot", "p95")),
         )
         series = self.timeline.emit(self, force=True, final_trial=fact.trial_id)
+        reference_windows = ()
+        if self.aisbench is not None:
+            reference_points, reference_windows, retokenizations = self.aisbench.trial_report(fact)
+            diagnostics["aisbench_retokenization_required"] = retokenizations
+            points.extend(reference_points)
         return TrialMetricReport(
             (*points, *(point for bucket in series for point in bucket.points)),
-            (*tuple(MetricWindowMeasurement(**row) for row in window_rows), *agentx_windows, *(bucket.window for bucket in series)),
+            (*(MetricWindowMeasurement(**row) for row in window_rows), *agentx_windows, *reference_windows,
+             *(bucket.window for bucket in series)),
             counts,
             diagnostics,
             grouped_metrics(self.db, trial_id, windows, FORMULA_VERSION),
@@ -398,6 +410,8 @@ class StandardMetricsBackend(WindowCalculations, DistributionCalculations):
     def release_trial(self, trial_id: str) -> None:
         discard_prefix_cache(trial_id)
         self.timeline.release(trial_id)
+        if self.aisbench is not None:
+            self.aisbench.release(trial_id)
         assert self.db is not None
         for rows in self._pending.values():
             rows[:] = (row for row in rows if row[0] != trial_id)

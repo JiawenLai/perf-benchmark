@@ -1,5 +1,5 @@
 """Internal typed value returned once by the native terminal batch."""
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 from collections.abc import Sequence
 
 
@@ -28,3 +28,6 @@ class NativeResult(NamedTuple):
     quality_body: object | None = None
     quality_complete: bool | None = None
     quality_reason: str | None = None
+    response_frame_ns: tuple[int, ...] | None = None
+    response_frame_usage: dict[str, int | None | Literal["invalid"]] | None = None
+    response_frame_prediction: tuple[str, str] | None = None

@@ -8,7 +8,6 @@ This adapter never computes benchmark metrics: native reports remain the source.
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import importlib
 import importlib.util
@@ -24,6 +23,11 @@ import sys
 import types
 from typing import Any, Mapping
 
+
+if __package__:
+    from .aisbench_tables import read_native_tables
+else:  # Also invoked as a standalone script in the native tooling environments.
+    from aisbench_tables import read_native_tables
 
 PROMPT = "A " * 32
 FORMAL_ENV_ARM = "PERF_BENCHMARK_AISBENCH_FORMAL"
@@ -388,18 +392,23 @@ def extract_evalscope(output: Path) -> dict[str, Any]:
 
 def extract_aisbench(output: Path) -> dict[str, Any]:
     sources = sorted((output / "native").glob("*/performances/mock-chat/fixed-prompt.json"))
-    if len(sources) != 1:
-        raise ValueError("Expected exactly one completed native AISBench summary")
-    common = json.loads(sources[0].read_text(encoding="utf-8"))
-    csv_source = sources[0].with_suffix(".csv")
-    with csv_source.open(encoding="utf-8", newline="") as file:
-        rows = [row for row in csv.DictReader(file) if row["Stage"] == "total"]
-    native_rows = {row["Performance Parameters"]: row for row in rows}
+    if not sources:
+        raise ValueError("Expected a completed native AISBench summary")
+    native_tables = {}
+    for source in sources:
+        stages = read_native_tables(source)
+        duplicates = stages.keys() & native_tables.keys()
+        if duplicates:
+            raise ValueError(f"Duplicate native AISBench stages: {sorted(duplicates)}")
+        native_tables.update(stages)
+    total = native_tables.get("total", {"common": {}, "request": {}})
+    common, native_rows = total["common"], total["request"]
     metadata = json.loads((output / "adapter_result.json").read_text(encoding="utf-8"))
     normalized: dict[str, Any] = {
         "tool": "aisbench",
         "stream": metadata["stream"],
-        "native_sources": [str(sources[0]), str(csv_source)] + [
+        "native_tables": native_tables,
+        "native_sources": [str(path) for source in sources for path in (source, source.with_suffix(".csv"))] + [
             str(p) for p in sorted((output / "native").glob(
                 "*/performances/mock-chat/fixed-prompt_details.jsonl"
             ))
@@ -425,7 +434,7 @@ def extract_aisbench(output: Path) -> dict[str, Any]:
         ("Request Throughput", "request_throughput_rps", 1),
         ("Output Token Throughput", "output_token_throughput_tps", 1),
     ):
-        value = _number(common[native]["total"])
+        value = _number(common.get(native))
         normalized[key] = None if value is None else value * multiplier
     for native, key in (("E2EL", "e2e"), ("TTFT", "ttft"), ("TPOT", "tpot"), ("ITL", "itl")):
         row = native_rows.get(native)

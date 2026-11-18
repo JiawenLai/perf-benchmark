@@ -7,6 +7,7 @@ import pytest
 from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.core.observation import TraceContext
 from perf_benchmark.core.profiles import RequestProfile
+from perf_benchmark.pipeline.context import ExecutorContext
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, ExecutorTrial
 from perf_benchmark.plugins.executor import (
     openai_chat, openai_completions, openai_embeddings, openai_responses, rerank,
@@ -46,7 +47,7 @@ async def test_every_protocol_merges_dataset_and_global_headers_without_body_lea
     session = Session(id='session', turns=[turn])
     ctx.payloads.seal()
     plugin = cls(protocol.validate({**BASE, 'extra_headers': {'X-Global': 'global'}}))
-    runtime = await plugin.create_runtime(ExecutorTrial('trial'), ctx)
+    runtime = await plugin.create_runtime(ExecutorTrial('trial'), ExecutorContext(ctx.cancellation))
     prepared = None
     try:
         value = AttemptInput.capture(session, turn, {}, attempt=1, payloads=ctx.payloads)
@@ -141,7 +142,7 @@ async def test_dataset_trace_headers_conflict_only_when_managed_trace_is_active(
     turn = _turn(ctx, 'chat', {header: 'PRIVATE_DATASET_TRACE'})
     ctx.payloads.seal()
     plugin = openai_chat.OpenAIChatExecutor(openai_chat.validate(BASE))
-    runtime = await plugin.create_runtime(ExecutorTrial('trial'), ctx)
+    runtime = await plugin.create_runtime(ExecutorTrial('trial'), ExecutorContext(ctx.cancellation))
     trace = TraceContext('1' * 32, '2' * 16, '3' * 16, False) if tracing else None
     value = AttemptInput.capture(Session(id='s', turns=[turn]), turn, {}, attempt=1,
                                  payloads=ctx.payloads, trace_context=trace)

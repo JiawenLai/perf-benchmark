@@ -4,14 +4,27 @@ from perf_benchmark.core.profiles import RequestProfile
 
 from dataclasses import dataclass, field
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 from typing import TypeAlias
 from perf_benchmark.core.observation import TraceContext
-from perf_benchmark.core.models import MeasurementPhase, ResponseMode
+from perf_benchmark.core.models import MeasurementPhase, ResponseMode, freeze_snapshot
 from perf_benchmark.core.validation import positive_int
 
 
 OutputEventSample: TypeAlias = tuple[int, int, int]  # received_ns, delta_chars, mask; exact tuples stay untracked by GC
+FrameTokenCount: TypeAlias = int | None | Literal["invalid"]
+
+
+def _freeze_frame_counts(counts, *, allow_unknown):
+    for name, count in counts.items():
+        if name not in ("prompt_tokens", "completion_tokens"):
+            raise ValueError("unexpected response frame token count field")
+        if allow_unknown and (count is None or (type(count) is str and count == "invalid")):
+            continue
+        checked = positive_int(count, name, allow_zero=True)
+        if allow_unknown and checked > 2**63 - 1:
+            raise ValueError(f"{name} exceeds the native signed 64-bit range")
+    return freeze_snapshot(counts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +32,17 @@ class ResponseTrace:
     turn_id: str
     samples: Sequence[OutputEventSample]
     attempt: int = 1
+    response_frame_ns: tuple[int, ...] | None = None
+    response_frame_usage: Mapping[str, FrameTokenCount] | None = None
+    response_frame_retokenized: Mapping[str, int] | None = None
+
+    def __post_init__(self) -> None:
+        if self.response_frame_usage is not None:
+            usage = _freeze_frame_counts(self.response_frame_usage, allow_unknown=True)
+            object.__setattr__(self, "response_frame_usage", usage)
+        if self.response_frame_retokenized is not None:
+            counts = _freeze_frame_counts(self.response_frame_retokenized, allow_unknown=False)
+            object.__setattr__(self, "response_frame_retokenized", counts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,8 +90,17 @@ class TurnFact:
     trace_context: TraceContext | None = None
     profile: RequestProfile | None = None
     phase: MeasurementPhase = "profiling"
+    response_frame_ns: tuple[int, ...] | None = None
+    response_frame_usage: Mapping[str, FrameTokenCount] | None = None
+    response_frame_retokenized: Mapping[str, int] | None = None
 
     def __post_init__(self) -> None:
+        if self.response_frame_usage is not None:
+            usage = _freeze_frame_counts(self.response_frame_usage, allow_unknown=True)
+            object.__setattr__(self, "response_frame_usage", usage)
+        if self.response_frame_retokenized is not None:
+            counts = _freeze_frame_counts(self.response_frame_retokenized, allow_unknown=False)
+            object.__setattr__(self, "response_frame_retokenized", counts)
         if self.phase not in ("profiling", "warmup"):
             raise ValueError("measurement phase must be profiling or warmup")
 

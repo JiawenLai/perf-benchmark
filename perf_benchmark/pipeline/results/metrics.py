@@ -184,6 +184,9 @@ class MetricsCollector:
             trial_id=self.trial_id,
             usage=freeze_snapshot(result.usage if result is not None else turn.usage),
             metadata=freeze_snapshot(turn.metadata), response_samples=trace.samples if trace else (),
+            response_frame_ns=trace.response_frame_ns if trace else None,
+            response_frame_usage=trace.response_frame_usage if trace else None,
+            response_frame_retokenized=trace.response_frame_retokenized if trace else None,
             turn_started_ns=turn.measurements.lifecycle.started_ns,
             turn_completed_ns=(request.response_completed_ns if result is not None
                                else turn.measurements.lifecycle.completed_ns),

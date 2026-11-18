@@ -29,6 +29,7 @@ from perf_benchmark.pipeline.contracts import (
     LoadProfile,
     LoaderPlugin,
     MetricUpdate,
+    MetricsCapabilities,
     MetricsBackend,
     NormalizationPlugin,
     ResourceLimits,
@@ -205,6 +206,9 @@ class _Metrics:
     def create_backend(self, *, seed: int) -> _MetricsBackend:
         assert seed == 73
         return _MetricsBackend()
+
+    def describe(self):
+        return MetricsCapabilities((), ())
 
 
 class _Reader(ResultReader):

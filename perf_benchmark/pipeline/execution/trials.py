@@ -40,12 +40,14 @@ def _plan_parameters(plan: TrialPlan, *, stop_source: str) -> dict:
 
 class TrialController:
     def __init__(
-        self, run, streaming_input, executor_plugin, metrics_runtime, sink, ctx: RunContext, preparation=None
+        self, run, streaming_input, executor_plugin, metrics_runtime, sink, ctx: RunContext,
+        executor_context: ExecutorContext, preparation=None,
     ):
         self.preparation = preparation
         self.run = run
         self.streaming_input = streaming_input
         self.executor_plugin = executor_plugin
+        self.executor_context = executor_context
         self.metrics_runtime = metrics_runtime
         self.sink = sink
         self.ctx = ctx
@@ -133,8 +135,7 @@ class TrialController:
                     metrics = await self.metrics_runtime.open_trial(trial)
                     close_metrics = own(resources, metrics.close)
                     trial_ctx = self.ctx.for_trial(self.run, trial, metrics)
-                    runtime = await self.executor_plugin.create_runtime(effective.executor_trial(),
-                        ExecutorContext(self.ctx.cancellation, self.ctx.quality_capture),)
+                    runtime = await self.executor_plugin.create_runtime(effective.executor_trial(), self.executor_context)
                     engine = ExecutionEngine(self.run, runtime, metrics, self.sink, trial_ctx,
                         strategy, resource_concurrency=plan.load_profile.max_concurrency,)
                     close_engine = own(resources, engine.close)

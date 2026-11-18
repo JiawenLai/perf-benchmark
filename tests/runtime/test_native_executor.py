@@ -175,11 +175,12 @@ async def test_unconsumed_result_does_not_block_other_attempt_cancellation():
 
 
 async def test_runtime_clock_check_and_prepare_once(trial_context, monkeypatch):
+    from perf_benchmark.pipeline.context import ExecutorContext
     from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
     from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
     ctx = trial_context('executor')
     plugin = OpenAIChatExecutor(validate({'base_url': 'http://127.0.0.1:1', 'model': 'test'}))
-    runtime = await plugin.create_runtime(ExecutorTrial('clock'), ctx)
+    runtime = await plugin.create_runtime(ExecutorTrial('clock'), ExecutorContext(ctx.cancellation))
     monkeypatch.setattr(_native, 'now', lambda: -1)
     try:
         with pytest.raises(RuntimeError, match='monotonic clock'):

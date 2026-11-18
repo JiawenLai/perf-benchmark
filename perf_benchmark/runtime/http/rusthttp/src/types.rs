@@ -23,6 +23,18 @@ pub struct Plan {
     pub after_first_output_ms: Option<f64>,
     pub action: String,
 }
+#[derive(Debug, PartialEq, Eq)]
+pub enum FrameTokenCount {
+    Null,
+    Count(i64),
+    Invalid,
+}
+#[derive(Default)]
+pub struct ResponseFrames {
+    pub received_ns: Vec<i64>,
+    pub usage: Option<BTreeMap<&'static str, FrameTokenCount>>,
+    pub prediction: Option<(String, String)>,
+}
 #[derive(Default)]
 pub struct Outcome {
     pub quality: Option<crate::quality::Captured>,
@@ -34,6 +46,7 @@ pub struct Outcome {
     pub error_origin: Option<&'static str>,
     pub retryable: bool,
     pub samples: Vec<[i64; 3]>,
+    pub response_frames: Option<Box<ResponseFrames>>,
     pub output_chars: i64,
     pub usage: BTreeMap<String, i64>,
     pub finish_reason: Option<String>,

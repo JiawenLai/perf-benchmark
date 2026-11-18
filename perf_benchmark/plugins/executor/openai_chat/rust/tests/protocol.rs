@@ -1,11 +1,61 @@
 #[path = "../src/decoder.rs"]
 mod decoder;
 use perf_rusthttp::{
-    sse::Framer, Command, DecodedFrame, Decoder, OUTPUT_CONTENT, OUTPUT_REASONING, OUTPUT_TOOL,
+    sse::{FrameLayout, Framer},
+    types::FrameTokenCount,
+    Command, DecodedFrame, Decoder, OUTPUT_CONTENT, OUTPUT_REASONING, OUTPUT_TOOL,
 };
 fn row(frame: DecodedFrame, at: i64) -> Option<[i64; 3]> {
     (frame.output_components != 0).then(|| [at, frame.delta_chars.max(0), frame.output_components])
 }
+
+#[test]
+fn response_frame_times_keep_json_events_and_their_original_read_clocks() {
+    let cmd = Command {
+        stream: true,
+        ..Default::default()
+    };
+    let mut decoder = decoder::create_with_response_frames(&cmd);
+    for (data, at) in [
+        (
+            br#"{"choices":[{"delta":{"role":"assistant"}}]}"#.as_slice(),
+            10,
+        ),
+        (br#"{"choices":[{"delta":{"content":"a"}}]}"#, 20),
+        (br#"{"choices":[],"usage":{"completion_tokens":1}}"#, 20),
+        (b"[DONE]", 40),
+    ] {
+        decoder
+            .feed_received(data, true, at, FrameLayout::SingleData)
+            .unwrap();
+    }
+    let frames = decoder.take_response_frames().unwrap();
+    assert_eq!(frames.received_ns, vec![10, 20, 20]);
+    assert_eq!(
+        frames.usage.unwrap()["completion_tokens"],
+        FrameTokenCount::Count(1)
+    );
+    let mut empty = decoder::create_with_response_text(&cmd);
+    assert_eq!(
+        empty.take_response_frames().unwrap().prediction,
+        Some((String::new(), String::new()))
+    );
+}
+
+#[test]
+fn frame_usage_distinguishes_invalid_counts_from_json_null() {
+    let mut decoder = decoder::create_with_response_frames(&Command::default());
+    let body = br#"{"usage":{"prompt_tokens":null,"completion_tokens":9223372036854775808}}"#;
+    decoder
+        .feed_received(body, true, 12, FrameLayout::SingleData)
+        .unwrap();
+    let frames = decoder.take_response_frames().unwrap();
+    assert_eq!(frames.received_ns, vec![12]);
+    let counts = frames.usage.unwrap();
+    assert_eq!(counts["prompt_tokens"], FrameTokenCount::Null);
+    assert_eq!(counts["completion_tokens"], FrameTokenCount::Invalid);
+}
+
 #[test]
 fn tools_reasoning_usage_and_partial_continuation() {
     let cmd = Command {

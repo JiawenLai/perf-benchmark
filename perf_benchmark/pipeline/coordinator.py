@@ -15,7 +15,7 @@ from perf_benchmark.core.observation import ObservationSettings
 from perf_benchmark.core.response_quality import QualitySettings
 from perf_benchmark.core.validation import random_seed
 from perf_benchmark.pipeline.context import (
-    ExporterContext, MetricsContext, RunContext, SaverContext, SchedulerContext,)
+    ExecutorContext, ExporterContext, MetricsContext, RunContext, SaverContext, SchedulerContext,)
 from perf_benchmark.pipeline.contracts import (
     ExecutorPlugin, ExporterPlugin, ExportResult, MetricsPlugin, SaverPlugin, SchedulerPlugin,)
 from perf_benchmark.pipeline.hooks import (
@@ -307,7 +307,11 @@ class Coordinator:
                 if observation.settings.enabled:
                     observation.watch("metrics", metrics.enable_diagnostics())
                 scheduler = cast(SchedulerPlugin, await stages.start("scheduler"))
-                trials = TrialController(run, corpus, executor, metrics, sink, ctx, preparation)
+                executor_context = ExecutorContext(
+                    ctx.cancellation, ctx.quality_capture,
+                    capture_response_frames=metrics_plugin.describe().requires_response_frames,
+                )
+                trials = TrialController(run, corpus, executor, metrics, sink, ctx, executor_context, preparation)
                 observation.watch("load", lambda: trials.diagnostics())
                 if not ctx.cancellation.is_cancelled():
                     # Shield the workload from Task.cancel. A second cancel during

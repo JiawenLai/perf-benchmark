@@ -49,7 +49,7 @@ def _parse_goodput(value: object) -> dict:
 
 
 def parse_settings(settings: dict) -> dict:
-    unknown = set(settings) - {"memory_limit", "temp_directory", "steady", "goodput", "goodput_slos", "gpu_count"}
+    unknown = set(settings) - {"memory_limit", "temp_directory", "steady", "goodput", "goodput_slos", "gpu_count", "aisbench"}
     if unknown:
         raise ValueError(f"unknown standard metrics setting: {sorted(unknown)[0]}")
     memory = settings.get("memory_limit", "512MB")
@@ -78,6 +78,10 @@ def parse_settings(settings: dict) -> dict:
     ):
         raise ValueError("steady.min_duration_s must be finite and positive")
     parsed = {"memory_limit": memory.upper(), "steady": {"min_ratio": float(ratio), "min_duration_s": float(duration)}}
+    if "aisbench" in settings:
+        if not isinstance(settings["aisbench"], bool):
+            raise ValueError("metrics aisbench must be a boolean")
+        parsed["aisbench"] = settings["aisbench"]
     if temporary is not None:
         parsed["temp_directory"] = temporary
     if "goodput" in settings:
@@ -100,10 +104,9 @@ class StandardMetrics:
         self.settings = settings
 
     def describe(self) -> MetricsCapabilities:
-        return MetricsCapabilities(
-            tuple(MetricCapability(d.name, d.unit, d.statistics) for d in (*METRIC_CATALOG.values(), *AGENTX_METRICS)),
-            (*WINDOW_ORDER, AGENTX_WINDOW),
-        )
+        metrics = tuple(MetricCapability(d.name, d.unit, d.statistics) for d in (*METRIC_CATALOG.values(), *AGENTX_METRICS))
+        windows = (*WINDOW_ORDER, AGENTX_WINDOW)
+        return MetricsCapabilities(metrics, windows, requires_response_frames=bool(self.settings.get("aisbench")))
 
     def compare(self, baseline, candidate, specification):
         from .comparison import compare

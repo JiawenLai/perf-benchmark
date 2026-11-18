@@ -63,6 +63,29 @@ AISBench 使用原生 CLI 和原生配置类型，关闭 warmup，使用 `--debu
 
 必须对照服务端记录核验实际出站请求数、stream 标志、提示正文、usage、发送时间及测量窗口。原生报告的相同字段名不构成相同定义；尤其非流式 TTFT、TPOT、ITL 和 stream 尾部 control/usage 延迟须按各工具源码解释。
 
+## 固定 AISBench 源码的逐字段验收
+
+`tests/performance/fixtures/aisbench_parity/cases.json` 记录每次 Attempt 的身份、开始时间、响应事件和结果。每个事件的 `usage` 保留服务端实际提供的字段，时间单位为纳秒，重复的接收时间表示同一读取批次。生成器向 AISBench 的原生 `VLLMCustomAPIChat.generate` 提供这些响应字节和时钟读数，保留重试、SSE 解析、时间点记录以及最后一次 Attempt 的明细。原生 `DefaultPerfSummarizer` 分别调用默认和稳定阶段计算器，写出 common JSON 和 request CSV。`expected.json` 保存每个阶段所有已发布的单元格、没有报告时的原生错误码，以及原生 `RequestOutput` 的请求终态、原始 token 数和秒级时间点。
+
+使用 Python 3.12 和支持 `fork` 的系统，在独立虚拟环境安装本目录的 `requirements-aisbench.txt`。将 `AISBENCH_PYTHON` 设为该环境的 Python 可执行文件，将 `AISBENCH_CHECKOUT` 设为包含提交 `5205238fbaaff7dfb1894c5f7745cc1eae00529b` 的 AISBench Git 仓库路径。生成器从该仓库导出固定提交并使用本项目自带的 tokenizer。汇总进程通过本机 multiprocessing socket 交接数据。从本项目根目录运行
+
+```bash
+HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false "$AISBENCH_PYTHON" \
+  benchmarks/cross_tool_runners/aisbench_oracle.py \
+  --aisbench-checkout "$AISBENCH_CHECKOUT" --check
+uv run pytest -q tests/performance/test_aisbench_native_tables.py tests/performance/test_aisbench_oracle_parity.py
+```
+
+去掉 `--check` 可重新生成参考文件。复核其他同结构记录时可指定 `--cases facts.json --output report.json`。首次 Attempt 的 `input` 支持原生 prompt 格式，事件的 `payload` 可携带原始 JSON 对象。DONE 仍以独立终止行传给原生解析器。日常测试直接读取该文件。18 个样例合计 1,555 个原生单元格，覆盖角色、内容、usage、DONE、同批事件、带 SSE 控制行的事件、非流式、重试、终态失败、稳定区间与零时长。验收从 SQLite ResultReader 读取两个窗口逐统计项的值、单位、可用性和原因。零时长可使上游发布 `inf` 或 `nan`，验收先检查 SQLite 空值及具体原因，再核对原生显示值。原生省略的阶段、行和单元格单独校验。
+
+原生 chat 客户端用最后一个非空 usage 对象替换两个计数。若先收到 `3/2`，后收到仅含 `prompt_tokens=7` 的对象，原始结果为 `7/0`。汇总器递归读取 detail 时会把数值零转为 `None`，再用模型 tokenizer 编码输入或预测文本。两个没有 usage 的样例原始计数均为 `0/0`，在仓内 tokenizer 和文本 `x` 下，原生报告均为 `5/1`。重试样例中，前一次失败前收到 `13/4`，成功的下一次尝试没有新的 usage，原生最终计数仍为 `13/4`。另一组重试中，原生会分别保留两次尝试的 reasoning 和 content，再拼接预测文本分词。两次尝试单独编码得到 6 和 5 个 token，合并后原生报告为 7。
+
+对四个需要重新分词的样例，测试向 OpenAI Chat 执行器配置同一 tokenizer，用实际输入和预测文本取得 token 数，连同时间、usage 等观测事实经 Metrics、SQLite 和 ResultReader 验收。此条件下 18 个样例的全部 1,555 个原生单元格逐项相等。
+
+另设缺少同一 tokenizer 的验收。14 个样例完整覆盖 1,215 个原生单元格。四个需要重新分词的样例另有 176 个可核对的单元格。总计 1,391 项相等，164 项缺少重新分词依据。测试保留这 164 个原生值，分别核验对应产品统计项的 unavailable 原因。只要原生行存在且分母可确定，仍须核对其 `N`。
+
+实际工具适配器的 `normalized.json.native_tables` 保留各阶段 common 与 request 两张原生表，包括带单位的值和分布的 `N`。若同一输出目录含两个分别生成的阶段报告，提取器按阶段合并，并拒绝重复阶段和重复行。历史跨工具比较字段继续取 `total`。
+
 ## RS-3：一次停滞的等待点
 
 2026-10-29。这节只给等待点贴标签，不改 `--timeout` 的默认值，也不重跑 2026-10-28 的矩阵。

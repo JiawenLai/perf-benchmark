@@ -273,6 +273,7 @@ pipeline:
       max_tokens: 256                  # 可选默认输出预算；Turn.requested_output_tokens 优先；两者皆无则请求失败。
       # system_prompt: "You are a terse assistant."  # 与 system_prompt_file 互斥；默认不注入。
       # system_prompt_file: prompts/system.txt       # 相对本 YAML；load 前读一次。UTF-8 原文。
+      # aisbench_tokenizer_path: ./model-tokenizer   # metrics.aisbench 开启时可用。请使用对端相同的本地 tokenizer 与模板。
       # 只对 openai-chat 的 recorded/live 生效，并写入实际 messages 的一条 system。
       # 任意 context_mode=snapshot 的 Turn 会使 Run 在 start 前失败，避免静默丢掉 prompt。
       # 出路：把 system 写进 trace 正文，或改用结构化 Turn。Responses 无此合并，见
@@ -436,6 +437,7 @@ pipeline:
   metrics:                             # 计算公式/聚合窗口的归属；不从 Scheduler 配置自行重解释语义。
     plugin: standard                   # 必填；当前唯一值 standard。
     settings:
+      # aisbench: true                 # 默认 false；Chat 逐帧采时，并生成 AISBench 5205238 的 total/stable 两张对照表。
       memory_limit: 512MB              # 默认 512MB；正整数字符串 + KB/MB/GB，大小写不敏感。
       # 例如 64MB/1GB；不接受 0MB、1.5GB、512MiB；是 DuckDB 内存预算，不是整个进程 RSS 上限。
       # temp_directory: /tmp/perf-benchmark-metrics  # 可选非空目录；默认 Host 创建的临时目录。
@@ -886,7 +888,7 @@ pipeline:
 # 7.2 Executor：下面列出每种实现的全部顶层 settings；开放字典的服务参数不枚举为工具字段。
 # 公共十项：base_url、model、extra_headers、api_keys、api_key_sampling、timeout_seconds、extra_body、
 #           connection_scope、verify_ssl、cache_isolation。必填/默认/约束见第 4 节。
-# openai-chat：公共十项 + endpoint、stream、max_tokens、system_prompt、system_prompt_file、qwen_mid_system。
+# openai-chat：公共十项 + endpoint、stream、max_tokens、system_prompt、system_prompt_file、qwen_mid_system、aisbench_tokenizer_path。
 # openai-completions：公共十项 + stream（默认 true）、max_tokens（可选）；固定 /v1/completions。
 # openai-responses：公共十项 + stream（默认 true）；固定 /v1/responses；不接受顶层 max_tokens/endpoint。
 #   输出预算来自快照或 extra_body.max_output_tokens；store=false 由协议管理，不可覆盖。

@@ -7,6 +7,7 @@ from aiohttp.test_utils import TestServer
 import pytest
 
 from perf_benchmark.core.models import Session, Turn
+from perf_benchmark.pipeline.context import ExecutorContext
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan, ExecutorTrial
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
 from perf_benchmark.runtime.attempt import AttemptSignal
@@ -16,7 +17,8 @@ from tests.runtime.native_support import Events, command, request as _request
 
 
 @pytest.mark.parametrize("stream", [True, False])
-async def test_rust_extension_runs_real_http_and_preserves_native_timestamps(trial_context, stream):
+@pytest.mark.parametrize("capture_frames", [False, True])
+async def test_rust_extension_runs_real_http_and_preserves_native_timestamps(trial_context, stream, capture_frames):
     received = []
     async def complete(request):
         received.append(await request.json())
@@ -25,10 +27,12 @@ async def test_rust_extension_runs_real_http_and_preserves_native_timestamps(tri
                                       "usage": {"completion_tokens": 2}})
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
-        await response.write(b': keepalive\r\n\r\n')
+        await response.write(b': keepalive\r\n\r\ndata: {"choices":[{"delta":{"role":"assistant"}}]}\r\n\r\n')
         await asyncio.sleep(.01)
-        await response.write('data: {"choices":[{"delta":{"content":"你好"}}]}\r\n\r\n'.encode())
-        await response.write(b'data: {"usage":{"completion_tokens":2}}\n\ndata: [DONE]\n\n')
+        await response.write(('data: {"choices":[{"delta":{"content":"你好"}}]}\r\n\r\n'
+                              'data: {"usage":{"completion_tokens":2}}\n\n').encode())
+        await asyncio.sleep(.01)
+        await response.write(b'data: [DONE]\n\n')
         return response
     app = web.Application()
     app.router.add_post('/v1/chat/completions', complete)
@@ -39,7 +43,9 @@ async def test_rust_extension_runs_real_http_and_preserves_native_timestamps(tri
         turn = Turn(id="turn", request_payload_ref=payload, requested_output_tokens=2)
         session = Session(id="session", turns=[turn])
         plugin = OpenAIChatExecutor(validate({"base_url": str(server.make_url("")), "model": "test", "stream": stream}))
-        runtime = await plugin.create_runtime(ExecutorTrial("trial"), ctx)
+        runtime = await plugin.create_runtime(
+            ExecutorTrial("trial"), ExecutorContext(ctx.cancellation, capture_response_frames=capture_frames)
+        )
         before = perf_counter_ns()
         try:
             await runtime.prepare()
@@ -59,6 +65,22 @@ async def test_rust_extension_runs_real_http_and_preserves_native_timestamps(tri
     assert received[0]["messages"] == [{"role": "user", "content": "hi"}]
     assert runtime.native.closed
     assert runtime.native.active_count == 0
+    frames = result.trace.response_frame_ns
+    if capture_frames:
+        assert result.trace.response_frame_usage == {"completion_tokens": 2}
+        with pytest.raises(TypeError):
+            result.trace.response_frame_usage["completion_tokens"] = 99
+    else:
+        assert result.trace.response_frame_usage is None
+    if capture_frames and stream:
+        role, content, usage = frames
+        assert result.request.started_ns <= role <= content == usage <= result.request.response_completed_ns
+        assert content == result.request.first_output_ns == result.request.last_output_ns
+    elif capture_frames:
+        assert frames == (result.request.response_completed_ns,)
+        assert result.request.first_output_ns is None
+    else:
+        assert frames is None
     if stream:
         # Native storage survives Trial/body cleanup and exposes no mutation API.
         samples = result.trace.samples
@@ -97,7 +119,7 @@ async def test_pending_attempt_settles_before_releasing_body(trial_context, mode
         turn = Turn(id="turn", request_payload_ref=payload, requested_output_tokens=2)
         session = Session(id="session", turns=[turn])
         plugin = OpenAIChatExecutor(validate({"base_url": str(server.make_url("")), "model": "test"}))
-        runtime = await plugin.create_runtime(ExecutorTrial("trial"), ctx)
+        runtime = await plugin.create_runtime(ExecutorTrial("trial"), ExecutorContext(ctx.cancellation))
         await runtime.prepare()
         prepared = await runtime.prepare_attempt(AttemptInput.capture(session, turn, {}, attempt=1, payloads=ctx.payloads))
         assert isinstance(prepared.body, PreparedBody)
@@ -144,7 +166,7 @@ async def test_connection_scope_across_turns_retries_and_sessions(trial_context,
             "base_url": str(server.make_url("")), "model": "test",
             "stream": False, "connection_scope": scope,
         }))
-        runtime = await plugin.create_runtime(ExecutorTrial("trial"), ctx)
+        runtime = await plugin.create_runtime(ExecutorTrial("trial"), ExecutorContext(ctx.cancellation))
         try:
             await runtime.prepare()
             for session_id in ("one", "two"):

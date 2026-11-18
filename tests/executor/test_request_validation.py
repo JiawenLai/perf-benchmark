@@ -5,6 +5,7 @@ import pytest
 
 from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.core.profiles import RequestProfile
+from perf_benchmark.pipeline.context import ExecutorContext
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, ExecutorTrial
 from perf_benchmark.plugins.executor import (
     openai_chat, openai_completions, openai_embeddings, openai_responses, rerank,
@@ -75,7 +76,7 @@ async def test_snapshot_preparation_contracts_and_auth(protocol, cls, kind, faul
     ctx.payloads.seal()
     monkeypatch.setenv('PERF_TARGET_API_KEY', 'test-secret')
     instance = cls(protocol.validate({**BASE, 'api_keys': [{'env': 'PERF_TARGET_API_KEY'}]}))
-    runtime = await instance.create_runtime(ExecutorTrial('trial'), ctx)
+    runtime = await instance.create_runtime(ExecutorTrial('trial'), ExecutorContext(ctx.cancellation))
     value = AttemptInput.capture(session, turn, {}, attempt=1, payloads=ctx.payloads)
     try:
         if fault == 'oversized_parameters':

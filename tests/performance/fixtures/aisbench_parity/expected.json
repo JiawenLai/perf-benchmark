@@ -1,0 +1,2529 @@
+{
+  "revision": "5205238fbaaff7dfb1894c5f7745cc1eae00529b",
+  "cases": {
+    "unequal_streams": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "849.9981 ms",
+          "Total Requests": 5,
+          "Failed Requests": 0,
+          "Success Requests": 5,
+          "Concurrency": 1.673,
+          "Max Concurrency": 2,
+          "Request Throughput": "5.8824 req/s",
+          "Total Input Tokens": 90,
+          "Total Generated Tokens": 21,
+          "Input Token Throughput": "105.8826 token/s",
+          "Output Token Throughput": "24.7059 token/s",
+          "Total Token Throughput": "130.5885 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "284.4 ms",
+            "Min": "166.0 ms",
+            "Max": "361.1 ms",
+            "Median": "285.3 ms",
+            "P75": "348.9 ms",
+            "P90": "356.2 ms",
+            "P99": "360.6 ms",
+            "N": 5
+          },
+          "TTFT": {
+            "Average": "31.6 ms",
+            "Min": "1.1 ms",
+            "Max": "69.2 ms",
+            "Median": "27.1 ms",
+            "P75": "51.2 ms",
+            "P90": "62.0 ms",
+            "P99": "68.5 ms",
+            "N": 5
+          },
+          "TPOT": {
+            "Average": "66.4 ms",
+            "Min": "0.0 ms",
+            "Max": "138.9 ms",
+            "Median": "69.8 ms",
+            "P75": "87.9 ms",
+            "P90": "118.5 ms",
+            "P99": "136.9 ms",
+            "N": 5
+          },
+          "ITL": {
+            "Average": "114.9 ms",
+            "Min": "0.0 ms",
+            "Max": "208.7 ms",
+            "Median": "138.9 ms",
+            "P75": "168.5 ms",
+            "P90": "192.0 ms",
+            "P99": "207.0 ms",
+            "N": 5
+          },
+          "InputTokens": {
+            "Average": 18.0,
+            "Min": 2.0,
+            "Max": 53.0,
+            "Median": 9.0,
+            "P75": 19.0,
+            "P90": 39.4,
+            "P99": 51.64,
+            "N": 5
+          },
+          "OutputTokens": {
+            "Average": 4.2,
+            "Min": 1.0,
+            "Max": 9.0,
+            "Median": 4.0,
+            "P75": 5.0,
+            "P90": 7.4,
+            "P99": 8.84,
+            "N": 5
+          },
+          "OutputTokenThroughput": {
+            "Average": "15.1292 token/s",
+            "Min": "2.8661 token/s",
+            "Max": "31.5418 token/s",
+            "Median": "13.8462 token/s",
+            "P75": "15.3441 token/s",
+            "P90": "25.0627 token/s",
+            "P99": "30.8939 token/s",
+            "N": 5
+          },
+          "PrefillTokenThroughput": {
+            "Average": "4592.7461 token/s",
+            "Min": "28.8875 token/s",
+            "Max": "16912.0998 token/s",
+            "Median": "258.1967 token/s",
+            "P75": "5588.8838 token/s",
+            "P90": "12382.8134 token/s",
+            "P99": "16459.1712 token/s",
+            "N": 5
+          }
+        }
+      },
+      "stable": {
+        "common": {
+          "Benchmark Duration": "368.211 ms",
+          "Total Requests": 3,
+          "Failed Requests": 0,
+          "Success Requests": 3,
+          "Concurrency": 2,
+          "Max Concurrency": 2,
+          "Request Throughput": "8.1475 req/s",
+          "Total Input Tokens": 30,
+          "Total Generated Tokens": 14,
+          "Input Token Throughput": "81.475 token/s",
+          "Output Token Throughput": "38.0217 token/s",
+          "Total Token Throughput": "119.4967 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "298.3 ms",
+            "Min": "260.7 ms",
+            "Max": "348.9 ms",
+            "Median": "285.3 ms",
+            "P75": "317.1 ms",
+            "P90": "336.2 ms",
+            "P99": "347.6 ms",
+            "N": 3
+          },
+          "TTFT": {
+            "Average": "40.5 ms",
+            "Min": "1.1 ms",
+            "Max": "69.2 ms",
+            "Median": "51.2 ms",
+            "P75": "60.2 ms",
+            "P90": "65.6 ms",
+            "P99": "68.9 ms",
+            "N": 3
+          },
+          "TPOT": {
+            "Average": "35.1 ms",
+            "Min": "0.0 ms",
+            "Max": "69.8 ms",
+            "Median": "35.5 ms",
+            "P75": "52.7 ms",
+            "P90": "63.0 ms",
+            "P99": "69.1 ms",
+            "N": 3
+          },
+          "ITL": {
+            "Average": "96.7 ms",
+            "Min": "0.0 ms",
+            "Max": "208.7 ms",
+            "Median": "100.1 ms",
+            "P75": "150.8 ms",
+            "P90": "186.8 ms",
+            "P99": "206.5 ms",
+            "N": 3
+          },
+          "InputTokens": {
+            "Average": 10.0,
+            "Min": 2.0,
+            "Max": 19.0,
+            "Median": 9.0,
+            "P75": 14.0,
+            "P90": 17.0,
+            "P99": 18.8,
+            "N": 3
+          },
+          "OutputTokens": {
+            "Average": 4.6667,
+            "Min": 1.0,
+            "Max": 9.0,
+            "Median": 4.0,
+            "P75": 6.5,
+            "P90": 8.0,
+            "P99": 8.9,
+            "N": 3
+          },
+          "OutputTokenThroughput": {
+            "Average": "16.584 token/s",
+            "Min": "2.8661 token/s",
+            "Max": "31.5418 token/s",
+            "Median": "15.3441 token/s",
+            "P75": "23.443 token/s",
+            "P90": "28.3023 token/s",
+            "P99": "31.2179 token/s",
+            "N": 3
+          },
+          "PrefillTokenThroughput": {
+            "Average": "5705.55 token/s",
+            "Min": "28.8875 token/s",
+            "Max": "16912.0998 token/s",
+            "Median": "175.6628 token/s",
+            "P75": "8543.8813 token/s",
+            "P90": "13564.8124 token/s",
+            "P99": "16577.3711 token/s",
+            "N": 3
+          }
+        }
+      }
+    },
+    "mixed_failure_retry": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "1810.0 ms",
+          "Total Requests": 5,
+          "Failed Requests": 1,
+          "Success Requests": 4,
+          "Concurrency": 0.2818,
+          "Max Concurrency": 1,
+          "Request Throughput": "2.2099 req/s",
+          "Total Input Tokens": 44,
+          "Total Generated Tokens": 16,
+          "Input Token Throughput": "24.3094 token/s",
+          "Output Token Throughput": "8.8398 token/s",
+          "Total Token Throughput": "33.1492 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "127.5 ms",
+            "Min": "70.0 ms",
+            "Max": "160.0 ms",
+            "Median": "140.0 ms",
+            "P75": "152.5 ms",
+            "P90": "157.0 ms",
+            "P99": "159.7 ms",
+            "N": 4
+          },
+          "TTFT": {
+            "Average": "40.2 ms",
+            "Min": "1.0 ms",
+            "Max": "100.0 ms",
+            "Median": "30.0 ms",
+            "P75": "55.0 ms",
+            "P90": "82.0 ms",
+            "P99": "98.2 ms",
+            "N": 4
+          },
+          "TPOT": {
+            "Average": "18.6 ms",
+            "Min": "0.0 ms",
+            "Max": "35.0 ms",
+            "Median": "19.8 ms",
+            "P75": "34.6 ms",
+            "P90": "34.9 ms",
+            "P99": "35.0 ms",
+            "N": 4
+          },
+          "ITL": {
+            "Average": "43.6 ms",
+            "Min": "10.0 ms",
+            "Max": "116.0 ms",
+            "Median": "30.5 ms",
+            "P75": "58.8 ms",
+            "P90": "85.9 ms",
+            "P99": "113.0 ms",
+            "N": 4
+          },
+          "InputTokens": {
+            "Average": 11.0,
+            "Min": 2.0,
+            "Max": 30.0,
+            "Median": 6.0,
+            "P75": 13.5,
+            "P90": 23.4,
+            "P99": 29.34,
+            "N": 4
+          },
+          "OutputTokens": {
+            "Average": 4.0,
+            "Min": 1.0,
+            "Max": 7.0,
+            "Median": 4.0,
+            "P75": 5.5,
+            "P90": 6.4,
+            "P99": 6.94,
+            "N": 4
+          },
+          "OutputTokenThroughput": {
+            "Average": "33.655 token/s",
+            "Min": "6.6667 token/s",
+            "Max": "53.8462 token/s",
+            "Median": "37.0536 token/s",
+            "P75": "45.6044 token/s",
+            "P90": "50.5495 token/s",
+            "P99": "53.5165 token/s",
+            "N": 4
+          },
+          "PrefillTokenThroughput": {
+            "Average": "920.0 token/s",
+            "Min": "80.0 token/s",
+            "Max": "2000.0 token/s",
+            "Median": "800.0 token/s",
+            "P75": "1625.0 token/s",
+            "P90": "1850.0 token/s",
+            "P99": "1985.0 token/s",
+            "N": 4
+          }
+        }
+      },
+      "stable": {
+        "common": {
+          "Benchmark Duration": "880.0 ms",
+          "Total Requests": 3,
+          "Failed Requests": 1,
+          "Success Requests": 2,
+          "Concurrency": 0.5,
+          "Max Concurrency": 1,
+          "Request Throughput": "2.2727 req/s",
+          "Total Input Tokens": 42,
+          "Total Generated Tokens": 13,
+          "Input Token Throughput": "47.7273 token/s",
+          "Output Token Throughput": "14.7727 token/s",
+          "Total Token Throughput": "62.5 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "146.7 ms",
+            "Min": "130.0 ms",
+            "Max": "160.0 ms",
+            "Median": "150.0 ms",
+            "P75": "155.0 ms",
+            "P90": "158.0 ms",
+            "P99": "159.8 ms",
+            "N": 2
+          },
+          "TTFT": {
+            "Average": "53.3 ms",
+            "Min": "20.0 ms",
+            "Max": "100.0 ms",
+            "Median": "40.0 ms",
+            "P75": "70.0 ms",
+            "P90": "88.0 ms",
+            "P99": "98.8 ms",
+            "N": 2
+          },
+          "TPOT": {
+            "Average": "13.3 ms",
+            "Min": "0.0 ms",
+            "Max": "35.0 ms",
+            "Median": "5.0 ms",
+            "P75": "20.0 ms",
+            "P90": "29.0 ms",
+            "P99": "34.4 ms",
+            "N": 3
+          },
+          "ITL": {
+            "Average": "46.7 ms",
+            "Min": "10.0 ms",
+            "Max": "116.0 ms",
+            "Median": "30.5 ms",
+            "P75": "64.0 ms",
+            "P90": "94.5 ms",
+            "P99": "113.9 ms",
+            "N": 3
+          },
+          "InputTokens": {
+            "Average": 14.0,
+            "Min": 4.0,
+            "Max": 30.0,
+            "Median": 8.0,
+            "P75": 19.0,
+            "P90": 25.6,
+            "P99": 29.56,
+            "N": 2
+          },
+          "OutputTokens": {
+            "Average": 4.3333,
+            "Min": 1.0,
+            "Max": 7.0,
+            "Median": 5.0,
+            "P75": 6.0,
+            "P90": 6.6,
+            "P99": 6.96,
+            "N": 2
+          },
+          "OutputTokenThroughput": {
+            "Average": "30.5876 token/s",
+            "Min": "6.6667 token/s",
+            "Max": "53.8462 token/s",
+            "Median": "31.25 token/s",
+            "P75": "42.5481 token/s",
+            "P90": "49.3269 token/s",
+            "P99": "53.3942 token/s",
+            "N": 2
+          },
+          "PrefillTokenThroughput": {
+            "Average": "560.0 token/s",
+            "Min": "80.0 token/s",
+            "Max": "1500.0 token/s",
+            "Median": "100.0 token/s",
+            "P75": "800.0 token/s",
+            "P90": "1220.0 token/s",
+            "P99": "1472.0 token/s",
+            "N": 2
+          }
+        }
+      }
+    },
+    "singleton": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "134.0 ms",
+          "Total Requests": 1,
+          "Failed Requests": 0,
+          "Success Requests": 1,
+          "Concurrency": 1.0,
+          "Max Concurrency": 1,
+          "Request Throughput": "7.4627 req/s",
+          "Total Input Tokens": 7,
+          "Total Generated Tokens": 1,
+          "Input Token Throughput": "52.2388 token/s",
+          "Output Token Throughput": "7.4627 token/s",
+          "Total Token Throughput": "59.7015 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "134.0 ms",
+            "Min": "134.0 ms",
+            "Max": "134.0 ms",
+            "Median": "134.0 ms",
+            "P75": "134.0 ms",
+            "P90": "134.0 ms",
+            "P99": "134.0 ms",
+            "N": 1
+          },
+          "TTFT": {
+            "Average": "10.0 ms",
+            "Min": "10.0 ms",
+            "Max": "10.0 ms",
+            "Median": "10.0 ms",
+            "P75": "10.0 ms",
+            "P90": "10.0 ms",
+            "P99": "10.0 ms",
+            "N": 1
+          },
+          "ITL": {
+            "Average": "62.0 ms",
+            "Min": "44.0 ms",
+            "Max": "80.0 ms",
+            "Median": "62.0 ms",
+            "P75": "71.0 ms",
+            "P90": "76.4 ms",
+            "P99": "79.6 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 7.0,
+            "Min": 7.0,
+            "Max": 7.0,
+            "Median": 7.0,
+            "P75": 7.0,
+            "P90": 7.0,
+            "P99": 7.0,
+            "N": 1
+          },
+          "OutputTokens": {
+            "Average": 1.0,
+            "Min": 1.0,
+            "Max": 1.0,
+            "Median": 1.0,
+            "P75": 1.0,
+            "P90": 1.0,
+            "P99": 1.0,
+            "N": 1
+          },
+          "OutputTokenThroughput": {
+            "Average": "7.4627 token/s",
+            "Min": "7.4627 token/s",
+            "Max": "7.4627 token/s",
+            "Median": "7.4627 token/s",
+            "P75": "7.4627 token/s",
+            "P90": "7.4627 token/s",
+            "P99": "7.4627 token/s",
+            "N": 1
+          },
+          "PrefillTokenThroughput": {
+            "Average": "700.0 token/s",
+            "Min": "700.0 token/s",
+            "Max": "700.0 token/s",
+            "Median": "700.0 token/s",
+            "P75": "700.0 token/s",
+            "P90": "700.0 token/s",
+            "P99": "700.0 token/s",
+            "N": 1
+          }
+        }
+      },
+      "stable": null
+    },
+    "coalesced_first": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "620.0 ms",
+          "Total Requests": 2,
+          "Failed Requests": 0,
+          "Success Requests": 2,
+          "Concurrency": 0.2258,
+          "Max Concurrency": 3,
+          "Request Throughput": "3.2258 req/s",
+          "Total Input Tokens": 20,
+          "Total Generated Tokens": 7,
+          "Input Token Throughput": "32.2581 token/s",
+          "Output Token Throughput": "11.2903 token/s",
+          "Total Token Throughput": "43.5484 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "70.0 ms",
+            "Min": "20.0 ms",
+            "Max": "120.0 ms",
+            "Median": "70.0 ms",
+            "P75": "95.0 ms",
+            "P90": "110.0 ms",
+            "P99": "119.0 ms",
+            "N": 2
+          },
+          "TTFT": {
+            "Average": "17.5 ms",
+            "Min": "15.0 ms",
+            "Max": "20.0 ms",
+            "Median": "17.5 ms",
+            "P75": "18.7 ms",
+            "P90": "19.5 ms",
+            "P99": "19.9 ms",
+            "N": 2
+          },
+          "TPOT": {
+            "Average": "17.5 ms",
+            "Min": "0.0 ms",
+            "Max": "35.0 ms",
+            "Median": "17.5 ms",
+            "P75": "26.3 ms",
+            "P90": "31.5 ms",
+            "P99": "34.7 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 10.0,
+            "Min": 5.0,
+            "Max": 15.0,
+            "Median": 10.0,
+            "P75": 12.5,
+            "P90": 14.0,
+            "P99": 14.9,
+            "N": 2
+          },
+          "OutputTokens": {
+            "Average": 3.5,
+            "Min": 3.0,
+            "Max": 4.0,
+            "Median": 3.5,
+            "P75": 3.75,
+            "P90": 3.9,
+            "P99": 3.99,
+            "N": 2
+          },
+          "OutputTokenThroughput": {
+            "Average": "91.6667 token/s",
+            "Min": "33.3333 token/s",
+            "Max": "150.0 token/s",
+            "Median": "91.6667 token/s",
+            "P75": "120.8333 token/s",
+            "P90": "138.3333 token/s",
+            "P99": "148.8333 token/s",
+            "N": 2
+          },
+          "PrefillTokenThroughput": {
+            "Average": "625.0 token/s",
+            "Min": "250.0 token/s",
+            "Max": "1000.0 token/s",
+            "Median": "625.0 token/s",
+            "P75": "812.5 token/s",
+            "P90": "925.0 token/s",
+            "P99": "992.5 token/s",
+            "N": 2
+          }
+        }
+      },
+      "stable": null
+    },
+    "non_stream": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "615.4542 ms",
+          "Total Requests": 4,
+          "Failed Requests": 0,
+          "Success Requests": 4,
+          "Concurrency": 0.3457,
+          "Max Concurrency": 1,
+          "Request Throughput": "6.4993 req/s",
+          "Total Input Tokens": 32,
+          "Total Generated Tokens": 14,
+          "Input Token Throughput": "51.9941 token/s",
+          "Output Token Throughput": "22.7474 token/s",
+          "Total Token Throughput": "74.7415 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "53.2 ms",
+            "Min": "15.5 ms",
+            "Max": "95.1 ms",
+            "Median": "51.1 ms",
+            "P75": "81.7 ms",
+            "P90": "89.7 ms",
+            "P99": "94.6 ms",
+            "N": 4
+          },
+          "InputTokens": {
+            "Average": 8.0,
+            "Min": 2.0,
+            "Max": 21.0,
+            "Median": 4.5,
+            "P75": 9.0,
+            "P90": 16.2,
+            "P99": 20.52,
+            "N": 4
+          },
+          "OutputTokens": {
+            "Average": 3.5,
+            "Min": 1.0,
+            "Max": 8.0,
+            "Median": 2.5,
+            "P75": 4.25,
+            "P90": 6.5,
+            "P99": 7.85,
+            "N": 4
+          },
+          "OutputTokenThroughput": {
+            "Average": "73.6685 token/s",
+            "Min": "25.903 token/s",
+            "Max": "119.9515 token/s",
+            "Median": "74.4097 token/s",
+            "P75": "93.072 token/s",
+            "P90": "109.1997 token/s",
+            "P99": "118.8763 token/s",
+            "N": 4
+          }
+        }
+      },
+      "stable": {
+        "common": {
+          "Benchmark Duration": "400.0 ms",
+          "Total Requests": 3,
+          "Failed Requests": 0,
+          "Success Requests": 3,
+          "Concurrency": 0.4694,
+          "Max Concurrency": 1,
+          "Request Throughput": "7.5 req/s",
+          "Total Input Tokens": 28,
+          "Total Generated Tokens": 11,
+          "Input Token Throughput": "70.0 token/s",
+          "Output Token Throughput": "27.5 token/s",
+          "Total Token Throughput": "97.5 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "62.6 ms",
+            "Min": "15.5 ms",
+            "Max": "95.1 ms",
+            "Median": "77.2 ms",
+            "P75": "86.2 ms",
+            "P90": "91.5 ms",
+            "P99": "94.8 ms",
+            "N": 3
+          },
+          "InputTokens": {
+            "Average": 9.3333,
+            "Min": 2.0,
+            "Max": 21.0,
+            "Median": 5.0,
+            "P75": 13.0,
+            "P90": 17.8,
+            "P99": 20.68,
+            "N": 3
+          },
+          "OutputTokens": {
+            "Average": 3.6667,
+            "Min": 1.0,
+            "Max": 8.0,
+            "Median": 2.0,
+            "P75": 5.0,
+            "P90": 6.8,
+            "P99": 7.88,
+            "N": 3
+          },
+          "OutputTokenThroughput": {
+            "Average": "58.2408 token/s",
+            "Min": "25.903 token/s",
+            "Max": "84.1121 token/s",
+            "Median": "64.7073 token/s",
+            "P75": "74.4097 token/s",
+            "P90": "80.2312 token/s",
+            "P99": "83.7241 token/s",
+            "N": 3
+          }
+        }
+      }
+    },
+    "one_data_line": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "50.1231 ms",
+          "Total Requests": 1,
+          "Failed Requests": 0,
+          "Success Requests": 1,
+          "Concurrency": 1.0,
+          "Max Concurrency": 4,
+          "Request Throughput": "19.9509 req/s",
+          "Total Input Tokens": 8,
+          "Total Generated Tokens": 1,
+          "Input Token Throughput": "159.607 token/s",
+          "Output Token Throughput": "19.9509 token/s",
+          "Total Token Throughput": "179.5579 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "50.1 ms",
+            "Min": "50.1 ms",
+            "Max": "50.1 ms",
+            "Median": "50.1 ms",
+            "P75": "50.1 ms",
+            "P90": "50.1 ms",
+            "P99": "50.1 ms",
+            "N": 1
+          },
+          "TTFT": {
+            "Average": "50.1 ms",
+            "Min": "50.1 ms",
+            "Max": "50.1 ms",
+            "Median": "50.1 ms",
+            "P75": "50.1 ms",
+            "P90": "50.1 ms",
+            "P99": "50.1 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 8.0,
+            "Min": 8.0,
+            "Max": 8.0,
+            "Median": 8.0,
+            "P75": 8.0,
+            "P90": 8.0,
+            "P99": 8.0,
+            "N": 1
+          },
+          "OutputTokens": {
+            "Average": 1.0,
+            "Min": 1.0,
+            "Max": 1.0,
+            "Median": 1.0,
+            "P75": 1.0,
+            "P90": 1.0,
+            "P99": 1.0,
+            "N": 1
+          },
+          "OutputTokenThroughput": {
+            "Average": "19.9509 token/s",
+            "Min": "19.9509 token/s",
+            "Max": "19.9509 token/s",
+            "Median": "19.9509 token/s",
+            "P75": "19.9509 token/s",
+            "P90": "19.9509 token/s",
+            "P99": "19.9509 token/s",
+            "N": 1
+          },
+          "PrefillTokenThroughput": {
+            "Average": "159.607 token/s",
+            "Min": "159.607 token/s",
+            "Max": "159.607 token/s",
+            "Median": "159.607 token/s",
+            "P75": "159.607 token/s",
+            "P90": "159.607 token/s",
+            "P99": "159.607 token/s",
+            "N": 1
+          }
+        }
+      },
+      "stable": null
+    },
+    "zero_width": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "1150.0 ms",
+          "Total Requests": 2,
+          "Failed Requests": 0,
+          "Success Requests": 2,
+          "Concurrency": 0.2696,
+          "Max Concurrency": 1,
+          "Request Throughput": "1.7391 req/s",
+          "Total Input Tokens": 34,
+          "Total Generated Tokens": 8,
+          "Input Token Throughput": "29.5652 token/s",
+          "Output Token Throughput": "6.9565 token/s",
+          "Total Token Throughput": "36.5217 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "155.0 ms",
+            "Min": "150.0 ms",
+            "Max": "160.0 ms",
+            "Median": "155.0 ms",
+            "P75": "157.5 ms",
+            "P90": "159.0 ms",
+            "P99": "159.9 ms",
+            "N": 2
+          },
+          "TTFT": {
+            "Average": "30.0 ms",
+            "Min": "20.0 ms",
+            "Max": "40.0 ms",
+            "Median": "30.0 ms",
+            "P75": "35.0 ms",
+            "P90": "38.0 ms",
+            "P99": "39.8 ms",
+            "N": 2
+          },
+          "TPOT": {
+            "Average": "45.0 ms",
+            "Min": "35.0 ms",
+            "Max": "55.0 ms",
+            "Median": "45.0 ms",
+            "P75": "50.0 ms",
+            "P90": "53.0 ms",
+            "P99": "54.8 ms",
+            "N": 2
+          },
+          "ITL": {
+            "Average": "62.5 ms",
+            "Min": "24.0 ms",
+            "Max": "116.0 ms",
+            "Median": "55.0 ms",
+            "P75": "83.7 ms",
+            "P90": "103.1 ms",
+            "P99": "114.7 ms",
+            "N": 2
+          },
+          "InputTokens": {
+            "Average": 17.0,
+            "Min": 4.0,
+            "Max": 30.0,
+            "Median": 17.0,
+            "P75": 23.5,
+            "P90": 27.4,
+            "P99": 29.74,
+            "N": 2
+          },
+          "OutputTokens": {
+            "Average": 4.0,
+            "Min": 3.0,
+            "Max": 5.0,
+            "Median": 4.0,
+            "P75": 4.5,
+            "P90": 4.8,
+            "P99": 4.98,
+            "N": 2
+          },
+          "OutputTokenThroughput": {
+            "Average": "25.625 token/s",
+            "Min": "20.0 token/s",
+            "Max": "31.25 token/s",
+            "Median": "25.625 token/s",
+            "P75": "28.4375 token/s",
+            "P90": "30.125 token/s",
+            "P99": "31.1375 token/s",
+            "N": 2
+          },
+          "PrefillTokenThroughput": {
+            "Average": "800.0 token/s",
+            "Min": "100.0 token/s",
+            "Max": "1500.0 token/s",
+            "Median": "800.0 token/s",
+            "P75": "1150.0 token/s",
+            "P90": "1360.0 token/s",
+            "P99": "1486.0 token/s",
+            "N": 2
+          }
+        }
+      },
+      "stable": {
+        "common": {
+          "Benchmark Duration": "0.0 ms",
+          "Total Requests": 1,
+          "Failed Requests": 0,
+          "Success Requests": 1,
+          "Concurrency": 1,
+          "Max Concurrency": 1,
+          "Request Throughput": "inf req/s",
+          "Total Input Tokens": 4,
+          "Total Generated Tokens": 3
+        },
+        "request": {
+          "E2EL": {
+            "Average": "150.0 ms",
+            "Min": "150.0 ms",
+            "Max": "150.0 ms",
+            "Median": "150.0 ms",
+            "P75": "150.0 ms",
+            "P90": "150.0 ms",
+            "P99": "150.0 ms",
+            "N": 1
+          },
+          "TTFT": {
+            "Average": "40.0 ms",
+            "Min": "40.0 ms",
+            "Max": "40.0 ms",
+            "Median": "40.0 ms",
+            "P75": "40.0 ms",
+            "P90": "40.0 ms",
+            "P99": "40.0 ms",
+            "N": 1
+          },
+          "TPOT": {
+            "Average": "55.0 ms",
+            "Min": "55.0 ms",
+            "Max": "55.0 ms",
+            "Median": "55.0 ms",
+            "P75": "55.0 ms",
+            "P90": "55.0 ms",
+            "P99": "55.0 ms",
+            "N": 1
+          },
+          "ITL": {
+            "Average": "55.0 ms",
+            "Min": "37.0 ms",
+            "Max": "73.0 ms",
+            "Median": "55.0 ms",
+            "P75": "64.0 ms",
+            "P90": "69.4 ms",
+            "P99": "72.6 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 4.0,
+            "Min": 4.0,
+            "Max": 4.0,
+            "Median": 4.0,
+            "P75": 4.0,
+            "P90": 4.0,
+            "P99": 4.0,
+            "N": 1
+          },
+          "OutputTokens": {
+            "Average": 3.0,
+            "Min": 3.0,
+            "Max": 3.0,
+            "Median": 3.0,
+            "P75": 3.0,
+            "P90": 3.0,
+            "P99": 3.0,
+            "N": 1
+          },
+          "OutputTokenThroughput": {
+            "Average": "20.0 token/s",
+            "Min": "20.0 token/s",
+            "Max": "20.0 token/s",
+            "Median": "20.0 token/s",
+            "P75": "20.0 token/s",
+            "P90": "20.0 token/s",
+            "P99": "20.0 token/s",
+            "N": 1
+          },
+          "PrefillTokenThroughput": {
+            "Average": "100.0 token/s",
+            "Min": "100.0 token/s",
+            "Max": "100.0 token/s",
+            "Median": "100.0 token/s",
+            "P75": "100.0 token/s",
+            "P90": "100.0 token/s",
+            "P99": "100.0 token/s",
+            "N": 1
+          }
+        }
+      }
+    },
+    "zero_width_no_success": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "1150.0 ms",
+          "Total Requests": 3,
+          "Failed Requests": 1,
+          "Success Requests": 2,
+          "Concurrency": 0.2696,
+          "Max Concurrency": 1,
+          "Request Throughput": "1.7391 req/s",
+          "Total Input Tokens": 34,
+          "Total Generated Tokens": 8,
+          "Input Token Throughput": "29.5652 token/s",
+          "Output Token Throughput": "6.9565 token/s",
+          "Total Token Throughput": "36.5217 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "155.0 ms",
+            "Min": "150.0 ms",
+            "Max": "160.0 ms",
+            "Median": "155.0 ms",
+            "P75": "157.5 ms",
+            "P90": "159.0 ms",
+            "P99": "159.9 ms",
+            "N": 2
+          },
+          "TTFT": {
+            "Average": "30.0 ms",
+            "Min": "20.0 ms",
+            "Max": "40.0 ms",
+            "Median": "30.0 ms",
+            "P75": "35.0 ms",
+            "P90": "38.0 ms",
+            "P99": "39.8 ms",
+            "N": 2
+          },
+          "TPOT": {
+            "Average": "45.0 ms",
+            "Min": "35.0 ms",
+            "Max": "55.0 ms",
+            "Median": "45.0 ms",
+            "P75": "50.0 ms",
+            "P90": "53.0 ms",
+            "P99": "54.8 ms",
+            "N": 2
+          },
+          "ITL": {
+            "Average": "62.5 ms",
+            "Min": "24.0 ms",
+            "Max": "116.0 ms",
+            "Median": "55.0 ms",
+            "P75": "83.7 ms",
+            "P90": "103.1 ms",
+            "P99": "114.7 ms",
+            "N": 2
+          },
+          "InputTokens": {
+            "Average": 17.0,
+            "Min": 4.0,
+            "Max": 30.0,
+            "Median": 17.0,
+            "P75": 23.5,
+            "P90": 27.4,
+            "P99": 29.74,
+            "N": 2
+          },
+          "OutputTokens": {
+            "Average": 4.0,
+            "Min": 3.0,
+            "Max": 5.0,
+            "Median": 4.0,
+            "P75": 4.5,
+            "P90": 4.8,
+            "P99": 4.98,
+            "N": 2
+          },
+          "OutputTokenThroughput": {
+            "Average": "25.625 token/s",
+            "Min": "20.0 token/s",
+            "Max": "31.25 token/s",
+            "Median": "25.625 token/s",
+            "P75": "28.4375 token/s",
+            "P90": "30.125 token/s",
+            "P99": "31.1375 token/s",
+            "N": 2
+          },
+          "PrefillTokenThroughput": {
+            "Average": "800.0 token/s",
+            "Min": "100.0 token/s",
+            "Max": "1500.0 token/s",
+            "Median": "800.0 token/s",
+            "P75": "1150.0 token/s",
+            "P90": "1360.0 token/s",
+            "P99": "1486.0 token/s",
+            "N": 2
+          }
+        }
+      },
+      "stable": {
+        "common": {
+          "Benchmark Duration": "0.0 ms",
+          "Total Requests": 1,
+          "Failed Requests": 1,
+          "Success Requests": 0,
+          "Concurrency": 1,
+          "Max Concurrency": 1,
+          "Request Throughput": "nan req/s",
+          "Total Input Tokens": 4,
+          "Total Generated Tokens": 3
+        },
+        "request": {
+          "E2EL": {
+            "Average": "150.0 ms",
+            "Min": "150.0 ms",
+            "Max": "150.0 ms",
+            "Median": "150.0 ms",
+            "P75": "150.0 ms",
+            "P90": "150.0 ms",
+            "P99": "150.0 ms",
+            "N": 0
+          },
+          "TTFT": {
+            "Average": "40.0 ms",
+            "Min": "40.0 ms",
+            "Max": "40.0 ms",
+            "Median": "40.0 ms",
+            "P75": "40.0 ms",
+            "P90": "40.0 ms",
+            "P99": "40.0 ms",
+            "N": 0
+          },
+          "TPOT": {
+            "Average": "55.0 ms",
+            "Min": "55.0 ms",
+            "Max": "55.0 ms",
+            "Median": "55.0 ms",
+            "P75": "55.0 ms",
+            "P90": "55.0 ms",
+            "P99": "55.0 ms",
+            "N": 1
+          },
+          "ITL": {
+            "Average": "55.0 ms",
+            "Min": "37.0 ms",
+            "Max": "73.0 ms",
+            "Median": "55.0 ms",
+            "P75": "64.0 ms",
+            "P90": "69.4 ms",
+            "P99": "72.6 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 4.0,
+            "Min": 4.0,
+            "Max": 4.0,
+            "Median": 4.0,
+            "P75": 4.0,
+            "P90": 4.0,
+            "P99": 4.0,
+            "N": 0
+          },
+          "OutputTokens": {
+            "Average": 3.0,
+            "Min": 3.0,
+            "Max": 3.0,
+            "Median": 3.0,
+            "P75": 3.0,
+            "P90": 3.0,
+            "P99": 3.0,
+            "N": 0
+          },
+          "OutputTokenThroughput": {
+            "Average": "20.0 token/s",
+            "Min": "20.0 token/s",
+            "Max": "20.0 token/s",
+            "Median": "20.0 token/s",
+            "P75": "20.0 token/s",
+            "P90": "20.0 token/s",
+            "P99": "20.0 token/s",
+            "N": 0
+          },
+          "PrefillTokenThroughput": {
+            "Average": "100.0 token/s",
+            "Min": "100.0 token/s",
+            "Max": "100.0 token/s",
+            "Median": "100.0 token/s",
+            "P75": "100.0 token/s",
+            "P90": "100.0 token/s",
+            "P99": "100.0 token/s",
+            "N": 0
+          }
+        }
+      }
+    },
+    "zero_latency_mixed": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "1160.0 ms",
+          "Total Requests": 2,
+          "Failed Requests": 0,
+          "Success Requests": 2,
+          "Concurrency": 0.1379,
+          "Max Concurrency": 3,
+          "Request Throughput": "1.7241 req/s",
+          "Total Input Tokens": 38,
+          "Total Generated Tokens": 6,
+          "Input Token Throughput": "32.7586 token/s",
+          "Output Token Throughput": "5.1724 token/s",
+          "Total Token Throughput": "37.931 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "80.0 ms",
+            "Min": "0.0 ms",
+            "Max": "160.0 ms",
+            "Median": "80.0 ms",
+            "P75": "120.0 ms",
+            "P90": "144.0 ms",
+            "P99": "158.4 ms",
+            "N": 2
+          },
+          "TTFT": {
+            "Average": "10.0 ms",
+            "Min": "0.0 ms",
+            "Max": "20.0 ms",
+            "Median": "10.0 ms",
+            "P75": "15.0 ms",
+            "P90": "18.0 ms",
+            "P99": "19.8 ms",
+            "N": 2
+          },
+          "TPOT": {
+            "Average": "17.5 ms",
+            "Min": "0.0 ms",
+            "Max": "35.0 ms",
+            "Median": "17.5 ms",
+            "P75": "26.3 ms",
+            "P90": "31.5 ms",
+            "P99": "34.7 ms",
+            "N": 1
+          },
+          "ITL": {
+            "Average": "70.0 ms",
+            "Min": "24.0 ms",
+            "Max": "116.0 ms",
+            "Median": "70.0 ms",
+            "P75": "93.0 ms",
+            "P90": "106.8 ms",
+            "P99": "115.1 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 19.0,
+            "Min": 8.0,
+            "Max": 30.0,
+            "Median": 19.0,
+            "P75": 24.5,
+            "P90": 27.8,
+            "P99": 29.78,
+            "N": 2
+          },
+          "OutputTokens": {
+            "Average": 3.0,
+            "Min": 1.0,
+            "Max": 5.0,
+            "Median": 3.0,
+            "P75": 4.0,
+            "P90": 4.6,
+            "P99": 4.96,
+            "N": 2
+          },
+          "OutputTokenThroughput": {
+            "Average": "inf token/s",
+            "Min": "31.25 token/s",
+            "Max": "inf token/s",
+            "Median": "nan token/s",
+            "P75": "nan token/s",
+            "P90": "nan token/s",
+            "P99": "nan token/s",
+            "N": 2
+          },
+          "PrefillTokenThroughput": {
+            "Average": "750.0 token/s",
+            "Min": "0.0 token/s",
+            "Max": "1500.0 token/s",
+            "Median": "750.0 token/s",
+            "P75": "1125.0 token/s",
+            "P90": "1350.0 token/s",
+            "P99": "1485.0 token/s",
+            "N": 2
+          }
+        }
+      },
+      "stable": null
+    },
+    "zero_elapsed": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "0.0 ms",
+          "Total Requests": 1,
+          "Failed Requests": 0,
+          "Success Requests": 1,
+          "Concurrency": "NaN",
+          "Max Concurrency": 3,
+          "Request Throughput": "inf req/s",
+          "Total Input Tokens": 8,
+          "Total Generated Tokens": 1
+        },
+        "request": {
+          "E2EL": {
+            "Average": "0.0 ms",
+            "Min": "0.0 ms",
+            "Max": "0.0 ms",
+            "Median": "0.0 ms",
+            "P75": "0.0 ms",
+            "P90": "0.0 ms",
+            "P99": "0.0 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 8.0,
+            "Min": 8.0,
+            "Max": 8.0,
+            "Median": 8.0,
+            "P75": 8.0,
+            "P90": 8.0,
+            "P99": 8.0,
+            "N": 1
+          },
+          "OutputTokens": {
+            "Average": 1.0,
+            "Min": 1.0,
+            "Max": 1.0,
+            "Median": 1.0,
+            "P75": 1.0,
+            "P90": 1.0,
+            "P99": 1.0,
+            "N": 1
+          },
+          "OutputTokenThroughput": {
+            "Average": "inf token/s",
+            "Min": "inf token/s",
+            "Max": "inf token/s",
+            "Median": "nan token/s",
+            "P75": "nan token/s",
+            "P90": "nan token/s",
+            "P99": "nan token/s",
+            "N": 1
+          }
+        }
+      },
+      "stable": null
+    },
+    "all_failed": {
+      "total": null,
+      "stable": null
+    },
+    "repeated_partial_usage": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "525.0 ms",
+          "Total Requests": 3,
+          "Failed Requests": 0,
+          "Success Requests": 3,
+          "Concurrency": 0.5943,
+          "Max Concurrency": 1,
+          "Request Throughput": "5.7143 req/s",
+          "Total Input Tokens": 17,
+          "Total Generated Tokens": 6,
+          "Input Token Throughput": "32.381 token/s",
+          "Output Token Throughput": "11.4286 token/s",
+          "Total Token Throughput": "43.8095 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "104.0 ms",
+            "Min": "88.0 ms",
+            "Max": "125.0 ms",
+            "Median": "99.0 ms",
+            "P75": "112.0 ms",
+            "P90": "119.8 ms",
+            "P99": "124.5 ms",
+            "N": 3
+          },
+          "TTFT": {
+            "Average": "20.7 ms",
+            "Min": "7.0 ms",
+            "Max": "45.0 ms",
+            "Median": "10.0 ms",
+            "P75": "27.5 ms",
+            "P90": "38.0 ms",
+            "P99": "44.3 ms",
+            "N": 3
+          },
+          "TPOT": {
+            "Average": "8.7 ms",
+            "Min": "0.0 ms",
+            "Max": "26.0 ms",
+            "Median": "0.0 ms",
+            "P75": "13.0 ms",
+            "P90": "20.8 ms",
+            "P99": "25.5 ms",
+            "N": 3
+          },
+          "ITL": {
+            "Average": "31.3 ms",
+            "Min": "9.0 ms",
+            "Max": "65.0 ms",
+            "Median": "19.0 ms",
+            "P75": "52.0 ms",
+            "P90": "60.1 ms",
+            "P99": "64.5 ms",
+            "N": 3
+          },
+          "InputTokens": {
+            "Average": 5.6667,
+            "Min": 5.0,
+            "Max": 7.0,
+            "Median": 5.0,
+            "P75": 6.0,
+            "P90": 6.6,
+            "P99": 6.96,
+            "N": 3
+          },
+          "OutputTokens": {
+            "Average": 2.0,
+            "Min": 1.0,
+            "Max": 4.0,
+            "Median": 1.0,
+            "P75": 2.5,
+            "P90": 3.4,
+            "P99": 3.94,
+            "N": 3
+          },
+          "OutputTokenThroughput": {
+            "Average": "21.1852 token/s",
+            "Min": "8.0 token/s",
+            "Max": "45.4545 token/s",
+            "Median": "10.101 token/s",
+            "P75": "27.7778 token/s",
+            "P90": "38.3838 token/s",
+            "P99": "44.7475 token/s",
+            "N": 3
+          },
+          "PrefillTokenThroughput": {
+            "Average": "537.037 token/s",
+            "Min": "111.1111 token/s",
+            "Max": "1000.0 token/s",
+            "Median": "500.0 token/s",
+            "P75": "750.0 token/s",
+            "P90": "900.0 token/s",
+            "P99": "990.0 token/s",
+            "N": 3
+          }
+        }
+      },
+      "stable": {
+        "common": {
+          "Benchmark Duration": "200.0 ms",
+          "Total Requests": 2,
+          "Failed Requests": 0,
+          "Success Requests": 2,
+          "Concurrency": 1,
+          "Max Concurrency": 1,
+          "Request Throughput": "10.0 req/s",
+          "Total Input Tokens": 10,
+          "Total Generated Tokens": 5,
+          "Input Token Throughput": "50.0 token/s",
+          "Output Token Throughput": "25.0 token/s",
+          "Total Token Throughput": "75.0 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "106.5 ms",
+            "Min": "88.0 ms",
+            "Max": "125.0 ms",
+            "Median": "106.5 ms",
+            "P75": "115.8 ms",
+            "P90": "121.3 ms",
+            "P99": "124.6 ms",
+            "N": 2
+          },
+          "TTFT": {
+            "Average": "27.5 ms",
+            "Min": "10.0 ms",
+            "Max": "45.0 ms",
+            "Median": "27.5 ms",
+            "P75": "36.2 ms",
+            "P90": "41.5 ms",
+            "P99": "44.6 ms",
+            "N": 2
+          },
+          "TPOT": {
+            "Average": "13.0 ms",
+            "Min": "0.0 ms",
+            "Max": "26.0 ms",
+            "Median": "13.0 ms",
+            "P75": "19.5 ms",
+            "P90": "23.4 ms",
+            "P99": "25.7 ms",
+            "N": 2
+          },
+          "ITL": {
+            "Average": "39.5 ms",
+            "Min": "15.0 ms",
+            "Max": "65.0 ms",
+            "Median": "39.0 ms",
+            "P75": "59.7 ms",
+            "P90": "62.9 ms",
+            "P99": "64.8 ms",
+            "N": 2
+          },
+          "InputTokens": {
+            "Average": 5.0,
+            "Min": 5.0,
+            "Max": 5.0,
+            "Median": 5.0,
+            "P75": 5.0,
+            "P90": 5.0,
+            "P99": 5.0,
+            "N": 2
+          },
+          "OutputTokens": {
+            "Average": 2.5,
+            "Min": 1.0,
+            "Max": 4.0,
+            "Median": 2.5,
+            "P75": 3.25,
+            "P90": 3.7,
+            "P99": 3.97,
+            "N": 2
+          },
+          "OutputTokenThroughput": {
+            "Average": "26.7273 token/s",
+            "Min": "8.0 token/s",
+            "Max": "45.4545 token/s",
+            "Median": "26.7273 token/s",
+            "P75": "36.0909 token/s",
+            "P90": "41.7091 token/s",
+            "P99": "45.08 token/s",
+            "N": 2
+          },
+          "PrefillTokenThroughput": {
+            "Average": "305.5556 token/s",
+            "Min": "111.1111 token/s",
+            "Max": "500.0 token/s",
+            "Median": "305.5556 token/s",
+            "P75": "402.7778 token/s",
+            "P90": "461.1111 token/s",
+            "P99": "496.1111 token/s",
+            "N": 2
+          }
+        }
+      }
+    },
+    "stream_no_usage": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "35.0 ms",
+          "Total Requests": 1,
+          "Failed Requests": 0,
+          "Success Requests": 1,
+          "Concurrency": 1.0,
+          "Max Concurrency": 1,
+          "Request Throughput": "28.5714 req/s",
+          "Total Input Tokens": 5,
+          "Total Generated Tokens": 1,
+          "Input Token Throughput": "142.8571 token/s",
+          "Output Token Throughput": "28.5714 token/s",
+          "Total Token Throughput": "171.4286 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "35.0 ms",
+            "Min": "35.0 ms",
+            "Max": "35.0 ms",
+            "Median": "35.0 ms",
+            "P75": "35.0 ms",
+            "P90": "35.0 ms",
+            "P99": "35.0 ms",
+            "N": 1
+          },
+          "TTFT": {
+            "Average": "10.0 ms",
+            "Min": "10.0 ms",
+            "Max": "10.0 ms",
+            "Median": "10.0 ms",
+            "P75": "10.0 ms",
+            "P90": "10.0 ms",
+            "P99": "10.0 ms",
+            "N": 1
+          },
+          "ITL": {
+            "Average": "25.0 ms",
+            "Min": "25.0 ms",
+            "Max": "25.0 ms",
+            "Median": "25.0 ms",
+            "P75": "25.0 ms",
+            "P90": "25.0 ms",
+            "P99": "25.0 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 5.0,
+            "Min": 5.0,
+            "Max": 5.0,
+            "Median": 5.0,
+            "P75": 5.0,
+            "P90": 5.0,
+            "P99": 5.0,
+            "N": 1
+          },
+          "OutputTokens": {
+            "Average": 1.0,
+            "Min": 1.0,
+            "Max": 1.0,
+            "Median": 1.0,
+            "P75": 1.0,
+            "P90": 1.0,
+            "P99": 1.0,
+            "N": 1
+          },
+          "OutputTokenThroughput": {
+            "Average": "28.5714 token/s",
+            "Min": "28.5714 token/s",
+            "Max": "28.5714 token/s",
+            "Median": "28.5714 token/s",
+            "P75": "28.5714 token/s",
+            "P90": "28.5714 token/s",
+            "P99": "28.5714 token/s",
+            "N": 1
+          },
+          "PrefillTokenThroughput": {
+            "Average": "500.0 token/s",
+            "Min": "500.0 token/s",
+            "Max": "500.0 token/s",
+            "Median": "500.0 token/s",
+            "P75": "500.0 token/s",
+            "P90": "500.0 token/s",
+            "P99": "500.0 token/s",
+            "N": 1
+          }
+        }
+      },
+      "stable": null
+    },
+    "non_stream_no_usage": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "125.0 ms",
+          "Total Requests": 1,
+          "Failed Requests": 0,
+          "Success Requests": 1,
+          "Concurrency": 1.0,
+          "Max Concurrency": 1,
+          "Request Throughput": "8.0 req/s",
+          "Total Input Tokens": 5,
+          "Total Generated Tokens": 1,
+          "Input Token Throughput": "40.0 token/s",
+          "Output Token Throughput": "8.0 token/s",
+          "Total Token Throughput": "48.0 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "125.0 ms",
+            "Min": "125.0 ms",
+            "Max": "125.0 ms",
+            "Median": "125.0 ms",
+            "P75": "125.0 ms",
+            "P90": "125.0 ms",
+            "P99": "125.0 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 5.0,
+            "Min": 5.0,
+            "Max": 5.0,
+            "Median": 5.0,
+            "P75": 5.0,
+            "P90": 5.0,
+            "P99": 5.0,
+            "N": 1
+          },
+          "OutputTokens": {
+            "Average": 1.0,
+            "Min": 1.0,
+            "Max": 1.0,
+            "Median": 1.0,
+            "P75": 1.0,
+            "P90": 1.0,
+            "P99": 1.0,
+            "N": 1
+          },
+          "OutputTokenThroughput": {
+            "Average": "8.0 token/s",
+            "Min": "8.0 token/s",
+            "Max": "8.0 token/s",
+            "Median": "8.0 token/s",
+            "P75": "8.0 token/s",
+            "P90": "8.0 token/s",
+            "P99": "8.0 token/s",
+            "N": 1
+          }
+        }
+      },
+      "stable": null
+    },
+    "retry_retains_usage": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "60.0 ms",
+          "Total Requests": 1,
+          "Failed Requests": 0,
+          "Success Requests": 1,
+          "Concurrency": 1.0,
+          "Max Concurrency": 1,
+          "Request Throughput": "16.6667 req/s",
+          "Total Input Tokens": 13,
+          "Total Generated Tokens": 4,
+          "Input Token Throughput": "216.6667 token/s",
+          "Output Token Throughput": "66.6667 token/s",
+          "Total Token Throughput": "283.3333 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "60.0 ms",
+            "Min": "60.0 ms",
+            "Max": "60.0 ms",
+            "Median": "60.0 ms",
+            "P75": "60.0 ms",
+            "P90": "60.0 ms",
+            "P99": "60.0 ms",
+            "N": 1
+          },
+          "TTFT": {
+            "Average": "15.0 ms",
+            "Min": "15.0 ms",
+            "Max": "15.0 ms",
+            "Median": "15.0 ms",
+            "P75": "15.0 ms",
+            "P90": "15.0 ms",
+            "P99": "15.0 ms",
+            "N": 1
+          },
+          "TPOT": {
+            "Average": "15.0 ms",
+            "Min": "15.0 ms",
+            "Max": "15.0 ms",
+            "Median": "15.0 ms",
+            "P75": "15.0 ms",
+            "P90": "15.0 ms",
+            "P99": "15.0 ms",
+            "N": 1
+          },
+          "ITL": {
+            "Average": "45.0 ms",
+            "Min": "45.0 ms",
+            "Max": "45.0 ms",
+            "Median": "45.0 ms",
+            "P75": "45.0 ms",
+            "P90": "45.0 ms",
+            "P99": "45.0 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 13.0,
+            "Min": 13.0,
+            "Max": 13.0,
+            "Median": 13.0,
+            "P75": 13.0,
+            "P90": 13.0,
+            "P99": 13.0,
+            "N": 1
+          },
+          "OutputTokens": {
+            "Average": 4.0,
+            "Min": 4.0,
+            "Max": 4.0,
+            "Median": 4.0,
+            "P75": 4.0,
+            "P90": 4.0,
+            "P99": 4.0,
+            "N": 1
+          },
+          "OutputTokenThroughput": {
+            "Average": "66.6667 token/s",
+            "Min": "66.6667 token/s",
+            "Max": "66.6667 token/s",
+            "Median": "66.6667 token/s",
+            "P75": "66.6667 token/s",
+            "P90": "66.6667 token/s",
+            "P99": "66.6667 token/s",
+            "N": 1
+          },
+          "PrefillTokenThroughput": {
+            "Average": "866.6667 token/s",
+            "Min": "866.6667 token/s",
+            "Max": "866.6667 token/s",
+            "Median": "866.6667 token/s",
+            "P75": "866.6667 token/s",
+            "P90": "866.6667 token/s",
+            "P99": "866.6667 token/s",
+            "N": 1
+          }
+        }
+      },
+      "stable": null
+    },
+    "retry_retokenized_prediction": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "60.0 ms",
+          "Total Requests": 1,
+          "Failed Requests": 0,
+          "Success Requests": 1,
+          "Concurrency": 1.0,
+          "Max Concurrency": 1,
+          "Request Throughput": "16.6667 req/s",
+          "Total Input Tokens": 7,
+          "Total Generated Tokens": 7,
+          "Input Token Throughput": "116.6667 token/s",
+          "Output Token Throughput": "116.6667 token/s",
+          "Total Token Throughput": "233.3333 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "60.0 ms",
+            "Min": "60.0 ms",
+            "Max": "60.0 ms",
+            "Median": "60.0 ms",
+            "P75": "60.0 ms",
+            "P90": "60.0 ms",
+            "P99": "60.0 ms",
+            "N": 1
+          },
+          "TTFT": {
+            "Average": "15.0 ms",
+            "Min": "15.0 ms",
+            "Max": "15.0 ms",
+            "Median": "15.0 ms",
+            "P75": "15.0 ms",
+            "P90": "15.0 ms",
+            "P99": "15.0 ms",
+            "N": 1
+          },
+          "TPOT": {
+            "Average": "7.5 ms",
+            "Min": "7.5 ms",
+            "Max": "7.5 ms",
+            "Median": "7.5 ms",
+            "P75": "7.5 ms",
+            "P90": "7.5 ms",
+            "P99": "7.5 ms",
+            "N": 1
+          },
+          "ITL": {
+            "Average": "45.0 ms",
+            "Min": "45.0 ms",
+            "Max": "45.0 ms",
+            "Median": "45.0 ms",
+            "P75": "45.0 ms",
+            "P90": "45.0 ms",
+            "P99": "45.0 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 7.0,
+            "Min": 7.0,
+            "Max": 7.0,
+            "Median": 7.0,
+            "P75": 7.0,
+            "P90": 7.0,
+            "P99": 7.0,
+            "N": 1
+          },
+          "OutputTokens": {
+            "Average": 7.0,
+            "Min": 7.0,
+            "Max": 7.0,
+            "Median": 7.0,
+            "P75": 7.0,
+            "P90": 7.0,
+            "P99": 7.0,
+            "N": 1
+          },
+          "OutputTokenThroughput": {
+            "Average": "116.6667 token/s",
+            "Min": "116.6667 token/s",
+            "Max": "116.6667 token/s",
+            "Median": "116.6667 token/s",
+            "P75": "116.6667 token/s",
+            "P90": "116.6667 token/s",
+            "P99": "116.6667 token/s",
+            "N": 1
+          },
+          "PrefillTokenThroughput": {
+            "Average": "466.6667 token/s",
+            "Min": "466.6667 token/s",
+            "Max": "466.6667 token/s",
+            "Median": "466.6667 token/s",
+            "P75": "466.6667 token/s",
+            "P90": "466.6667 token/s",
+            "P99": "466.6667 token/s",
+            "N": 1
+          }
+        }
+      },
+      "stable": null
+    },
+    "prefixed_sse_groups": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "90.0 ms",
+          "Total Requests": 1,
+          "Failed Requests": 0,
+          "Success Requests": 1,
+          "Concurrency": 1.0,
+          "Max Concurrency": 1,
+          "Request Throughput": "11.1111 req/s",
+          "Total Input Tokens": 7,
+          "Total Generated Tokens": 3,
+          "Input Token Throughput": "77.7778 token/s",
+          "Output Token Throughput": "33.3333 token/s",
+          "Total Token Throughput": "111.1111 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "90.0 ms",
+            "Min": "90.0 ms",
+            "Max": "90.0 ms",
+            "Median": "90.0 ms",
+            "P75": "90.0 ms",
+            "P90": "90.0 ms",
+            "P99": "90.0 ms",
+            "N": 1
+          },
+          "TTFT": {
+            "Average": "40.0 ms",
+            "Min": "40.0 ms",
+            "Max": "40.0 ms",
+            "Median": "40.0 ms",
+            "P75": "40.0 ms",
+            "P90": "40.0 ms",
+            "P99": "40.0 ms",
+            "N": 1
+          },
+          "TPOT": {
+            "Average": "25.0 ms",
+            "Min": "25.0 ms",
+            "Max": "25.0 ms",
+            "Median": "25.0 ms",
+            "P75": "25.0 ms",
+            "P90": "25.0 ms",
+            "P99": "25.0 ms",
+            "N": 1
+          },
+          "ITL": {
+            "Average": "50.0 ms",
+            "Min": "50.0 ms",
+            "Max": "50.0 ms",
+            "Median": "50.0 ms",
+            "P75": "50.0 ms",
+            "P90": "50.0 ms",
+            "P99": "50.0 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 7.0,
+            "Min": 7.0,
+            "Max": 7.0,
+            "Median": 7.0,
+            "P75": 7.0,
+            "P90": 7.0,
+            "P99": 7.0,
+            "N": 1
+          },
+          "OutputTokens": {
+            "Average": 3.0,
+            "Min": 3.0,
+            "Max": 3.0,
+            "Median": 3.0,
+            "P75": 3.0,
+            "P90": 3.0,
+            "P99": 3.0,
+            "N": 1
+          },
+          "OutputTokenThroughput": {
+            "Average": "33.3333 token/s",
+            "Min": "33.3333 token/s",
+            "Max": "33.3333 token/s",
+            "Median": "33.3333 token/s",
+            "P75": "33.3333 token/s",
+            "P90": "33.3333 token/s",
+            "P99": "33.3333 token/s",
+            "N": 1
+          },
+          "PrefillTokenThroughput": {
+            "Average": "175.0 token/s",
+            "Min": "175.0 token/s",
+            "Max": "175.0 token/s",
+            "Median": "175.0 token/s",
+            "P75": "175.0 token/s",
+            "P90": "175.0 token/s",
+            "P99": "175.0 token/s",
+            "N": 1
+          }
+        }
+      },
+      "stable": null
+    },
+    "done_only": {
+      "total": {
+        "common": {
+          "Benchmark Duration": "53.0 ms",
+          "Total Requests": 2,
+          "Failed Requests": 1,
+          "Success Requests": 1,
+          "Concurrency": 1.0,
+          "Max Concurrency": 1,
+          "Request Throughput": "18.8679 req/s",
+          "Total Input Tokens": 7,
+          "Total Generated Tokens": 1,
+          "Input Token Throughput": "132.0755 token/s",
+          "Output Token Throughput": "18.8679 token/s",
+          "Total Token Throughput": "150.9434 token/s"
+        },
+        "request": {
+          "E2EL": {
+            "Average": "53.0 ms",
+            "Min": "53.0 ms",
+            "Max": "53.0 ms",
+            "Median": "53.0 ms",
+            "P75": "53.0 ms",
+            "P90": "53.0 ms",
+            "P99": "53.0 ms",
+            "N": 1
+          },
+          "TTFT": {
+            "Average": "53.0 ms",
+            "Min": "53.0 ms",
+            "Max": "53.0 ms",
+            "Median": "53.0 ms",
+            "P75": "53.0 ms",
+            "P90": "53.0 ms",
+            "P99": "53.0 ms",
+            "N": 1
+          },
+          "InputTokens": {
+            "Average": 7.0,
+            "Min": 7.0,
+            "Max": 7.0,
+            "Median": 7.0,
+            "P75": 7.0,
+            "P90": 7.0,
+            "P99": 7.0,
+            "N": 1
+          },
+          "OutputTokens": {
+            "Average": 1.0,
+            "Min": 1.0,
+            "Max": 1.0,
+            "Median": 1.0,
+            "P75": 1.0,
+            "P90": 1.0,
+            "P99": 1.0,
+            "N": 1
+          },
+          "OutputTokenThroughput": {
+            "Average": "18.8679 token/s",
+            "Min": "18.8679 token/s",
+            "Max": "18.8679 token/s",
+            "Median": "18.8679 token/s",
+            "P75": "18.8679 token/s",
+            "P90": "18.8679 token/s",
+            "P99": "18.8679 token/s",
+            "N": 1
+          },
+          "PrefillTokenThroughput": {
+            "Average": "132.0755 token/s",
+            "Min": "132.0755 token/s",
+            "Max": "132.0755 token/s",
+            "Median": "132.0755 token/s",
+            "P75": "132.0755 token/s",
+            "P90": "132.0755 token/s",
+            "P99": "132.0755 token/s",
+            "N": 1
+          }
+        }
+      },
+      "stable": null
+    }
+  },
+  "native_errors": {
+    "singleton": {
+      "stable": "CALC-DATA-002"
+    },
+    "coalesced_first": {
+      "stable": "CALC-DATA-002"
+    },
+    "one_data_line": {
+      "stable": "CALC-DATA-002"
+    },
+    "zero_latency_mixed": {
+      "stable": "CALC-DATA-002"
+    },
+    "zero_elapsed": {
+      "stable": "CALC-DATA-002"
+    },
+    "all_failed": {
+      "total": "SUMM-MTRC-001",
+      "stable": "SUMM-MTRC-001"
+    },
+    "stream_no_usage": {
+      "stable": "CALC-DATA-002"
+    },
+    "non_stream_no_usage": {
+      "stable": "CALC-DATA-002"
+    },
+    "retry_retains_usage": {
+      "stable": "CALC-DATA-002"
+    },
+    "retry_retokenized_prediction": {
+      "stable": "CALC-DATA-002"
+    },
+    "prefixed_sse_groups": {
+      "stable": "CALC-DATA-002"
+    },
+    "done_only": {
+      "stable": "CALC-DATA-002"
+    }
+  },
+  "request_outputs": {
+    "unequal_streams": {
+      "a": {
+        "success": true,
+        "input_tokens": 53,
+        "output_tokens": 5,
+        "time_points_s": [
+          1.0,
+          1.00948311,
+          1.169122222,
+          1.361111
+        ]
+      },
+      "b": {
+        "success": true,
+        "input_tokens": 7,
+        "output_tokens": 2,
+        "time_points_s": [
+          1.041111,
+          1.068222113,
+          1.207114441
+        ]
+      },
+      "c": {
+        "success": true,
+        "input_tokens": 2,
+        "output_tokens": 1,
+        "time_points_s": [
+          1.2211,
+          1.290334005,
+          1.361310423,
+          1.570011231
+        ]
+      },
+      "d": {
+        "success": true,
+        "input_tokens": 19,
+        "output_tokens": 9,
+        "time_points_s": [
+          1.407777,
+          1.408900456,
+          1.422011591,
+          1.422011591,
+          1.563889341,
+          1.6931123
+        ]
+      },
+      "e": {
+        "success": true,
+        "input_tokens": 9,
+        "output_tokens": 4,
+        "time_points_s": [
+          1.589311,
+          1.640545532,
+          1.672541001,
+          1.8499981
+        ]
+      }
+    },
+    "mixed_failure_retry": {
+      "before": {
+        "success": true,
+        "input_tokens": 2,
+        "output_tokens": 3,
+        "time_points_s": [
+          2.0,
+          2.001,
+          2.055,
+          2.07
+        ]
+      },
+      "terminal-failure": {
+        "success": false,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "time_points_s": [
+          2.25
+        ]
+      },
+      "retried": {
+        "success": true,
+        "input_tokens": 30,
+        "output_tokens": 5,
+        "time_points_s": [
+          2.8,
+          2.82,
+          2.844,
+          2.96
+        ]
+      },
+      "tail": {
+        "success": true,
+        "input_tokens": 4,
+        "output_tokens": 1,
+        "time_points_s": [
+          3.3,
+          3.34,
+          3.377,
+          3.45
+        ]
+      },
+      "last": {
+        "success": true,
+        "input_tokens": 8,
+        "output_tokens": 7,
+        "time_points_s": [
+          3.68,
+          3.78,
+          3.8,
+          3.81
+        ]
+      }
+    },
+    "singleton": {
+      "one": {
+        "success": true,
+        "input_tokens": 7,
+        "output_tokens": 1,
+        "time_points_s": [
+          1.0,
+          1.01,
+          1.054,
+          1.134
+        ]
+      }
+    },
+    "coalesced_first": {
+      "first": {
+        "success": true,
+        "input_tokens": 5,
+        "output_tokens": 3,
+        "time_points_s": [
+          6.0,
+          6.02,
+          6.02
+        ]
+      },
+      "second": {
+        "success": true,
+        "input_tokens": 15,
+        "output_tokens": 4,
+        "time_points_s": [
+          6.5,
+          6.515,
+          6.52,
+          6.62
+        ]
+      }
+    },
+    "non_stream": {
+      "response-0": {
+        "success": true,
+        "input_tokens": 4,
+        "output_tokens": 3,
+        "time_points_s": [
+          10.0,
+          10.025010111
+        ]
+      },
+      "response-1": {
+        "success": true,
+        "input_tokens": 2,
+        "output_tokens": 2,
+        "time_points_s": [
+          10.2,
+          10.277211001
+        ]
+      },
+      "response-2": {
+        "success": true,
+        "input_tokens": 21,
+        "output_tokens": 8,
+        "time_points_s": [
+          10.4,
+          10.495111111
+        ]
+      },
+      "response-3": {
+        "success": true,
+        "input_tokens": 5,
+        "output_tokens": 1,
+        "time_points_s": [
+          10.6,
+          10.615454201
+        ]
+      }
+    },
+    "one_data_line": {
+      "single-line": {
+        "success": true,
+        "input_tokens": 8,
+        "output_tokens": 1,
+        "time_points_s": [
+          2.0,
+          2.050123111
+        ]
+      }
+    },
+    "zero_width": {
+      "first": {
+        "success": true,
+        "input_tokens": 30,
+        "output_tokens": 5,
+        "time_points_s": [
+          2.0,
+          2.02,
+          2.044,
+          2.16
+        ]
+      },
+      "second": {
+        "success": true,
+        "input_tokens": 4,
+        "output_tokens": 3,
+        "time_points_s": [
+          3.0,
+          3.04,
+          3.077,
+          3.15
+        ]
+      }
+    },
+    "zero_width_no_success": {
+      "first": {
+        "success": true,
+        "input_tokens": 30,
+        "output_tokens": 5,
+        "time_points_s": [
+          2.0,
+          2.02,
+          2.044,
+          2.16
+        ]
+      },
+      "terminal-failure": {
+        "success": false,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "time_points_s": [
+          2.2
+        ]
+      },
+      "second": {
+        "success": true,
+        "input_tokens": 4,
+        "output_tokens": 3,
+        "time_points_s": [
+          3.0,
+          3.04,
+          3.077,
+          3.15
+        ]
+      }
+    },
+    "zero_latency_mixed": {
+      "instant": {
+        "success": true,
+        "input_tokens": 8,
+        "output_tokens": 1,
+        "time_points_s": [
+          1.0,
+          1.0
+        ]
+      },
+      "first": {
+        "success": true,
+        "input_tokens": 30,
+        "output_tokens": 5,
+        "time_points_s": [
+          2.0,
+          2.02,
+          2.044,
+          2.16
+        ]
+      }
+    },
+    "zero_elapsed": {
+      "instant": {
+        "success": true,
+        "input_tokens": 8,
+        "output_tokens": 1,
+        "time_points_s": [
+          1.0,
+          1.0
+        ]
+      }
+    },
+    "all_failed": {
+      "down": {
+        "success": false,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "time_points_s": [
+          5.0
+        ]
+      },
+      "unavailable": {
+        "success": false,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "time_points_s": [
+          5.2
+        ]
+      }
+    },
+    "repeated_partial_usage": {
+      "prompt-last": {
+        "success": true,
+        "input_tokens": 7,
+        "output_tokens": 0,
+        "time_points_s": [
+          7.0,
+          7.007,
+          7.025,
+          7.075,
+          7.09,
+          7.099
+        ]
+      },
+      "completion-last": {
+        "success": true,
+        "input_tokens": 0,
+        "output_tokens": 4,
+        "time_points_s": [
+          7.2,
+          7.21,
+          7.23,
+          7.288
+        ]
+      },
+      "other-field-last": {
+        "success": true,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "time_points_s": [
+          7.4,
+          7.445,
+          7.46,
+          7.525
+        ]
+      }
+    },
+    "stream_no_usage": {
+      "missing": {
+        "success": true,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "time_points_s": [
+          2.0,
+          2.01,
+          2.035
+        ]
+      }
+    },
+    "non_stream_no_usage": {
+      "missing": {
+        "success": true,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "time_points_s": [
+          2.0,
+          2.125
+        ]
+      }
+    },
+    "retry_retains_usage": {
+      "retained": {
+        "success": true,
+        "input_tokens": 13,
+        "output_tokens": 4,
+        "time_points_s": [
+          4.18,
+          4.195,
+          4.24
+        ]
+      }
+    },
+    "retry_retokenized_prediction": {
+      "retained": {
+        "success": true,
+        "input_tokens": 7,
+        "output_tokens": 0,
+        "time_points_s": [
+          4.18,
+          4.195,
+          4.24
+        ]
+      }
+    },
+    "prefixed_sse_groups": {
+      "prefixed-data": {
+        "success": true,
+        "input_tokens": 7,
+        "output_tokens": 3,
+        "time_points_s": [
+          3.0,
+          3.04,
+          3.09
+        ]
+      }
+    },
+    "done_only": {
+      "empty": {
+        "success": false,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "time_points_s": [
+          6.0
+        ]
+      },
+      "complete": {
+        "success": true,
+        "input_tokens": 7,
+        "output_tokens": 1,
+        "time_points_s": [
+          6.5,
+          6.553
+        ]
+      }
+    }
+  }
+}

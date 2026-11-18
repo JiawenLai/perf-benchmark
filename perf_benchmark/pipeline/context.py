@@ -49,6 +49,7 @@ class SelectorContext:
 class ExecutorContext:
     cancellation: CancellationToken
     quality_capture: QualityCapture | None = None
+    capture_response_frames: bool = False
 
 
 @dataclass(frozen=True, slots=True)

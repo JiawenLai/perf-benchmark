@@ -1,6 +1,6 @@
 use perf_rusthttp::{
-    Command, Content, DecodeError, DecodedFrame, Decoder, OUTPUT_CONTENT, OUTPUT_REASONING,
-    OUTPUT_REFUSAL, OUTPUT_TOOL,
+    sse::FrameLayout, types::FrameTokenCount, Command, Content, DecodeError, DecodedFrame, Decoder,
+    ResponseFrames, OUTPUT_CONTENT, OUTPUT_REASONING, OUTPUT_REFUSAL, OUTPUT_TOOL,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -12,15 +12,24 @@ pub(crate) fn frame(output_components: i64, delta_chars: i64, completed: bool) -
     }
 }
 pub fn create(cmd: &Command) -> Box<dyn Decoder> {
-    Box::new(Chat {
-        retain: cmd.retain,
-        stream: cmd.stream,
-        ..Default::default()
-    })
+    Box::new(Chat::new(cmd, None))
+}
+pub fn create_with_response_frames(cmd: &Command) -> Box<dyn Decoder> {
+    Box::new(Chat::new(cmd, Some(Box::default())))
+}
+pub fn create_with_response_text(cmd: &Command) -> Box<dyn Decoder> {
+    Box::new(Chat::new(
+        cmd,
+        Some(Box::new(ResponseFrames {
+            prediction: Some((String::new(), String::new())),
+            ..Default::default()
+        })),
+    ))
 }
 #[derive(Default)]
 struct Chat {
     capture: Option<perf_rusthttp::quality::Capture>,
+    response_frames: Option<Box<ResponseFrames>>,
     retain: bool,
     stream: bool,
     done: bool,
@@ -75,6 +84,32 @@ fn output_mask(delta: &Value) -> i64 {
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
+fn append_prediction(
+    prediction: &mut (String, String),
+    value: &Value,
+    streaming: bool,
+) -> Option<()> {
+    let Some(choices) = value.get("choices") else {
+        return Some(());
+    };
+    for choice in choices.as_array()? {
+        let message = choice
+            .get(if streaming { "delta" } else { "message" })?
+            .as_object()?;
+        let field = |key| match message.get(key) {
+            None | Some(Value::Null) => Some(""),
+            Some(value) => value.as_str(),
+        };
+        let reasoning = field("reasoning_content")?;
+        prediction.0.push_str(if reasoning.is_empty() {
+            field("reasoning")?
+        } else {
+            reasoning
+        });
+        prediction.1.push_str(field("content")?);
+    }
+    Some(())
+}
 // EvalScope #1887 / v1.14: HTTP 200 SSE `{"error": ...}` (non-null) or flat
 // `{"object":"error",...}` (older vLLM) is a protocol failure. `error: null`
 // is not. This runs in feed(), so a later `[DONE]` cannot succeed via the
@@ -120,6 +155,14 @@ fn reason(v: &Value) -> String {
     }
 }
 impl Chat {
+    fn new(cmd: &Command, response_frames: Option<Box<ResponseFrames>>) -> Self {
+        Self {
+            retain: cmd.retain,
+            stream: cmd.stream,
+            response_frames,
+            ..Default::default()
+        }
+    }
     fn tools(&mut self, value: &Value, streaming: bool) -> i64 {
         let mut chars = 0;
         if let Some(tools) = value["tool_calls"].as_array() {
@@ -169,20 +212,42 @@ impl Chat {
         }
         chars
     }
-}
-impl Decoder for Chat {
-    fn enable_capture(&mut self, budget: perf_rusthttp::quality::QualityBudget) {
-        self.capture = Some(perf_rusthttp::quality::Capture::new(budget));
-    }
-    fn take_capture(&mut self) -> Option<perf_rusthttp::quality::Capture> {
-        self.capture.take()
-    }
-    fn feed(&mut self, data: &[u8], streaming: bool) -> Result<DecodedFrame, DecodeError> {
+    fn decode(
+        &mut self,
+        data: &[u8],
+        streaming: bool,
+        received_ns: Option<i64>,
+    ) -> Result<DecodedFrame, DecodeError> {
         if streaming && data == b"[DONE]" {
             self.done = true;
             return Ok(frame(0, 0, true));
         }
         let v: Value = serde_json::from_slice(data)?;
+        if let (Some(frames), Some(at)) = (&mut self.response_frames, received_ns) {
+            frames.received_ns.push(at);
+            if let Some(prediction) = &mut frames.prediction {
+                if append_prediction(prediction, &v, streaming).is_none() {
+                    frames.prediction = None;
+                }
+            }
+            if let Some(usage) = v["usage"].as_object().filter(|usage| !usage.is_empty()) {
+                let counts = frames.usage.get_or_insert_with(BTreeMap::new);
+                for key in ["prompt_tokens", "completion_tokens"] {
+                    if let Some(value) = usage.get(key) {
+                        let count = if value.is_null() {
+                            FrameTokenCount::Null
+                        } else if let Some(n) = value.as_i64().filter(|n| *n >= 0) {
+                            FrameTokenCount::Count(n)
+                        } else {
+                            FrameTokenCount::Invalid
+                        };
+                        counts.insert(key, count);
+                    } else {
+                        counts.remove(key);
+                    }
+                }
+            }
+        }
         if !v.is_object() || in_band_error(&v) {
             return Err(DecodeError::Protocol);
         }
@@ -276,6 +341,42 @@ impl Decoder for Chat {
         self.chars += chars;
         self.saw_output |= mask != 0;
         Ok(frame(mask, chars, false))
+    }
+}
+impl Decoder for Chat {
+    fn enable_capture(&mut self, budget: perf_rusthttp::quality::QualityBudget) {
+        self.capture = Some(perf_rusthttp::quality::Capture::new(budget));
+    }
+    fn take_capture(&mut self) -> Option<perf_rusthttp::quality::Capture> {
+        self.capture.take()
+    }
+    fn feed(&mut self, data: &[u8], streaming: bool) -> Result<DecodedFrame, DecodeError> {
+        self.decode(data, streaming, None)
+    }
+    fn tracks_frame_layouts(&self) -> bool {
+        self.response_frames.is_some()
+    }
+    fn feed_received(
+        &mut self,
+        data: &[u8],
+        streaming: bool,
+        received_ns: i64,
+        layout: FrameLayout,
+    ) -> Result<DecodedFrame, DecodeError> {
+        let clock = match layout {
+            FrameLayout::SingleData => Some(received_ns),
+            FrameLayout::CommentFirst | FrameLayout::IdFirst if data != b"[DONE]" => None,
+            _ => {
+                // The whole-group reader rejects a mixed frame or keeps reading
+                // past a prefixed terminator. Its timeline cannot be reconstructed.
+                self.response_frames = None;
+                None
+            }
+        };
+        self.decode(data, streaming, clock)
+    }
+    fn take_response_frames(&mut self) -> Option<Box<ResponseFrames>> {
+        self.response_frames.take()
     }
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>) {
         let error = if status == "succeeded" && !self.done {
