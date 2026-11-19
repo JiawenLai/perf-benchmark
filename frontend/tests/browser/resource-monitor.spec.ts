@@ -95,7 +95,7 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
   });
   await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
   await page.getByText("请求与资源诊断", { exact: true }).click();
-  const gpu = page.getByRole("region", { name: "GPU监控", exact: true });
+  const gpu = page.getByRole("region", { name: "GPU / NPU监控", exact: true });
   await gpu.scrollIntoViewIfNeeded();
   const rows = gpu.locator(".desk-resource-row");
   await expect(rows).toHaveCount(2);
@@ -130,10 +130,13 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
   }
   await gpu.getByRole("link", { name: "展开 ↗" }).click();
   await expect(
-    page.getByRole("heading", { name: "GPU资源趋势" }),
+    page.getByRole("heading", { name: "GPU / NPU资源趋势" }),
   ).toBeVisible();
   await expect(page.locator("iframe")).toHaveCount(0);
-  const nativeGpu = page.getByRole("region", { name: "GPU监控", exact: true });
+  const nativeGpu = page.getByRole("region", {
+    name: "GPU / NPU监控",
+    exact: true,
+  });
   await expect(nativeGpu.locator(".desk-resource-row")).toHaveCount(2);
   await expect(
     nativeGpu.locator(".desk-resource-row").nth(0).locator("strong"),
@@ -149,17 +152,19 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
     .getByRole("link", { name: "推理服务", exact: true })
     .click();
   await expect(
-    page.getByRole("region", { name: "GPU监控", exact: true }),
+    page.getByRole("region", { name: "GPU / NPU监控", exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "推理服务监控", exact: true }),
   ).toContainText("所选时段无样本");
   await page
     .getByRole("navigation", { name: "诊断分类" })
-    .getByRole("link", { name: "GPU", exact: true })
+    .getByRole("link", { name: "GPU / NPU", exact: true })
     .click();
   await expect(
-    page.getByRole("region", { name: "GPU监控", exact: true }).locator("svg"),
+    page
+      .getByRole("region", { name: "GPU / NPU监控", exact: true })
+      .locator("svg"),
   ).toHaveCount(2);
   await page.setViewportSize({ width: 390, height: 844 });
   const navigation = page.getByRole("navigation", { name: "任务页面" });

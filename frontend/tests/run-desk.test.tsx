@@ -442,7 +442,7 @@ describe("benchmark task page navigation", () => {
       expect(
         screen.getByRole("heading", { name: /^请求 Top 5/ }),
       ).toBeInTheDocument();
-      for (const name of ["推理服务监控", "GPU监控", "工具自身监控"])
+      for (const name of ["推理服务监控", "GPU / NPU监控", "工具自身监控"])
         expect(screen.getByRole("region", { name })).toBeInTheDocument();
     },
   );
@@ -713,7 +713,9 @@ describe("benchmark task page navigation", () => {
       route: "/runs/run?panel=scene&trial=trial-2&from=100&to=200",
     });
     fireEvent.click(
-      await screen.findByRole("button", { name: "查看服务与 GPU 监控 →" }),
+      await screen.findByRole("button", {
+        name: "查看服务与 GPU / NPU 监控 →",
+      }),
     );
     await screen.findByRole("region", { name: "推理服务监控" });
     expect(screen.getByLabelText("页面地址").textContent).not.toContain(

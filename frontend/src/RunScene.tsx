@@ -122,7 +122,7 @@ export default function RunScene({
             </div>
             <button
               className="scene-monitor-link"
-              aria-label="查看服务与 GPU 监控 →"
+              aria-label="查看服务与 GPU / NPU 监控 →"
               onClick={() =>
                 onDiagnostic(
                   typeof run?.run_url === "string" ? run.run_url : undefined,

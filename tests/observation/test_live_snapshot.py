@@ -10,7 +10,8 @@ import pytest
 
 pytest.importorskip("opentelemetry.sdk")
 
-from perf_benchmark.app.observe import GPU_FIELDS, _gpu_loop, _gpu_samples
+from perf_benchmark.app.observe import _gpu_loop, _gpu_samples
+from perf_benchmark.integrations.device_metrics import DCGM, DEVICE_GAUGES
 from perf_benchmark.pipeline.contracts import ObservationSettings, ResultUpdate, ResultUpdateCursor, ResultUpdatePage
 from perf_benchmark.pipeline.contracts.results import MetricPoint, RunRecord, TrialResultRecord
 from perf_benchmark.integrations.observation_export import LiveSnapshot, ResultObserver, Telemetry
@@ -75,7 +76,7 @@ async def gpu_feed(monkeypatch):
     await server.start_server()
 
     def add(field="utilization", value=42, *, labels=None, age=1):
-        metric = next(metric for metric, name in GPU_FIELDS.items() if name == field)
+        metric = next(metric for metric, gauge in DCGM.items() if gauge.field == field)
         item = {"metric": metric, "labels": labels if labels is not None else {"instance": "a:9400", "gpu": "0"},
                 "value": value, "stamp": now[0] - age}
         series.append(item)
@@ -102,7 +103,7 @@ async def test_gpu_query_reports_sample_age_and_unreachable_endpoint(gpu_feed):
     assert gpu["state"] == "available"
     assert gpu["devices"][0]["fields"]["memory_mib"]["value"] == 2048
     assert len(feed.requests) == 1
-    assert all(f"timestamp({name}" in feed.requests[0]["query"] for name in GPU_FIELDS)
+    assert all(f"timestamp({name}" in feed.requests[0]["query"] for name in DEVICE_GAUGES)
     feed.now[0] += 20
     assert feed.snapshot.view()["gpu"]["state"] == "stale"
     assert feed.snapshot.gpu["devices"][0]["fields"]["memory_mib"]["availability"] == "available"
@@ -117,6 +118,32 @@ async def test_gpu_identity_keeps_same_number_on_two_hosts_separate(gpu_feed):
     assert [(device["instance"], device["gpu"], device["fields"]["utilization"]["value"])
             for device in gpu["devices"]] == [("a:9400", "0", 11), ("b:9400", "0", 22)]
     assert all(device["uuid"] is None for device in gpu["devices"])
+
+
+async def test_ascend_samples_use_exporter_id_and_native_units_alongside_dcgm(gpu_feed, monkeypatch):
+    from rich.console import Console
+    from perf_benchmark.app import live_tui
+
+    monkeypatch.setattr(live_tui, "time", SimpleNamespace(time=lambda: gpu_feed.now[0]))
+    gpu_feed.add(labels={"instance": "host", "gpu": "0"})
+    for card in ("0", "1"):
+        for metric, value in (("npu_chip_info_utilization", 0), ("npu_chip_info_hbm_used_memory", 3210),
+                              ("npu_chip_info_power", 44.5)):
+            gpu_feed.series.append({"metric": metric, "value": value, "stamp": gpu_feed.now[0],
+                                    "labels": {"instance": "host", "id": card, "vdie_id": "uuid-" + card}})
+    result = await gpu_feed.sample()
+    assert len(result["devices"]) == 3
+    cards = {device["id"]: device for device in result["devices"] if "id" in device}
+    assert set(cards) == {"0", "1"}
+    for card, device in cards.items():
+        assert device["uuid"] == "uuid-" + card
+        assert {name: field["value"] for name, field in device["fields"].items()} == {
+            "ai_core_percent": 0, "hbm_used_mb": 3210, "power_watts": 44.5}
+    console = Console(record=True, width=180)
+    console.print(live_tui.render(gpu_feed.snapshot.view(), show_gpu=True))
+    output = console.export_text()
+    assert "host · NPU 0" in output and "host · NPU 1" in output and "host · GPU 0" in output
+    assert "3210 MB" in output
 
 
 async def test_shared_gpu_query_uses_bound_targets_and_retains_device_identity(gpu_feed):

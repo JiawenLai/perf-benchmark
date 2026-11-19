@@ -224,7 +224,7 @@ describe("Desk diagnostics", () => {
     expect(within(summary).getAllByText("未配置采集")).toHaveLength(3);
     for (const [name, section] of [
       ["推理服务", "service"],
-      ["GPU", "gpu"],
+      ["GPU / NPU", "gpu"],
       ["工具自身", "client"],
     ]) {
       const panel = within(summary).getByRole("region", {
@@ -371,7 +371,7 @@ describe("Desk diagnostics", () => {
     const panels = view.container.querySelector(".desk-monitor-grid")!.children;
     expect(
       [...panels].map((panel) => panel.getAttribute("aria-label")),
-    ).toEqual(["推理服务监控", "GPU监控", "工具自身监控"]);
+    ).toEqual(["推理服务监控", "GPU / NPU监控", "工具自身监控"]);
     expect(screen.getByText("Trial 1 / Session 1 / Turn 1")).toBeTruthy();
     expect(
       screen
@@ -418,7 +418,7 @@ describe("Desk diagnostics", () => {
       ),
     );
     act(() => visibility(true));
-    const panel = await screen.findByRole("region", { name: "GPU监控" });
+    const panel = await screen.findByRole("region", { name: "GPU / NPU监控" });
     await within(panel).findByText("node-a:9400 · GPU 0");
     expect(within(panel).getByText("node-b:9400 · GPU 0")).toBeTruthy();
     expect(within(panel).getByText("0 %")).toBeTruthy();
@@ -442,7 +442,7 @@ describe("Desk diagnostics", () => {
       ),
     );
     act(() => visibility(true));
-    const panel = await screen.findByRole("region", { name: "GPU监控" });
+    const panel = await screen.findByRole("region", { name: "GPU / NPU监控" });
     await within(panel).findByText("所选时段无样本");
     expect(within(panel).getByText("共享设备活动")).toBeTruthy();
   });
@@ -491,7 +491,7 @@ describe("Desk diagnostics", () => {
       ),
     );
     act(() => visibility(true));
-    const panel = await screen.findByRole("region", { name: "GPU监控" });
+    const panel = await screen.findByRole("region", { name: "GPU / NPU监控" });
     await within(panel).findByText("样本时间不在所选时段");
     expect(within(panel).getByText("共享设备活动")).toBeTruthy();
     expect(

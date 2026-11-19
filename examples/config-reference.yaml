@@ -86,7 +86,10 @@ observation:                           # 可选对象；即使 enabled=false，�
         engine: mock                    # 默认 ""；可选引擎标签，例如 vllm/sglang。
         model: mock-model               # 默认 ""；可选模型标签，不代替 executor.model。
         version: ""                     # 默认 ""；可选配置/部署版本标签。
-    gpu: []                            # GPU/DCGM Prometheus 目标；字段和校验与 engines 相同。
+    gpu: []                            # DCGM 或 Ascend NPU Exporter 的 Prometheus 目标；字段同 engines。
+    # gpu:
+    #   - address: ascend-node:8082
+    #     service_name: npu-exporter
     shared_gpu: []                     # 共享采集目标 ID 列表；与非空 gpu 互斥；不是 URL/设备编号。
     # 每个 ID 匹配 [A-Za-z0-9][A-Za-z0-9_.-]{0,63}，不能重复；采集端预先注册这些目标。
     profiles: []                       # pprof 目标；字段相同，但 metrics_path 必须保持 /metrics。

@@ -9,6 +9,7 @@ from aiohttp import ClientError, web
 import orjson
 
 from perf_benchmark.integrations.diagnostic_queries import MetricQuery, read_range_samples, shared_gpu_matchers
+from perf_benchmark.integrations.device_metrics import DEVICE_GAUGES, device_identity
 from .observation import BACKENDS, CLIENT, context, shared_gpu_rows, shared_gpu_window
 from .projections import DIAGNOSTIC_RETENTION_SECONDS, choice, time_range, unix_ms
 from .service import SERVICE
@@ -25,17 +26,14 @@ METRICS = {
     "vllm:num_requests_waiting": ("vLLM 等待请求", "requests"),
     "sglang:num_running_reqs": ("SGLang 运行请求", "requests"),
     "sglang:num_queue_reqs": ("SGLang 等待请求", "requests"),
-    "DCGM_FI_DEV_GPU_UTIL": ("GPU 利用率", "%"),
-    "DCGM_FI_DEV_FB_USED": ("GPU 显存使用", "MiB"),
-    "DCGM_FI_DEV_POWER_USAGE": ("GPU 功耗", "W"),
+    **{name: (gauge.title, gauge.unit) for name, gauge in DEVICE_GAUGES.items()},
 }
 GROUPS = (
     ("client", "工具自身", 10, tuple(METRICS)[:6]),
     ("service", "推理服务", 6, tuple(METRICS)[6:10]),
-    ("gpu", "GPU", 4, tuple(METRICS)[10:]),
+    ("gpu", "GPU / NPU", 4, tuple(DEVICE_GAUGES)),
 )
-LABELS = ("process", "instance", "model_name", "engine", "UUID", "gpu", "gpu_target_id")
-MIG_LABELS = ("GPU_I_ID", "GPU_CI_ID", "GPU_I_PROFILE")
+LABELS = ("process", "instance", "model_name", "engine", "UUID", "gpu", "gpu_target_id", "id", "vdie_id")
 
 
 def _queries(kind, names, selectors):
@@ -57,21 +55,17 @@ def _gpu_issues(samples):
     """Validate device scope per evaluation tick before any display truncation."""
     issues, devices = {}, {}
     for index, row in enumerate(samples):
-        labels = row["labels"]
-        invalid = ("unsupported_scope" if any(labels.get(key) for key in MIG_LABELS) else
-                   "invalid_identity" if not labels.get("instance", "").strip() or not labels.get("gpu", "").strip() else None)
+        key, uuid, invalid = device_identity(row["metric"], row["labels"])
         for point in row["points"]:
             tick = point["evaluated_at_ms"]
             if invalid:
                 issues[index, tick] = invalid
             elif point["reason"] not in {"missing", "outside_window", "invalid_identity"}:
-                target_id = labels.get("gpu_target_id") if labels.get("job") == "gpu-shared" else None
-                key = (target_id, labels["instance"], labels["gpu"], tick)
-                device = devices.setdefault(key, {"uuids": set(), "metrics": {}})
-                if labels.get("UUID"):
-                    device["uuids"].add(labels["UUID"])
+                device = devices.setdefault((key, tick), {"uuids": set(), "metrics": {}})
+                if uuid:
+                    device["uuids"].add(uuid)
                 device["metrics"].setdefault(row["metric"], []).append((index, point["reason"]))
-    for (_, _, _, tick), device in devices.items():
+    for (_, tick), device in devices.items():
         for candidates in device["metrics"].values():
             reason = ("invalid_identity" if len(device["uuids"]) > 1 else
                       "duplicate_series" if len(candidates) > 1 and
@@ -123,9 +117,12 @@ def _series(samples, kind, names, limit, grid=None):
 
 
 async def monitor(request):
-    if set(request.query) - {"trial", "from", "to", "group"}:
-        raise ValueError("monitor accepts only trial/from/to/group")
+    if set(request.query) - {"trial", "from", "to", "group", "device"}:
+        raise ValueError("monitor accepts only trial/from/to/group/device")
     selected_group = request.query.get("group")
+    selected_device = request.query.get("device")
+    if selected_device and selected_group != "gpu":
+        raise ValueError("device requires group=gpu")
     groups = GROUPS if selected_group is None else tuple(spec for spec in GROUPS if spec[0] == selected_group)
     if not groups:
         raise ValueError("monitor group must be client, service, or gpu")
@@ -173,6 +170,19 @@ async def monitor(request):
                     queries, start_ms=group_first, end_ms=group_end, step_ms=step)
             if shared:
                 samples = shared_gpu_rows(samples, shared_gpu, lower, upper)
+            if kind == "gpu":
+                devices = {}
+                selected = []
+                for row in samples:
+                    identity, _, issue = device_identity(row["metric"], row["labels"])
+                    key = orjson.dumps(tuple(identity)).decode()
+                    if not issue:
+                        devices[key] = identity.label
+                    if key == selected_device:
+                        selected.append(row)
+                base["devices"] = [{"key": key, "label": label} for key, label in sorted(devices.items())]
+                if selected_device:
+                    samples = selected
             rows, truncated = _series(samples, kind, names, limit, range(group_first, group_end + 1, step))
             state = ("available" if any(row["state"] == "fresh" for row in rows) else
                      "stale" if any(row["state"] == "stale" for row in rows) else

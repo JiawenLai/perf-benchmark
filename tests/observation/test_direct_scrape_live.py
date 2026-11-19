@@ -4,6 +4,7 @@ PERF_BENCHMARK_DIRECT_SCRAPE_EVIDENCE=/tmp/direct-scrape.json \
     uv run --extra observation pytest tests/observation/test_direct_scrape_live.py
 
 The fixture uses host.docker.internal mapped via Docker's host-gateway.
+Override PERF_BENCHMARK_EXPORTER_HOST when the container uses another host address.
 This exercises the shipped scrape config with private targets and mock servers.
 """
 
@@ -130,7 +131,13 @@ def fixture(state):
         )
 
     async def gpu(request):
-        return web.Response(content_type="text/plain", text='DCGM_FI_DEV_GPU_UTIL{gpu="0",UUID="mock-gpu-1"} 7\n')
+        lines = ['DCGM_FI_DEV_GPU_UTIL{gpu="0",UUID="mock-gpu-1"} 7']
+        for card in range(2):
+            labels = f'{{id="{card}",vdie_id="fixture-{card}",model_name="fixture"}}'
+            lines.extend((f'npu_chip_info_utilization{labels} {card * 42}',
+                          f'npu_chip_info_hbm_used_memory{labels} {4096 + card}',
+                          f'npu_chip_info_power{labels} {90.5 + card}'))
+        return web.Response(content_type="text/plain", text="\n".join(lines) + "\n")
 
     app = web.Application()
     app.router.add_post("/v1/chat/completions", complete)
@@ -144,7 +151,7 @@ async def test_direct_scrape_real_short_run_and_outage(tmp_path, private_sealing
     evidence_path = Path(EVIDENCE_PATH)
     assert not evidence_path.exists(), "use a fresh evidence output"
     evidence_path.parent.mkdir(parents=True, exist_ok=True)
-    exporter_host = "host.docker.internal"
+    exporter_host = os.environ.get("PERF_BENCHMARK_EXPORTER_HOST", "host.docker.internal")
     name = f"perf-direct-acceptance-{uuid4().hex[:10]}"
     prom, publisher, volume = name + "-prom", name + "-publisher", name + "-targets"
     targets = tmp_path / "targets"
@@ -254,6 +261,28 @@ async def test_direct_scrape_real_short_run_and_outage(tmp_path, private_sealing
                         response = await workbench.get(route + suffix)
                         assert response.status == 200, await response.text()
                         evidence[f"{label}_workbench_{window}"] = await response.json()
+                    if label == "stable":
+                        gpu = next(g for g in evidence["stable_workbench_default"]["items"] if g["group"] == "gpu")
+                        devices = {d["label"]: d["key"] for d in gpu["devices"]}
+                        dashboard = json.loads((CONFIG.parent / "overview.json").read_text())
+                        panels = [p for row in dashboard["panels"] for p in [row, *row.get("panels", [])]]
+                        for card in range(2):
+                            instance = f"{exporter_host}:{server.port}"
+                            device = devices[f"{instance} · NPU {card}"]
+                            response = await workbench.get(route, params={"group": "gpu", "device": device})
+                            group, = (await response.json())["items"]
+                            expected = {"npu_chip_info_utilization": (card * 42, "%"),
+                                        "npu_chip_info_hbm_used_memory": (4096 + card, "MB"),
+                                        "npu_chip_info_power": (90.5 + card, "W")}
+                            assert {s["metric"]: (s["value"], s["unit"]) for s in group["series"]} == expected
+                            for series in group["series"]:
+                                target, = [t for p in panels for t in p.get("targets", [])
+                                           if t.get("expr", "").startswith(series["metric"] + "{")]
+                                expr = target["expr"].replace("$run", run.id).replace("${npu_instance}", ".*")
+                                expr = expr.replace("${npu_id}", str(card))
+                                sample, = await query(expr, time=series["points"][-1]["evaluated_at_ms"] / 1000)
+                                assert sample["metric"]["vdie_id"] == f"fixture-{card}"
+                                assert float(sample["value"][1]) == series["value"]
                 return run, selector
 
             # A short Run may finish between scrapes. Capture the actual window without a coverage assertion.

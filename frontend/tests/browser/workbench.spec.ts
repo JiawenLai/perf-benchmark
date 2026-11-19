@@ -486,7 +486,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   const runRecord = (await runResponse.json()).items[0];
   const diagnosticExpired = runRecord.trend_status === "超出 7 天诊断保留期";
   await scene
-    .getByRole("button", { name: "查看服务与 GPU 监控 →", exact: true })
+    .getByRole("button", { name: "查看服务与 GPU / NPU 监控 →", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "监控与排查", exact: true }),

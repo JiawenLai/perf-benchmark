@@ -31,7 +31,7 @@ direct 只启动 Prometheus，只发布 9090，无需 Grafana 密码。Grafana�
 
 ### 常驻共享 GPU 目标
 
-多个 Run 使用同一个 DCGM exporter 时，可在 direct 的目标目录中放一份部署侧配置，例如 `deploy/observation/targets/lab.shared-gpu.json`。
+多个 Run 使用同一个 DCGM 或 Ascend NPU Exporter 时，可在 direct 的目标目录中放一份部署侧配置，例如 `deploy/observation/targets/lab.shared-gpu.json`。
 
 ```json
 [
@@ -127,12 +127,16 @@ targets:
   gpu:
     - address: gpu.internal:9400
       service_name: dcgm
+    - address: ascend.internal:8082
+      service_name: npu-exporter
   profiles:
     - address: application.internal:6060
       service_name: application
 ```
 
 配置拒绝 URL 凭据、查询参数及未知字段。TLS/认证属于 Alloy 的标准 scrape 配置与 secret 文件，不把凭据放在 Run YAML 目标里、labels 或 SQLite。地址和模型标签仍会作为诊断元数据保存。
+
+昇腾节点需已运行 NPU Exporter，且采集端能访问其指标端点。工作台在「GPU / NPU」详情中选卡，Grafana 的「Ascend NPU」行可按来源与 NPU 编号筛选。指标与设备标签见[昇腾设备观测](../../docs/observation.md#ascend-npu-exporter)。
 
 Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU 或推理引擎自动产生 Profile。SDK push 到 9999 是独立可选入口，SDK 自己管理 service 标签；远端 SDK 推送需基础设施提供可达的安全入口。只有 full 才让 Alloy 监听 9999，并向宿主机发布该端口。minimal 不发布 9999，也不启动 Pyroscope。
 

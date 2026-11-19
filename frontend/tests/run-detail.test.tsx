@@ -150,8 +150,10 @@ describe("diagnostic workflow", () => {
     );
     const initial = new URL(view.container.querySelector("iframe")!.src);
     const categories = screen.getByRole("navigation", { name: "诊断分类" });
-    fireEvent.click(within(categories).getByRole("link", { name: "GPU" }));
-    expect(direction).toHaveTextContent("GPU资源趋势");
+    fireEvent.click(
+      within(categories).getByRole("link", { name: "GPU / NPU" }),
+    );
+    expect(direction).toHaveTextContent("GPU / NPU资源趋势");
     expect(view.container.querySelector("iframe")).toBeNull();
     fireEvent.click(screen.getByText("高级诊断：完整 Grafana 看板"));
     await waitFor(() =>
@@ -176,7 +178,7 @@ describe("diagnostic workflow", () => {
       within(categories)
         .getAllByRole("link")
         .map((link) => link.textContent),
-    ).toEqual(["推理服务", "GPU", "工具自身", "日志", "CPU 分析"]);
+    ).toEqual(["推理服务", "GPU / NPU", "工具自身", "日志", "CPU 分析"]);
     fireEvent.click(within(categories).getByRole("link", { name: "日志" }));
     expect(
       new URL(view.container.querySelector("iframe")!.src).searchParams.get(

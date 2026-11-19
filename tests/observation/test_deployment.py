@@ -286,6 +286,19 @@ def test_gpu_memory_dashboard_keeps_native_mib_values_with_iec_display():
     assert re.fullmatch(r"DCGM_FI_DEV_FB_USED\{(?:[^{}]|\$\{[^{}]+\})*\}", memory["targets"][0]["expr"])
 
 
+def test_ascend_dashboard_queries_raw_per_card_gauges_in_run_scope():
+    dashboard = json.loads((DEPLOY / "observation/overview.json").read_text())
+    panels = [panel for top in dashboard["panels"] for panel in [top, *top.get("panels", [])]]
+    for metric, unit in (("npu_chip_info_utilization", "percent"), ("npu_chip_info_hbm_used_memory", "decmbytes"),
+                         ("npu_chip_info_power", "watt")):
+        panel, = [p for p in panels if any(t.get("expr", "").startswith(metric + "{") for t in p.get("targets", []))]
+        target, = panel["targets"]
+        assert panel["fieldConfig"]["defaults"]["unit"] == unit
+        assert all(s in target["expr"] for s in ('job="gpu"', 'benchmark_run_id="$run"', 'observer_replay="0"',
+                                                 'id!=""', 'instance!=""', '${npu_instance}', '${npu_id}'))
+        assert "{{id}}" in target["legendFormat"] and "{{instance}}" in target["legendFormat"]
+
+
 def test_final_result_status_and_bucket_details_have_separate_query_scopes():
     dashboard = json.loads((DEPLOY / "observation/overview.json").read_text())
     panels = {panel["id"]: panel for top in dashboard["panels"] for panel in [top, *top.get("panels", [])]}

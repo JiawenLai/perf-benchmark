@@ -130,7 +130,7 @@ def test_formal_statistics_tables_show_every_queried_statistic_by_default():
 def test_multi_instance_and_gpu_selection_survives_dashboard_data_links():
     dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
     variables = {item["name"]: item for item in dashboard["templating"]["list"]}
-    for name in ("instance", "gpu_instance", "gpu"):
+    for name in ("instance", "gpu_instance", "gpu", "npu_instance", "npu_id"):
         assert variables[name]["multi"] and variables[name]["includeAll"]
 
     def urls(value):
@@ -147,6 +147,7 @@ def test_multi_instance_and_gpu_selection_survives_dashboard_data_links():
     links = [url for url in urls(dashboard) if "${gpu:queryparam}" in url]
     assert links
     assert all("${gpu_instance:queryparam}" in url for url in links)
+    assert all("${npu_instance:queryparam}" in url and "${npu_id:queryparam}" in url for url in links)
 
 
 def test_prometheus_variables_use_datasource_escaping_and_field_filters_use_regex():

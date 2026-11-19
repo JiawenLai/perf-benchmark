@@ -19,12 +19,11 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, T
 
 from perf_benchmark.core.observation import ObservationSettings
 from perf_benchmark.integrations.diagnostic_queries import MetricQuery, read_instant_samples, shared_gpu_matchers
+from perf_benchmark.integrations.device_metrics import ASCEND, DCGM, DEVICE_GAUGES, device_identity
 from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
 
 
-GPU_FIELDS = {"DCGM_FI_DEV_GPU_UTIL": "utilization", "DCGM_FI_DEV_FB_USED": "memory_mib",
-              "DCGM_FI_DEV_POWER_USAGE": "power_watts"}
 PROCESS_METRICS = ("cpu_percent", "rss_bytes")
 
 
@@ -49,48 +48,41 @@ async def _gpu_samples(snapshot, run_id: str, base_url: str, client, *, shared_g
     try:
         matchers = (shared_gpu_matchers(shared_gpu) if shared_gpu else
                     f'benchmark_run_id={orjson.dumps(run_id).decode()},observer_replay="0",job="gpu"')
-        queries = tuple(MetricQuery(metric, f"{metric}{{{matchers}}}") for metric in GPU_FIELDS)
+        queries = tuple(MetricQuery(metric, f"{metric}{{{matchers}}}") for metric in DEVICE_GAUGES)
         rows = await read_instant_samples(client, base_url, queries, at_ms=int(time() * 1000))
         devices, instances = {}, {}
         reasons = gpu["reasons"]
         for row in rows:
             labels = row["labels"]
-            target_id = labels.get("gpu_target_id", "") if shared_gpu else ""
-            reason = None
-            if any(labels.get(name) for name in ("GPU_I_ID", "GPU_CI_ID", "GPU_I_PROFILE")):
-                reason = "unsupported_scope"
-            elif any(not isinstance(labels.get(name), str) or not labels[name].strip()
-                     for name in ("instance", "gpu")):
-                reason = "invalid_identity"
-            elif shared_gpu and (target_id not in shared_gpu or labels.get("job") != "gpu-shared"):
+            identity, uuid, reason = device_identity(row["metric"], labels)
+            if shared_gpu and identity.target not in shared_gpu:
                 reason = "invalid_identity"
             if reason:
                 reasons[reason] = reasons.get(reason, 0) + 1
                 continue
-            identity = target_id, labels["instance"], labels["gpu"]
             if shared_gpu:
-                instances.setdefault(target_id, set()).add(labels["instance"])
-            device = devices.setdefault(identity, {
-                "uuids": set(), "candidates": {name: [] for name in GPU_FIELDS.values()},
-            })
-            if labels.get("UUID"):
-                device["uuids"].add(labels["UUID"])
-            device["candidates"][GPU_FIELDS[row["metric"]]].append(row["points"][0])
+                instances.setdefault(identity.target, set()).add(identity.instance)
+            device = devices.setdefault(identity, {"uuids": set(), "candidates": {}})
+            if uuid:
+                device["uuids"].add(uuid)
+            field = DEVICE_GAUGES[row["metric"]].field
+            device["candidates"].setdefault(field, []).append(row["points"][0])
         output = []
-        for target_id, instance, index in sorted(devices):
-            device = devices[target_id, instance, index]
-            conflicting = len(device["uuids"]) > 1 or (shared_gpu and len(instances[target_id]) > 1)
+        for identity, device in sorted(devices.items()):
+            conflicting = len(device["uuids"]) > 1 or (shared_gpu and len(instances[identity.target]) > 1)
             fields = {}
-            for name, points in device["candidates"].items():
+            gauges = ASCEND if identity.id_label == "id" else DCGM
+            for gauge in gauges.values():
+                points = device["candidates"].get(gauge.field, [])
                 reason = ("invalid_identity" if conflicting else
                           "unmatched_sample" if len(points) > 1 and all(point["reason"] == "unmatched_sample" for point in points) else
                           "duplicate_series" if len(points) > 1 else None)
-                fields[name] = _gpu_field(reason=reason) if reason else _gpu_field(point=points[0]) if points else _gpu_field()
-            view = {"instance": instance, "gpu": index,
+                fields[gauge.field] = _gpu_field(reason=reason) if reason else _gpu_field(point=points[0]) if points else _gpu_field()
+            view = {"instance": identity.instance, identity.id_label: identity.number,
                     "uuid": next(iter(device["uuids"])) if len(device["uuids"]) == 1 else None,
                     "fields": fields}
             if shared_gpu:
-                view["gpu_target_id"] = target_id
+                view["gpu_target_id"] = identity.target
             output.append(view)
         states = [field["availability"] for device in output for field in device["fields"].values()]
         state = "available" if "available" in states else "stale" if "stale" in states else "unavailable"

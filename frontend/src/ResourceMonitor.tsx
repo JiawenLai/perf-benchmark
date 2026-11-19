@@ -33,6 +33,7 @@ type MonitorSeries = {
     evaluated_at_ms: number;
   } | null;
 };
+type MonitorDevice = { key: string; label: string };
 export type MonitorDocument = {
   selected_from_ms?: number;
   selected_to_ms?: number;
@@ -52,6 +53,7 @@ export type MonitorDocument = {
     };
     state: string;
     series: MonitorSeries[];
+    devices?: MonitorDevice[];
     truncated?: boolean;
   }[];
 };
@@ -104,6 +106,9 @@ function sourceLabel(row: MonitorSeries) {
         ? `目标 ${row.identity.gpu_target_id}`
         : null,
       row.labels.instance,
+      row.labels.id != null && row.metric.startsWith("npu_chip_info_")
+        ? `NPU ${row.labels.id}`
+        : null,
       row.labels.gpu != null ? `GPU ${row.labels.gpu}` : null,
       row.labels.process,
       row.labels.model_name,
@@ -114,6 +119,8 @@ function sourceLabel(row: MonitorSeries) {
             ![
               "instance",
               "gpu",
+              "id",
+              "vdie_id",
               "gpu_target_id",
               "process",
               "model_name",
@@ -240,8 +247,7 @@ function ResourceDetails({
                   {row.identity.job === "gpu-shared"
                     ? row.points.length
                     : evaluationCount}
-                  ，不是原始采样覆盖率；时效门槛{" "}
-                  {row.max_age_ms / 1000} 秒
+                  ，不是原始采样覆盖率；时效门槛 {row.max_age_ms / 1000} 秒
                 </dd>
               </div>
             ))}
@@ -266,11 +272,13 @@ export default function ResourceMonitor({
   group?: "service" | "gpu" | "client";
 }) {
   const visible = enabled;
+  const [device, setDevice] = useState<MonitorDevice>();
   const monitorPath = path(id, "monitor", {
     trial: params.get("trial") || undefined,
     from: params.get("from") || undefined,
     to: params.get("to") || undefined,
     group,
+    device: group === "gpu" ? device?.key : undefined,
   });
   const monitor = useRead(monitorPath, enabled);
   const monitorData = monitor.data as MonitorDocument | undefined;
@@ -280,7 +288,7 @@ export default function ResourceMonitor({
   const chartWindow = compact ? monitorData : (actualWindow ?? monitorData);
   const monitorGroups = [
     { key: "service", name: "推理服务" },
-    { key: "gpu", name: "GPU" },
+    { key: "gpu", name: "GPU / NPU" },
     { key: "client", name: "工具自身" },
   ];
   const selectedGroups = group
@@ -390,6 +398,7 @@ export default function ResourceMonitor({
             ? undefined
             : monitorData?.items?.find((item) => item.group === key);
           const series = group?.series ?? [];
+          const devices = group?.devices ?? [];
           const coreMetrics = new Set(
             [...new Set(series.map((row) => row.metric))].slice(
               0,
@@ -398,7 +407,9 @@ export default function ResourceMonitor({
           );
           const preview = compact
             ? series.slice(0, key === "client" ? 4 : 2)
-            : series.filter((row) => coreMetrics.has(row.metric));
+            : key === "gpu" && device
+              ? series
+              : series.filter((row) => coreMetrics.has(row.metric));
           const additional = series.filter((row) => !preview.includes(row));
           const empty = monitor.error
             ? "资源查询失败"
@@ -419,7 +430,7 @@ export default function ResourceMonitor({
                 <h2>
                   {name}
                   {key === "gpu" && group?.scope === "shared_device" && (
-                    <small title="多个 Run 可读取同一 GPU 的设备活动">
+                    <small title="多个 Run 可读取同一设备的活动">
                       共享设备活动
                     </small>
                   )}
@@ -427,6 +438,34 @@ export default function ResourceMonitor({
                 {compact && <Link to={link(key)}>展开 ↗</Link>}
               </header>
               <div className="desk-resource-body">
+                {!compact &&
+                  key === "gpu" &&
+                  (device || devices.length > 0) && (
+                    <label>
+                      设备{" "}
+                      <select
+                        value={device?.key ?? ""}
+                        onChange={(event) =>
+                          setDevice(
+                            devices.find(
+                              (item) => item.key === event.target.value,
+                            ),
+                          )
+                        }
+                      >
+                        <option value="">全部设备</option>
+                        {device &&
+                          !devices.some((item) => item.key === device.key) && (
+                            <option value={device.key}>{device.label}</option>
+                          )}
+                        {devices.map((item) => (
+                          <option key={item.key} value={item.key}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                 {monitor.error && index === 0 ? (
                   <>
                     <ErrorMessage error={monitor.error} />
@@ -465,7 +504,7 @@ export default function ResourceMonitor({
                     {key === "client"
                       ? "CLIENT"
                       : key === "gpu"
-                        ? "GPU"
+                        ? "GPU / NPU"
                         : "SERVICE"}
                   </span>
                 </footer>

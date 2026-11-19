@@ -29,7 +29,7 @@ import "../task-detail.css";
 
 const SECTIONS = [
   ["service", "推理服务"],
-  ["gpu", "GPU"],
+  ["gpu", "GPU / NPU"],
   ["client", "工具自身"],
   ["logs", "日志"],
   ["profiling", "CPU 分析"],
@@ -311,7 +311,7 @@ export default function RunDetail({
                   </a>
                 )}
               </section>
-              <ResourceMonitor id={id} params={params} group={nativeGroup} />
+              <ResourceMonitor key={id + nativeGroup} id={id} params={params} group={nativeGroup} />
               {expired ? (
                 <p className="muted">
                   已超出七天诊断保留期，正式汇总仍可查看。

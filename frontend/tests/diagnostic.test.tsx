@@ -341,6 +341,57 @@ function openRange() {
 }
 
 describe("desk diagnostics and detail routes", () => {
+  it("requests the selected NPU and shows all three native gauges", async () => {
+    const labels = { instance: "ascend-node:8082", id: "1", vdie_id: "uuid-1" };
+    const gauges = [
+      ["npu_chip_info_utilization", "AI Core 利用率", "%"],
+      ["npu_chip_info_hbm_used_memory", "HBM 已用容量", "MB"],
+      ["npu_chip_info_power", "NPU 功耗", "W"],
+    ];
+    const monitor = {
+      ...nativeMonitor,
+      items: [
+        {
+          group: "gpu",
+          state: "available",
+          devices: [{ key: "card-1", label: "ascend-node:8082 · NPU 1" }],
+          series: gauges.map(([metric, name, unit]) => ({
+            ...nativeMonitor.items[0].series[0],
+            metric,
+            name,
+            unit,
+            series_id: metric,
+            labels,
+            identity: labels,
+          })),
+        },
+      ],
+    };
+    const view = app(
+      "/runs/run/diagnostics?section=gpu",
+      false,
+      false,
+      undefined,
+      null,
+      monitor,
+    );
+    fireEvent.change(await screen.findByRole("combobox", { name: "设备" }), {
+      target: { value: "card-1" },
+    });
+    expect(await screen.findByText("0 W")).toBeTruthy();
+    expect(screen.getByText("0 MB")).toBeTruthy();
+    expect(screen.getByText("0 %")).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /AI Core 利用率 · ascend-node:8082 · NPU 1/,
+      }),
+    ).toBeTruthy();
+    expect(
+      view.fetch.mock.calls.some(
+        ([url]) => url.searchParams.get("device") === "card-1",
+      ),
+    ).toBe(true);
+  });
   it("requests only the selected resource group and preserves sources and the actual range", async () => {
     const view = app(
       "/runs/run/diagnostics?trial=trial&from=0&to=900000",
@@ -365,7 +416,7 @@ describe("desk diagnostics and detail routes", () => {
     fireEvent.click(
       within(screen.getByRole("navigation", { name: "诊断分类" })).getByRole(
         "link",
-        { name: "GPU" },
+        { name: "GPU / NPU" },
       ),
     );
     expect(
@@ -376,9 +427,9 @@ describe("desk diagnostics and detail routes", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("img", { name: /service核心指标/ })).toBeNull();
     expect(
-      within(screen.getByRole("region", { name: "GPU监控" })).getAllByText(
-        "0 %",
-      ),
+      within(
+        screen.getByRole("region", { name: "GPU / NPU监控" }),
+      ).getAllByText("0 %"),
     ).toHaveLength(2);
     expect(
       view.fetch.mock.calls.some(([url]) =>
@@ -510,7 +561,7 @@ describe("desk diagnostics and detail routes", () => {
       await act(() => vi.advanceTimersByTimeAsync(5010));
       expect(screen.getByText("已完成", { exact: true })).toBeTruthy();
       expect(gpuReads()).toBe(1);
-      fireEvent.click(within(nav).getByRole("link", { name: "GPU" }));
+      fireEvent.click(within(nav).getByRole("link", { name: "GPU / NPU" }));
       await act(() => vi.advanceTimersByTimeAsync(10));
       expect(gpuReads()).toBe(2);
       expect(screen.queryByRole("img", { name: /gpu核心指标/ })).toBeNull();

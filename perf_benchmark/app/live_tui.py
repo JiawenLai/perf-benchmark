@@ -111,7 +111,7 @@ def _resource_cell(batch, process, metric):
     return f"{reason} · {coverage}"
 
 
-def _gpu_cell(field, now):
+def _gpu_cell(field, now, unit=""):
     stamp = field["sample_at_ms"]
     availability = field["availability"]
     if stamp is not None and availability in {"available", "stale"}:
@@ -121,13 +121,13 @@ def _gpu_cell(field, now):
         if age > 15:
             return "stale", f"过期 {age:.0f}s"
         if availability == "available":
-            return availability, f"{field['value']:g} · {age:.0f}s 前"
+            return availability, f"{field['value']:g}{unit} · {age:.0f}s 前"
     return availability, REASONS.get(field["reason"], field["reason"]) or "不可用"
 
 
 def render(snapshot, *, show_gpu, show_details=False, observer_connected=True):
     if not snapshot:
-        return Panel("等待 Observer 提交首批数据…\nq 关闭界面，g 切换 GPU 面板；Ctrl+C 取消 Run",
+        return Panel("等待 Observer 提交首批数据…\nq 关闭界面，g 切换设备面板；Ctrl+C 取消 Run",
                      title="perf-benchmark · 运行中")
     run = snapshot.get("run_id") or "等待 Run"
     head = Table.grid(expand=True)
@@ -181,17 +181,24 @@ def render(snapshot, *, show_gpu, show_details=False, observer_connected=True):
         sections.append(final)
     if show_gpu and snapshot["gpu"]["state"] != "not_configured":
         gpu = snapshot["gpu"]
-        title = "GPU · 共享设备实时活动" if gpu.get("scope") == "shared_device" else "GPU"
+        title = "GPU / NPU" if any("id" in device for device in gpu["devices"]) else "GPU"
+        if gpu.get("scope") == "shared_device":
+            title += " · 共享设备实时活动"
         table = Table(expand=True)
-        for name in ("来源与设备", "利用率 %", "显存 MiB", "功率 W"):
+        for name in ("来源与设备", "GPU / AI Core 利用率 %", "已用显存 / HBM", "功率 W"):
             table.add_column(name)
         now = time.time()
         states = set()
         for device in gpu["devices"]:
-            source = f"{device['instance']} · GPU {device['gpu']}"
+            npu = "id" in device
+            card = f"NPU {device['id']}" if npu else f"GPU {device['gpu']}"
+            source = f"{device['instance']} · {card}"
             if target_id := device.get("gpu_target_id"):
                 source = f"{target_id} · {source}"
-            cells = [_gpu_cell(device["fields"][key], now) for key in ("utilization", "memory_mib", "power_watts")]
+            fields = device["fields"]
+            cells = [_gpu_cell(fields["ai_core_percent" if npu else "utilization"], now),
+                     _gpu_cell(fields["hbm_used_mb" if npu else "memory_mib"], now, " MB" if npu else " MiB"),
+                     _gpu_cell(fields["power_watts"], now)]
             states.update(state for state, _ in cells)
             table.add_row(source, *(text for _, text in cells))
         state = gpu["state"]
@@ -211,7 +218,7 @@ def render(snapshot, *, show_gpu, show_details=False, observer_connected=True):
     output_messages = snapshot.get("output_messages", {})
     pressure.add_row("输出诊断消息 发送 / 丢弃",
                      f"{output_messages.get('sent', '未知')} / {output_messages.get('dropped', '未知')}")
-    sections.append(Panel(f"q 关闭界面 · d 正式指标详情 · g 切换 GPU · Ctrl+C 取消 Run · 通知丢弃 {snapshot['notifications_dropped']}",
+    sections.append(Panel(f"q 关闭界面 · d 正式指标详情 · g 切换设备面板 · Ctrl+C 取消 Run · 通知丢弃 {snapshot['notifications_dropped']}",
                           border_style="dim"))
     return Group(*sections)
 

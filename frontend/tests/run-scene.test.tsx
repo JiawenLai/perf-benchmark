@@ -366,7 +366,7 @@ describe("测试过程多指标监控", () => {
     expect(view.onTrial).toHaveBeenCalledWith("active");
     expect(screen.getByRole("group", { name: "趋势时间范围" })).toBeTruthy();
     fireEvent.click(
-      screen.getByRole("button", { name: "查看服务与 GPU 监控 →" }),
+      screen.getByRole("button", { name: "查看服务与 GPU / NPU 监控 →" }),
     );
     expect(view.onDiagnostic).toHaveBeenCalledWith("diagnostic/run");
   });

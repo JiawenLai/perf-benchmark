@@ -45,12 +45,12 @@ uv run --extra observation perf-benchmark observe examples/debug/results/openqa.
 `q` 只关闭显示，Run 继续；`Ctrl+C` 取消 Run 并保存可用的部分结果。Live 关闭后 Console Exporter
 打印 SQLite 权威终态报告。Observer/TUI 在运行中退出不会改判已经可靠保存的测试结果。
 
-`g` 切换 GPU 面板，需要先配置 `observation.targets.gpu` 或 `observation.targets.shared_gpu`；
-它不在运行中启停 DCGM。Observer 每 5 秒从 Prometheus 查询本 Run 关联的 DCGM 利用率、显存和功率，
+`g` 切换设备面板，需要先配置 `observation.targets.gpu` 或 `observation.targets.shared_gpu`。
+Observer 每 5 秒从 Prometheus 查询本 Run 关联的 DCGM 或 Ascend NPU Exporter 样本，
 区分目标未配置、尚无样本、样本过期和查询失败。可用 `--prometheus-url` 指定查询入口，
 默认 `http://127.0.0.1:9090`。GPU 只属于外部诊断，不写入正式指标。
 
-设备身份固定为 `(instance, gpu)`，UUID 只作可选元数据；两台主机的 GPU 0 不会合并。
+DCGM 设备身份为 `(instance, gpu)`，UUID 只作可选元数据；两台主机的 GPU 0 不会合并。
 利用率、显存和功耗各自保存来源时间、可用性和原因，逐字段超过 15 秒标为过期。
 缺少身份、冲突 UUID、重复序列与 MIG 实例（`GPU_I_ID`、`GPU_CI_ID`、`GPU_I_PROFILE` 任一非空）明确标为不可用。
 Grafana 使用 `gpu_instance` → `gpu` 编号筛选，设备面板排除 MIG；TUI 显示来源与编号。
@@ -326,7 +326,7 @@ Alloy 抓取时添加 `benchmark_run_id`，可用它和 `observer_replay="0"` �
 
 Workbench 资源预览使用所选范围末五分钟，最多 60 个查询格点；最后格点恰好位于所选结束时刻。
 每个资源组的一次 PromQL 同时返回数值与来源时间投影，按完整标签和格点配对后才截短显示标签。
-CPU/RSS 使用 `collector_sample`；服务/DCGM 使用 `prometheus_sample`，后者只证明 Prometheus 保存样本的时间，不能证明硬件或 exporter 内部缓存刚更新。
+CPU/RSS 使用 `collector_sample`；服务、DCGM 和 Ascend NPU Exporter 使用 `prometheus_sample`，后者只证明 Prometheus 保存样本的时间，不能证明硬件或 exporter 内部缓存刚更新。
 `DCGM_FI_DEV_FB_USED` 保留 exporter 原始 MiB 数值（1 MiB = 2²⁰ bytes），GPU 显存面板使用 Grafana 的 `mbytes`（IEC）显示，查询不增加数值换算。
 `decmbytes` 表示十进制 MB，不能用于该原值；例如 15065 MiB 约为 14.712 GiB，不是 15065 MB 或 bytes。
 单位依据见 [NVIDIA exporter 字段定义](https://github.com/NVIDIA/dcgm-exporter/blob/main/etc/dcp-metrics-included.csv) 与 [Grafana 11.6.11 单位定义](https://github.com/grafana/grafana/blob/v11.6.11/packages/grafana-data/src/valueFormats/categories.ts#L161-L162)。
@@ -338,6 +338,26 @@ Results 服务复用有界 HTTP 连接池（总计 12、单来源 12），操作
 
 [Prometheus Histogram](https://prometheus.io/docs/practices/histograms/)、
 [命名与 Label](https://prometheus.io/docs/practices/naming/)
+
+## Ascend NPU Exporter
+
+在启用 Observation 并设置 `discovery_dir` 的 Run 中，将已部署的 NPU Exporter 加入现有 `observation.targets.gpu`。例如：
+
+```yaml
+gpu:
+  - address: ascend-node:8082
+    service_name: npu-exporter
+```
+
+以上片段位于 `observation.targets` 下。默认抓取路径为 `/metrics`，可与 DCGM 目标并列配置。工作台的「GPU / NPU」详情页可按来源实例和 NPU 编号选卡，在四条预览序列上限内查看该卡的三条曲线。Grafana 的「Ascend NPU」行使用本 Run 的设备样本，支持 `npu_instance` 和 `npu_id` 多选。direct 档位也可通过 `shared_gpu` 在工作台观察常驻 NPU 目标，范围限于 Run 与查询时窗的交集。
+
+| 展示项 | 原始 Prometheus Gauge | 原始单位与含义 |
+| --- | --- | --- |
+| AI Core 利用率 | `npu_chip_info_utilization` | %，保留 0–100 数值 |
+| HBM 已用容量 | `npu_chip_info_hbm_used_memory` | MB，保留 Exporter 原值，Grafana 使用 `decmbytes` |
+| NPU 功耗 | `npu_chip_info_power` | W；Atlas 推理系列产品上报板卡功耗，其他产品上报处理器功耗 |
+
+三项均使用 Exporter 标签 `id`（NPU ID）与 Prometheus 抓取标签 `instance` 定位设备。`vdie_id` 是可选的设备唯一标识，`model_name` 为处理器名称，`pcie_bus_info` 为 PCIe 信息。容器、Pod 和命名空间标签保留在原始序列中。工作台与 TUI 遇到同卡同指标的重复序列或相互冲突的设备 UUID 时显示不可用。HBM 指标取决于产品支持，缺失时保留缺测。指标、设备标签、功耗范围及产品支持列表见[昇腾 MindCluster Prometheus 指标 API](https://www.hiascend.com/document/detail/en/mindcluster/2600/clustersched/schedulingug/docs/en/scheduling/api/npu_exporter/01_prometheus_metrics_api.md)。
 
 ## 推理引擎接入与验证界限
 

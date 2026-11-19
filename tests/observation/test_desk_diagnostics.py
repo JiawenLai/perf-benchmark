@@ -278,6 +278,32 @@ def sample_series(metric, labels, values):
          "reason": None if value is not None else "missing"} for tick, stamp, value in values]}
 
 
+async def test_monitor_can_select_each_ascend_card_before_preview_truncation(store, monkeypatch):
+    import perf_benchmark.app.results.monitor as module
+    root, _, sink, run, _ = store
+    await sink.write_run_measurement("observation", {"settings": {"targets": {"gpu": [{}]}}})
+    await sink.flush()
+    monkeypatch.setattr(module, "time", lambda: BASE / 1000 + 1)
+    values = {"npu_chip_info_utilization": (0, "%"), "npu_chip_info_hbm_used_memory": (8192, "MB"),
+              "npu_chip_info_power": (104.5, "W")}
+    async def samples(client, url, queries, **kwargs):
+        return [sample_series(q.name, {"instance": "host", "id": card, "vdie_id": "uuid-" + card},
+                              [(BASE + 1000, BASE, values[q.name][0])])
+                for q in queries if q.name in values for card in ("0", "1")]
+    monkeypatch.setattr(module, "read_range_samples", samples)
+    async with TestClient(TestServer(create_app(root))) as client:
+        url = f"/api/runs/{run.id}/monitor"
+        params = {"group": "gpu", "from": BASE, "to": BASE + 1000}
+        overview, = (await (await client.get(url, params=params)).json())["items"]
+        assert overview["truncated"]
+        assert [d["label"] for d in overview["devices"]] == ["host · NPU 0", "host · NPU 1"]
+        for card, device in enumerate(overview["devices"]):
+            group, = (await (await client.get(url, params={**params, "device": device["key"]})).json())["items"]
+            assert not group["truncated"]
+            assert {r["metric"]: (r["value"], r["unit"]) for r in group["series"]} == values
+            assert all(r["labels"]["id"] == str(card) for r in group["series"])
+
+
 def test_monitor_history_point_age_and_latest_summary_are_independent():
     from perf_benchmark.app.results.monitor import _series
     samples = [sample_series("perf_benchmark_resource", {"metric": "cpu_percent", "process": "benchmark"},
@@ -315,20 +341,23 @@ def test_monitor_gpu_rejects_ambiguous_device_scope(extra, reason):
     assert rows[0]["reason"] == reason and rows[0]["value"] is None
 
 
-def test_monitor_gpu_same_number_is_distinct_and_conflicts_do_not_cross_ticks():
+@pytest.mark.parametrize("name,memory,device_id,uuid", [
+    ("DCGM_FI_DEV_GPU_UTIL", "DCGM_FI_DEV_FB_USED", "gpu", "UUID"),
+    ("npu_chip_info_utilization", "npu_chip_info_hbm_used_memory", "id", "vdie_id"),
+])
+def test_monitor_gpu_same_number_is_distinct_and_conflicts_do_not_cross_ticks(name, memory, device_id, uuid):
     from perf_benchmark.app.results.monitor import _series
-    name, memory = "DCGM_FI_DEV_GPU_UTIL", "DCGM_FI_DEV_FB_USED"
     rows, _ = _series([
-        sample_series(name, {"instance": "a", "gpu": "0", "UUID": "one"}, [(10000, 9000, 1), (20000, None, None)]),
-        sample_series(name, {"instance": "b", "gpu": "0"}, [(10000, 9000, 2), (20000, 19000, 3)]),
-        sample_series(memory, {"instance": "a", "gpu": "0", "UUID": "two"}, [(10000, 9000, 4), (20000, 19000, 5)]),
+        sample_series(name, {"instance": "a", device_id: "0", uuid: "one"}, [(10000, 9000, 1), (20000, None, None)]),
+        sample_series(name, {"instance": "b", device_id: "0"}, [(10000, 9000, 2), (20000, 19000, 3)]),
+        sample_series(memory, {"instance": "a", device_id: "0", uuid: "two"}, [(10000, 9000, 4), (20000, 19000, 5)]),
     ], "gpu", (name, memory), 4)
     a = [row for row in rows if row["identity"]["instance"] == "a"]
     assert all(row["points"][0]["reason"] == "invalid_identity" for row in a)
     assert next(row for row in a if row["metric"] == memory)["value"] == 5
     assert next(row for row in rows if row["identity"]["instance"] == "b")["value"] == 3
     duplicates, _ = _series([
-        sample_series(name, {"instance": "a", "gpu": "0", "pod": pod}, [(10000, 9000, 1)]) for pod in ("a", "b")
+        sample_series(name, {"instance": "a", device_id: "0", "pod_name": pod}, [(10000, 9000, 1)]) for pod in ("a", "b")
     ], "gpu", (name,), 4)
     assert all(row["reason"] == "duplicate_series" for row in duplicates)
 
