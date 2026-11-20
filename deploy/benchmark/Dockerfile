@@ -7,6 +7,13 @@ WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --omit=peer
 COPY frontend ./
+COPY README.md /build/README.md
+COPY docs/*.md /build/docs/
+COPY docs/research/*.md /build/docs/research/
+COPY examples/*.yaml /build/examples/
+COPY examples/README.md /build/examples/README.md
+COPY examples/scenarios/README.md /build/examples/scenarios/README.md
+COPY examples/corpus/*.yaml /build/examples/corpus/
 RUN npm run build
 FROM ${RUST_IMAGE} AS rust
 FROM ${UV_IMAGE} AS uv

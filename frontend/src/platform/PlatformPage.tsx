@@ -1,10 +1,6 @@
 import { useEffect, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
-import {
-  ArrowRightIcon,
-  ArrowUpRightIcon,
-  PlayIcon,
-} from "@phosphor-icons/react";
+import { ArrowRightIcon, PlayIcon } from "@phosphor-icons/react";
 import "../menu-workspace.css";
 import { isDemo } from "./DemoStatus";
 import InferenceField from "./InferenceField";
@@ -89,14 +85,7 @@ export default function PlatformPage() {
                 <Link to="/compare">结果对比</Link>
               </div>
               <div className="launch-pair">
-                <a
-                  href={content.documentation.url}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Docs
-                  <ArrowUpRightIcon size={16} aria-hidden="true" />
-                </a>
+                <a href={content.documentation.url}>Docs</a>
                 <Link to="/settings">设置</Link>
               </div>
             </div>
@@ -121,12 +110,7 @@ export default function PlatformPage() {
       </section>
       <footer className="cobalt-footer platform-container">
         <span>{content.footer.label}</span>
-        <a
-          className="cobalt-docs-link"
-          href={content.documentation.url}
-          target="_blank"
-          rel="noreferrer"
-        >
+        <a className="cobalt-docs-link" href={content.documentation.url}>
           {content.documentation.label}
           <ArrowRightIcon size={16} />
         </a>

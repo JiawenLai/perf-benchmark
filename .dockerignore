@@ -2,6 +2,10 @@
 !pyproject.toml
 !uv.lock
 !README.md
+!docs/
+!docs/*.md
+!docs/research/
+!docs/research/*.md
 !.build/
 !.build/benchmark-hub/
 !.build/benchmark-hub/*.whl

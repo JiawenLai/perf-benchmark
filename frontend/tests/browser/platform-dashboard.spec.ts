@@ -82,24 +82,27 @@ for (const width of [1440, 900, 390]) {
     const docs = page
       .getByRole("region", { name: "功能入口" })
       .getByRole("link", { name: "Docs", exact: true });
-    const documentationUrl =
-      "https://perf-benchmark-docs.peachyslug2.chatgpt.site";
-    await expect(docs).toHaveAttribute("href", documentationUrl);
-    await expect(docs).toHaveAttribute("target", "_blank");
-    await expect(docs).toHaveAttribute("rel", "noreferrer");
-    await expect(docs.locator("svg")).toHaveCount(1);
-    await expect(page.locator(".launch-pair svg")).toHaveCount(1);
-    await page
-      .context()
-      .route(documentationUrl + "/", (route) =>
-        route.fulfill({ contentType: "text/html", body: "使用文档" }),
-      );
-    const [documentationPage] = await Promise.all([
-      page.waitForEvent("popup"),
-      docs.click(),
-    ]);
-    await expect(documentationPage).toHaveURL(documentationUrl + "/");
-    await documentationPage.close();
+    await expect(docs).toHaveAttribute("href", "./docs");
+    await docs.click();
+    await expect(page).toHaveURL(/\/docs$/);
+    await expect(
+      page.getByRole("heading", { name: "兼容数据集" }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: /^agentx / }).click();
+    await expect(
+      page.getByRole("heading", { name: "agentx", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("list", { name: "输入 tokens分布" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "下载与版本说明" }),
+    ).toHaveAttribute("href", "https://inferencex.semianalysis.com/datasets");
+    await page.getByRole("link", { name: "查看适配与配置说明" }).click();
+    await expect(
+      page.getByRole("heading", { name: "AgentX 正文与 Chat 快照" }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "返回工作台" }).click();
     await expect(page).toHaveURL(/#\/dashboard$/);
     await expect(
       page.locator(".launch-pair").last().getByRole("link"),
@@ -137,6 +140,48 @@ for (const width of [1440, 900, 390]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("Platform dashboard docs preserve the workbench subpath", async ({
+  page,
+}) => {
+  await page.goto("/tools/#/dashboard");
+  await page.getByRole("link", { name: "Docs", exact: true }).click();
+  await expect(page).toHaveURL(/\/tools\/docs$/);
+  await page.getByRole("link", { name: /^gsm8k / }).click();
+  await expect(
+    page.getByRole("heading", { name: "gsm8k", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "AI-ModelScope/gsm8k" }),
+  ).toHaveAttribute(
+    "href",
+    "https://www.modelscope.cn/datasets/AI-ModelScope/gsm8k",
+  );
+  await expect(page.getByText("1,319 个 Session · 1,319 个请求")).toBeVisible();
+  await expect(page.getByRole("table", { name: "逐轮输入与增长" })).toHaveCount(
+    0,
+  );
+  await page.goto("/tools/docs?dataset=sharegpt");
+  const turns = page.getByRole("table", { name: "逐轮输入与增长" });
+  const first = turns
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "1", exact: true }) });
+  await expect(first.getByRole("cell").last()).toHaveText("—");
+  const second = turns
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "2", exact: true }) });
+  await expect(second.getByRole("cell").last()).toContainText("+300");
+  await expect(second.getByRole("cell").last()).toContainText(
+    "P95 +789 · 128 个会话",
+  );
+  await page.getByRole("link", { name: "离线数据准备" }).click();
+  await expect(
+    page.getByRole("heading", { name: "离线负载", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "返回工作台" }).click();
+  await expect(page).toHaveURL(/\/tools\/#\/dashboard$/);
+});
+
 for (const [width, height] of [
   [1440, 900],
   [1280, 800],

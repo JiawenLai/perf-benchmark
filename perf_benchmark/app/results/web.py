@@ -115,6 +115,7 @@ def add_routes(app, *, control_enabled, grafana_url, grafana_health_url=None):
         app[GRAFANA_HEALTH] = health_url
     app[HUB] = BenchmarkHub("perf-benchmark")
     app.router.add_get("/", index)
+    app.router.add_get("/docs", index)
     app.router.add_get("/benchmarks", benchmarks)
     app.router.add_get("/benchmarks/assets/{name}", benchmark_asset)
     app.router.add_get("/benchmarks/health", benchmark_health)

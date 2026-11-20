@@ -27,6 +27,7 @@ import "./platform/cobalt-workbench.css";
 import "./workspace-flow.css";
 
 const PlatformPage = lazy(() => import("./platform/PlatformPage"));
+const Docs = lazy(() => import("./pages/Docs"));
 const Runs = lazy(() => import("./pages/Runs"));
 const Run = lazy(() => import("./pages/Run"));
 const RunDetail = lazy(() => import("./pages/RunDetail"));
@@ -162,13 +163,19 @@ function App() {
 }
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <MotionConfig reducedMotion="user">
-      <QueryClientProvider client={queryClient}>
-        <HashRouter>
-          <App />
-          <OperationToaster />
-        </HashRouter>
-      </QueryClientProvider>
-    </MotionConfig>
+    {window.location.pathname.endsWith("/docs") ? (
+      <Suspense fallback={<div role="status">正在加载文档…</div>}>
+        <Docs />
+      </Suspense>
+    ) : (
+      <MotionConfig reducedMotion="user">
+        <QueryClientProvider client={queryClient}>
+          <HashRouter>
+            <App />
+            <OperationToaster />
+          </HashRouter>
+        </QueryClientProvider>
+      </MotionConfig>
+    )}
   </StrictMode>,
 );

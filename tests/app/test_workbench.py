@@ -25,6 +25,9 @@ async def test_readonly_workbench_assets_and_api_cache(tmp_path, assets):
     async with TestClient(TestServer(create_app(tmp_path, grafana_url='https://example.test/grafana/'))) as client:
         response = await client.get('/')
         assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
+        docs = await client.get('/docs')
+        assert docs.status == 200 and docs.headers['Cache-Control'] == 'no-store'
+        assert await docs.text() == await response.text()
         response = await client.get('/assets/index-12345678.js')
         assert response.status == 200
         assert response.headers['Cache-Control'] == 'public, max-age=31536000, immutable'

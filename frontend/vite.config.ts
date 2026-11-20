@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -9,6 +10,11 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: { outDir: "../perf_benchmark/app/workbench", emptyOutDir: true },
   server: {
+    fs: {
+      allow: [".", "../docs", "../examples", "../README.md"].map((path) =>
+        fileURLToPath(new URL(path, import.meta.url)),
+      ),
+    },
     proxy: { "/api": backend, "/benchmarks": backend },
   },
   test: { environment: "jsdom", include: ["tests/**/*.test.{ts,tsx}"] },
