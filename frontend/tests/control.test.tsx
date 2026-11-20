@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter } from "react-router-dom";
@@ -88,22 +89,29 @@ function renderControl(
       });
     }
     if (String(url).endsWith("/api/control/start")) {
-      return json({ id: "handle-new" });
+      return json({ id: "run-new" });
     }
     if (String(url).endsWith("/api/control/cancel")) {
       return json({ cancel_requested: true });
     }
     return json({
+      total: 2,
+      page: 1,
+      page_size: 10,
       jobs: [
         {
-          id: "handle-1",
+          id: "run-1",
           config: "nested/run.yaml",
+          status: "running",
+          can_cancel: true,
           process_state: "running",
-          run_id: null,
+          run_id: "run-1",
         },
         {
-          id: "handle-2",
+          id: "run-2",
           config: "done.yaml",
+          status: "succeeded",
+          can_cancel: false,
           process_state: "exited",
           run_id: "run-2",
           exit_code: 0,
@@ -136,7 +144,7 @@ it("shows read-only copy and does not call the control API without config-root",
   expect(
     screen.getByRole("heading", { name: "当前为只读查看" }),
   ).toBeInTheDocument();
-  expect(screen.getByText(/无法在此启动或取消测试/)).toBeInTheDocument();
+  expect(screen.getByText(/无法在此启动或停止测试/)).toBeInTheDocument();
   expect(
     screen.getByText(/联系管理员添加测试配置并开放启动功能/),
   ).toBeInTheDocument();
@@ -162,26 +170,28 @@ it("hides start while workbench settings are still unknown", () => {
   ).not.toBeInTheDocument();
 });
 
-it("posts the selected YAML and links #/runs only after run_id exists", async () => {
+it("posts the selected YAML and links both starting and finished tasks by ID", async () => {
   const fetch = renderControl({
     control_enabled: true,
     grafana_url: null,
   });
   expect(screen.getByText(/关闭网页仍会继续运行/)).toBeInTheDocument();
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  expect(screen.getByText(/id 是进程句柄/)).not.toBeVisible();
-  const result = screen.getByRole("link", { name: "查看测试结果" });
-  expect(result).toHaveAttribute("href", "#/runs/run-2");
-  expect(screen.getAllByRole("link", { name: "查看测试结果" })).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "取消测试" }));
+
+  const tasks = screen.getAllByRole("link", { name: "查看任务" });
+  expect(tasks.map((task) => task.getAttribute("href"))).toEqual([
+    "#/runs/run-1",
+    "#/runs/run-2",
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "停止测试" }));
   expect(
     fetch.mock.calls.filter(([url]) =>
       String(url).endsWith("/api/control/cancel"),
     ),
   ).toHaveLength(0);
-  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认停止" }));
   await waitFor(() =>
-    expect(posted(fetch, "/api/control/cancel")).toEqual({ id: "handle-1" }),
+    expect(posted(fetch, "/api/control/cancel")).toEqual({ id: "run-1" }),
   );
   fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
     target: { value: "nested/run.yaml" },
@@ -202,6 +212,96 @@ it("posts the selected YAML and links #/runs only after run_id exists", async ()
   expect(posted(fetch, "/api/control/start")).toEqual({
     config: "nested/run.yaml",
   });
+});
+
+it("starts a preset with edited target and load fields", async () => {
+  const fields = {
+    "/pipeline/executor/settings/base_url": {
+      required: true,
+      kind: "STR",
+      hint: "填写 URL",
+    },
+    "/pipeline/executor/settings/model": {
+      required: true,
+      kind: "STR",
+      hint: "模型 ID",
+    },
+    "/pipeline/scheduler/settings/sweep/values": {
+      required: true,
+      kind: "INT[]",
+      hint: "例如 1,2,4",
+    },
+    "/pipeline/executor/settings/stream": {
+      required: true,
+      kind: "BOOL",
+      hint: "请选择",
+    },
+    "/pipeline/executor/settings/api_key": {
+      required: false,
+      kind: "STR",
+      hint: "可留空",
+    },
+  };
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) => {
+      if (url.pathname === "/api/control/config")
+        return Response.json({
+          config: "nested/run.yaml",
+          items: [],
+          fields,
+        });
+    },
+  );
+  await screen.findByRole("option", { name: "nested/run.yaml" });
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+    target: { value: "nested/run.yaml" },
+  });
+  fireEvent.change(await screen.findByLabelText("服务地址"), {
+    target: { value: "http://llm:8000" },
+  });
+  fireEvent.change(screen.getByLabelText("模型名称"), {
+    target: { value: "my-model" },
+  });
+  fireEvent.change(screen.getByLabelText("并发档位"), {
+    target: { value: "2,4,8" },
+  });
+  fireEvent.change(screen.getByLabelText("流式响应"), {
+    target: { value: "false" },
+  });
+  expect(screen.getByLabelText("API Key")).not.toBeRequired();
+  expect(screen.getByLabelText("模型名称")).toBeRequired();
+  for (const [label, invalid, valid] of [
+    ["模型名称", "  ", "my-model"],
+    ["服务地址", "ftp://inference", "http://llm:8000"],
+    ["并发档位", "1,1", "2,4,8"],
+    ["并发档位", "1,0", "2,4,8"],
+    ["API Key", "<| PAD |>", ""],
+    ["模型名称", "test-<| STR? |>", "my-model"],
+  ]) {
+    const input = screen.getByLabelText(label);
+    fireEvent.change(input, { target: { value: invalid } });
+    fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+    expect(input).toBeInvalid();
+    expect(
+      fetch.mock.calls.some(([url]) =>
+        String(url).endsWith("/api/control/start"),
+      ),
+    ).toBe(false);
+    fireEvent.change(input, { target: { value: valid } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await waitFor(() =>
+    expect(posted(fetch, "/api/control/start")).toEqual({
+      config: "nested/run.yaml",
+      parameters: {
+        "/pipeline/executor/settings/base_url": "http://llm:8000",
+        "/pipeline/executor/settings/model": "my-model",
+        "/pipeline/scheduler/settings/sweep/values": [2, 4, 8],
+        "/pipeline/executor/settings/stream": false,
+      },
+    }),
+  );
 });
 
 it("guides scenario management through home and restores configuration from navigation", async () => {
@@ -225,19 +325,103 @@ it("guides scenario management through home and restores configuration from navi
   expect(screen.queryByText("preview-model")).not.toBeInTheDocument();
 });
 
+it("links an active task owned by another service without offering cancellation", async () => {
+  renderControl({ control_enabled: true, grafana_url: null }, (url) => {
+    if (url.pathname === "/api/control/jobs")
+      return Response.json({
+        total: 1,
+        page: 1,
+        page_size: 10,
+        jobs: [
+          {
+            id: "run-remote",
+            run_id: "run-remote",
+            name: "另一服务的任务",
+            config: "run.yaml",
+            status: "running",
+
+            process_state: "running",
+            can_cancel: false,
+          },
+        ],
+      });
+  });
+  expect(await screen.findByRole("link", { name: "查看任务" })).toHaveAttribute(
+    "href",
+    "#/runs/run-remote",
+  );
+  expect(
+    screen.queryByRole("button", { name: "停止测试" }),
+  ).not.toBeInTheDocument();
+});
+
+it("pages through launch history and filters the full history from the first page", async () => {
+  const jobs = Array.from({ length: 12 }, (_, i) => ({
+    id: `web-${i + 1}`,
+    name: `测试 #${i + 1}`,
+    config: "run.yaml",
+    status: i === 11 ? "failed" : "succeeded",
+    failure_reason: i === 11 ? "模型服务拒绝连接" : null,
+    process_state: "exited",
+    can_cancel: false,
+  }));
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) => {
+      if (url.pathname !== "/api/control/jobs") return;
+      const page = Number(url.searchParams.get("page"));
+      const size = Number(url.searchParams.get("page_size"));
+      const status = url.searchParams.get("status");
+      const filtered = jobs.filter((job) => !status || job.status === status);
+      return Response.json({
+        jobs: filtered.slice((page - 1) * size, page * size),
+        total: filtered.length,
+        page,
+        page_size: size,
+      });
+    },
+  );
+  await screen.findByText("测试 #1");
+  expect(screen.getByText("12 项记录")).toBeVisible();
+  expect(screen.getAllByRole("link", { name: "查看任务" })).toHaveLength(10);
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  const last = await screen.findByText("测试 #12");
+  expect(screen.getAllByRole("link", { name: "查看任务" })).toHaveLength(2);
+  expect(
+    within(last.closest("li")!).getByRole("button", {
+      name: "失败，查看失败原因",
+    }),
+  ).toBeVisible();
+  const status = screen.getByRole("combobox", { name: "状态" });
+  fireEvent.change(status, { target: { value: "failed" } });
+  await screen.findByText("1 项记录");
+  expect(screen.getAllByRole("link", { name: "查看任务" })).toHaveLength(1);
+  expect(
+    fetch.mock.calls.some(
+      ([url]) =>
+        url.searchParams.get("status") === "failed" &&
+        url.searchParams.get("page") === "1",
+    ),
+  ).toBe(true);
+  fireEvent.change(status, { target: { value: "running" } });
+  await screen.findByText("没有符合该状态的测试。");
+  fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+  expect(await screen.findByText("测试 #1")).toBeVisible();
+});
+
 it("allows Escape to keep the identified test running before one explicit cancellation", async () => {
   const fetch = renderControl({ control_enabled: true, grafana_url: null });
-  const cancel = await screen.findByRole("button", { name: "取消测试" });
+  const cancel = await screen.findByRole("button", { name: "停止测试" });
   fireEvent.click(cancel);
   const confirmation = screen.getByRole("group", {
-    name: "取消 nested/run.yaml",
+    name: "停止 nested/run.yaml",
   });
-  expect(confirmation).toHaveTextContent("已经产生的结果仍可查看");
-  fireEvent.keyDown(screen.getByRole("button", { name: "确认取消" }), {
+  expect(confirmation).toHaveTextContent("已写入的结果仍可查看");
+  fireEvent.keyDown(screen.getByRole("button", { name: "确认停止" }), {
     key: "Escape",
   });
   expect(
-    screen.queryByRole("button", { name: "确认取消" }),
+    screen.queryByRole("button", { name: "确认停止" }),
   ).not.toBeInTheDocument();
   expect(cancel).toHaveFocus();
   expect(
@@ -251,10 +435,10 @@ it("allows Escape to keep the identified test running before one explicit cancel
   expect(cancel).toHaveFocus();
   expect(notify.loading).not.toHaveBeenCalled();
   fireEvent.click(cancel);
-  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认停止" }));
   await waitFor(() =>
     expect(notify.success).toHaveBeenCalledWith(
-      "取消请求已提交",
+      "任务已停止",
       expect.objectContaining({
         id: vi.mocked(notify.loading).mock.results[0]?.value,
       }),
@@ -266,7 +450,7 @@ it("allows Escape to keep the identified test running before one explicit cancel
       String(url).endsWith("/api/control/cancel"),
     ),
   ).toHaveLength(1);
-  expect(screen.getByRole("link", { name: "查看测试结果" })).toHaveAttribute(
+  expect(screen.getAllByRole("link", { name: "查看任务" })[1]).toHaveAttribute(
     "href",
     "#/runs/run-2",
   );
@@ -287,7 +471,8 @@ it("shows the server reason and does not claim success when start is refused", a
         config: "run.yaml",
         items: [{ field: "model", value: "preview-model" }],
       });
-    if (path.endsWith("/api/control/jobs")) return json({ jobs: [] });
+    if (url.pathname === "/api/control/jobs")
+      return json({ jobs: [], total: 0, page: 1, page_size: 10 });
     if (path.endsWith("/api/control/start")) {
       return new Response("result root is not writable", { status: 400 });
     }
@@ -340,7 +525,7 @@ it("updates one start notification and blocks duplicate submissions while awaiti
         : undefined,
   );
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  fireEvent.change(screen.getByRole("combobox"), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
     target: { value: "nested/run.yaml" },
   });
   await screen.findByText("preview-model");
@@ -356,19 +541,19 @@ it("updates one start notification and blocks duplicate submissions while awaiti
     fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
   ).toHaveLength(1);
   await act(async () =>
-    accept(new Response(JSON.stringify({ id: "handle-new" }))),
+    accept(new Response(JSON.stringify({ id: "run-new" }))),
   );
   await waitFor(() =>
     expect(notify.success).toHaveBeenCalledWith(
       "启动请求已受理",
       expect.objectContaining({
         id: vi.mocked(notify.loading).mock.results[0]?.value,
-        description: expect.stringContaining("handle-new"),
+        description: expect.stringContaining("run-new"),
       }),
     ),
   );
   expect(screen.queryByText("测试已成功完成")).not.toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent("准备");
+  await waitFor(() => expect(window.location.hash).toBe("#/runs/run-new"));
 });
 
 it("keeps cancellation error identity readable and permits a fresh confirmed retry", async () => {
@@ -385,29 +570,29 @@ it("keeps cancellation error identity readable and permits a fresh confirmed ret
         : new Response(JSON.stringify({ cancel_requested: true }));
     },
   );
-  const cancel = await screen.findByRole("button", { name: "取消测试" });
+  const cancel = await screen.findByRole("button", { name: "停止测试" });
   fireEvent.click(cancel);
-  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认停止" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "process handle not owned by this service",
   );
   expect(notify.error).toHaveBeenCalledWith(
-    "未能确认取消请求",
+    "未能确认停止请求",
     expect.objectContaining({
       id: vi.mocked(notify.loading).mock.results[0]?.value,
-      description: expect.stringContaining("handle-1"),
+      description: expect.stringContaining("run-1"),
     }),
   );
   await waitFor(() => expect(cancel).toBeEnabled());
   expect(cancel).toHaveFocus();
   fireEvent.click(cancel);
-  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认停止" }));
   await waitFor(() =>
     expect(notify.success).toHaveBeenCalledWith(
-      "取消请求已提交",
+      "任务已停止",
       expect.objectContaining({
         id: vi.mocked(notify.loading).mock.results[1]?.value,
-        description: expect.stringContaining("最终状态"),
+        description: expect.stringContaining("已写入的结果仍可查看"),
       }),
     ),
   );
@@ -436,7 +621,7 @@ it("uses the newly selected config for an explicit retry after start failure", a
     },
   );
   await screen.findByRole("option", { name: "other.yaml" });
-  fireEvent.change(screen.getByRole("combobox"), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
     target: { value: "nested/run.yaml" },
   });
   await screen.findByText("preview-model");
@@ -453,7 +638,7 @@ it("uses the newly selected config for an explicit retry after start failure", a
   expect(vi.mocked(notify.error).mock.calls[0]?.[1]).not.toHaveProperty(
     "action",
   );
-  fireEvent.change(screen.getByRole("combobox"), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
     target: { value: "other.yaml" },
   });
   await waitFor(() =>
@@ -483,22 +668,22 @@ it("uses the newly selected config for an explicit retry after start failure", a
 
 it("keeps notification identities separate for distinct Control instances", async () => {
   renderControl({ control_enabled: true, grafana_url: null });
-  fireEvent.click(await screen.findByRole("button", { name: "取消测试" }));
-  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  fireEvent.click(await screen.findByRole("button", { name: "停止测试" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认停止" }));
   await waitFor(() => expect(notify.success).toHaveBeenCalledTimes(1));
   const firstId = vi.mocked(notify.loading).mock.calls[0]?.[1]?.id;
   expect(firstId).toEqual(expect.any(String));
   cleanup();
   renderControl({ control_enabled: true, grafana_url: null });
-  fireEvent.click(await screen.findByRole("button", { name: "取消测试" }));
-  fireEvent.click(screen.getByRole("button", { name: "确认取消" }));
+  fireEvent.click(await screen.findByRole("button", { name: "停止测试" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认停止" }));
   await waitFor(() => expect(notify.success).toHaveBeenCalledTimes(2));
   const secondId = vi.mocked(notify.loading).mock.calls[1]?.[1]?.id;
   expect(secondId).toEqual(expect.any(String));
   expect(secondId).not.toBe(firstId);
 });
 
-it("releases control buttons after POST acceptance while the jobs refresh is still pending", async () => {
+it("opens the accepted task while the jobs refresh is still pending", async () => {
   let reads = 0;
   let releaseRefresh!: (response: Response) => void;
   const fetch = renderControl(
@@ -513,7 +698,7 @@ it("releases control buttons after POST acceptance while the jobs refresh is sti
     },
   );
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  fireEvent.change(screen.getByRole("combobox"), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
     target: { value: "nested/run.yaml" },
   });
   await screen.findByText("preview-model");
@@ -522,15 +707,17 @@ it("releases control buttons after POST acceptance while the jobs refresh is sti
   fireEvent.click(button);
   await waitFor(() => expect(reads).toBe(2));
   try {
-    await waitFor(() => expect(button).toBeEnabled());
-    expect(button).toHaveTextContent("启动测试");
-    expect(screen.getByRole("button", { name: "取消测试" })).toBeEnabled();
+    await waitFor(() => expect(window.location.hash).toBe("#/runs/run-new"));
     expect(
       fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
     ).toHaveLength(1);
   } finally {
     await act(async () =>
-      releaseRefresh(new Response(JSON.stringify({ jobs: [] }))),
+      releaseRefresh(
+        new Response(
+          JSON.stringify({ jobs: [], total: 0, page: 1, page_size: 10 }),
+        ),
+      ),
     );
   }
 });
@@ -551,7 +738,7 @@ it("keeps a pending control submission locked after leaving and remounting the p
     client,
   );
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  fireEvent.change(screen.getByRole("combobox"), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
     target: { value: "nested/run.yaml" },
   });
   await screen.findByText("preview-model");
@@ -570,7 +757,7 @@ it("keeps a pending control submission locked after leaving and remounting the p
     const button = screen.getByRole("button", { name: "正在启动…" });
     expect(button).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("nested/run.yaml");
-    expect(screen.getByRole("button", { name: "取消测试" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "停止测试" })).toBeDisabled();
     fireEvent.submit(button.closest("form")!);
     expect(
       remountedFetch.mock.calls.filter(
@@ -653,163 +840,6 @@ it("imports inline, selects the new scenario and waits for an explicit start", a
   expect(
     fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
   ).toHaveLength(0);
-});
-
-it("follows only this accepted job when its registered run becomes readable, once", async () => {
-  window.location.hash = "#/control?config=nested%2Frun.yaml";
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  renderControl(
-    { control_enabled: true, grafana_url: null },
-    undefined,
-    client,
-  );
-  await screen.findByText("preview-model");
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
-  await waitFor(() =>
-    expect(screen.getByRole("status")).toHaveTextContent("准备"),
-  );
-  expect(window.location.hash).toContain("/control");
-  await act(async () =>
-    client.setQueryData(["api", "/api/control/jobs"], {
-      jobs: [
-        {
-          id: "handle-old",
-          config: "nested/run.yaml",
-          process_state: "running",
-          run_id: "old-run",
-        },
-        {
-          id: "handle-new",
-          config: "nested/run.yaml",
-          process_state: "running",
-          run_id: "formal-run",
-        },
-      ],
-    }),
-  );
-  await waitFor(() => expect(window.location.hash).toBe("#/runs/formal-run"));
-  await act(async () => {
-    window.history.pushState(null, "", "#/control?config=nested%2Frun.yaml");
-    window.dispatchEvent(new PopStateEvent("popstate"));
-  });
-  expect(window.location.hash).toContain("/control");
-});
-
-it.each(["selection", "leave"])(
-  "abandons accepted follow-up permanently after %s changes",
-  async (change) => {
-    window.location.hash = "#/control?config=nested%2Frun.yaml";
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    renderControl(
-      { control_enabled: true, grafana_url: null },
-      undefined,
-      client,
-    );
-    await screen.findByText("preview-model");
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
-    await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent("准备"),
-    );
-    await act(async () => {
-      window.history.pushState(
-        null,
-        "",
-        change === "selection" ? "#/control" : "#/settings",
-      );
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
-    await act(async () => {
-      window.history.pushState(null, "", "#/control?config=nested%2Frun.yaml");
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
-    await act(async () =>
-      client.setQueryData(["api", "/api/control/jobs"], {
-        jobs: [
-          {
-            id: "handle-new",
-            config: "nested/run.yaml",
-            process_state: "running",
-            run_id: "abandoned-run",
-          },
-        ],
-      }),
-    );
-    await waitFor(() =>
-      expect(
-        screen.getByRole("link", { name: "查看测试结果" }),
-      ).toHaveAttribute("href", "#/runs/abandoned-run"),
-    );
-    expect(window.location.hash).toContain("/control");
-  },
-);
-
-it("keeps a preparation failure on the start page without retrying", async () => {
-  window.location.hash = "#/control?config=nested%2Frun.yaml";
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  const fetch = renderControl(
-    { control_enabled: true, grafana_url: null },
-    undefined,
-    client,
-  );
-  await screen.findByText("preview-model");
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
-  await waitFor(() =>
-    expect(screen.getByRole("status")).toHaveTextContent("准备"),
-  );
-  await act(async () =>
-    client.setQueryData(["api", "/api/control/jobs"], {
-      jobs: [
-        {
-          id: "handle-new",
-          config: "nested/run.yaml",
-          process_state: "exited",
-          run_id: null,
-          exit_code: 1,
-        },
-      ],
-    }),
-  );
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "未产生可读取的结果",
-  );
-  await act(async () =>
-    client.setQueryData(["api", "/api/control/jobs"], {
-      jobs: [
-        {
-          id: "handle-new",
-          config: "nested/run.yaml",
-          process_state: "exited",
-          run_id: "late-partial",
-          exit_code: 1,
-        },
-      ],
-    }),
-  );
-  await waitFor(() =>
-    expect(screen.getByRole("link", { name: "查看测试结果" })).toHaveAttribute(
-      "href",
-      "#/runs/late-partial",
-    ),
-  );
-  expect(window.location.hash).toContain("/control");
-  expect(
-    fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
-  ).toHaveLength(1);
 });
 
 it.each([
@@ -959,17 +989,22 @@ it("does not revive follow-up when acceptance arrives after a configuration roun
     });
   }
   await act(async () =>
-    accept(new Response(JSON.stringify({ id: "late-handle" }))),
+    accept(new Response(JSON.stringify({ id: "late-run" }))),
   );
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "启动测试" })).toBeEnabled(),
   );
   await act(async () =>
-    client.setQueryData(["api", "/api/control/jobs"], {
+    client.setQueryData(["api", "/api/control/jobs?page=1&page_size=10"], {
+      total: 1,
+      page: 1,
+      page_size: 10,
       jobs: [
         {
-          id: "late-handle",
+          id: "late-run",
           config: "nested/run.yaml",
+          status: "running",
+          can_cancel: true,
           process_state: "running",
           run_id: "late-run",
         },
@@ -977,7 +1012,7 @@ it("does not revive follow-up when acceptance arrives after a configuration roun
     }),
   );
   await waitFor(() =>
-    expect(screen.getByRole("link", { name: "查看测试结果" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "查看任务" })).toHaveAttribute(
       "href",
       "#/runs/late-run",
     ),
@@ -1006,11 +1041,16 @@ it("never follows a job inferred from an uncertain submission or resends automat
   fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
   await screen.findByRole("alert");
   await act(async () =>
-    client.setQueryData(["api", "/api/control/jobs"], {
+    client.setQueryData(["api", "/api/control/jobs?page=1&page_size=10"], {
+      total: 1,
+      page: 1,
+      page_size: 10,
       jobs: [
         {
-          id: "unknown-handle",
+          id: "maybe-run",
           config: "nested/run.yaml",
+          status: "running",
+          can_cancel: true,
           process_state: "running",
           run_id: "maybe-run",
         },
@@ -1018,7 +1058,7 @@ it("never follows a job inferred from an uncertain submission or resends automat
     }),
   );
   await waitFor(() =>
-    expect(screen.getByRole("link", { name: "查看测试结果" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "查看任务" })).toHaveAttribute(
       "href",
       "#/runs/maybe-run",
     ),

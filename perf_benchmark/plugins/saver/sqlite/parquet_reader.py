@@ -173,7 +173,7 @@ class ArchiveReader(SummaryReader):
 def analyze(locations, query, *, details=False):
     """One read-only query over fixed Run snapshots; dictionaries stay Run-local."""
     from contextlib import ExitStack
-    from .archive import DETAIL_TABLES
+    from .archive import DETAIL_TABLES, reader_lease
     directories = []
     for location in locations:
         path = Path(location).resolve()
@@ -181,6 +181,8 @@ def analyze(locations, query, *, details=False):
     if not directories or len(set(directories)) != len(directories):
         raise ValueError('analysis requires distinct archives')
     with ExitStack() as resources:
+        for directory in directories:
+            resources.enter_context(reader_lease(directory))
         infos = [(directory, read_info(directory, verify=True)) for directory in directories]
         if len({info['run_id'] for _, info in infos}) != len(infos):
             raise ValueError('analysis requires unique Run IDs')

@@ -315,6 +315,14 @@ def _data_files(
     return resolved
 
 
+def validate_local_inputs(settings: _HFDatasetsSettings, base_dir: Path) -> None:
+    """Check local file-builder inputs without loading rows or contacting a remote source."""
+    if settings.dataset in _BUILDERS:
+        files = _data_files(settings.dataset, settings.data_files, base_dir)
+        if files and all(not urlparse(path).scheme for path in files) and not any(Path(path).stat().st_size for path in files):
+            raise ValueError("dataset contains no data")
+
+
 def source_identity(settings: Mapping[str, Any], base_dir: Path) -> dict[str, object]:
     """Describe only pinned, local bytes or a pinned Hub commit, without reading rows."""
     parsed = parse_settings(dict(settings))
@@ -389,4 +397,4 @@ def resolve_local_files(
     return tuple(files)
 
 
-__all__ = ["HFDatasetsLoader", "parse_settings"]
+__all__ = ["HFDatasetsLoader", "parse_settings", "validate_local_inputs"]

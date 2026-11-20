@@ -459,6 +459,25 @@ describe("desk diagnostics and detail routes", () => {
     view.client.clear();
   });
 
+  it("opens monitoring after the registered task produces its first result", async () => {
+    const times = { start_ms: 100, end_ms: null, results_ready: false };
+    const view = app("/runs/run/diagnostics?section=gpu", false, false, times);
+    try {
+      await screen.findByText("等待任务写入正式结果…");
+      const paths = () => view.fetch.mock.calls.map(([url]) => url.pathname);
+      expect(paths()).not.toContain("/api/runs/run/trials");
+      expect(paths()).not.toContain("/api/runs/run/monitor");
+      times.results_ready = true;
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(paths()).toContain("/api/runs/run/monitor"));
+      expect(paths()).toContain("/api/runs/run/trials");
+      expect(screen.queryByText("等待任务写入正式结果…")).toBeNull();
+    } finally {
+      view.unmount();
+      view.client.clear();
+    }
+  });
+
   it("refreshes visible native monitoring through Run completion and recovers on manual refresh", async () => {
     vi.useFakeTimers();
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);

@@ -10,7 +10,7 @@
 
 ## 部署与本地启动
 
-标准 Docker 部署见 [部署说明](../deploy/README.md)。Grafana 11.6.11、Infinity 4.0.0、Business Table 3.6.1 与 Business Variable 4.1.0 固定版本；Infinity 使用后端 JSON 解析，禁用自动翻完全部分页。查询服务与工具分进程，共享只读结果卷；Nginx 统一发布工作台入口，查询服务与 Grafana 不直接发布宿主机端口。
+标准 Docker 部署见 [部署说明](../deploy/README.md)。Grafana 11.6.11、Infinity 4.0.0、Business Table 3.6.1 与 Business Variable 4.1.0 固定版本；Infinity 使用后端 JSON 解析，禁用自动翻完全部分页。查询服务与工具分进程，共享结果卷；Nginx 统一发布工作台入口，查询服务与 Grafana 不直接发布宿主机端口。
 
 本地使用现有结果目录：
 

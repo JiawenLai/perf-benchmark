@@ -336,6 +336,28 @@ async def test_restart_terminal_run_retention_and_readonly_wal(store):
     await asyncio.to_thread(uncommitted)
 
 
+@pytest.mark.parametrize(("error", "expected"), [
+    ("HTTP 401: upstream request rejected", "HTTP 401"),
+    ("ValueError: unsupported or missing dataset path: /SECRET_DATASET", "数据集路径"),
+    ("RuntimeError: Authorization: Bearer SECRET_TOKEN", "RuntimeError"),
+    ("SECRET_BODY", "未记录可展示"),
+])
+async def test_failed_run_reason_from_summary_is_safe_in_list_and_detail(store, error, expected):
+    from perf_benchmark.plugins.saver.sqlite import archive
+    root, path, sink, run, _ = store
+    run.status, run.error, run.finished_at = "failed", error, iso(BASE + 600000)
+    await sink.finalize(run)
+    await sink.close()
+    await asyncio.to_thread(archive.cleanup, str(path) + ".archive",
+                            now=datetime.fromtimestamp(BASE / 1000 + 9 * 86400, timezone.utc))
+    assert not path.exists()
+    async with TestClient(TestServer(create_app(root))) as client:
+        listed = (await (await client.get("/api/runs?status=failed")).json())["items"][0]
+        detail = (await (await client.get(f"/api/runs/{run.id}")).json())["items"][0]
+        assert expected in listed["failure_reason"] == detail["failure_reason"]
+        assert "SECRET" not in str([listed, detail])
+
+
 async def test_catalog_rejects_duplicate_ids_ignores_external_symlinks_and_reports_invalid_files(store, tmp_path):
     root, path, sink, run, _ = store
     await sink.flush()

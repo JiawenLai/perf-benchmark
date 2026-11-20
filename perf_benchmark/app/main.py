@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import contextmanager
 import signal
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -17,6 +19,9 @@ from perf_benchmark import __version__
 from perf_benchmark.app.config import load_config
 from perf_benchmark.core.errors import PipelineError
 from perf_benchmark.pipeline.coordinator import Coordinator
+
+
+_TASK_EXPORTS = {"html": "report.html", "telemetry": "telemetry.json", "shareable": "shareable-report"}
 
 
 def _goodput_slo(pair: str) -> tuple[str, float]:
@@ -66,6 +71,8 @@ def parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run")
     run.add_argument("config", type=Path)
     run.add_argument("--output-database", type=Path)
+    run.add_argument("--task-id", help="Registered workbench task ID")
+    run.add_argument("--task-name", help="Display name of the registered workbench task")
     run.add_argument("--tui", action="store_true")
     run.add_argument("--prometheus-url", default="http://127.0.0.1:9090")
     run.add_argument(
@@ -124,10 +131,69 @@ def parser() -> argparse.ArgumentParser:
     return root
 
 
+@contextmanager
+def _task_lease(task_id, task_name, database):
+    if task_id is None and task_name is None:
+        yield
+        return
+    from perf_benchmark.app.redaction import contains_secret
+    from perf_benchmark.app.task_records import read_record
+    from perf_benchmark.app.task_stop import watch_request
+    from perf_benchmark.app.task_retention import task_directory, task_lease
+
+    if not isinstance(task_name, str) or not task_name.strip() or not task_name.isprintable() or contains_secret(task_name):
+        raise ValueError("managed run requires a printable, credential-free --task-name")
+    if task_id is None or database is None:
+        raise ValueError("managed run requires --task-id and --output-database")
+    root = database.absolute().parent.parent.parent.resolve()
+    directory = task_directory(root, task_id)
+    if (database.parts[-3:] != ("runs", task_id, "results.sqlite")
+            or database.is_symlink() or database.resolve() != directory / "results.sqlite"):
+        raise ValueError("managed database must be runs/<task-id>/results.sqlite")
+    with task_lease(root, task_id):
+        record = read_record(directory)
+        if record.get("name") != task_name or record.get("status") not in {"starting", "running"}:
+            raise ValueError("managed run does not match its task registration")
+        outputs = {*_TASK_EXPORTS.values(), "lifecycle.json"}
+        if any(entry.name.startswith("results.sqlite") or entry.name in outputs for entry in directory.iterdir()):
+            raise ValueError("managed output paths must be unused at launch")
+        with watch_request(directory):
+            yield
+
+
+def _bind_outputs(config, database, *, managed):
+    database = database.resolve()
+    config["pipeline"]["saver"] = {"plugin": "sqlite", "settings": {"path": str(database)}}
+    outputs = {"html": Path(str(database) + ".html")}
+    if managed:
+        outputs = {name: database.parent / filename for name, filename in _TASK_EXPORTS.items()}
+        for binding in (config.get("hooks") or {}).get("events", {}).get("run.completed", []):
+            if binding.get("hook") == "lifecycle":
+                binding.setdefault("settings", {})["output"] = str(database.parent / "lifecycle.json")
+    for binding in config["pipeline"].get("exporter", {}).get("plugins", []):
+        if (output := outputs.get(binding.get("plugin"))) is not None:
+            binding.setdefault("settings", {})["output"] = str(output)
+
+
 async def run_config(path: Path, output_database: Path | None = None, *, tui=False,
-                     prometheus_url="http://127.0.0.1:9090", goodput=None) -> int:
-    config, base_dir = load_config(path)
-    apply_goodput_flag(config, goodput)
+                     prometheus_url="http://127.0.0.1:9090", goodput=None, task_id=None, task_name=None) -> int:
+    with _task_lease(task_id, task_name, output_database):
+        try:
+            config, base_dir = load_config(path)
+            if task_id is not None and path == output_database.parent / ".launch.yaml":
+                base_dir = Path(os.environ.get("PERF_WORKBENCH_TEMPLATE_DIR", base_dir))
+        finally:
+            if task_id is not None and path == output_database.parent / ".launch.yaml":
+                path.unlink(missing_ok=True)
+        apply_goodput_flag(config, goodput)
+        if task_id is not None:
+            config["name"] = task_name
+        if output_database is not None:
+            _bind_outputs(config, output_database, managed=task_id is not None)
+        return await _run(config, base_dir, tui, prometheus_url, task_id)
+
+
+async def _run(config, base_dir, tui, prometheus_url, task_id):
     display = None
     if tui:
         from perf_benchmark.app.live_tui import LiveDisplay
@@ -138,15 +204,10 @@ async def run_config(path: Path, output_database: Path | None = None, *, tui=Fal
         config["observation"] = {**config.get("observation", {}), "enabled": True}
         ObservationRuntime.validate(ObservationSettings.parse(config["observation"], base_dir=base_dir))
         display = LiveDisplay(prometheus_url)
-    if output_database is not None:
-        config["pipeline"]["saver"] = {"plugin": "sqlite", "settings": {"path": str(output_database.resolve())}}
-        for binding in config["pipeline"].get("exporter", {}).get("plugins", []):
-            if binding.get("plugin") == "html":
-                binding.setdefault("settings", {})["output"] = str(output_database.resolve()) + ".html"
     try:
         if display is not None:
             await display.start()
-        run = await execute_config(config, base_dir, live_display=display)
+        run = await execute_config(config, base_dir, live_display=display, run_id=task_id)
     finally:
         if display is not None:
             try:
@@ -162,7 +223,7 @@ async def run_config(path: Path, output_database: Path | None = None, *, tui=Fal
     return 0 if run.status == "succeeded" else 1
 
 
-async def execute_config(config, base_dir, cancellation=None, live_display=None):
+async def execute_config(config, base_dir, cancellation=None, live_display=None, *, run_id: str | None = None):
     from perf_benchmark.app.evidence import apply_gpu_count, conditions, quality
     from perf_benchmark.app.preparation import ServicePreparation, ApplicationPreparation
     from perf_benchmark.integrations.prefix_cache_observation import PrefixCacheSettings
@@ -192,7 +253,7 @@ async def execute_config(config, base_dir, cancellation=None, live_display=None)
             loop.add_signal_handler(sig, token.cancel, "user_cancelled")
     try:
         return await Coordinator().execute(config, base_dir=base_dir, cancellation=token, evidence=evidence,
-                                           preparation=prepare, live_display=live_display)
+                                           preparation=prepare, live_display=live_display, run_id=run_id)
     finally:
         if prepare is not None:
             prepare.close()
@@ -203,12 +264,43 @@ async def execute_config(config, base_dir, cancellation=None, live_display=None)
                 loop.remove_signal_handler(sig)
 
 
+def _cleanup_results(result_root):
+    from perf_benchmark.app.task_records import valid_task_id
+    from perf_benchmark.app.task_retention import cleanup_tasks
+    from perf_benchmark.plugins.saver.sqlite.archive import cleanup
+
+    def managed_tree(path):
+        return path.name == ".trash" or (path.parent.name == "runs" and valid_task_id(path.name))
+
+    root = result_root.resolve(strict=True)
+    if any(managed_tree(parent) for parent in (root, *root.parents)):
+        raise ValueError("pass the workbench results root to clean up a managed task")
+    outcomes = cleanup_tasks(root)
+    for current, directories, _files in os.walk(root):
+        folder = Path(current)
+        descend = []
+        for name in sorted(directories):
+            path = folder / name
+            if path.is_symlink() or managed_tree(path):
+                continue
+            if path.suffix != ".archive":
+                descend.append(name)
+                continue
+            try:
+                outcomes.append(cleanup(path))
+            except (OSError, ValueError) as exc:
+                outcomes.append({"archive": str(path), "state": "protected", "error": type(exc).__name__})
+        directories[:] = descend
+    return outcomes
+
+
 def console_main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "run":
             return run_async(run_config(args.config, args.output_database, tui=args.tui,
-                                        prometheus_url=args.prometheus_url, goodput=args.goodput))
+                                        prometheus_url=args.prometheus_url, goodput=args.goodput,
+                                        task_id=args.task_id, task_name=args.task_name))
         if args.command == "tui":
             from perf_benchmark.app.tui import run
             return run_async(run(args.url))
@@ -235,23 +327,14 @@ def console_main(argv: list[str] | None = None) -> int:
             return main([str(args.database), *(["--config", str(args.config)] if args.config else [])])
         if args.command == "results":
             if args.results_command != "serve":
-                from perf_benchmark.plugins.saver.sqlite.archive import cleanup, seal
+                from perf_benchmark.plugins.saver.sqlite.archive import seal
                 from perf_benchmark.plugins.saver.sqlite.parquet_reader import analyze
                 if args.results_command == "archive":
                     print(seal(args.database))
                 elif args.results_command == "analyze":
                     print(json.dumps(analyze(args.archives, args.sql, details=args.details), ensure_ascii=False))
                 else:
-                    root = args.root.resolve(strict=True)
-                    outcomes = []
-                    for path in sorted(root.rglob("*.archive")):
-                        if not path.is_dir():
-                            continue
-                        try:
-                            outcomes.append(cleanup(path))
-                        except (OSError, ValueError) as exc:
-                            outcomes.append({"archive": str(path), "state": "protected", "error": type(exc).__name__})
-                    print(json.dumps(outcomes, ensure_ascii=False))
+                    print(json.dumps(_cleanup_results(args.root), ensure_ascii=False))
                 return 0
             from perf_benchmark.app.results import serve
 
@@ -271,6 +354,12 @@ def console_main(argv: list[str] | None = None) -> int:
             print(yaml.safe_dump(result, allow_unicode=True, sort_keys=True))
             return 0
     except (OSError, TypeError, ValueError, PipelineError, yaml.YAMLError) as exc:
-        print(f"perf-benchmark: {exc}", file=sys.stderr)
+        if args.command == "run" and args.task_id:
+            from .redaction import DIAGNOSTIC_EXCEPTION_TYPES, diagnostic_cause
+            kind = "YAMLError" if isinstance(exc, yaml.YAMLError) else type(exc).__name__
+            kind = kind if kind in DIAGNOSTIC_EXCEPTION_TYPES else "Exception"
+            print(f"{kind}: {diagnostic_cause(kind, str(exc)) or '[message omitted]'}", file=sys.stderr)
+        else:
+            print(f"perf-benchmark: {exc}", file=sys.stderr)
         return 2
     return 2

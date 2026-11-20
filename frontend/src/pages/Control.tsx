@@ -12,9 +12,14 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { api, text, useRefresh, type Row, type Settings } from "../api";
-import { Json, Panel } from "../components";
+import TaskStatus, { TaskStatusFilter } from "../TaskStatus";
+import { Json, Pager, Panel } from "../components";
 import ControlPreview, { type ConfigSummary } from "../ControlPreview";
 import ScenarioImport from "../ScenarioImport";
+import PresetFields, {
+  readPreset,
+  type PresetParameters,
+} from "../PresetFields";
 import { notify } from "../operation-feedback";
 import "../control.css";
 import "../platform/setup-pages.css";
@@ -37,7 +42,7 @@ const CONTROL_REASONS: Record<string, string> = {
 
 type ControlAction = {
   endpoint: "start" | "cancel";
-  body: { config: string } | { id: string };
+  body: { config: string; parameters?: PresetParameters } | { id: string };
   target: string;
 };
 
@@ -86,11 +91,6 @@ export default function Control({ settings }: { settings?: Settings }) {
     };
   }, []);
   const startScope = useRef<number | null>(null);
-  const [following, setFollowing] = useState<{
-    id: string;
-    version: number;
-    stopped?: boolean;
-  } | null>(null);
   function selectConfig(value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set("config", value);
@@ -111,12 +111,37 @@ export default function Control({ settings }: { settings?: Settings }) {
   const configs = useQuery({
     queryKey: ["api", "/api/control/configs"],
     queryFn: ({ signal }) =>
-      api<{ configs: string[] }>("/api/control/configs", signal),
+      api<{ configs: string[]; titles?: Record<string, string> }>(
+        "/api/control/configs",
+        signal,
+      ),
     enabled,
   });
+  const requestedPage = Number(params.get("page"));
+  const page =
+    Number.isSafeInteger(requestedPage) && requestedPage > 0
+      ? requestedPage
+      : 1;
+  const jobStatus = params.get("status") ?? "";
+  const jobQuery = new URLSearchParams({ page: String(page), page_size: "10" });
+  if (jobStatus) jobQuery.set("status", jobStatus);
+  const jobsPath = "/api/control/jobs?" + jobQuery;
+  function showJobs(nextPage: number, status: string) {
+    const next = new URLSearchParams(params);
+    if (nextPage > 1) next.set("page", String(nextPage));
+    else next.delete("page");
+    if (status) next.set("status", status);
+    else next.delete("status");
+    setCancelTarget(null);
+    setParams(next);
+  }
   const jobs = useQuery({
-    queryKey: ["api", "/api/control/jobs"],
-    queryFn: ({ signal }) => api<{ jobs: Row[] }>("/api/control/jobs", signal),
+    queryKey: ["api", jobsPath],
+    queryFn: ({ signal }) =>
+      api<{ jobs: Row[]; total: number; page: number; page_size: number }>(
+        jobsPath,
+        signal,
+      ),
     enabled,
   });
   const previewPath =
@@ -133,9 +158,7 @@ export default function Control({ settings }: { settings?: Settings }) {
       api<Record<string, unknown>>("/api/control/" + endpoint, undefined, body),
     onMutate: (request) => ({
       toastId: notify.loading(
-        request.endpoint === "start"
-          ? "正在提交启动请求…"
-          : "正在提交取消请求…",
+        request.endpoint === "start" ? "正在提交启动请求…" : "正在停止测试…",
         { id: operationId, description: request.target },
       ),
     }),
@@ -147,25 +170,28 @@ export default function Control({ settings }: { settings?: Settings }) {
         typeof data.id === "string" &&
         data.id
       ) {
-        setFollowing({ id: data.id, version: scope.current.version });
+        navigate(`/runs/${encodeURIComponent(data.id)}`);
       }
       notify.success(
-        request.endpoint === "start" ? "启动请求已受理" : "取消请求已提交",
+        request.endpoint === "start" ? "启动请求已受理" : "任务已停止",
         {
           id: context?.toastId,
           description:
             request.endpoint === "start"
-              ? `${request.target} · 进程 ${text(data.id)}。测试状态与结果请查看启动记录。`
-              : `${request.target}。已经产生的结果仍可查看，最终状态请查看测试记录。`,
+              ? `${request.target} · 任务 ${text(data.id)}。`
+              : `${request.target}。已写入的结果仍可查看。`,
         },
       );
       void client.invalidateQueries({
-        queryKey: ["api", "/api/control/jobs"],
+        predicate: ({ queryKey: [group, path] }) =>
+          (group === "api" && String(path).startsWith("/api/control/jobs?")) ||
+          group === "run-picker" ||
+          (group === "api" && String(path).startsWith("/api/runs")),
       });
     },
     onError: (error, request, context) => {
       notify.error(
-        request.endpoint === "start" ? "未能确认启动请求" : "未能确认取消请求",
+        request.endpoint === "start" ? "未能确认启动请求" : "未能确认停止请求",
         {
           id: context?.toastId,
           description: `${request.target}：${CONTROL_REASONS[error.message.trim()] ?? error.message} 请核对启动记录后重试。`,
@@ -192,7 +218,6 @@ export default function Control({ settings }: { settings?: Settings }) {
     actionInFlight.current = true;
     if (request.endpoint === "start") {
       startScope.current = scope.current.version;
-      setFollowing(null);
     }
     action.mutate(request);
   }
@@ -203,28 +228,14 @@ export default function Control({ settings }: { settings?: Settings }) {
     cancellationReturn.current = null;
   }, [actionPending]);
   useRefresh(enabled, "control");
-  const accepted = !!following && following.version === scope.current.version;
-  const currentJob = accepted
-    ? jobs.data?.jobs.find((job) => job.id === following.id)
-    : undefined;
-  useEffect(() => {
-    if (!accepted || following.stopped) return;
-    if (currentJob?.process_state === "exited" && !currentJob.run_id) {
-      setFollowing({ ...following, stopped: true });
-      return;
-    }
-    if (typeof currentJob?.run_id !== "string" || !currentJob.run_id) return;
-    setFollowing(null);
-    navigate(`/runs/${encodeURIComponent(currentJob.run_id)}`);
-  }, [
-    accepted,
-    following,
-    currentJob?.process_state,
-    currentJob?.run_id,
-    navigate,
-  ]);
   const summaryReady = !!preview.data && !preview.error && !preview.isFetching;
-  const currentStep = !enabled ? -1 : accepted ? 2 : summaryReady ? 1 : 0;
+  const currentStep = !enabled
+    ? -1
+    : pendingAction?.endpoint === "start"
+      ? 2
+      : summaryReady
+        ? 1
+        : 0;
   const steps = [
     {
       label: "选择配置",
@@ -238,14 +249,14 @@ export default function Control({ settings }: { settings?: Settings }) {
     },
     {
       label: "启动并查看结果",
-      detail: accepted ? "正在等待正式结果" : "由你确认启动，任务持续运行",
+      detail: "创建任务后进入详情",
     },
   ];
   return (
     <div className="control-workspace setup-page">
       <header className="page-head setup-page-head">
         <h1>启动测试</h1>
-        <p className="muted">选择配置，核对模型、协议与负载后启动。</p>
+        <p className="muted">选择测试场景，确认模型服务、数据和负载后启动。</p>
       </header>
       <ol className="control-steps" aria-label="启动步骤">
         {steps.map((step, index) => (
@@ -271,7 +282,7 @@ export default function Control({ settings }: { settings?: Settings }) {
       {!enabled ? (
         <Panel title="当前为只读查看">
           <p>
-            当前服务仅开放结果查看，无法在此启动或取消测试。你可以查看测试结果、请求明细和结果对比。
+            当前服务仅开放结果查看，无法在此启动或停止测试。你可以查看测试结果、请求明细和结果对比。
           </p>
           <p className="muted">
             如需从网页启动测试，请联系管理员添加测试配置并开放启动功能。
@@ -281,16 +292,15 @@ export default function Control({ settings }: { settings?: Settings }) {
       ) : (
         <>
           <div className="notice">
-            测试启动后，关闭网页仍会继续运行。取消测试后，已经产生的结果仍可查看。
+            测试启动后，关闭网页仍会继续运行。停止测试后，已经产生的结果仍可查看。
           </div>
           <ControlError error={configs.error ?? null} />
-          <ControlError error={jobs.error ?? null} />
           <div ref={actionFeedback} tabIndex={-1}>
             {pendingAction && (
               <p role="status" className="notice">
                 正在等待{pendingAction.endpoint === "start" ? "启动" : "取消"}
                 请求确认：{pendingAction.target}
-                。确认前暂不可再次启动或取消测试。
+                。确认前暂不可再次启动或停止测试。
               </p>
             )}
             {action.error && (
@@ -309,26 +319,6 @@ export default function Control({ settings }: { settings?: Settings }) {
                 </details>
               </div>
             )}
-            {accepted && (
-              <div
-                role={following.stopped ? "alert" : "status"}
-                className="notice control-preparing"
-              >
-                <strong>
-                  {following.stopped
-                    ? currentJob?.run_id
-                      ? "准备已停止，可手动查看已产生的结果。"
-                      : "准备已停止，未产生可读取的结果。"
-                    : "启动已受理，正在准备测试…"}
-                </strong>
-                <p>
-                  进程：{following.id}。
-                  {following.stopped
-                    ? "请查看下方启动记录后，再决定是否重新启动。"
-                    : "正式结果可读取后，将进入本次测试详情。"}
-                </p>
-              </div>
-            )}
           </div>
           <div className="control-layout">
             <Panel
@@ -344,9 +334,11 @@ export default function Control({ settings }: { settings?: Settings }) {
                       ? "正在读取"
                       : preview.error
                         ? "配置不可用"
-                        : summaryReady
-                          ? "摘要就绪"
-                          : "等待读取"}
+                        : preview.data?.fields
+                          ? "可填写参数"
+                          : summaryReady
+                            ? "摘要就绪"
+                            : "等待读取"}
                 </span>
               }
             >
@@ -369,10 +361,15 @@ export default function Control({ settings }: { settings?: Settings }) {
                     preview.isFetching
                   )
                     return;
+                  const fields = preview.data.fields;
+                  const parameters = fields
+                    ? readPreset(e.currentTarget, fields)
+                    : undefined;
+                  if (parameters === null) return;
                   submitAction({
                     endpoint: "start",
-                    body: { config },
-                    target: config,
+                    body: { config, parameters },
+                    target: configs.data?.titles?.[config] ?? config,
                   });
                 }}
               >
@@ -388,7 +385,9 @@ export default function Control({ settings }: { settings?: Settings }) {
                       <option value={config}>{config}</option>
                     )}
                     {configs.data?.configs.map((c) => (
-                      <option key={c}>{c}</option>
+                      <option key={c} value={c}>
+                        {configs.data?.titles?.[c] ?? c}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -398,10 +397,27 @@ export default function Control({ settings }: { settings?: Settings }) {
                     正在读取配置摘要…
                   </p>
                 )}
-                {config && preview.data && !preview.error && (
-                  <div className="control-selected-config" key={config}>
-                    <ControlPreview summary={preview.data} />
-                  </div>
+                {config && preview.data?.fields && !preview.error && (
+                  <PresetFields key={config} fields={preview.data.fields} />
+                )}
+                {config &&
+                  preview.data &&
+                  !preview.data.fields &&
+                  !preview.error && (
+                    <div className="control-selected-config" key={config}>
+                      <ControlPreview summary={preview.data} />
+                    </div>
+                  )}
+                {config.startsWith("preset:") && preview.data?.fields && (
+                  <a
+                    href={
+                      "/api/control/template?" +
+                      new URLSearchParams({ name: config })
+                    }
+                    download
+                  >
+                    下载场景模板
+                  </a>
                 )}
                 <div className="control-start-action">
                   <p className="muted">
@@ -438,71 +454,104 @@ export default function Control({ settings }: { settings?: Settings }) {
               aside={
                 jobs.data && (
                   <span className="control-job-count">
-                    {jobs.data.jobs.length} 项记录
+                    {jobs.data.total} 项记录
                   </span>
                 )
               }
             >
-              <p className="muted">
-                结果开始保存后，可进入结果页查看测试进度与结论。
-              </p>
+              <TaskStatusFilter
+                value={jobStatus}
+                onChange={(status) => showJobs(1, status)}
+              />
+              {jobs.error && (
+                <>
+                  <ControlError error={jobs.error} />
+                  <button
+                    type="button"
+                    disabled={jobs.isFetching}
+                    onClick={() => void jobs.refetch()}
+                  >
+                    重新读取记录
+                  </button>
+                </>
+              )}
+              {jobs.isPending && <p role="status">正在读取启动记录…</p>}
               {jobs.data &&
                 (jobs.data.jobs.length === 0 ? (
                   <div className="empty control-job-empty">
-                    <p>还没有从当前页面启动的测试。</p>
-                    <small>
-                      启动请求被受理后，状态与结果入口会出现在这里。
-                    </small>
+                    <p>
+                      {page > 1
+                        ? "本页暂无记录。"
+                        : jobStatus
+                          ? "没有符合该状态的测试。"
+                          : "还没有从工作台启动的测试。"}
+                    </p>
+                    {page > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => showJobs(1, jobStatus)}
+                      >
+                        返回第一页
+                      </button>
+                    ) : (
+                      jobStatus && (
+                        <button type="button" onClick={() => showJobs(1, "")}>
+                          清除筛选
+                        </button>
+                      )
+                    )}
                   </div>
                 ) : (
                   <ul className="control-jobs">
                     {jobs.data.jobs.map((r) => (
                       <li key={text(r.id)}>
                         <div>
-                          <strong>{text(r.config)}</strong>
-                          <p className="muted">
-                            {typeof r.run_id === "string"
-                              ? "结果已开始保存，请到结果页查看测试状态。"
-                              : r.process_state === "running"
-                                ? "正在等待结果…"
-                                : "启动进程已停止，尚无可读取的结果。"}
-                          </p>
+                          <strong>
+                            {text(
+                              r.name ??
+                                configs.data?.titles?.[text(r.config)] ??
+                                r.config,
+                            )}
+                          </strong>
+                          <p className="muted">{text(r.config)}</p>
                         </div>
                         <div className="toolbar">
-                          {typeof r.run_id === "string" && (
-                            <Link
-                              to={`/runs/${encodeURIComponent(text(r.run_id))}`}
-                            >
-                              查看测试结果
-                            </Link>
-                          )}
-                          {r.process_state === "running" && (
-                            <button
-                              type="button"
-                              disabled={actionPending}
-                              ref={(element) => {
-                                if (element)
-                                  cancelButtons.current.set(
-                                    text(r.id),
-                                    element,
-                                  );
-                                else cancelButtons.current.delete(text(r.id));
-                              }}
-                              aria-expanded={cancelTarget === text(r.id)}
-                              onClick={() => {
-                                setCancelTarget(text(r.id));
-                              }}
-                            >
-                              取消测试
-                            </button>
-                          )}
+                          <TaskStatus
+                            value={r.status}
+                            reason={r.failure_reason}
+                          />
+                          <Link to={`/runs/${encodeURIComponent(text(r.id))}`}>
+                            查看任务
+                          </Link>
+                          {r.process_state === "running" &&
+                            r.can_cancel === true && (
+                              <button
+                                type="button"
+                                disabled={actionPending}
+                                ref={(element) => {
+                                  if (element)
+                                    cancelButtons.current.set(
+                                      text(r.id),
+                                      element,
+                                    );
+                                  else cancelButtons.current.delete(text(r.id));
+                                }}
+                                aria-expanded={cancelTarget === text(r.id)}
+                                onClick={() => {
+                                  setCancelTarget(text(r.id));
+                                }}
+                              >
+                                停止测试
+                              </button>
+                            )}
                         </div>
                         {cancelTarget === text(r.id) &&
-                          r.process_state === "running" && (
+                          r.process_state === "running" &&
+                          r.can_cancel === true && (
                             <div
                               className="control-cancel-confirmation"
                               role="group"
-                              aria-label={`取消 ${text(r.config)}`}
+                              aria-label={`停止 ${text(r.config)}`}
                               onKeyDown={(event) => {
                                 if (event.key === "Escape") {
                                   event.preventDefault();
@@ -510,13 +559,10 @@ export default function Control({ settings }: { settings?: Settings }) {
                                 }
                               }}
                             >
-                              <strong>取消 {text(r.config)}？</strong>
+                              <strong>停止 {text(r.config)}？</strong>
                               <p>
-                                进程：{text(r.id)}
-                                {typeof r.run_id === "string"
-                                  ? ` · 任务：${r.run_id}`
-                                  : ""}
-                                。取消后，已经产生的结果仍可查看。
+                                任务编号 {text(r.id)}
+                                。停止后，已写入的结果仍可查看。
                               </p>
                               <div className="toolbar">
                                 <button
@@ -538,11 +584,11 @@ export default function Control({ settings }: { settings?: Settings }) {
                                     submitAction({
                                       endpoint: "cancel",
                                       body: { id: text(r.id) },
-                                      target: `${text(r.config)} · 进程 ${text(r.id)}`,
+                                      target: `${text(r.config)} · 任务 ${text(r.id)}`,
                                     });
                                   }}
                                 >
-                                  确认取消
+                                  确认停止
                                 </button>
                               </div>
                             </div>
@@ -551,11 +597,21 @@ export default function Control({ settings }: { settings?: Settings }) {
                     ))}
                   </ul>
                 ))}
+              {jobs.data &&
+                (jobs.data.total > jobs.data.page_size || page > 1) && (
+                  <Pager
+                    offset={(page - 1) * jobs.data.page_size}
+                    size={jobs.data.page_size}
+                    total={jobs.data.total}
+                    onPage={(offset) =>
+                      showJobs(offset / jobs.data.page_size + 1, jobStatus)
+                    }
+                  />
+                )}
               <details>
                 <summary>查看启动记录与运行详情</summary>
                 <p className="muted">
-                  启动返回的 id 是进程句柄，正式结果的 run_id 是测试任务编号。
-                  退出码用于排查启动程序，不能代替正式测试结果。关闭控制服务会取消它启动的测试并等待结果保存；服务重启后不会重新接管之前的进程。
+                  任务编号贯穿启动记录和测试结果。退出码记录启动程序的退出状态。
                 </p>
                 <Json value={jobs.data?.jobs ?? []} />
               </details>

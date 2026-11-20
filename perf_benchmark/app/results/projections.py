@@ -4,16 +4,87 @@ from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import datetime
 from math import isfinite
+import re
 from time import time
 from typing import overload
 from urllib.parse import urlencode
 
 import orjson
 from perf_benchmark.pipeline.contracts.results import RunRecord
+from ..redaction import DIAGNOSTIC_CAUSES, DIAGNOSTIC_EXCEPTION_TYPES, diagnostic_cause
 
 PAGE_SIZE = 50
 TERMINAL = {"succeeded", "failed", "cancelled"}
 DIAGNOSTIC_RETENTION_SECONDS = 7 * 24 * 3600
+
+_REQUEST_ERRORS = {
+    "TransportError": "请求传输失败。",
+    "TimeoutError": "请求超时。",
+    "InvalidConnectionScope": "请求连接范围无效。",
+    "InvalidRequest": "请求构造失败。",
+    "IncompleteResponse": "响应在协议要求的结束标记之前中断。",
+    "ProtocolError": "响应不符合所选协议。",
+    "ResponseIncomplete": "服务端报告响应未完成。",
+    "ResponseFailed": "服务端报告响应失败。",
+    "scenario expectation not met": "请求结果未满足场景预期。",
+}
+_EXCEPTION_REASONS = {
+    "PluginNotFound": "场景指定的插件尚未注册。",
+    "HookNotFound": "场景指定的 Hook 尚未注册。",
+    "PreparationFailed": "正式发压前的服务准备失败。",
+    "ResultArchiveError": "正式结果归档失败。",
+    "YAMLError": "场景 YAML 解析失败。",
+    "FileNotFoundError": "找不到所需的文件或目录。",
+    "PermissionError": "操作系统拒绝访问所需资源。",
+    "ConnectionRefusedError": "目标服务拒绝连接。",
+}
+UNSPECIFIED_RUN_FAILURE = "正式结果未记录可展示的具体原因。"
+
+
+def _exception_reason(kind, cause):
+    if not isinstance(kind, str) or kind not in DIAGNOSTIC_EXCEPTION_TYPES:
+        return None
+    label = DIAGNOSTIC_CAUSES.get(cause) if isinstance(cause, str) else None
+    return label or _EXCEPTION_REASONS.get(kind) or f"记录的异常类型为 {kind}。"
+
+
+def _formal_failure(record):
+    error = record.error if isinstance(record.error, str) else ""
+    if error in _REQUEST_ERRORS:
+        return _REQUEST_ERRORS[error]
+    if match := re.fullmatch(r"HTTP ([45][0-9]{2}): upstream request rejected", error):
+        return f"服务端返回 HTTP {match[1]}，请求失败。"
+    if match := re.fullmatch(r"PreparationFailed: (cache )?warmup request [0-9]+ failed: HTTP ([0-9]{3})", error):
+        return f"{'缓存预热' if match[1] else '服务预热'}请求失败，HTTP {match[2]}。"
+    kind, _, message = error.partition(":")
+    if reason := _exception_reason(kind, diagnostic_cause(kind, message.strip())):
+        return reason
+    count = record.counts.get("failed_turns")
+    if type(count) is int and count > 0:
+        return f"记录了 {count} 个失败请求，未记录可展示的具体原因。"
+    return UNSPECIFIED_RUN_FAILURE
+
+
+def registration_failure(record, result_status=None):
+    """Project durable admission facts even when request details and logs have expired."""
+    if record["status"] != "failed":
+        return None
+    if record.get("launch_error") == "无法启动压测进程。":
+        reason = "无法启动压测进程。"
+    elif record.get("interrupted") is True:
+        reason = ("任务进程已中断，留下部分正式结果。" if result_status else "任务进程已中断，未生成可读的正式结果。")
+    elif result_status is None:
+        reason = "任务结束时没有可读的正式结果。"
+    elif result_status in TERMINAL:
+        reason = "已记录正式结果，任务进程异常退出。"
+    else:
+        reason = "任务进程退出时只写入了部分正式结果。"
+    if extra := _exception_reason(record.get("diagnostic_exception"), record.get("diagnostic_cause")):
+        reason += extra
+    code = record.get("exit_code")
+    if type(code) is int and -255 <= code <= 255:
+        reason += f"进程退出码 {code}。"
+    return reason
 
 
 
@@ -41,6 +112,7 @@ def run_view(record: RunRecord):
     start = unix_ms(record.started_at or record.preparing_at or record.created_at)
     end = unix_ms(record.finished_at)
     row.update(start_ms=start, end_ms=end, duration_s=None if end is None else (end - start) / 1000)
+    row["failure_reason"] = _formal_failure(record) if record.status == "failed" else None
     row.update({key: record.counts.get(key) if record.status in TERMINAL else None
                 for key in ("trials", "succeeded_turns", "failed_turns", "cancelled_turns")})
     row["trend_status"] = (

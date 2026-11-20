@@ -14,6 +14,9 @@
 
 ## 分类
 
+`app/task_records.py` 和 `app/task_retention.py` 管理工作台的任务登记、目录删除和定期维护，按 application 统计。
+它们调用 SQLite Saver 的归档校验和读写租约；正式 Run 身份由 Coordinator 接收，计时与结果事实仍由原有公共执行路径负责。
+
 工作台设计升级新增 `app/control_config.py` 只读取所选 YAML 并生成白名单启动摘要，
 `app/redaction.py` 复用应用展示与实验 evidence 的凭据检测。二者按精确路径计入 application；
 不承担 Run/Trial 生命周期、请求执行、计时、指标公式、队列或可靠结果交接。原有凭据检测从

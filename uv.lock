@@ -1682,6 +1682,7 @@ dependencies = [
     { name = "orjson" },
     { name = "platformdirs" },
     { name = "prometheus-client" },
+    { name = "psutil" },
     { name = "pyarrow" },
     { name = "pyrefly" },
     { name = "pyyaml" },
@@ -1695,7 +1696,6 @@ dependencies = [
 observation = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
-    { name = "psutil" },
 ]
 production-traces = [
     { name = "pillow" },
@@ -1703,7 +1703,6 @@ production-traces = [
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 test = [
-    { name = "psutil" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -1712,7 +1711,6 @@ test = [
 [package.dev-dependencies]
 dev = [
     { name = "paramiko" },
-    { name = "psutil" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -1738,8 +1736,7 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'production-traces'", specifier = ">=11,<12" },
     { name = "platformdirs", specifier = ">=4.3" },
     { name = "prometheus-client", specifier = ">=0.21,<1" },
-    { name = "psutil", marker = "extra == 'observation'", specifier = ">=6,<8" },
-    { name = "psutil", marker = "extra == 'test'", specifier = ">=6,<8" },
+    { name = "psutil", specifier = ">=6,<8" },
     { name = "pyarrow", specifier = ">=17" },
     { name = "pyrefly", specifier = ">=0.60.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
@@ -1757,7 +1754,6 @@ provides-extras = ["test", "observation", "production-traces"]
 [package.metadata.requires-dev]
 dev = [
     { name = "paramiko", specifier = ">=4,<5" },
-    { name = "psutil", specifier = ">=6,<8" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "pytest-cov", specifier = ">=6,<8" },

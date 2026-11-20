@@ -29,15 +29,22 @@ services:
     restart: unless-stopped
     stop_grace_period: 60s
     environment:
+      PERF_TARGET_API_KEY: ${PERF_TARGET_API_KEY:-}
       EVAL_BENCHMARK_INTERNAL_URL: ${EVAL_BENCHMARK_INTERNAL_URL:-http://eval-benchmark:5000/}
       EVAL_BENCHMARK_PUBLIC_URL: ${EVAL_BENCHMARK_PUBLIC_URL:-http://127.0.0.1:5001/}
     command: ["perf-benchmark", "results", "serve", "--root", "/work/results", "--host", "0.0.0.0",
               "--prometheus-url", "http://observation:9090",
               "--tempo-url", "http://observation:3200", "--grafana-url", "${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:8088}/grafana",
-              "--grafana-health-url", "http://observation:3000/grafana/api/health"]
+              "--grafana-health-url", "http://observation:3000/grafana/api/health",
+              "--config-root", "/work/config"]
     volumes:
-    - workspace:/work:ro
+    - workspace:/work
     - result-coordination:/work/cache/perf-benchmark/result-sealing
+    - ${BENCHMARK_CONFIG:?Set config directory}:/work/config
+    - ${BENCHMARK_DATA:?Set data directory}:/work/data:ro
+    - ${BENCHMARK_TOKENIZER:?Set tokenizer directory}:/work/tokenizer:ro
+    - ../observation/targets:/work/targets
+    - ../observation/logs:/work/logs
     expose:
     - "8088"
     healthcheck:

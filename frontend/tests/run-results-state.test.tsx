@@ -139,7 +139,7 @@ function NavigationProbe() {
 }
 
 const clients: QueryClient[] = [];
-function page(route = "/runs/run/results") {
+function page(route = "/runs/run/results", control = false) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Infinity, gcTime: Infinity },
@@ -150,10 +150,25 @@ function page(route = "/runs/run/results") {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[route]}>
         <Routes>
-          <Route path="/runs/:runId" element={<Run key="desk" />} />
+          <Route path="/runs" element={<h1>测试列表</h1>} />
+          <Route
+            path="/runs/:runId"
+            element={
+              <Run
+                key="desk"
+                settings={{ control_enabled: control, grafana_url: null }}
+              />
+            }
+          />
           <Route
             path="/runs/:runId/results"
-            element={<Run key="results" fullResults />}
+            element={
+              <Run
+                key="results"
+                fullResults
+                settings={{ control_enabled: control, grafana_url: null }}
+              />
+            }
           />
         </Routes>
         <NavigationProbe />
@@ -697,4 +712,189 @@ describe("Run result loading and navigation", () => {
     ).toBeNull();
     expect(screen.queryByRole("region", { name: "缓存预热" })).toBeNull();
   });
+});
+
+describe("managed task lifecycle", () => {
+  const task = {
+    id: "run",
+    run_id: "run",
+    name: "长输入 2026-11-19 abc12345",
+    status: "preparing",
+    managed_task: true,
+    results_ready: false,
+  };
+
+  it("waits for the first formal result on the same URL without requesting missing resources", async () => {
+    let resultsReady = false;
+    backend({
+      run: () =>
+        reply({
+          items: [{ ...task, status: "running", results_ready: resultsReady }],
+        }),
+    });
+    page("/runs/run", true);
+    await screen.findByRole("heading", { name: "正在准备测试…" });
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toEqual([
+      expect.stringContaining("/api/runs/run"),
+    ]);
+    fireEvent.click(screen.getByText("任务信息"));
+    expect(screen.getByRole("button", { name: "删除整个任务" })).toBeDisabled();
+    expect(screen.getByText(/等待任务结束后再删除/)).toBeVisible();
+    resultsReady = true;
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByTestId("run-scene")).toBeVisible();
+    expect(screen.getByLabelText("页面地址")).toHaveTextContent("/runs/run");
+  });
+
+  it("polls through the child finalizing after formal Run success", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    let finished = false;
+    backend({
+      run: () =>
+        reply({
+          items: [
+            {
+              ...RUN.items[0],
+              managed_task: true,
+              process_state: finished ? "exited" : "running",
+              results_ready: true,
+              report_available: finished,
+              log_available: true,
+            },
+          ],
+        }),
+    });
+    page("/runs/run/results", true);
+    await screen.findByRole("heading", { name: RUN.items[0].name });
+    fireEvent.click(screen.getByText("任务信息"));
+    expect(screen.getByRole("button", { name: "删除整个任务" })).toBeDisabled();
+    expect(screen.getByText("收尾仍在进行，结束后即可删除。")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "下载 HTML 报告" })).toBeNull();
+    expect(screen.getByRole("link", { name: "下载诊断日志" })).toBeVisible();
+    finished = true;
+    await screen.findByRole(
+      "link",
+      { name: "下载 HTML 报告" },
+      { timeout: 8000 },
+    );
+    expect(screen.getByRole("button", { name: "删除整个任务" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "暂停更新" })).toBeNull();
+  }, 12000);
+
+  it.each([
+    ["数据加载阶段失败", "数据加载阶段失败"],
+    [null, "未记录具体失败原因。"],
+  ])(
+    "shows the formal Run failure reason even with retained result metrics (%s)",
+    async (reason, expected) => {
+      backend({
+        run: () =>
+          reply({
+            items: [
+              { ...RUN.items[0], status: "failed", failure_reason: reason },
+            ],
+          }),
+      });
+      page();
+      const label = await screen.findByText("失败原因", { exact: true });
+      expect(label.parentElement).toHaveTextContent(expected!);
+    },
+  );
+
+  it("keeps startup failure visible and removes the identified task only after confirmation", async () => {
+    let attempts = 0;
+    backend({
+      run: () =>
+        reply({
+          items: [
+            {
+              ...task,
+              status: "failed",
+              failure_reason: "启动进程提前退出",
+              log_available: true,
+            },
+          ],
+        }),
+      delete: () =>
+        ++attempts === 1
+          ? reply({ reason: "删除失败，请重试" }, 409)
+          : reply({ deleted: true }),
+    });
+    const { client } = page("/runs/run", true);
+    await screen.findByRole("heading", { name: "任务启动失败" });
+    expect(screen.getByText("启动进程提前退出")).toBeVisible();
+    fireEvent.click(screen.getByText("任务信息"));
+    const log = screen.getByRole("link", { name: "下载诊断日志" });
+    expect(log).toHaveAttribute("href", "api/runs/run/task.log");
+    expect(log).toHaveAttribute("download");
+    // jsdom has the dialog element but does not implement its native methods.
+    const nativeDialog = document.querySelector("dialog")!;
+    nativeDialog.showModal = () => {
+      nativeDialog.open = true;
+    };
+    nativeDialog.close = () => {
+      nativeDialog.open = false;
+    };
+    const remove = screen.getByRole("button", { name: "删除整个任务" });
+    fireEvent.click(remove);
+    const confirm = screen.getByRole("dialog", { name: "永久删除任务？" });
+    expect(confirm).toHaveTextContent(task.name);
+    expect(confirm).toHaveTextContent("永久汇总、请求明细、日志和报告");
+    fireEvent.click(screen.getByRole("button", { name: "保留任务" }));
+    expect(attempts).toBe(0);
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("页面地址")).toHaveTextContent("/runs/run");
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    expect(
+      await screen.findByRole("heading", { name: "测试列表" }),
+    ).toBeVisible();
+    const deletions = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) =>
+        String(url).endsWith("/api/control/delete"),
+      );
+    expect(deletions).toHaveLength(2);
+    expect(deletions[1][1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({ id: "run" }),
+    });
+    expect(client.getQueryData(["api", "/api/runs/run"])).toBeUndefined();
+  });
+
+  it.each([
+    [false, true],
+    [true, false],
+  ])(
+    "protects deletion with control=%s and managed=%s",
+    async (control, managed) => {
+      backend({
+        run: () =>
+          reply({
+            items: [
+              {
+                ...RUN.items[0],
+                managed_task: managed,
+                detail_state: "expired",
+                log_available: false,
+                report_available: true,
+              },
+            ],
+          }),
+      });
+      page("/runs/run/results", control);
+      expect(await screen.findByText(/请求明细已超过七天保留期/)).toBeVisible();
+      fireEvent.click(screen.getByText("任务信息"));
+      expect(
+        screen.queryByRole("button", { name: "删除整个任务" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "下载诊断日志" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "下载 HTML 报告" }),
+      ).toHaveAttribute("href", "api/runs/run/report.html");
+    },
+  );
 });

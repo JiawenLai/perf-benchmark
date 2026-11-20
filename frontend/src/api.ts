@@ -104,7 +104,7 @@ export async function api<T>(
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await slot(signal, async () => {
+      const request = async () => {
         const url = new URL(
           path.replace(/^\//, ""),
           new URL("./", window.location.href),
@@ -149,7 +149,11 @@ export async function api<T>(
           throw error;
         }
         return (await response.json()) as T;
-      });
+      };
+      // A slow result download must not queue a stop behind the four read slots.
+      if (path === "/api/control/cancel" && body !== undefined)
+        return await request();
+      return await slot(signal, request);
     } catch (error) {
       if (
         body !== undefined ||

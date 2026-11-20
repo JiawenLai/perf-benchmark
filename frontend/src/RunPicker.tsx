@@ -1,3 +1,4 @@
+import { taskLabel } from "./labels";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, text, type Document, type Row } from "./api";
@@ -117,7 +118,7 @@ export default function RunPicker({
                       <span title={id}>{shortRunId(id)}</span>
                     </span>
                     <span className="run-picker-state">
-                      <State value={row.status} />
+                      <State value={row.status} label={taskLabel(row.status)} />
                       {duplicate ? (
                         <small>ID 冲突</small>
                       ) : (

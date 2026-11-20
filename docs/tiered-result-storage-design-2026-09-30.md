@@ -274,6 +274,11 @@ results/run-001.sqlite.archive/
 
 这是当前配置的正式布局。第 2 节的 `runs/<id>/hot/` 示例是组织方式，不新增兼容路径或配置层。
 
+网页提交的任务使用 `runs/<任务ID>/` 包住这一布局，其中数据库名为 `results.sqlite`，
+归档为 `results.sqlite.archive/`。登记、任务日志及配置启用的 HTML 报告同目录保存。
+带控制功能的工作台按小时执行七天明细清理；用户在详情页确认后可另行删除整个已结束任务。
+任务身份、目录结构和读写保护见[工作台说明](workbench.md#从网页启动一次-run)。
+
 2026-11-11 新增独立响应检查：schema 23 / archive 2 将无正文 `response_quality`
 表归入七天 details，`response_quality_totals.parquet` 归入永久 summary。
 期望数来自已提交 Attempt 与检查器配置；质量先到、缺失及 unmatched 均参与同源校验。

@@ -98,7 +98,10 @@ function App() {
       >
         <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          <Route path="/runs" element={<Runs />} />
+          <Route
+            path="/runs"
+            element={<Runs controlEnabled={settings.data?.control_enabled} />}
+          />
           <Route
             path="/runs/:runId"
             element={<Run key={location.pathname} settings={settings.data} />}

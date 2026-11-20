@@ -18,7 +18,7 @@
 工具有三个不同的运行部分：
 
 - `perf-benchmark run`：正式发压入口，读取一份 Run YAML。这次 Run 的官方事实写入 SQLite。
-- `perf-benchmark results serve`：承载 React 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`（开始测试、任务中心、结果对比、Docs 和设置，以及八 Stage 流水线）。首页不展示正式分位数；Stage 示意图是流程说明，不是实测结果。官方结果和验收数字仍从任务中心 `http://127.0.0.1:8088/#/runs` 看；单次 Run 是 `#/runs/<run_id>`，请求样本是 `#/runs/<run_id>/requests`。默认命令不发压。只有本机显式加上 `--config-root`，或 Docker 显式 `bash deploy/benchmark/deploy.sh up web-start` 时，`#/control` 才能选择已有 YAML 并启动 CLI。标准 Docker 的 results 服务没有这个参数，不能从网页开跑。见 [5.3](#53-启动只读结果服务) 与 [7.5](#75-执行正式测试)。打开同一服务的 `/benchmarks` 可以选择 Perf 或 Eval。Docker Compose 的 `EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`，`EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`。本机安装依赖并构建工作台后，`scripts/start-workbench.sh` 默认通过 `http://127.0.0.1:5001/` 连接 Eval。
+- `perf-benchmark results serve`：承载 React 工作台，经 ResultReader 读取活动 SQLite 与已封存 Parquet 汇总。打开 `http://127.0.0.1:8088/` 默认进入 Cobalt `#/dashboard`（开始测试、任务中心、结果对比、Docs 和设置，以及八 Stage 流水线）。首页不展示正式分位数；Stage 示意图是流程说明，不是实测结果。官方结果和验收数字仍从任务中心 `http://127.0.0.1:8088/#/runs` 看；单次 Run 是 `#/runs/<run_id>`，请求样本是 `#/runs/<run_id>/requests`。默认命令不发压。本机服务加上 `--config-root` 可从网页启动，标准 Docker 部署默认开放网页压测。见 [5.3](#53-启动只读结果服务) 与 [7.5](#75-执行正式测试)。打开同一服务的 `/benchmarks` 可以选择 Perf 或 Eval。Docker Compose 的 `EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`，`EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`。本机安装依赖并构建工作台后，`scripts/start-workbench.sh` 默认通过 `http://127.0.0.1:5001/` 连接 Eval。
 - Observation 平台：可选诊断。默认 `bash deploy/observation/deploy.sh up` 是 **minimal**（Grafana、Prometheus、Tempo、Alloy）。日志和 Profile 用 `up full`（再加 Loki、Pyroscope）。浏览器路径是同源 `/grafana/`。官方结果仍是 `http://127.0.0.1:8088/#/runs`，不是 `#/dashboard`，也不是 `/grafana/`。首跑和验收都不启动它。
 
 运行期 SQLite 可靠提交正式事实，Run 收尾后自动封存同源 Parquet。SQLite 请求下钻与 Parquet 明细均保留七天，Parquet 汇总永久。验收数字以 SQLite 和工作台为准。Grafana、Trace 和 GPU 数据是独立诊断；没有这些数据，已经提交的官方结果仍然有效。
@@ -561,9 +561,9 @@ uv run perf-benchmark results serve \
 它扫描 `--root` 下的 SQLite 和完整 Parquet archive，同一来源只登记一次；明细删除后仍能读取永久汇总。上面这条命令不带 `--config-root`，不启动测试、不修改结果。Prometheus/Loki/Tempo URL 只用于查询外部诊断证据，都可使用默认值。这些地址不可达时，`#/runs` 上的官方结果仍然可读。
 打开 `http://127.0.0.1:8088/` 会进入 Cobalt `#/dashboard`。浏览 Run、请求、曲线及比较请打开 `http://127.0.0.1:8088/#/runs`。这是官方结果入口。同一服务的 `/benchmarks` 可以选择 Perf 或 Eval。本机安装依赖并构建工作台后，可运行 `scripts/start-workbench.sh`，默认通过 `http://127.0.0.1:5001/` 连接 Eval（`EVAL_BENCHMARK_INTERNAL_URL` 与 `EVAL_BENCHMARK_PUBLIC_URL` 都是这个地址）。Docker Compose 的探测地址默认为 `http://eval-benchmark:5000/`，浏览器跳转默认为 `http://127.0.0.1:5001/`。源码运行先按[工作台说明](workbench.md)构建静态资源。标准 Docker 镜像带上这些静态资源；Nginx 仅在 Observation 已启动时才能打开同源 `/grafana/`。
 
-未提供 `--config-root` 时，`#/control` 是只读查看，`/api/control/*` 不存在。要在网页上选已有 YAML 并开跑，给同一命令加上 `--config-root /absolute/configs`，打开 `http://127.0.0.1:8088/#/control`。启动页可以把一份 YAML 导入配置目录根；导入不启动测试。启动立刻返回的是进程句柄，不是 Run ID。页面上的「启动请求已受理」只表示启动请求已被接受，不表示测试成功。留在该页且不更换配置、不离开时，只跟随这一次受理的任务；Saver 写出可读身份后进入 `#/runs/<run_id>`。更换配置、离开页面，或进程退出仍没有 `run_id` 时，不自动跳转，也不自动重试。已有 `run_id` 的记录仍提供「查看测试结果」。关闭网页不取消 Run；取消发送 SIGINT，「取消请求已提交」只表示取消已提交。本地同时运行的进程默认最多 8 个。关掉这个结果服务会取消它自己启动的进程；重启不接管旧 PID。步骤见[工作台说明](workbench.md#从网页启动一次-run)。
+未提供 `--config-root` 时，`#/control` 是只读查看，`/api/control/*` 不存在。要在网页上选已有 YAML 并开跑，给同一命令加上 `--config-root /absolute/configs`，打开 `http://127.0.0.1:8088/#/control`。启动页可以把一份 YAML 导入配置目录根；导入不启动测试。启动后立即返回任务 ID；任务详情、取消和结果使用同一个 ID。启动失败也可打开详情。每次提交有独立的 `runs/<任务ID>/` 目录。到期清理保留汇总；已结束任务支持确认后整目录删除。关闭网页后 Run 继续运行。在列表中确认停止后，状态会先显示「正在停止」，进程退出后显示「已停止」。本地同时运行的进程默认最多 8 个。关掉这个结果服务会取消它自己启动的进程；重启后仍可按任务 ID 停止存活的网页任务。步骤见[工作台说明](workbench.md#从网页启动一次-run)。
 
-标准 Docker 的 `results` 容器不传 `--config-root`，并且只读挂载结果卷，因此不能从网页开跑。容器里的正式 Run 仍在工具箱中执行，见 [7.5](#75-执行正式测试)。要让同一个 `:8088` 工作台从网页开跑，须显式 `bash deploy/benchmark/deploy.sh up web-start`：`results` 可写 `/work/results`，命令带 `--config-root /work/config`，并挂上配置、数据、tokenizer 与 `PERF_TARGET_API_KEY`。`deploy/.env` 不能代替这个命令。契约与本机相同：启动返回进程句柄；留在启动页且不更换配置时，可读的 `run_id` 出现后进入 `#/runs/<run_id>`。`/benchmarks` 仍可选择 Perf 或 Eval；Eval 地址与 [7.3](#73-启动平台和工具箱) 相同，不随这条命令改变。差别见 [7.5](#75-执行正式测试) 和[工作台说明](workbench.md#docker-网页起-run)。
+标准 Docker 默认支持内置场景表单与自定义 YAML，操作见 [7.5.1](#751-docker-网页起-run)。
 
 ## 6. Observation 与 Trace
 
@@ -780,33 +780,11 @@ docker exec -it perf-benchmark bash
 perf-benchmark run /work/config/run.yaml 2>/work/logs/run-001.log
 ```
 
-部署脚本只启动工具箱，不会自动发压。按 Ctrl-C 取消当前 Run 后要等待正常收尾；不要用停容器代替 Run 取消。标准工作台不能代替这条命令：`bash deploy/benchmark/deploy.sh up` 的 `results` 服务没有 `--config-root`，结果目录在该容器里只读，`#/control` 只作只读查看，`POST /api/control/*` 不可用，不会启动 Run。
+部署脚本只启动工具箱，不会自动发压。按 Ctrl-C 取消当前 Run 后要等待正常收尾；不要用停容器代替 Run 取消。也可以从网页启动，如下所示。
 
 ### 7.5.1 Docker 网页起 Run
 
-要在 `http://127.0.0.1:8088/#/control` 选择已有 YAML 并开跑，显式执行：
-
-```bash
-bash deploy/benchmark/deploy.sh up web-start
-```
-
-`up web-start` 仍打开同一工作台。`http://127.0.0.1:8088/benchmarks` 可以选择 Perf 或 Eval。`EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`，`EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`。
-
-这在标准 `deploy/benchmark/compose.yaml` 之外再加载 `deploy/benchmark/compose.web-start.yaml`。`deploy/.env` 里的变量不能打开这条路径；再执行不带 `web-start` 的 `up` 会回到标准只读 `results`。
-
-| | 标准只读 `up` | `up web-start` |
-| --- | --- | --- |
-| Compose | 仅 `compose.yaml` | 再加上 `compose.web-start.yaml` |
-| `results` 命令 | 无 `--config-root` | `--config-root /work/config` |
-| 结果卷 | `workspace:/work:ro` | `volumes: !override` 换成 `workspace:/work`，`/work/results` 可写 |
-| 挂载 | `results` 看不到宿主机 config/data/tokenizer | 与工具箱相同：`/work/config`、`/work/data`（只读）、`/work/tokenizer`（只读）、`/work/targets`、`/work/logs` |
-| 环境 | `results` 无 `PERF_TARGET_API_KEY` | 传入与工具箱相同的 `PERF_TARGET_API_KEY` |
-
-YAML 使用容器路径，例如 `/work/data/requests.jsonl` 和 `/work/tokenizer`。网页启动忽略 YAML 里的 saver 路径，把 SQLite 写到 `/work/results/<进程句柄>.sqlite`。
-
-`GET /api/workbench` 的 `control_enabled` 为 true。「启动测试」是同源 `POST /api/control/start`。响应里的 `id` 是进程句柄，不是 Run ID。「启动请求已受理」只表示请求已被接受。留在启动页且不更换配置时，`GET /api/control/jobs` 写出可读 `run_id` 后进入 `#/runs/<run_id>`；离开后再用该记录的「查看测试结果」。任务中心列出同一任务。关闭网页不取消 Run。取消发送 SIGINT 并等待收尾；「取消请求已提交」只表示取消已提交。同时运行的进程默认最多 8 个，满员时拒绝新建。停掉 `results` 会取消它自己启动的进程；`stop_grace_period` 为 60 秒。再次启动不接管旧 PID。
-
-结果根只读、配置目录缺失或不可读、无法执行 CLI 时，页面或 API 写明原因，不返回成功句柄。标准只读部署下 `#/control` 仍是只读查看。完整步骤见[工作台说明](workbench.md#docker-网页起-run)。
+执行 `bash deploy/benchmark/deploy.sh up` 后，进入 `http://127.0.0.1:8088/#/control`。选择 12 个内置场景中的一项，填写服务地址和模型，核对数据集、tokenizer 及场景负载，点击「启动测试」。服务端挂载的数据集和分词器应与所选场景和目标模型匹配。已有 YAML 也可直接选择或上传。启动、取消和结果跟踪详见[工作台说明](workbench.md#docker-网页起-run)。
 
 ### 7.6 停止
 

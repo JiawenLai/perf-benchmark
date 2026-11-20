@@ -42,10 +42,10 @@ export function ErrorMessage({ error }: { error: Error | null }) {
     </div>
   );
 }
-export function State({ value }: { value: unknown }) {
+export function State({ value, label }: { value: unknown; label?: string }) {
   return (
     <span className={"state state-" + text(value)} title={text(value)}>
-      {stateLabel(value)}
+      {label ?? stateLabel(value)}
     </span>
   );
 }

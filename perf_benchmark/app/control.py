@@ -1,17 +1,20 @@
 """Bounded local child-process handles; SQLite remains the result authority."""
 import asyncio
-import builtins
+from datetime import datetime, timezone
+import logging
 import os
 from pathlib import Path
 import re
 import signal
-import sqlite3
 import sys
 import tempfile
 from uuid import uuid4
 
 import orjson
 from aiohttp import web
+
+from . import task_records, task_stop, workbench_presets
+from .redaction import DIAGNOSTIC_EXCEPTION_TYPES, diagnostic_cause
 
 
 CONTROL = web.AppKey("control", object)
@@ -26,20 +29,16 @@ _DIAGNOSTIC_LIMIT = b"[diagnostic log limit reached; remaining output omitted]\n
 _SOURCE_ROOT = Path(__file__).resolve().parents[1]
 _STACK_FRAME = re.compile(r'^  File "([^"\r\n]+)", line ([0-9]{1,9})(?:, in [^\r\n]+)?$')
 _LOG_RECORD = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) (DEBUG|INFO|WARNING|ERROR|CRITICAL) ([A-Za-z_][A-Za-z_0-9.]*) .*$")
-_EXCEPTION_TYPES = frozenset(name for name, value in vars(builtins).items()
-                             if isinstance(value, type) and issubclass(value, BaseException)) | {
-                                 "PipelineError", "PluginNotFound", "HookNotFound", "ResultArchiveError"}
 _LOGGER_ALIASES = frozenset(("perf_benchmark", "perf_benchmark.coordinator", "perf_benchmark.metrics",
                              "perf_benchmark.metrics.standard", "perf_benchmark.prefix_cache", "datasets", "transformers"))
 
 
 def _open_job_log(root, identifier, active=()):
-    directory = root / "logs"
-    directory.mkdir(mode=0o700, exist_ok=True)
-    if not directory.resolve().is_relative_to(root):
-        raise OSError("diagnostic directory must stay inside result root")
+    directory = root / "runs"
     sizes = {}
-    for entry in directory.iterdir():
+    for entry in directory.glob("run-*/task.log"):
+        if entry.parent.is_symlink():
+            raise ValueError("diagnostic directory contains an unsupported entry")
         if entry.is_symlink() or not entry.is_file():
             raise ValueError("diagnostic directory contains an unsupported entry")
         sizes[str(entry)] = entry.stat().st_size
@@ -48,11 +47,21 @@ def _open_job_log(root, identifier, active=()):
             or sum(sizes.values()) + reserved + _DIAGNOSTIC_FILE_BYTES > _DIAGNOSTIC_DIRECTORY_BYTES):
         # Unknown and active history is never deleted to admit another job.
         raise ValueError("diagnostic storage budget exhausted; preserve active logs and free confirmed inactive history")
-    path = directory / (identifier + ".log")
+    path = directory / identifier / "task.log"
     return path, os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
 
 
-def _safe_diagnostic_line(raw):
+def _diagnostic_exception(text, job):
+    kind, _, message = text.partition(":")
+    exception = kind.rsplit(".", 1)[-1]
+    if exception in DIAGNOSTIC_EXCEPTION_TYPES:
+        if job is not None:
+            job.update(diagnostic_exception=exception, diagnostic_cause=diagnostic_cause(exception, message.strip()))
+        return exception
+    return None
+
+
+def _safe_diagnostic_line(raw, job=None):
     text = raw.removesuffix(b"\r").decode("utf-8", errors="replace")
     if text == "Traceback (most recent call last):":
         return b"Traceback (most recent call last):\n", False
@@ -74,8 +83,7 @@ def _safe_diagnostic_line(raw):
             known = False
         name = name if known else "[logger omitted]"
         return f"{record[1]} {record[2]} {name} [message omitted]\n".encode(), True
-    exception = text.split(":", 1)[0].rsplit(".", 1)[-1]
-    if exception in _EXCEPTION_TYPES:
+    if exception := _diagnostic_exception(text, job):
         return f"{exception}: [message omitted]\n".encode(), True
     # No source values, arbitrary stdout, exception messages or continuation
     # lines are persisted. New formats require an explicit safe projection.
@@ -92,6 +100,43 @@ def _discard_unowned_job_log(log, stream):
         stream.close()
     finally:
         log.unlink(missing_ok=True)
+
+
+def _final_record(job, status, **extra):
+    record = {**job["record"], "status": status, **extra}
+    if status in {"succeeded", "failed", "cancelled"}:
+        record["finished_at"] = datetime.now(timezone.utc).isoformat()
+    task_records.write_record(Path(job["log"]).parent, record)
+    job["record"] = record
+
+
+async def _watch_task(job, stream, snapshot, lease, on_finished):
+    try:
+        try:
+            try:
+                await asyncio.to_thread(_final_record, job, "running")
+            except OSError:
+                logging.getLogger(__name__).exception("Could not update running task registration")
+            await _capture_diagnostics(job, stream)
+        finally:
+            await job["process"].wait()
+        code = job["process"].returncode
+        status = "cancelled" if task_records.stop_requested(Path(job["log"]).parent) else "succeeded" if code == 0 else "failed"
+        extra = ({key: job[key] for key in ("diagnostic_exception", "diagnostic_cause") if job.get(key)}
+                 if status == "failed" else {})
+        try:
+            await asyncio.to_thread(_final_record, job, status, exit_code=code, **extra)
+        except OSError:
+            # Reconciliation retries the durable update after the disk becomes writable.
+            logging.getLogger(__name__).exception("Could not finalize task registration")
+    finally:
+        try:
+            if snapshot is not None:
+                snapshot.unlink(missing_ok=True)
+        finally:
+            await asyncio.to_thread(lease.__exit__, None, None, None)
+            if on_finished is not None:
+                await asyncio.to_thread(on_finished)
 
 
 async def _append_diagnostics(job, stream, output):
@@ -139,12 +184,14 @@ async def _capture_diagnostics(job, stream):
                 line, buffer = buffer.split(b"\n", 1)
                 if not oversized:
                     if job["diagnostic_truncated"] or job["diagnostic_state"] == "failed":
+                        if len(line) <= _DIAGNOSTIC_LINE_BYTES:
+                            _diagnostic_exception(line.decode("utf-8", errors="replace").rstrip("\r"), job)
                         job["diagnostic_omitted_lines"] += 1
                         continue
                     if len(line) > _DIAGNOSTIC_LINE_BYTES:
                         safe, omitted = b"[oversized diagnostic line omitted]\n", True
                     else:
-                        safe, omitted = _safe_diagnostic_line(line)
+                        safe, omitted = _safe_diagnostic_line(line, job)
                     output.extend(safe)
                     job["diagnostic_omitted_lines"] += omitted
                 oversized = False
@@ -154,8 +201,8 @@ async def _capture_diagnostics(job, stream):
                     job["diagnostic_omitted_lines"] += 1
                 buffer, oversized = b"", True
             await _append_diagnostics(job, stream, output)
-        if buffer and not oversized and job["diagnostic_state"] != "failed":
-            safe, omitted = _safe_diagnostic_line(buffer)
+        if buffer and not oversized:
+            safe, omitted = _safe_diagnostic_line(buffer, job)
             job["diagnostic_omitted_lines"] += omitted
             await _append_diagnostics(job, stream, safe)
     except (OSError, ValueError) as exc:
@@ -195,10 +242,12 @@ def require_writable(root):
 
 
 class RunControl:
-    def __init__(self, config_root, result_root, limit=8):
+    def __init__(self, config_root, result_root, limit=8, *, on_finished=None):
         self.config_root = require_directory(config_root, "config root")
         self.result_root = require_directory(result_root, "result root")
         self.limit, self.jobs = limit, {}
+        self.on_finished = on_finished
+        self.presets = workbench_presets.catalog(os.environ.get("PERF_WORKBENCH_PRESETS"))
         self.lock = asyncio.Lock()
 
     def configs(self):
@@ -208,7 +257,7 @@ class RunControl:
                      and path.resolve().is_relative_to(self.config_root)]
         except OSError:
             raise ValueError("config root is not readable") from None
-        return sorted(str(path.relative_to(self.config_root)) for path in paths)
+        return [*self.presets, *sorted(str(path.relative_to(self.config_root)) for path in paths)]
 
     def config_path(self, name):
         try:
@@ -238,8 +287,29 @@ class RunControl:
                 temporary = Path(stream.name)
                 stream.write(content)
             try:
-                config, _ = load_config(temporary)
-                create_registry().bind_pipeline(config.get('pipeline', {}))
+                template = workbench_presets.read_template(temporary)
+                if template:
+                    config, fields = template.config, template.fields
+                    registry = create_registry()
+                    pipeline = config["pipeline"]
+                    if set(pipeline) != set(registry.STAGES):
+                        raise ValueError("invalid template stages")
+                    for stage in registry.STAGES[:-1]:
+                        binding = pipeline[stage]
+                        spec = registry.resolve(stage, binding["plugin"])
+                        settings = binding.get("settings", {})
+                        if not isinstance(settings, dict):
+                            raise ValueError("invalid template settings")
+                        if not any(key.startswith(f"/pipeline/{stage}/settings/") for key in fields):
+                            spec.settings_parser(settings)
+                    for index, binding in enumerate(pipeline["exporter"].get("plugins", [])):
+                        spec = registry.resolve("exporter", binding["plugin"])
+                        prefix = f"/pipeline/exporter/plugins/{index}/settings/"
+                        if not any(key.startswith(prefix) for key in fields):
+                            spec.settings_parser(binding.get("settings", {}))
+                else:
+                    config, _ = load_config(temporary)
+                    create_registry().bind_pipeline(config.get('pipeline', {}))
                 config_summary(temporary)
             except Exception:
                 # Validators may include arbitrary source values, including secrets.
@@ -256,8 +326,15 @@ class RunControl:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
-    async def start(self, name):
-        path = self.config_path(name)
+    async def start(self, name, parameters=None):
+        path = self.presets[name][1] if name in self.presets else self.config_path(name)
+        template = await asyncio.to_thread(workbench_presets.read_template, path)
+        effective_yaml = environment = None
+        if template:
+            effective_yaml, extra = await asyncio.to_thread(workbench_presets.launch_yaml, template, parameters)
+            environment = {**os.environ, **extra, "PERF_WORKBENCH_TEMPLATE_DIR": str(path.parent)}
+        elif parameters is not None:
+            raise ValueError("该配置不支持场景表单参数。")
         require_writable(self.result_root)
         async with self.lock:
             while len(self.jobs) >= self.limit:
@@ -266,17 +343,17 @@ class RunControl:
                     raise web.HTTPTooManyRequests(text="local running process limit reached")
                 await asyncio.shield(self.jobs[completed]["capture"])
                 self.jobs.pop(completed)
-            identifier = uuid4().hex
-            database = self.result_root / (identifier + ".sqlite")
             active = tuple(value["log"] for value in self.jobs.values() if value["diagnostic_state"] == "capturing")
             loop = asyncio.get_running_loop()
-            opening = loop.run_in_executor(None, _open_job_log, self.result_root, identifier, active)
-            log = stream = None
-            transferred = cancelled = False
+            opening = loop.run_in_executor(None, task_records.register, self.result_root, name, path,
+                                           _open_job_log, active)
+            log = stream = snapshot = None
+            lease = None
+            transferred = cancelled = keep_log = False
             try:
                 while True:
                     try:
-                        log, stream = await asyncio.shield(opening)
+                        record, lease, log, stream = await asyncio.shield(opening)
                         break
                     except asyncio.CancelledError:
                         # Repeated cancellation must not cancel the executor
@@ -286,24 +363,55 @@ class RunControl:
                         raise ValueError("cannot create process diagnostics") from None
                 if cancelled:
                     raise asyncio.CancelledError
-                try:
-                    process = await asyncio.create_subprocess_exec(
-                        sys.executable, "-m", "perf_benchmark", "run", str(path),
-                        "--output-database", str(database), stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.STDOUT)
-                except OSError:
-                    raise ValueError("cannot execute perf-benchmark CLI") from None
-                job = {"process": process, "config": name, "sqlite": str(database), "log": str(log),
+                identifier = record["id"]
+                database = log.parent / "results.sqlite"
+                job = {"record": record, "sqlite": str(database), "log": str(log),
                        "diagnostic_state": "capturing", "diagnostic_error": None, "diagnostic_bytes": 0,
                        "diagnostic_truncated": False, "diagnostic_omitted_lines": 0}
-                job["capture"] = asyncio.create_task(_capture_diagnostics(job, stream))
+                try:
+                    if task_records.stop_requested(log.parent):
+                        await asyncio.to_thread(_final_record, job, "cancelled")
+                        keep_log = True
+                        return identifier
+                    if effective_yaml is not None:
+                        snapshot = database.parent / ".launch.yaml"
+                        fd = os.open(snapshot, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                        with os.fdopen(fd, "w", encoding="utf-8") as output:
+                            output.write(effective_yaml)
+                        path = snapshot
+                    process = await asyncio.create_subprocess_exec(
+                        sys.executable, "-m", "perf_benchmark", "run", str(path),
+                        "--task-id", identifier, "--task-name", record["name"],
+                        "--output-database", str(database), stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.STDOUT, start_new_session=os.name == "posix",
+                        **({"env": environment} if environment is not None else {}))
+                except OSError as exc:
+                    kind = type(exc).__name__
+                    await asyncio.to_thread(_final_record, job, "failed", launch_error="无法启动压测进程。",
+                                            diagnostic_exception=kind if kind in DIAGNOSTIC_EXCEPTION_TYPES else "OSError")
+                    keep_log = True
+                    return identifier
+                job["process"] = process
+                job["capture"] = asyncio.create_task(_watch_task(job, stream, snapshot, lease, self.on_finished))
                 self.jobs[identifier] = job
                 transferred = True
                 return identifier
             finally:
                 try:
+                    if snapshot is not None and not transferred:
+                        snapshot.unlink(missing_ok=True)
                     if stream is not None and not transferred:
-                        cleanup = loop.run_in_executor(None, _discard_unowned_job_log, log, stream)
+                        def discard():
+                            try:
+                                if keep_log:
+                                    stream.close()
+                                else:
+                                    _discard_unowned_job_log(log, stream)
+                                    task_records.write_record(log.parent, {**record, "status": "cancelled",
+                                        "finished_at": datetime.now(timezone.utc).isoformat()})
+                            finally:
+                                lease.__exit__(None, None, None)
+                        cleanup = loop.run_in_executor(None, discard)
                         while True:
                             try:
                                 await asyncio.shield(cleanup)
@@ -314,43 +422,122 @@ class RunControl:
                     if cancelled:
                         raise asyncio.CancelledError
 
-    def status(self):
-        return [{"id": key, "config": value["config"], "sqlite": value["sqlite"],
-                 "process_state": "running" if value["process"].returncode is None else "exited",
-                 "exit_code": value["process"].returncode} for key, value in self.jobs.items()]
+    async def jobs_page(self, service, query):
+        handles = self.jobs.copy()
+        for job in handles.values():
+            if job["process"].returncode is not None:
+                await asyncio.shield(job["capture"])
+
+        def page():
+            records = service.catalog.runs(query, managed_only=True)
+            jobs = []
+            for row in records["items"]:
+                identifier = row["id"]
+                handle = handles.get(identifier)
+                if handle is None:
+                    directory = self.result_root / "runs" / identifier
+                    try:
+                        registration = task_records.read_record(directory)
+                    except (OSError, ValueError):
+                        continue  # Removed or unreadable since the catalog snapshot.
+                    process_state = row["process_state"]
+                    can_cancel = process_state == "running"
+                    exit_code = registration.get("exit_code")
+                    config = registration.get("config")
+                    diagnostic = dict(log=str(directory / "task.log"),
+                        diagnostic_state="complete" if process_state == "exited" else "capturing",
+                        diagnostic_error=None, diagnostic_truncated=False, diagnostic_omitted_lines=0)
+                else:
+                    exit_code = handle["process"].returncode
+                    can_cancel = exit_code is None
+                    process_state = "running" if can_cancel else "exited"
+                    config = handle["record"]["config"]
+                    diagnostic = handle
+                jobs.append(dict(id=identifier, run_id=identifier, name=row["name"], config=config,
+                    status=row["status"], failure_reason=row.get("failure_reason"),
+                    process_state=process_state, can_cancel=can_cancel, exit_code=exit_code,
+                    sqlite=str(self.result_root / "runs" / identifier / "results.sqlite"),
+                    diagnostics=self.diagnostics(diagnostic)))
+            return {"jobs": jobs, "page": records["page"], "page_size": records["page_size"], "total": records["total"]}
+
+        return await service.read(page)
 
     def diagnostics(self, job):
+        from .task_retention import TaskBusyError, task_lease
+
         result = {"state": job["diagnostic_state"], "file": job["log"],
                   "error": job["diagnostic_error"], "tail": "", "content_policy": "structure_only",
                   "log_truncated": job["diagnostic_truncated"], "omitted_lines": job["diagnostic_omitted_lines"]}
         try:
-            with open(job["log"], "rb") as stream:
+            path = Path(job["log"])
+            with task_lease(self.result_root, path.parent.name, timeout=0.5), open(path, "rb", opener=task_records.open_artifact_readonly) as stream:
                 stream.seek(0, os.SEEK_END)
                 size = stream.tell()
                 stream.seek(max(0, size - _DIAGNOSTIC_TAIL_BYTES))
                 result["tail"] = stream.read(_DIAGNOSTIC_TAIL_BYTES).decode("utf-8", errors="ignore")
                 result["tail_truncated"] = size > _DIAGNOSTIC_TAIL_BYTES
-        except OSError as exc:
-            result.update(state="failed", error=type(exc).__name__)
+        except (OSError, ValueError, TaskBusyError) as exc:
+            if isinstance(exc, FileNotFoundError):
+                result.update(state="unavailable", error=None)
+            else:
+                result.update(state="failed", error=type(exc).__name__)
         return result
 
     async def cancel(self, identifier):
-        async with self.lock:
-            value = self.jobs.get(identifier)
-            if value is None:
-                raise web.HTTPNotFound(text="process handle not owned by this service")
-            if value["process"].returncode is None:
-                try:
-                    value["process"].send_signal(signal.SIGINT)
-                except ProcessLookupError:
-                    pass
+        directory = task_records.managed_directory(self.result_root, identifier)
+        if directory is None:
+            raise web.HTTPNotFound(text="任务不存在")
+        job = self.jobs.get(identifier)
+        if job and job["process"].returncode is not None:
+            await asyncio.shield(job["capture"])
+        signal_child = job is not None and os.name == "posix"
+        status = await asyncio.to_thread(task_stop.request, directory, owned=signal_child)
+        if status is None and signal_child and not job.get("cancel_requested"):
+            job["cancel_requested"] = True
+            try:
+                job["process"].send_signal(signal.SIGINT)
+            except ProcessLookupError:
+                pass
+        if status is None and job:
+            try:
+                await asyncio.wait_for(asyncio.shield(job["capture"]), task_stop.GRACE_SECONDS + 1)
+            except TimeoutError:
+                if job["process"].returncode is None:
+                    try:
+                        if os.name == "posix":
+                            os.killpg(job["process"].pid, signal.SIGKILL)
+                        else:
+                            job["process"].kill()
+                    except ProcessLookupError:
+                        pass
+                await asyncio.shield(job["capture"])
+        if status is None:
+            deadline = asyncio.get_running_loop().time() + task_stop.GRACE_SECONDS + 5
+            recover_at = deadline - 5
+            while True:
+                status = await asyncio.to_thread(task_stop.reconcile, directory)
+                if status in task_stop.TERMINAL:
+                    break
+                now = asyncio.get_running_loop().time()
+                if not job and now >= recover_at:
+                    await asyncio.to_thread(task_stop.kill_unresponsive_child, directory)
+                    recover_at = float("inf")
+                if now >= deadline:
+                    raise web.HTTPConflict(text="正在停止，等待压测进程退出")
+                await asyncio.sleep(0.2)
+        if status != "cancelled":
+            raise web.HTTPConflict(text="任务已结束")
 
     async def close(self):
-        for identifier in tuple(self.jobs):
-            await self.cancel(identifier)
-        # Await reliable writer cleanup. There is no forced kill or stale-PID adoption.
-        await asyncio.gather(*(value["process"].wait() for value in self.jobs.values()))
-        await asyncio.gather(*(asyncio.shield(value["capture"]) for value in self.jobs.values()))
+        async def close_job(identifier, job):
+            if job["process"].returncode is None:
+                try:
+                    await self.cancel(identifier)
+                except web.HTTPConflict:
+                    pass
+            await asyncio.shield(job["capture"])
+
+        await asyncio.gather(*(close_job(key, job) for key, job in self.jobs.items()))
         self.jobs.clear()
 
 
@@ -372,37 +559,37 @@ async def endpoint(request):
             if set(request.query) != {"name"} or not request.query["name"]:
                 raise ValueError("config summary requires config filename")
             def preview():
-                return {"config": request.query["name"], **config_summary(control.config_path(request.query["name"]))}
+                name = request.query["name"]
+                path = control.presets[name][1] if name in control.presets else control.config_path(name)
+                try:
+                    template = workbench_presets.read_template(path)
+                except (OSError, UnicodeError):
+                    raise ValueError("cannot read config summary") from None
+                if template:
+                    return {"config": name, "items": [], "fields": template.fields}
+                return {"config": name, **config_summary(path)}
             value = await asyncio.to_thread(preview)
+        elif action == "template":
+            name = request.query.get("name", "")
+            if name not in control.presets:
+                raise web.HTTPNotFound()
+            path = control.presets[name][1]
+            return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="application/yaml",
+                                headers={"Content-Disposition": f'attachment; filename="{path.name}"'})
+        elif action == "configs":
+            value = {"configs": await asyncio.to_thread(control.configs)}
+            if control.presets:
+                value["titles"] = {name: entry[0] for name, entry in control.presets.items()}
         else:
-            value = {"configs": await asyncio.to_thread(control.configs)} if action == "configs" else {"jobs": control.status()}
-        if action == "jobs":
             from .results.service import SERVICE
-            service = request.app[SERVICE]
-            handles = control.jobs.copy()
-            for job in value["jobs"]:
-                handle = handles[job["id"]]
-                if job["process_state"] == "exited":
-                    await asyncio.shield(handle["capture"])
-                job["diagnostics"] = await service.read(lambda handle=handle: control.diagnostics(handle))
-                def identity(path=job["sqlite"]):
-                    try:
-                        reader = service.catalog.plugin.open_reader(path)
-                        ids = reader.run_ids()
-                        # Publish a link only after its identity is discoverable
-                        # by the results API, including within the catalog TTL.
-                        if len(ids) == 1 and ids[0] not in service.catalog.locations:
-                            service.catalog.refresh(force=True)
-                        if len(ids) == 1 and ids[0] not in service.catalog.locations:
-                            return None
-                        return ids[0] if len(ids) == 1 else None
-                    except (OSError, ValueError, RuntimeError, sqlite3.Error):
-                        return None  # Saver has not published a readable identity yet.
-                job["run_id"] = await service.read(identity)
+            value = await control.jobs_page(request.app[SERVICE], dict(request.query))
     else:
+        from .results.service import SERVICE
         same_origin(request)
         if action == "upload":
             request = request.clone(client_max_size=2 * 1024 * 1024)
+        elif action == "start":
+            request = request.clone(client_max_size=32 * 1024)
         value = await request.json()
         if action == "upload":
             if not isinstance(value, dict) or set(value) != {"name", "content"}:
@@ -410,21 +597,72 @@ async def endpoint(request):
             name = await asyncio.to_thread(control.upload, value["name"], value["content"])
             value = {"config": name}
         elif action == "start":
-            if not isinstance(value, dict) or set(value) != {"config"} or not isinstance(value["config"], str):
+            if (not isinstance(value, dict) or set(value) - {"config", "parameters"}
+                    or not isinstance(value.get("config"), str)):
                 raise ValueError("start requires config filename")
-            value = {"id": await control.start(value["config"])}
+            value = {"id": await control.start(value["config"], value.get("parameters"))}
+            await asyncio.to_thread(request.app[SERVICE].catalog.invalidate)
+        elif action == "delete":
+            from .task_retention import delete_task, TaskBusyError
+            if not isinstance(value, dict) or set(value) != {"id"} or not task_records.valid_task_id(value["id"]):
+                raise ValueError("delete requires a valid task ID")
+            identifier = value["id"]
+            async with control.lock:
+                job = control.jobs.get(identifier)
+                if job is not None and job["process"].returncode is None:
+                    raise web.HTTPConflict(text="任务仍在运行，请先取消任务")
+                if job is not None:
+                    await asyncio.shield(job["capture"])
+                try:
+                    value = await asyncio.to_thread(delete_task, control.result_root, identifier)
+                except FileNotFoundError:
+                    raise web.HTTPNotFound(text="任务不存在") from None
+                except TaskBusyError:
+                    raise web.HTTPConflict(text="任务正在使用，请稍后重试") from None
+                control.jobs.pop(identifier, None)
+                await asyncio.to_thread(request.app[SERVICE].catalog.invalidate)
         else:
             if not isinstance(value, dict) or set(value) != {"id"}:
                 raise ValueError("cancel requires process handle id")
             await control.cancel(value["id"])
+            await asyncio.to_thread(request.app[SERVICE].catalog.invalidate)
             value = {"cancel_requested": True}
     return web.Response(body=orjson.dumps(value), content_type="application/json")
 
 
 def add_routes(app, config_root, result_root):
-    app[CONTROL] = RunControl(config_root, result_root)
-    app.router.add_get("/api/control/{action:configs|config|jobs}", endpoint)
-    app.router.add_post("/api/control/{action:start|cancel|upload}", endpoint)
+    from .results.service import SERVICE
+    app[CONTROL] = RunControl(config_root, result_root, on_finished=app[SERVICE].catalog.invalidate)
+    app.router.add_get("/api/control/{action:configs|config|template|jobs}", endpoint)
+    app.router.add_post("/api/control/{action:start|cancel|upload|delete}", endpoint)
     async def cleanup(app):
         await app[CONTROL].close()
     app.on_cleanup.append(cleanup)
+
+    async def retention(app):
+        from .task_retention import cleanup_tasks, recover_inactive_tasks
+
+        stopping = asyncio.Event()
+        root = app[CONTROL].result_root
+
+        async def sweep():
+            while not stopping.is_set():
+                try:
+                    await asyncio.to_thread(recover_inactive_tasks, root)
+                    await asyncio.to_thread(cleanup_tasks, root)
+                    await asyncio.to_thread(app[SERVICE].catalog.invalidate)
+                except (OSError, ValueError, RuntimeError):
+                    logging.getLogger(__name__).exception("Task maintenance did not finish")
+                try:
+                    await asyncio.wait_for(stopping.wait(), timeout=3600)
+                except TimeoutError:
+                    pass
+
+        worker = asyncio.create_task(sweep())
+        try:
+            yield
+        finally:
+            stopping.set()
+            await worker
+
+    app.cleanup_ctx.append(retention)

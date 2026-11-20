@@ -822,3 +822,12 @@
     padding: 0 10px;
   }
 }
+
+.run-task-menu .task-delete-trigger {
+  color: var(--wb-danger);
+}
+.task-action-dialog .task-delete-submit {
+  color: white;
+  background: var(--wb-danger);
+  border-color: var(--wb-danger);
+}

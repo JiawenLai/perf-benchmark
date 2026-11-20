@@ -235,13 +235,18 @@ test("Sonner feedback: cancellation only sends after confirmation and reports su
 }, testInfo) => {
   let submitted = 0;
   let release!: () => void;
-  await page.route("**/api/control/jobs", (route) =>
+  await page.route("**/api/control/jobs?**", (route) =>
     route.fulfill({
       json: {
+        total: 1,
+        page: 1,
+        page_size: 10,
         jobs: [
           {
             id: "feedback-job",
             config: "02-运行与取消.yaml",
+            status: "running",
+            can_cancel: true,
             process_state: "running",
             run_id: null,
           },
@@ -257,7 +262,7 @@ test("Sonner feedback: cancellation only sends after confirmation and reports su
     await route.fulfill({ json: { cancel_requested: true } });
   });
   await page.goto("/#/control");
-  const cancel = page.getByRole("button", { name: "取消测试", exact: true });
+  const cancel = page.getByRole("button", { name: "停止测试", exact: true });
   await cancel.click();
   await expect(
     page.getByRole("button", { name: "继续运行", exact: true }),
@@ -267,15 +272,15 @@ test("Sonner feedback: cancellation only sends after confirmation and reports su
   await page.getByRole("button", { name: "继续运行", exact: true }).click();
   expect(submitted).toBe(0);
   await cancel.click();
-  await page.getByRole("button", { name: "确认取消", exact: true }).click();
+  await page.getByRole("button", { name: "确认停止", exact: true }).click();
   const notice = page.getByTestId("operation-toast");
   await expect(notice).toHaveAttribute("data-kind", "loading");
   await expect(cancel).toBeDisabled();
   await expect.poll(() => typeof release).toBe("function");
   release();
   await expect(notice).toHaveAttribute("data-kind", "success");
-  await expect(notice).toContainText("取消请求已提交");
-  await expect(notice).toContainText("已经产生的结果仍可查看");
+  await expect(notice).toContainText("任务已停止");
+  await expect(notice).toContainText("已写入的结果仍可查看");
   expect(submitted).toBe(1);
   await page.screenshot({
     path: testInfo.outputPath("cancel-submitted-1440.png"),

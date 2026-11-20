@@ -1,0 +1,62 @@
+.task-status-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--wb-muted);
+  font: 400 12px/1.4 var(--cobalt-font-body);
+}
+.task-status-filter > span {
+  white-space: nowrap;
+}
+.task-status-filter select {
+  min-width: 144px;
+  margin: 0;
+}
+.task-failure {
+  display: inline-grid;
+  justify-items: start;
+  gap: 4px;
+  vertical-align: middle;
+}
+.workbench-page .task-failure button.task-failure-button,
+.workbench-page .task-failure button.task-failure-button:hover,
+.workbench-page .task-failure button.task-failure-button:active {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 8px;
+  margin: 0;
+  font: 500 12px/1.4 var(--cobalt-font-body);
+  color: var(--wb-danger);
+  background: var(--wb-danger-soft);
+  border: 1px solid var(--wb-danger-line);
+  border-radius: var(--wb-control-radius);
+  box-shadow: none;
+  transform: none;
+  white-space: nowrap;
+}
+.task-failure-reason {
+  max-inline-size: min(24ch, 40vw);
+  color: var(--wb-ink);
+  font: 400 13px/1.45 var(--cobalt-font-body);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.task-action-dialog {
+  width: min(420px, calc(100vw - 40px));
+  border: 1px solid var(--wb-line);
+  border-radius: var(--wb-radius);
+  padding: 24px;
+  color: var(--wb-ink);
+  background: var(--wb-surface);
+  overflow-wrap: anywhere;
+}
+.task-action-dialog::backdrop {
+  background: rgb(15 23 42 / 42%);
+}
+.task-action-dialog .toolbar {
+  margin-top: 20px;
+  justify-content: flex-end;
+}

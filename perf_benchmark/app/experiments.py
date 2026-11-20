@@ -1,6 +1,7 @@
 """Serial Run YAML composition and derived cross-Run reports."""
 import asyncio
 from copy import deepcopy
+from contextlib import ExitStack
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -20,7 +21,11 @@ def compare_files(baseline, candidate, specification):
     registry = create_registry()
     saver = cast(SaverPlugin, registry.bind("saver", "sqlite", {"path": "unused.db"}).plugin)
     metrics = cast(MetricsPlugin, registry.bind("metrics", "standard", {}).plugin)
-    return metrics.compare(saver.open_reader(str(baseline)), saver.open_reader(str(candidate)), specification)
+    from perf_benchmark.plugins.saver.sqlite.archive import reader_lease
+    with ExitStack() as leases:
+        for location in (baseline, candidate):
+            leases.enter_context(reader_lease(location))
+        return metrics.compare(saver.open_reader(str(baseline)), saver.open_reader(str(candidate)), specification)
 
 
 def comparison_html(result, destination):

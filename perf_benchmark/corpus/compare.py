@@ -1,11 +1,13 @@
 """Read-only load/performance comparison. No server calls or cache manipulation."""
 
+from contextlib import ExitStack
 import math
 from statistics import mean, stdev
 
 import duckdb
 
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
+from perf_benchmark.plugins.saver.sqlite.archive import reader_lease
 
 from .common import fingerprint, local_path, read_yaml
 
@@ -111,18 +113,23 @@ def _observations(reader, run_id, trial_id):
 
 
 def compare_performance(runs, base, thresholds=None):
+    if any(item.get("side") not in {"real", "generated"} for item in runs):
+        raise ValueError("comparison side must be real or generated")
+    paths = [local_path(base, item.get("sqlite")) for item in runs]
+    with ExitStack() as leases:
+        for path in dict.fromkeys(paths):
+            leases.enter_context(reader_lease(path))
+        return _compare_performance(runs, paths, thresholds)
+
+
+def _compare_performance(runs, paths, thresholds):
     results, reasons, conditions = [], [], []
     observed_execution, observed_scheduler, observed_tokenizers = set(), set(), set()
     if len(runs) < 6:
         reasons.append("at least three paired repetitions are required")
-    paths = set()
-    for item in runs:
-        if item.get("side") not in {"real", "generated"}:
-            raise ValueError("comparison side must be real or generated")
-        path = local_path(base, item.get("sqlite"))
-        if path in paths:
-            reasons.append("a SQLite artifact was reused as an independent repetition")
-        paths.add(path)
+    if len(set(paths)) != len(paths):
+        reasons.append("a SQLite artifact was reused as an independent repetition")
+    for item, path in zip(runs, paths, strict=True):
         reader = SQLiteResultReader(path)
         ids = reader.run_ids()
         run_id = item.get("run_id")

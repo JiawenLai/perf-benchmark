@@ -136,20 +136,6 @@
 .task-list .task-search input:focus-visible {
   outline: none;
 }
-.task-status-filter {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--wb-muted);
-  font: 400 12px/1.4 var(--cobalt-font-body);
-}
-.task-status-filter > span {
-  white-space: nowrap;
-}
-.task-status-filter select {
-  min-width: 144px;
-  margin: 0;
-}
 .task-filter-total {
   margin-left: auto;
   color: var(--wb-muted);

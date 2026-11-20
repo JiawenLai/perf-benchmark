@@ -30,7 +30,8 @@ async def test_upload_validates_catalog_preview_and_launches_same_file(tmp_path,
         stored = tmp_path / 'my-scenario.yaml'
         assert stored.read_text() == scenario
         assert stored.stat().st_mode & 0o777 == 0o600
-        assert (await (await client.get('/api/control/configs')).json())['configs'] == ['my-scenario.yaml']
+        catalog = await (await client.get('/api/control/configs')).json()
+        assert [name for name in catalog['configs'] if name not in catalog['titles']] == ['my-scenario.yaml']
         assert (await client.get('/api/control/config?name=my-scenario.yaml')).status == 200
         assert (await client.post('/api/control/start', json={'config': 'my-scenario.yaml'})).status == 200
         assert str(stored) in calls[0]

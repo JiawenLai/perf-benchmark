@@ -118,19 +118,45 @@ async def test_control_keeps_diagnostics_when_cli_fails_before_saver(tmp_path):
         started = await client.post('/api/control/start', json={'config': 'broken.yaml'})
         handle = (await started.json())['id']
         await asyncio.wait_for(app[CONTROL].jobs[handle]['process'].wait(), 30)
+        await asyncio.wait_for(app[CONTROL].jobs[handle]['capture'], 10)
         jobs = (await (await client.get('/api/control/jobs')).json())['jobs']
         assert jobs[0]['process_state'] == 'exited' and jobs[0]['exit_code'] == 1
-        assert jobs[0]['run_id'] is None
-        assert (await (await client.get('/api/runs')).json())['total'] == 0
+        assert jobs[0]['run_id'] == handle
+        listed = (await (await client.get('/api/runs?status=failed')).json())['items'][0]
+        detail = (await (await client.get('/api/runs/' + handle)).json())['items'][0]
+        assert 'AttributeError' in listed['failure_reason'] == detail['failure_reason']
+        assert "'list' object" not in listed['failure_reason']
         diagnostic = jobs[0]['diagnostics']
         assert diagnostic['state'] == 'complete'
         assert 'AttributeError' in diagnostic['tail']
         assert 'perf_benchmark/app/main.py' in diagnostic['tail']
         assert "'list' object" not in diagnostic['tail']
-        log = result_root / 'logs' / (handle + '.log')
+        log = result_root / 'runs' / handle / 'task.log'
         assert 'AttributeError' in log.read_text()
         if os.name == 'posix':
             assert log.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize(("source", "reason"), [
+    ("- SECRET_CONFIG_VALUE\n", "场景 YAML 顶层必须是对象"),
+    ("pipeline: {}\n", "读取配置时找不到 normalization 字段"),
+])
+async def test_managed_cli_validation_reports_invalid_configuration(tmp_path, source, reason):
+    from perf_benchmark.app.control import CONTROL
+
+    configs, results = tmp_path / 'configs', tmp_path / 'results'
+    configs.mkdir()
+    results.mkdir()
+    (configs / 'missing.yaml').write_text(source)
+    app = create_app(results, config_root=configs)
+    async with TestClient(TestServer(app)) as client:
+        started = await client.post('/api/control/start', json={'config': 'missing.yaml'})
+        handle = (await started.json())['id']
+        await asyncio.wait_for(app[CONTROL].jobs[handle]['capture'], 30)
+        detail = (await (await client.get('/api/runs/' + handle)).json())['items'][0]
+        listed = (await (await client.get('/api/runs?status=failed')).json())['items'][0]
+        assert reason in listed['failure_reason'] == detail['failure_reason']
+        assert 'SECRET_CONFIG_VALUE' not in str([listed, detail])
 
 
 async def test_control_diagnostics_suppress_secrets_bodies_and_oversized_lines(tmp_path, monkeypatch):
@@ -168,7 +194,7 @@ async def test_control_diagnostics_suppress_secrets_bodies_and_oversized_lines(t
         handle = (await (await client.post('/api/control/start', json={'config': 'run.yaml'})).json())['id']
         await asyncio.wait_for(app[CONTROL].jobs[handle]['process'].wait(), 10)
         job = (await (await client.get('/api/control/jobs')).json())['jobs'][0]
-        text = (result_root / 'logs' / (handle + '.log')).read_text()
+        text = (result_root / 'runs' / handle / 'task.log').read_text()
         assert 'RuntimeError' in text and 'ValueError' in text
         assert 'worker ready' not in text and 'loader failed safely' not in text
         assert 'opaque-config-secret' not in text and 'secret-bearer' not in text
@@ -207,15 +233,15 @@ async def test_control_drains_diagnostics_on_eviction_and_close(tmp_path, monkey
         await asyncio.wait_for(control.jobs[first]['process'].wait(), 10)
         second = await control.start('run.yaml')
         assert first not in control.jobs
-        assert 'ValueError' in (tmp_path / 'logs' / (first + '.log')).read_text()
+        assert 'ValueError' in (tmp_path / 'runs' / first / 'task.log').read_text()
         for _ in range(100):
-            path = tmp_path / 'logs' / (second + '.log')
+            path = tmp_path / 'runs' / second / 'task.log'
             if path.exists() and 'RuntimeError' in path.read_text():
                 break
             await asyncio.sleep(.01)
     finally:
         await asyncio.wait_for(control.close(), 10)
-    assert 'RuntimeError' in (tmp_path / 'logs' / (second + '.log')).read_text()
+    assert 'RuntimeError' in (tmp_path / 'runs' / second / 'task.log').read_text()
     assert control.jobs == {}
 
 
@@ -246,26 +272,32 @@ async def test_control_caps_each_job_log_and_still_drains_child(tmp_path, monkey
         await control.close()
 
 
+def _existing_log(runs, index):
+    directory = runs / f"run-{index:032x}"
+    directory.mkdir()
+    return directory / 'task.log'
+
+
 @pytest.mark.parametrize('budget', ['bytes', 'files'])
 async def test_control_refuses_exhausted_log_directory_without_deleting_history(tmp_path, budget):
     from perf_benchmark.app.control import RunControl
 
     (tmp_path / 'run.yaml').write_text('pipeline: {}\n')
-    logs = tmp_path / 'logs'
+    logs = tmp_path / 'runs'
     logs.mkdir()
     if budget == 'bytes':
-        with (logs / 'unknown-history.log').open('wb') as stream:
+        with _existing_log(logs, 0).open('wb') as stream:
             stream.truncate(67108864)
     else:
         for index in range(512):
-            (logs / f'unknown-history-{index}.log').touch()
-    before = {path.name: path.stat().st_size for path in logs.iterdir()}
+            _existing_log(logs, index).touch()
+    before = {path.parent.name: path.stat().st_size for path in logs.glob('*/task.log')}
     control = RunControl(tmp_path, tmp_path)
     try:
         with pytest.raises(ValueError, match='diagnostic storage budget exhausted'):
             await control.start('run.yaml')
         assert control.jobs == {}
-        assert {path.name: path.stat().st_size for path in logs.iterdir()} == before
+        assert {path.parent.name: path.stat().st_size for path in logs.glob('*/task.log')} == before
     finally:
         await control.close()
 
@@ -276,9 +308,9 @@ async def test_control_reserves_directory_budget_for_active_capture(tmp_path, mo
     import sys
 
     (tmp_path / 'run.yaml').write_text('pipeline: {}\n')
-    logs = tmp_path / 'logs'
+    logs = tmp_path / 'runs'
     logs.mkdir()
-    with (logs / 'unknown-history.log').open('wb') as stream:
+    with _existing_log(logs, 0).open('wb') as stream:
         stream.truncate(63 * 1024 * 1024)
     original = asyncio.create_subprocess_exec
 
@@ -292,7 +324,7 @@ async def test_control_reserves_directory_budget_for_active_capture(tmp_path, mo
         with pytest.raises(ValueError, match='diagnostic storage budget exhausted'):
             await control.start('run.yaml')
         assert set(control.jobs) == {first} and control.jobs[first]['process'].returncode is None
-        assert len(tuple(logs.iterdir())) == 2
+        assert len(tuple(logs.glob('*/task.log'))) == 2
     finally:
         await control.close()
 
@@ -334,7 +366,7 @@ async def test_control_cancelled_start_closes_unowned_diagnostics(tmp_path, monk
             await start
         assert opened[0][1].closed
         assert control.jobs == {}
-        assert not tuple((tmp_path / 'logs').iterdir())
+        assert not tuple((tmp_path / 'runs').glob('*/task.log'))
     finally:
         release.set()
         if not start.done():
@@ -405,7 +437,7 @@ async def test_control_repeated_cancellation_waits_for_diagnostic_ownership_clea
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(start, 5)
         assert opened[0][1].closed
-        assert control.jobs == {} and not tuple((tmp_path / 'logs').iterdir())
+        assert control.jobs == {} and not tuple((tmp_path / 'runs').glob('*/task.log'))
     finally:
         opening_release.set()
         closing_release.set()
@@ -488,7 +520,7 @@ async def test_control_publishes_actual_run_identity_and_cancels_cli_child(tmp_p
                 await asyncio.wait_for(received.wait(), 30)
                 jobs = (await (await client.get('/api/control/jobs')).json())['jobs']
                 run_id = jobs[0]['run_id']
-                assert run_id and run_id != handle
+                assert run_id == handle
                 assert (await client.get('/api/runs/'+run_id)).status == 200
                 cancelled = await client.post('/api/control/cancel', json={'id': handle})
                 assert await cancelled.json() == {'cancel_requested': True}
@@ -502,3 +534,95 @@ async def test_control_publishes_actual_run_identity_and_cancels_cli_child(tmp_p
                 assert run['status'] == 'cancelled'
             finally:
                 release.set()
+
+
+async def test_stop_repeated_through_another_controller_during_preparation(tmp_path, monkeypatch):
+    """The child can consume a stop request without a process handle in the caller."""
+    from perf_benchmark.app.control import RunControl
+    from perf_benchmark.app.task_records import read_record
+    import sys
+
+    owner = RunControl(tmp_path, tmp_path)
+    peer = RunControl(tmp_path, tmp_path)
+    (tmp_path / "scenario.yaml").write_text("name: preparation")
+    spawn = asyncio.create_subprocess_exec
+    ready = tmp_path / "ready"
+    script = (
+        "import sys,time\nfrom pathlib import Path\n"
+        "from perf_benchmark.app.main import _task_lease\n"
+        "with _task_lease(sys.argv[1],sys.argv[2],Path(sys.argv[3])):\n"
+        " Path(sys.argv[4]).touch()\n time.sleep(90)"
+    )
+
+    async def start(*args, **kwargs):
+        return await spawn(sys.executable, "-c", script, args[args.index("--task-id") + 1],
+                           args[args.index("--task-name") + 1], args[-1], str(ready), **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    identifier = await owner.start("scenario.yaml")
+    try:
+        async with asyncio.timeout(15):
+            while not ready.exists():
+                await asyncio.sleep(.03)
+        await asyncio.gather(peer.cancel(identifier), peer.cancel(identifier))
+        await owner.jobs[identifier]["capture"]
+        assert owner.jobs[identifier]["process"].returncode is not None
+        assert read_record(tmp_path / "runs" / identifier)["status"] == "cancelled"
+        await peer.cancel(identifier)
+    finally:
+        await owner.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+async def test_stop_forces_unresponsive_process_without_stopping_sibling(tmp_path, monkeypatch):
+    import sys
+    from perf_benchmark.app import task_stop
+    from perf_benchmark.app.control import RunControl
+    from perf_benchmark.app.task_records import read_record
+
+    (tmp_path / "scenario.yaml").write_text("name: stuck")
+    spawn = asyncio.create_subprocess_exec
+    script = ("import signal,time,sys; from pathlib import Path; "
+              "signal.signal(signal.SIGINT,signal.SIG_IGN); Path(sys.argv[1]).touch(); time.sleep(120)")
+
+    async def start(*args, **kwargs):
+        return await spawn(sys.executable, "-c", script, str(tmp_path / args[args.index("--task-id") + 1]), **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    monkeypatch.setattr(task_stop, "GRACE_SECONDS", .1)
+    control = RunControl(tmp_path, tmp_path)
+    first = await control.start("scenario.yaml")
+    second = await control.start("scenario.yaml")
+    try:
+        async with asyncio.timeout(10):
+            while not all((tmp_path / key).exists() for key in (first, second)):
+                await asyncio.sleep(.03)
+        await asyncio.wait_for(control.cancel(first), 5)
+        assert control.jobs[first]["process"].returncode == -9
+        assert read_record(tmp_path / "runs" / first)["status"] == "cancelled"
+        assert control.jobs[second]["process"].returncode is None
+    finally:
+        await control.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="suspends a disposable benchmark child")
+async def test_restarted_control_stops_suspended_managed_child(tmp_path, monkeypatch):
+    import signal
+    from perf_benchmark.app import task_stop
+    from perf_benchmark.app.control import RunControl
+
+    first = RunControl(tmp_path, tmp_path)
+    peer = RunControl(tmp_path, tmp_path)
+    (tmp_path / "scenario.yaml").write_text("name: suspended")
+    monkeypatch.setattr(task_stop, "GRACE_SECONDS", .2)
+    identifier = await first.start("scenario.yaml")
+    process = first.jobs[identifier]["process"]
+    try:
+        os.kill(process.pid, signal.SIGSTOP)
+        await asyncio.wait_for(peer.cancel(identifier), 8)
+        assert process.returncode == -signal.SIGKILL
+        assert json.loads((tmp_path / "runs" / identifier / "task.json").read_text())["status"] == "cancelled"
+    finally:
+        if process.returncode is None:
+            process.kill()
+        await first.close()

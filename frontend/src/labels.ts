@@ -377,3 +377,9 @@ export const cacheWarmupSourceLabel = (source: unknown) =>
       : source === "dataset"
         ? "独立预热数据集"
         : "未知";
+
+export function taskLabel(value: unknown) {
+  if (value === "cancelled") return "已停止";
+  if (value === "stopping") return "正在停止";
+  return stateLabel(value);
+}

@@ -566,7 +566,8 @@ unavailable_reason、source、statistics 和 statistic_metadata。示例与字�
 
 Stage Host 发送 `started/completed/failed/cancelled`，Plugin 不能发送或改写 Stage 终态。仅
 `run.before_start` 和 `trial.before_start` 可 inline 拦截：前者只改 name/metadata，后者只改
-name/metadata/request parameters。其他 Hook 后台观察冻结 snapshot；失败只记日志和计数。
+name/metadata/request parameters。工作台已登记的任务名须与正式 Run 一致，若 Hook 为该任务返回了不同名称，启动即失败。
+其他 Hook 后台观察冻结 snapshot；失败只记日志和计数。
 单次后台调用的等待上限是 `hooks.timeout_seconds`（默认 30 秒，有限数 >0）；绑定上的
 `timeout_seconds` 覆盖该值。超时取消这次调用，记一次 handler 失败（错误含 TimeoutError 和
 Hook 名），不单独计数，worker 继续处理后续事件。worker 被取消时，未超时的 Hook 仍会跑完；

@@ -73,7 +73,9 @@ function setup(
     const custom = reply?.(url);
     if (custom) return custom;
     if (url.pathname === "/api/control/jobs")
-      return new Response(JSON.stringify({ jobs: [] }));
+      return new Response(
+        JSON.stringify({ jobs: [], total: 0, page: 1, page_size: 10 }),
+      );
     if (url.pathname === "/api/control/config")
       return new Response(
         JSON.stringify({

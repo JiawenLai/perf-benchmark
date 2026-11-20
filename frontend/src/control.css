@@ -70,10 +70,6 @@
 .control-workspace .scenario-upload-row .settings-save {
   margin-top: 12px;
 }
-.control-workspace .control-preparing p {
-  margin-bottom: 0;
-  overflow-wrap: anywhere;
-}
 .workbench-page .setup-page.control-workspace :is(button, .button),
 .workbench-page
   .setup-page.control-workspace
@@ -86,4 +82,39 @@
   :is(button, select, input):focus-visible {
   outline: 2px solid var(--cobalt-accent);
   outline-offset: 3px;
+}
+.preset-fields,
+.preset-fields fieldset,
+.preset-fields fieldset > div {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.preset-fields {
+  gap: 20px;
+}
+.preset-fields fieldset {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  align-items: start;
+  gap: 16px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.preset-fields legend {
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.preset-fields small {
+  color: var(--cobalt-muted);
+}
+.preset-fields input {
+  width: 100%;
+  min-width: 0;
+}
+
+.preset-field-label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
 }

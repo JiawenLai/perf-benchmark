@@ -11,6 +11,7 @@ build/
 .build/
 *.egg-info/
 /results/
+/workbench-configs/
 # Generated benchmark artifacts stay local; keep only the directory guide.
 /benchmarks/reports/*
 !/benchmarks/reports/README.md

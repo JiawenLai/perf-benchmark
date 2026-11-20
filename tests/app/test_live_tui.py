@@ -230,7 +230,8 @@ async def test_tui_cleanup_failure_does_not_change_run_result(monkeypatch, capsy
         async def stop(self):
             raise RuntimeError("display exited")
 
-    async def execute(config, base_dir, live_display):
+    async def execute(config, base_dir, live_display, *, run_id):
+        assert run_id is None
         assert config["observation"]["enabled"] is True
         assert live_display is not None
         return SimpleNamespace(id="run", status="succeeded", metrics={}, artifacts={})

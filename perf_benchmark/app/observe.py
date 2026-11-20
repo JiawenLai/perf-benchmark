@@ -2,7 +2,7 @@
 
 import argparse
 import asyncio
-from contextlib import AsyncExitStack, suppress
+from contextlib import AsyncExitStack, ExitStack, suppress
 import math
 import os
 from pathlib import Path
@@ -226,9 +226,7 @@ def discovery_targets(settings, run_id, port, identity, *, replay):
 
 
 async def serve(args, settings):
-    from prometheus_client import CollectorRegistry, start_http_server
     from perf_benchmark.plugins import create_registry
-    from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry, sampled_output_span
 
     source = orjson.loads(args.saver_config) if args.saver_config else {
         "plugin": "sqlite", "settings": {"path": str(args.database)},
@@ -236,7 +234,21 @@ async def serve(args, settings):
     if not isinstance(source, dict) or not isinstance(source.get("plugin"), str) or not isinstance(source.get("settings"), dict):
         raise ValueError("saver config must contain plugin and settings")
     plugin = cast(SaverPlugin, create_registry().bind("saver", source["plugin"], source["settings"]).plugin)
-    reader = await asyncio.to_thread(plugin.open_reader, str(args.database.resolve()))
+    with ExitStack() as leases:
+        if source["plugin"] == "sqlite":
+            from perf_benchmark.plugins.saver.sqlite.archive import reader_lease
+
+            await finish_task(asyncio.create_task(asyncio.to_thread(
+                leases.enter_context, reader_lease(args.database),
+            )))
+        reader = await finish_task(asyncio.create_task(asyncio.to_thread(plugin.open_reader, str(args.database.resolve()))))
+        return await _serve_reader(args, settings, reader)
+
+
+async def _serve_reader(args, settings, reader):
+    from prometheus_client import CollectorRegistry, start_http_server
+    from perf_benchmark.integrations.observation_export import ResultObserver, SpanQueue, Telemetry, sampled_output_span
+
     registry = CollectorRegistry()
     telemetry = Telemetry(registry)
     telemetry.replay.set(args.parent_pid is None)
@@ -393,7 +405,9 @@ async def serve(args, settings):
             if monotonic() < next_read:
                 await asyncio.sleep(min(0.1, next_read - monotonic()))
                 continue
-            page = await asyncio.to_thread(reader.read_updates, cursor, settings.page_size)
+            page = await finish_task(asyncio.create_task(asyncio.to_thread(
+                reader.read_updates, cursor, settings.page_size,
+            )))
             if run_id is None and page.updates:
                 run_id = page.updates[0].run_id
             await observer.consume(page)

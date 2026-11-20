@@ -11,7 +11,7 @@ import yaml
 from aiohttp import web
 
 from benchmarks.workbench_demo_data import build_demo
-from perf_benchmark.app.control import same_origin
+from perf_benchmark.app.control import CONTROL, same_origin
 from perf_benchmark.app.results import create_app
 from perf_benchmark.app.results.service import SERVICE
 from perf_benchmark.app.results.web import ASSETS
@@ -139,6 +139,8 @@ async def create_demo_app(root, port):
         return await handler(request)
 
     app = create_app(root / "results", config_root=configs, grafana_url=f"http://127.0.0.1:{port}/mock/monitor")
+    # The demonstration uses only its three local mock workloads.
+    app[CONTROL].presets.clear()
     app.middlewares.insert(0, demo)
 
     async def completion(request):

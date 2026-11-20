@@ -18,6 +18,7 @@ dependencies = [
     "numpy>=1.26",
     "orjson>=3.10",
     "platformdirs>=4.3",
+    "psutil>=6,<8",
     "prometheus-client>=0.21,<1",
     "pyarrow>=17",
     "pyrefly>=0.60.0",
@@ -30,22 +31,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "pytest-cov>=6,<8", "pytest-asyncio>=0.23", "psutil>=6,<8"]
+test = ["pytest>=8", "pytest-cov>=6,<8", "pytest-asyncio>=0.23"]
 observation = [
     "opentelemetry-sdk>=1.30,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
-    "psutil>=6,<8",
 ]
 production-traces = ["scipy>=1.14,<2", "pillow>=11,<12"]
 
 [dependency-groups]
-dev = [{include-group = "gpu-deploy"}, "pytest>=8", "pytest-cov>=6,<8", "pytest-asyncio>=0.23", "ruff>=0.12", "psutil>=6,<8"]
+dev = [{include-group = "gpu-deploy"}, "pytest>=8", "pytest-cov>=6,<8", "pytest-asyncio>=0.23", "ruff>=0.12"]
 gpu-deploy = [
     "paramiko>=4,<5",
 ]
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "perf_benchmark/**/*.rs" }, { file = "perf_benchmark/**/Cargo.toml" }, { file = "perf_benchmark/Cargo.lock" }, { file = "rust-toolchain.toml" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "perf_benchmark/app/scenario_templates/*.yaml" }, { file = "perf_benchmark/**/*.rs" }, { file = "perf_benchmark/**/Cargo.toml" }, { file = "perf_benchmark/Cargo.lock" }, { file = "rust-toolchain.toml" }]
 default-groups = ["dev"]
 
 [tool.uv.sources]
@@ -61,7 +61,7 @@ module-name = "perf_benchmark._native"
 features = ["extension-module"]
 locked = true
 exclude = [{ path = "perf_benchmark/**/*.rs", format = "wheel" }, { path = "perf_benchmark/**/Cargo.toml", format = "wheel" }, { path = "perf_benchmark/Cargo.lock", format = "wheel" }, { path = "perf_benchmark/target/**", format = "wheel" }]
-include = ["perf_benchmark/app/workbench/**/*", "perf_benchmark/plugins/exporter/html/*.html", { path = "rust-toolchain.toml", format = "sdist" }, { path = "uv.lock", format = "sdist" }, { path = ".build/benchmark-hub/*.whl", format = "sdist" }, { path = ".build/benchmark-hub/manifest.json", format = "sdist" }, { path = "scripts/check-benchmark-hub.py", format = "sdist" }]
+include = ["perf_benchmark/app/scenario_templates/*.yaml", "perf_benchmark/app/workbench/**/*", "perf_benchmark/plugins/exporter/html/*.html", { path = "rust-toolchain.toml", format = "sdist" }, { path = "uv.lock", format = "sdist" }, { path = ".build/benchmark-hub/*.whl", format = "sdist" }, { path = ".build/benchmark-hub/manifest.json", format = "sdist" }, { path = "scripts/check-benchmark-hub.py", format = "sdist" }]
 
 [tool.pytest.ini_options]
 addopts = "-ra --import-mode=importlib -m 'not slow'"

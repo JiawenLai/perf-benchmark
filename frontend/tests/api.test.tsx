@@ -26,6 +26,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("bounded HTTP and exact presentation", () => {
+  it("sends stops even while all four result slots are occupied", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetch = vi.fn(async (_url, init: RequestInit) => {
+      if (init.method !== "POST") await pending;
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const reads = [1, 2, 3, 4].map((id) => api("/api/runs/" + id));
+    try {
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+      await api("/api/control/cancel", undefined, { id: "run-test" });
+      expect(fetch).toHaveBeenCalledTimes(5);
+    } finally {
+      release();
+      await Promise.all(reads);
+    }
+  });
+
   it("defers the final visible-data read when a Run becomes terminal while hidden", async () => {
     let value = 1;
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);

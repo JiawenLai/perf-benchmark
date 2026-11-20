@@ -1,4 +1,5 @@
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 import asyncio
 import signal
 import sys
@@ -165,39 +166,90 @@ async def test_static_resources_never_follow_directory_symlink(tmp_path, assets)
 
 
 async def test_unreadable_job_identity_preserves_handles_and_cancellation(tmp_path, monkeypatch):
-    import sqlite3
-    from types import SimpleNamespace
     from perf_benchmark.app.control import CONTROL
-    from perf_benchmark.app.results.service import SERVICE
 
     class Process:
-        returncode = None
-        def send_signal(self, sig): self.returncode = 0
-        async def wait(self): return self.returncode
+        def __init__(self):
+            self.stdout = asyncio.StreamReader()
+            self.returncode = None
+            self.exited = asyncio.Event()
+        def send_signal(self, sig):
+            self.returncode = 0
+            self.stdout.feed_eof()
+            self.exited.set()
+        async def wait(self):
+            await self.exited.wait()
+            return self.returncode
 
+    async def spawn(*args, **kwargs):
+        return Process()
+
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
     app = create_app(tmp_path, config_root=tmp_path)
     control = app[CONTROL]
-    for name in ('broken', 'valid'):
-        capture = asyncio.get_running_loop().create_future()
-        capture.set_result(None)
-        control.jobs[name] = {'process': Process(), 'config': name + '.yaml', 'sqlite': name,
-                              'capture': capture, 'log': str(tmp_path / (name + '.log')),
-                              'diagnostic_state': 'complete', 'diagnostic_error': None,
-                              'diagnostic_truncated': False, 'diagnostic_omitted_lines': 0}
-    def reader(path):
-        if path == 'broken':
-            raise sqlite3.DatabaseError('not a database')
-        return SimpleNamespace(run_ids=lambda: ['formal-run-id'])
-    monkeypatch.setattr(app[SERVICE].catalog.plugin, 'open_reader', reader)
-    app[SERVICE].catalog.locations = {'formal-run-id': ['valid']}
     async with TestClient(TestServer(app)) as client:
+        ids = []
+        for name in ('broken', 'valid'):
+            (tmp_path / (name + '.yaml')).write_text('name: ' + name)
+            started = await client.post('/api/control/start', json={'config': name + '.yaml'})
+            assert started.status == 200
+            identifier = (await started.json())['id']
+            ids.append(identifier)
+            if name == 'broken':
+                Path(control.jobs[identifier]['sqlite']).write_bytes(b'unreadable result')
         response = await client.get('/api/control/jobs')
         assert response.status == 200
         jobs = (await response.json())['jobs']
-        assert [job['id'] for job in jobs] == ['broken', 'valid']
-        assert [job['run_id'] for job in jobs] == [None, 'formal-run-id']
-        assert (await client.post('/api/control/cancel', json={'id': 'broken'})).status == 200
-        assert control.jobs['broken']['process'].returncode == 0
+        assert {job['id'] for job in jobs} == set(ids)
+        assert all(job['run_id'] == job['id'] and job['can_cancel'] for job in jobs)
+        assert (await client.post('/api/control/cancel', json={'id': ids[0]})).status == 200
+        assert control.jobs[ids[0]]['process'].returncode == 0
+
+
+async def test_control_history_pages_persisted_tasks_and_filters_before_paging(tmp_path, monkeypatch):
+    from perf_benchmark.app.control import CONTROL
+    from perf_benchmark.app.task_records import write_record
+
+    now = datetime.now(timezone.utc)
+    identifiers = []
+    for minutes in range(23):
+        identifier = f'run-{minutes:032x}'
+        directory = tmp_path / 'runs' / identifier
+        directory.mkdir(parents=True)
+        when = (now - timedelta(minutes=minutes)).isoformat()
+        write_record(directory, dict(id=identifier, name='重复场景', config='example.yaml',
+                                     submitted_at=when, finished_at=when,
+                                     status='failed' if minutes % 2 == 0 else 'succeeded'))
+        identifiers.append(identifier)
+
+    app = create_app(tmp_path, config_root=tmp_path)
+    control = app[CONTROL]
+    inspected = []
+    diagnostics = control.diagnostics
+
+    def track(job):
+        inspected.append(Path(job['log']).parent.name)
+        return diagnostics(job)
+
+    monkeypatch.setattr(control, 'diagnostics', track)
+    async with TestClient(TestServer(app)) as client:
+        first = await (await client.get('/api/control/jobs')).json()
+        assert (first['total'], first['page'], first['page_size']) == (23, 1, 10)
+        assert [row['id'] for row in first['jobs']] == identifiers[:10] == inspected
+        inspected.clear()
+        query = '?status=failed&page_size=5&page=2'
+        second = await (await client.get('/api/control/jobs' + query)).json()
+        expected = identifiers[::2][5:10]
+        assert (second['total'], second['page'], second['page_size']) == (12, 2, 5)
+        assert [row['id'] for row in second['jobs']] == inspected == expected
+        assert all(row['status'] == 'failed' and row['failure_reason'] and
+                   not row['can_cancel'] for row in second['jobs'])
+        runs = await (await client.get('/api/runs' + query)).json()
+        assert [row['id'] for row in runs['items']] == expected
+        empty = await (await client.get('/api/control/jobs?page=4')).json()
+        assert empty['jobs'] == [] and empty['total'] == 23
+        for query in ('page=0', 'page_size=0', 'page_size=51'):
+            assert (await client.get('/api/control/jobs?' + query)).status == 400
 
 
 @pytest.mark.parametrize('value', ['ftp://example.test', 'https://user:secret@example.test',
@@ -219,7 +271,11 @@ async def test_control_start_keeps_process_handle_until_run_id_and_cleans_up(tmp
             self.stdout = asyncio.StreamReader()
             self.stdout.feed_eof()
         def send_signal(self, sig): self.signal = sig
-        async def wait(self): return 0
+        async def wait(self):
+            while self.signal is None:
+                await asyncio.sleep(.01)
+            self.returncode = 0
+            return self.returncode
 
     processes, commands = [], []
     async def spawn(*args, **kwargs):
@@ -241,7 +297,8 @@ async def test_control_start_keeps_process_handle_until_run_id_and_cleans_up(tmp
         meta = await client.get('/api/workbench')
         assert (await meta.json())['control_enabled'] is True
         listed = await client.get('/api/control/configs')
-        assert await listed.json() == {'configs': ['nested/other.yml', 'run.yaml']}
+        catalog = await listed.json()
+        assert [name for name in catalog['configs'] if name not in catalog['titles']] == ['nested/other.yml', 'run.yaml']
         plain = await client.post('/api/control/start', data=b'config=run.yaml',
                                   headers={'Content-Type': 'text/plain'})
         assert plain.status == 415
@@ -255,15 +312,18 @@ async def test_control_start_keeps_process_handle_until_run_id_and_cleans_up(tmp
         assert set(body) == {'id'}
         handle = body['id']
         jobs = (await (await client.get('/api/control/jobs')).json())['jobs']
-        database = str(results.resolve() / (handle + '.sqlite'))
-        assert [{key: value for key, value in job.items() if key != 'diagnostics'} for job in jobs] == [
-            {'id': handle, 'config': 'run.yaml', 'sqlite': database,
-             'process_state': 'running', 'exit_code': None, 'run_id': None}]
+        database = str(results.resolve() / 'runs' / handle / 'results.sqlite')
+        assert jobs[0]['status'] in {'starting', 'running'}
+        assert jobs[0]['failure_reason'] is None
+        assert [{key: value for key, value in job.items() if key not in {'diagnostics', 'status', 'failure_reason'}} for job in jobs] == [
+            {'id': handle, 'name': jobs[0]['name'], 'config': 'run.yaml', 'sqlite': database,
+             'process_state': 'running', 'can_cancel': True, 'exit_code': None, 'run_id': handle}]
         assert jobs[0]['diagnostics']['tail'] == ''
         assert processes[0].signal is None and processes[0].returncode is None
         command, options = commands[0]
         assert command == (sys.executable, '-m', 'perf_benchmark', 'run',
-                           str((config / 'run.yaml').resolve()), '--output-database', database)
+                           str((config / 'run.yaml').resolve()), '--task-id', handle, '--task-name', jobs[0]['name'],
+                           '--output-database', database)
         assert 'original.sqlite' not in ' '.join(command)
         assert options['stdout'] is module.asyncio.subprocess.PIPE
         assert options['stderr'] is module.asyncio.subprocess.STDOUT
@@ -326,7 +386,7 @@ async def test_unreadable_config_root_and_readonly_result_root_do_not_start(tmp_
         assert (await (await client.get('/api/control/jobs')).json())['jobs'] == []
 
 
-async def test_cannot_execute_cli_does_not_record_a_handle(tmp_path, monkeypatch):
+async def test_cannot_execute_cli_retains_failed_task(tmp_path, monkeypatch):
     import perf_benchmark.app.control as module
     from perf_benchmark.app.control import CONTROL
 
@@ -342,9 +402,15 @@ async def test_cannot_execute_cli_does_not_record_a_handle(tmp_path, monkeypatch
     app = create_app(results, config_root=config)
     async with TestClient(TestServer(app)) as client:
         started = await client.post('/api/control/start', json={'config': 'run.yaml'})
-        assert started.status == 400 and await started.text() == 'cannot execute perf-benchmark CLI'
+        assert started.status == 200
+        identifier = (await started.json())['id']
+        detail = (await (await client.get('/api/runs/' + identifier)).json())['items'][0]
+        assert detail['id'] == identifier and detail['status'] == 'failed' and detail['launch_error']
+        listed = (await (await client.get('/api/runs?status=failed')).json())['items'][0]
+        assert listed['failure_reason'] == detail['failure_reason'] == '无法启动压测进程。找不到所需的文件或目录。'
         assert app[CONTROL].jobs == {}
-        assert (await (await client.get('/api/control/jobs')).json())['jobs'] == []
+        jobs = (await (await client.get('/api/control/jobs')).json())['jobs']
+        assert [row['run_id'] for row in jobs] == [identifier]
 
 
 def test_release_static_assets_are_declared():

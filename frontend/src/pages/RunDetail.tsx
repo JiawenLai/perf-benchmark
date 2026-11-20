@@ -15,7 +15,8 @@ import {
   useRefresh,
   type Settings,
 } from "../api";
-import { ErrorMessage, State } from "../components";
+import TaskStatus from "../TaskStatus";
+import { ErrorMessage } from "../components";
 import DiagnosticFrame, { DiagnosticScopeNote } from "../DiagnosticFrame";
 import RunSwitcher from "../RunSwitcher";
 import { QualitySummaryView } from "../ResponseQuality";
@@ -75,8 +76,9 @@ export default function RunDetail({
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const run = useRead(`/api/runs/${encodeURIComponent(id)}`);
-  const trials = useRead(path(id, "trials"));
   const row = run.data?.items?.[0];
+  const resultsReady = !!row && row.results_ready !== false;
+  const trials = useRead(path(id, "trials"), resultsReady);
   const query = Object.fromEntries(params);
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -181,7 +183,7 @@ export default function RunDetail({
         <div className="desk-identity">
           <div className="desk-title">
             <h1>{kind === "trace" ? "请求与 Trace" : "监控与排查"}</h1>
-            <State value={row?.status} />
+            <TaskStatus value={row?.status} reason={row?.failure_reason} />
           </div>
           <div className="run-breadcrumb">
             <Link to={`/runs/${encodeURIComponent(id)}?${back}`}>
@@ -259,7 +261,15 @@ export default function RunDetail({
           </label>
         </TimeRangeForm>
       </details>
-      {kind === "trace" ? (
+      {!resultsReady ? (
+        row?.results_ready === false && (
+          <p role="status">
+            {terminal(row.status)
+              ? "任务已结束，尚无正式结果。"
+              : "等待任务写入正式结果…"}
+          </p>
+        )
+      ) : kind === "trace" ? (
         <TracePane
           id={id}
           params={params}

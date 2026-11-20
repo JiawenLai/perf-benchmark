@@ -1609,7 +1609,7 @@ test("real committed Trace opens its actual Attempt and output spans in the same
   await expect(page.locator("iframe")).toHaveCount(0);
 });
 
-test("browser starts an actual CLI child, links its formal 测试任务编号 and cancels it", async ({
+test("subpath deployment starts an actual CLI child, opens its stable task ID and cancels it", async ({
   page,
   request,
 }) => {
@@ -1617,7 +1617,13 @@ test("browser starts an actual CLI child, links its formal 测试任务编号 an
   await page
     .getByRole("combobox", { name: "测试配置" })
     .selectOption("run.yaml");
+  const accepted = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/control/start") &&
+      response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "启动测试" }).click();
+  const { id } = await (await accepted).json();
   await expect
     .poll(
       async () =>
@@ -1626,23 +1632,35 @@ test("browser starts an actual CLI child, links its formal 测试任务编号 an
       { timeout: 30_000 },
     )
     .toBe(true);
-  await expect(page.getByRole("link", { name: "查看测试结果" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/runs\//);
+  await page.goBack();
+  await expect(
+    page.getByRole("link", { name: "查看任务" }).first(),
+  ).toBeVisible();
   const response = await request.get("/control-test/api/control/jobs");
-  const job = (await response.json()).jobs[0];
+  const job = (await response.json()).jobs.find(
+    (item: { id: string }) => item.id === id,
+  );
   expect(job.run_id).toBeTruthy();
-  expect(job.run_id).not.toBe(job.id);
-  await page.getByRole("button", { name: "取消测试" }).click();
-  await expect
-    .poll(
-      async () =>
-        (await (await request.get("/control-test/api/control/jobs")).json())
-          .jobs[0].process_state,
-    )
-    .toBe("exited");
-  const run = await request.get(`/control-test/api/runs/${job.run_id}`);
-  expect((await run.json()).items[0].status).toBe("cancelled");
-  await page.getByRole("link", { name: "查看测试结果" }).click();
-  await expect(page.locator(".desk-title .state")).toContainText("已取消");
+  expect(job.run_id).toBe(job.id);
+  await page.goto("/control-test/#/runs");
+  await page.getByPlaceholder("任务名称或 ID").fill(id);
+  const jobRow = page.getByRole("row").filter({
+    has: page.locator(`a[href*="${id}"]`),
+  });
+  await jobRow.getByRole("button", { name: "停止", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "停止测试任务？" });
+  await dialog.getByRole("button", { name: "继续运行" }).click();
+  await expect(dialog).toBeHidden();
+  await jobRow.getByRole("button", { name: "停止", exact: true }).click();
+  await dialog.getByRole("button", { name: "确认停止" }).click();
+  await expect(jobRow.getByText("已停止", { exact: true })).toBeVisible();
+  expect(
+    (await (await request.get(`/control-test/api/runs/${id}`)).json()).items[0]
+      .status,
+  ).toBe("cancelled");
+  await jobRow.getByRole("link").click();
+  await expect(page.locator(".desk-title .state")).toContainText("已停止");
 });
 
 test("five-minute multi-chart scene refresh remains bounded, pauses when hidden and stops at terminal", async ({

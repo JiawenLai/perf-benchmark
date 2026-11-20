@@ -29,7 +29,10 @@ function Scenarios({ enabled }: { enabled: boolean }) {
   const catalog = useQuery({
     queryKey: ["api", "/api/control/configs"],
     queryFn: ({ signal }) =>
-      api<{ configs: string[] }>("/api/control/configs", signal),
+      api<{ configs: string[]; titles?: Record<string, string> }>(
+        "/api/control/configs",
+        signal,
+      ),
     enabled,
   });
   return (
@@ -47,7 +50,7 @@ function Scenarios({ enabled }: { enabled: boolean }) {
             <ul className="scenario-list">
               {catalog.data?.configs.map((name) => (
                 <li key={name}>
-                  <span>{name}</span>
+                  <span>{catalog.data.titles?.[name] ?? name}</span>
                 </li>
               ))}
             </ul>

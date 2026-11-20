@@ -329,6 +329,7 @@ async def test_replay_cancellation_joins_discovery_publication_before_cleanup(tm
     pytest.importorskip("prometheus_client")
     pytest.importorskip("psutil")
     from perf_benchmark.app.observe import serve
+    from perf_benchmark.plugins.saver.sqlite.archive import exclusive_result, ResultBusyError
 
     directory = tmp_path / "targets"
     run = Run(name="replay-cancellation")
@@ -362,12 +363,17 @@ async def test_replay_cancellation_joins_discovery_publication_before_cleanup(tm
     observer = asyncio.create_task(serve(args, settings))
     try:
         await asyncio.wait_for(started.wait(), 5)
+        # The page read has returned. Replay still owns its snapshot between reads.
+        with pytest.raises(ResultBusyError, match="reader_active"), exclusive_result(path):
+            pass
         observer.cancel()
         # SIGTERM cancels serve; a pending worker can complete after that signal.
         loop.call_later(.25, allow_publish.set)
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(observer, 5)
         await asyncio.wait_for(published.wait(), 5)
+        with exclusive_result(path):
+            pass
         assert not list(directory.iterdir())
     finally:
         allow_publish.set()

@@ -1,0 +1,89 @@
+name: 多轮 ShareGPT · 自适应 SLO 搜索
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: /work/targets
+  advertise_host: results
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://observation:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: "<| STR |>"  # 数据目录下的文件或目录，例如 sharegpt.jsonl
+      split: train
+      batch_rows: 128
+      cache_dir: /work/cache/datasets
+  normalization:
+    plugin: sharegpt
+    settings:
+      tokenizer_path: /work/tokenizer
+      multi_turn: true
+      live_continuation: false
+  selector:
+    plugin: all
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: "<| STR |>"  # 例如 http://gpu-server:8000
+      model: "<| STR |>"  # 服务返回的模型 ID
+      stream: true
+      timeout_seconds: 120
+      connection_scope: session
+      cache_isolation: none
+      max_tokens: 256
+      api_key: "<| STR? |>"  # 服务无需鉴权时留空
+  scheduler:
+    plugin: session-closed-loop
+    settings:
+      max_active_sessions: "<| INT |>"  # 例如 16
+      sweep:
+        axis: max_concurrency
+        search:
+          min: &minimum "<| INT |>"  # 例如 1
+          max: "<| INT |>"  # 例如 16
+          initial: *minimum
+          resolution: 1
+          max_trials: 20
+          timeout_s: 14400
+        validity:
+          min_duration_s: 30
+          max_scheduler_lag_ms: 20
+          load_tolerance_ratio: 0.1
+        slo:
+          window: overall
+          min_samples: 100
+          rules:
+          - metric: ttft
+            statistic: p90
+            op: le
+            value: 10s
+          - metric: tpot
+            statistic: am
+            op: le
+            value: 30ms
+      stop:
+        session_count: 128
+      on_exhausted: cycle
+      repetitions: 1
+  metrics:
+    plugin: standard
+    settings:
+      memory_limit: 512MB
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/11-slo-search-multiturn-sharegpt.db
+  exporter:
+    plugins:
+    - plugin: html

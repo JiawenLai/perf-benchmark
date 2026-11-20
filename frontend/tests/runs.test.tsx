@@ -68,6 +68,7 @@ function setup(query = "", duplicates = false, fail = false, empty = false) {
                       ? "cancelled"
                       : "succeeded",
                 start_ms: 1000,
+                failure_reason: index === 4 ? "执行阶段失败" : null,
                 succeeded_turns: index * 10,
                 failed_turns: 0,
                 cancelled_turns: 0,
@@ -138,6 +139,26 @@ it("only lists tasks with bounded paging, status facts and name navigation", asy
         url.searchParams.get("page_size") === "50",
     ),
   ).toBe(true);
+});
+
+it("exposes the failure reason on focus, hover and activation", async () => {
+  setup();
+  const badge = await screen.findByRole("button", {
+    name: "失败，查看失败原因",
+  });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerEnter(badge, { pointerType: "mouse" });
+  expect(screen.getByRole("tooltip")).toHaveTextContent("执行阶段失败");
+  fireEvent.pointerLeave(badge, { pointerType: "mouse" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.focus(badge);
+  expect(badge).toHaveAccessibleDescription("执行阶段失败");
+  fireEvent.keyDown(badge, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.click(badge);
+  expect(screen.getByRole("tooltip")).toBeVisible();
+  fireEvent.click(badge);
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
 it("pages through the same list, applies status and resets page", async () => {

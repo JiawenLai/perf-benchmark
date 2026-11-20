@@ -290,11 +290,15 @@ async def test_control_is_bounded_and_only_launches_existing_yaml(tmp_path, monk
         signal = None
         def __init__(self):
             self.stdout = asyncio.StreamReader()
-            self.stdout.feed_eof()
+            self.exited = asyncio.Event()
         def send_signal(self, sig):
             self.signal = sig
             self.returncode = 0
-        async def wait(self): return self.returncode
+            self.stdout.feed_eof()
+            self.exited.set()
+        async def wait(self):
+            await self.exited.wait()
+            return self.returncode
     launched, spawned = [], []
     async def spawn(*args, **kwargs):
         launched.append(args)
@@ -325,7 +329,8 @@ async def test_control_http_rejects_cross_origin(tmp_path, monkeypatch):
         response = await client.post('/api/control/start', json={'config': 'run.yaml'}, headers={'Origin': 'https://other.test'})
         assert response.status == 403
         response = await client.get('/api/control/configs')
-        assert await response.json() == {'configs': []}
+        catalog = await response.json()
+        assert catalog['configs'] == list(catalog['titles'])
         assert (await client.get('/')).status == 200
 
 

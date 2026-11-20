@@ -84,7 +84,7 @@ sweep:
 Console / HTML 另有两行：**峰值吞吐点**是本次已测负载有效点的最大完成 rps（GuideLLM Req，成功完成数 / 窗口）；**SLO 达标点**是仍通过 SLO 的最高负载。到达 rps（开环 `constant@x`）与完成 rps 分列。09–11 是闭环并发搜索，没有到达目标，到达列不适用，两行的完成 rps 仍然分开。短扫描或 ramp 可能低估峰值。
 固定点扫描终态 `completed`、Run `succeeded` 或退出码 0 不等于 SLO 全部通过，需查看 SLO 证据表。
 
-若需要自动寻找更细的边界，使用新增的 09–11 配置，保留上述 `slo` 并把 `values` 替换为：
+09–11 搜索同时满足 TTFT P90 ≤ 10 秒、平均 TPOT ≤ 30 毫秒的最高并发。三个模板的 `sweep` 均使用以下设置。
 
 ```yaml
 search:
@@ -93,18 +93,29 @@ search:
   initial: 1
   resolution: 1
   max_trials: 20
-  timeout_s: 1800
+  timeout_s: 14400
+validity:
+  min_duration_s: 30
+  max_scheduler_lag_ms: 20
+  load_tolerance_ratio: 0.1
+slo:
+  window: overall
+  min_samples: 100
+  rules:
+    - {metric: ttft, statistic: p90, op: le, value: 10s}
+    - {metric: tpot, statistic: am, op: le, value: 30ms}
 ```
 
 `values` 与 `search` **互斥**，不能同时写。自适应模式从 1 开始，通过时倍增到 2/4/8/16；
 遇到失败后缩小通过/失败区间，可测试 3、6、7 等中间并发，并在达到精度后复测两端。
 它假设低并发通过、高并发失败；若负载不满足该假设，使用固定点模式完整查看各点。
 `boundary_confirmed` 表示边界复测通过；`upper_limit_passed` 表示配置上限仍达标，不能声称找到真实容量上限。
-当前 mock 不模拟随并发饱和的推理服务，因此一般会得到 `upper_limit_passed`，不会凭空制造容量拐点。
-
-所有阈值都是可修改的演示要求。`min_samples: 5` 便于 `--smoke` 验证流程；正式判断 P99 稳定性时应提高
-`min_samples` 和 `stop.session_count`。smoke 只缩小 Session 数，不放宽 SLO；提高门槛后样本不足会如实显示
-`indeterminate`。每点如配置多次 `repetitions`，必须每次都达标，不平均 P99 或挑最好一次。
+09–11 每档默认执行 128 个会话，数据集用尽后循环。每次探测和确认均要求发压窗口内至少有 100 个请求启动，
+各分布指标也须达到 100 个有效样本。窗口截止后的请求不能补足发压样本。网页调整搜索范围时，每档会话数至少为
+100 加最高并发；多轮场景按最高并发和活跃会话上限中较大的值预留。实际样本数、时长、调度滞后和并发偏差均以 Trial 实测为准。
+负载有效性不足时结果为 `indeterminate`。较快的 mock 也可能达不到 30 秒发压时长。
+`--smoke` 仅检查运行流程，会把扫描缩为每档 8 个会话；需要容量结论时使用完整模板。
+每点如配置多次 `repetitions`，必须每次都达标，不平均 P99 或挑最好一次。
 完整参数解释见 [配置说明](../config-reference.yaml)，搜索算法和终态见 [Sweep 与 SLO](../../docs/sweep-slo.md)。
 
 ## 数据与多轮含义

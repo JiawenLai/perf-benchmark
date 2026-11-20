@@ -96,7 +96,6 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
   request,
 }, testInfo) => {
   test.setTimeout(90_000);
-  const handles: string[] = [];
   const runs: string[] = [];
   try {
     for (let i = 0; i < 2; i++) {
@@ -125,24 +124,19 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
       const response = await started;
       expect(response.ok()).toBe(true);
       const { id } = await response.json();
-      handles.push(id);
-      let runId: string | undefined;
+      runs.push(id);
+      // A cancelled comparison needs an executed Trial, so wait for results.
       await expect
         .poll(
           async () => {
-            const jobs = await (
-              await request.get("/control-test/api/control/jobs")
-            ).json();
-            runId = jobs.jobs.find(
-              (job: { id: string }) => job.id === id,
-            )?.run_id;
-            return !!runId;
+            const run = await request.get(
+              `/control-test/api/runs/${id}/trials`,
+            );
+            return run.ok() && (await run.json()).items?.length > 0;
           },
           { timeout: 30_000 },
         )
         .toBe(true);
-      expect(runId).not.toBe(id);
-      runs.push(runId!);
       expect(
         (
           await request.post("/control-test/api/control/cancel", {
@@ -153,9 +147,7 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
       await expect
         .poll(
           async () => {
-            const response = await request.get(
-              `/control-test/api/runs/${runId}`,
-            );
+            const response = await request.get(`/control-test/api/runs/${id}`);
             if (response.status() === 404) return "waiting_for_catalog";
             expect(response.ok()).toBe(true);
             const run = await response.json();
@@ -216,10 +208,10 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
       path: testInfo.outputPath("comparison-rule-desktop.png"),
     });
     await page.goto("/control-test/#/runs/" + runs[0]);
-    await expect(page.locator(".notice.warning")).toContainText("测试已取消");
+    await expect(page.locator(".notice.warning")).toContainText("测试已停止");
     await expect(page.locator(".notice.error")).toHaveCount(0);
   } finally {
-    for (const id of handles)
+    for (const id of runs)
       await request.post("/control-test/api/control/cancel", { data: { id } });
   }
 });

@@ -1,6 +1,8 @@
 """HTTP routes for read-only benchmark results."""
 
 from aiohttp import web
+import asyncio
+from contextlib import ExitStack
 import orjson
 from .service import SERVICE, ResultsService
 
@@ -60,12 +62,65 @@ async def health(request):
     return web.json_response({"status": "ready"})
 
 
+@web.middleware
+async def task_access(request, handler):
+    from ..task_records import managed_directory, valid_task_id
+    from ..task_retention import task_lease, TaskBusyError
+
+    root = request.app[SERVICE].catalog.root
+    ids = [request.match_info.get("run_id")]
+    if request.path == "/api/compare" and request.content_type == "application/json":
+        payload = await request.json()
+        ids = [payload.get(k) for k in ("baseline", "candidate")] if isinstance(payload, dict) else []
+    ids = [identifier for identifier in ids if valid_task_id(identifier)]
+    if not ids:
+        return await handler(request)
+    leases = ExitStack()
+
+    def acquire():
+        for identifier in ids:
+            if managed_directory(root, identifier):
+                leases.enter_context(task_lease(root, identifier, timeout=0.5))
+
+    try:
+        try:
+            await request.app[SERVICE].read(acquire)
+        except FileNotFoundError:
+            raise web.HTTPNotFound(text="Task not found") from None
+        except TaskBusyError:
+            raise web.HTTPServiceUnavailable(text="任务正在清理，请稍后重试", headers={"Retry-After": "1"}) from None
+        return await handler(request)
+    finally:
+        await asyncio.to_thread(leases.close)
+
+
+async def artifact(request):
+    from ..task_records import managed_directory, open_artifact_readonly
+    directory = managed_directory(request.app[SERVICE].catalog.root, request.match_info["run_id"])
+    filename = request.match_info["filename"]
+    if not directory or (directory / filename).is_symlink():
+        raise web.HTTPNotFound()
+    try:
+        stream = open(directory / filename, "rb", opener=open_artifact_readonly)
+    except FileNotFoundError:
+        raise web.HTTPNotFound() from None
+    with stream:
+        content_type = "text/html" if filename == "report.html" else "text/plain"
+        response = web.StreamResponse(headers={"Content-Type": content_type + "; charset=utf-8",
+            "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+        await response.prepare(request)
+        while chunk := await asyncio.to_thread(stream.read, 131072):
+            await response.write(chunk)
+        await response.write_eof()
+        return response
+
+
 def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090", tempo_url="http://127.0.0.1:3200",
                grafana_url=None, grafana_health_url=None):
     from .observation import add_routes
     from .web import add_routes as add_web
 
-    app = web.Application(middlewares=[errors], client_max_size=1024)
+    app = web.Application(middlewares=[errors, task_access], client_max_size=1024)
     app[SERVICE] = ResultsService(root)
     add_web(app, control_enabled=config_root is not None, grafana_url=grafana_url, grafana_health_url=grafana_health_url)
     if config_root is not None:
@@ -75,6 +130,7 @@ def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090"
     app.router.add_get("/health", health)
     app.router.add_get("/api/runs", endpoint)
     app.router.add_get("/api/runs/{run_id}", endpoint)
+    app.router.add_get(r"/api/runs/{run_id}/{filename:report\.html|task\.log}", artifact)
     add_routes(app, prometheus_url, tempo_url)
     app.router.add_get("/api/runs/{run_id}/{operation}", endpoint)
     return app

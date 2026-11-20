@@ -315,3 +315,45 @@ def test_one_writer_per_source_and_fresh_run_files(tmp_path):
             third.open()
     finally:
         third.close()
+
+
+def test_managed_task_cleanup_uses_formal_finish_and_preserves_report(tmp_path):
+    from perf_benchmark.app.task_records import write_record
+    from perf_benchmark.app.task_retention import cleanup_tasks, delete_task, TaskBusyError
+
+    identifier = "run-" + "0" * 32
+    task = tmp_path / "runs" / identifier
+    task.mkdir(parents=True)
+    now = datetime.now(timezone.utc)
+    # The launcher may record its exit much later than the official Run finish.
+    write_record(task, {"id": identifier, "status": "succeeded", "finished_at": now.isoformat()})
+    source = task / "results.sqlite"
+    directory = fixture(source, run_id=identifier, finished=(now - timedelta(days=7)).isoformat())
+    report = task / "report.html"
+    report.write_text("permanent summary")
+    log = task / "task.log"
+    log.write_text("short-lived")
+    with archive.detail_lease(source, now=now - timedelta(days=1)):
+        with pytest.raises(TaskBusyError):
+            delete_task(tmp_path, identifier)
+        assert cleanup_tasks(tmp_path, now=now)[0]["state"] == "reader_active"
+    assert cleanup_tasks(tmp_path, now=now)[0]["state"] == "detail_expired"
+    assert not log.exists() and not source.exists() and not (directory / "details").exists()
+    assert report.read_text() == "permanent summary"
+    assert SummaryReader(directory).summary(identifier)["turn_count"] == 16
+    assert cleanup_tasks(tmp_path, now=now)[0]["state"] == "detail_expired"
+    assert delete_task(tmp_path, identifier)["state"] == "deleted"
+    assert not task.exists()
+
+
+def test_recovery_uses_formal_terminal_run_after_launcher_crash(tmp_path):
+    from perf_benchmark.app.task_retention import recover_inactive_tasks
+    from perf_benchmark.app.task_records import read_record, write_record
+
+    identifier = "run-" + "2" * 32
+    task = tmp_path / "runs" / identifier
+    task.mkdir(parents=True)
+    write_record(task, {"id": identifier, "status": "running"})
+    fixture(task / "results.sqlite", run_id=identifier, status="cancelled")
+    assert recover_inactive_tasks(tmp_path) == [{"id": identifier, "state": "cancelled"}]
+    assert read_record(task)["finished_at"] == FINISHED

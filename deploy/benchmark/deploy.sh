@@ -40,22 +40,12 @@ export BENCHMARK_PLATFORM
 export DOCKER_DEFAULT_PLATFORM="$BENCHMARK_PLATFORM"
 compose=(docker compose -f "$base/compose.yaml")
 usage() {
-  echo 'Usage: bash deploy/benchmark/deploy.sh up [web-start]|build|status|smoke|stop' >&2
+  echo 'Usage: bash deploy/benchmark/deploy.sh up|build|status|smoke|stop' >&2
   exit 2
 }
-# web-start is the only switch. A value in deploy/.env cannot turn plain `up` into it.
-web_start=0
 case "${1:-up}" in
   up)
-    if [[ $# -gt 2 ]]; then usage; fi
-    case "${2:-}" in
-      "") ;;
-      web-start)
-        compose+=(-f "$base/compose.web-start.yaml")
-        web_start=1
-        ;;
-      *) usage ;;
-    esac
+    [[ $# -le 1 ]] || usage
     for path in "$BENCHMARK_CONFIG" "$BENCHMARK_DATA" "$BENCHMARK_TOKENIZER"; do
       [[ "$path" = /* ]] || { echo 'Use absolute host paths' >&2; exit 2; }
       mkdir -p "$path"
@@ -78,15 +68,8 @@ case "${1:-up}" in
     echo 'The runs list stays empty until a database is written under /work/results.'
     echo 'A local mock in examples/scenarios/debug is not scanned. Next: bash deploy/benchmark/deploy.sh smoke'
     echo 'Benchmark toolbox: docker exec -it perf-benchmark bash'
-    if [[ "$web_start" -eq 1 ]]; then
-      echo "Web start Run is on: $WORKBENCH_PUBLIC_URL/#/control"
-      echo 'results serves --config-root /work/config and can write /work/results.'
-      echo 'Select a YAML there. The returned id is a process handle, not the Run ID.'
-    else
-      echo 'Web start is off. #/control stays read-only and POST /api/control/* is unavailable.'
-      echo 'Start runs in the toolbox: docker exec -it perf-benchmark bash'
-      echo 'To enable web start: bash deploy/benchmark/deploy.sh up web-start'
-    fi
+    echo "Start a benchmark: $WORKBENCH_PUBLIC_URL/#/control"
+    echo 'Choose one of the 12 built-in scenarios, enter your model service and review the load.'
     ;;
   smoke)
     "${compose[@]}" exec -T benchmark python /opt/perf-benchmark/examples/scenarios/run.py \

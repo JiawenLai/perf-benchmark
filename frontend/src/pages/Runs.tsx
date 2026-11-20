@@ -2,8 +2,9 @@ import { useLayoutEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowClockwiseIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { numeric, terminal, text, useRead, useRefresh } from "../api";
-import { ErrorMessage, Pager, State, Updated } from "../components";
-import { stateLabel } from "../labels";
+import { ErrorMessage, Pager, Updated } from "../components";
+import StopTask from "../StopTask";
+import TaskStatus, { TaskStatusFilter } from "../TaskStatus";
 import "../task-list.css";
 
 const PAGE_SIZE = 50;
@@ -19,7 +20,11 @@ const started = (value: unknown) =>
     : "未记录";
 const count = (value: unknown) => numeric(value)?.toLocaleString() ?? "—";
 
-export default function Runs() {
+export default function Runs({
+  controlEnabled = false,
+}: {
+  controlEnabled?: boolean;
+}) {
   const [params, setParams] = useSearchParams();
   const pendingParams = useRef(params);
   useLayoutEffect(() => {
@@ -99,27 +104,10 @@ export default function Runs() {
               onChange={(event) => update("search", event.target.value, true)}
             />
           </label>
-          <label className="task-status-filter">
-            <span>状态</span>
-            <select
-              value={params.get("status") ?? ""}
-              onChange={(event) => update("status", event.target.value, true)}
-            >
-              <option value="">全部状态</option>
-              {[
-                "created",
-                "preparing",
-                "running",
-                "succeeded",
-                "failed",
-                "cancelled",
-              ].map((status) => (
-                <option key={status} value={status}>
-                  {stateLabel(status)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <TaskStatusFilter
+            value={params.get("status") ?? ""}
+            onChange={(status) => update("status", status, true)}
+          />
           {filtered && <button onClick={clearFilters}>清除筛选</button>}
           <div className="task-list-summary" aria-label="测试数量">
             <span>
@@ -148,6 +136,7 @@ export default function Runs() {
                 <th>成功请求</th>
                 <th>失败请求</th>
                 <th>取消请求</th>
+                {controlEnabled && <th>操作</th>}
               </tr>
             </thead>
             <tbody>
@@ -171,7 +160,10 @@ export default function Runs() {
                       <span title={id}>{shortId(id)}</span>
                     </td>
                     <td>
-                      <State value={row.status} />
+                      <TaskStatus
+                        value={row.status}
+                        reason={row.failure_reason}
+                      />
                     </td>
                     <td className="task-start-time">{started(row.start_ms)}</td>
                     {["succeeded_turns", "failed_turns", "cancelled_turns"].map(
@@ -188,6 +180,15 @@ export default function Runs() {
                           {ended ? count(row[key]) : "—"}
                         </td>
                       ),
+                    )}
+                    {controlEnabled && (
+                      <td>
+                        {!ambiguous &&
+                          row.managed_task === true &&
+                          row.process_state === "running" && (
+                            <StopTask id={id} name={text(row.name)} />
+                          )}
+                      </td>
                     )}
                   </tr>
                 );

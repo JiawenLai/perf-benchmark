@@ -6,6 +6,7 @@ import { ErrorMessage, Pager, State } from "../components";
 import ComparisonResult, { type Comparison } from "../ComparisonResult";
 import {
   conditionLabel,
+  taskLabel,
   metricLabel,
   statisticLabel,
   windowLabel,
@@ -140,7 +141,7 @@ function ComparisonTaskChooser({
                     <small>{id}</small>
                   </span>
                   <span className="compare-task-option-state">
-                    <State value={row.status} />
+                    <State value={row.status} label={taskLabel(row.status)} />
                     {reason && <small>{reason}</small>}
                   </span>
                 </button>
@@ -191,6 +192,8 @@ export default function Compare() {
   const identities = useQueries({
     queries: ids.map((id) => ({
       queryKey: ["api", `/api/runs/${encodeURIComponent(id)}`],
+      // The launch page may have cached the task before it finished.
+      refetchOnMount: "always" as const,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         api<Document>(`/api/runs/${encodeURIComponent(id)}`, signal),
     })),
@@ -252,6 +255,7 @@ export default function Compare() {
       [path(id, "trials"), path(id, "metrics", { window: "overall" })].map(
         (url) => ({
           queryKey: ["api", url],
+          refetchOnMount: "always" as const,
           queryFn: ({ signal }: { signal: AbortSignal }) =>
             api<Document>(url, signal),
         }),
@@ -544,7 +548,9 @@ export default function Compare() {
                   <span>{label}</span>
                 </span>
                 <div className="compare-run-actions">
-                  {run?.status != null && <State value={run.status} />}
+                  {run?.status != null && (
+                    <State value={run.status} label={taskLabel(run.status)} />
+                  )}
                   <button
                     ref={(element) => {
                       chooserButtons.current[side] = element;

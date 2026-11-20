@@ -26,6 +26,7 @@ NON_CORE = {
          # Read-only Pareto projection for the HTML report. No formula or Run lifecycle.
          "app/pareto.py",
          "app/control.py", "app/control_config.py",  # Read-only allowlisted YAML launch preview; no execution lifecycle.
+         "app/task_records.py", "app/task_retention.py",  # Web admission metadata and directory maintenance use Saver leases.
          "app/redaction.py",  # Credential detection for application previews/evidence; no measurement facts.
          "app/tui.py", "app/live_tui.py", "app/experiments.py"),
     ),

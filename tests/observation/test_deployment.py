@@ -71,8 +71,7 @@ def test_toolbox_observer_is_reachable_from_the_single_platform_container():
     observation = yaml.safe_load((DEPLOY / "observation/compose.yaml").read_text())
     assert set(benchmark["services"]) == {"benchmark", "results", "workbench"}
     assert "ports" not in benchmark["services"]["benchmark"]
-    assert benchmark["services"]["results"]["volumes"] == [
-        "workspace:/work:ro", "result-coordination:/work/cache/perf-benchmark/result-sealing"]
+    assert benchmark["services"]["results"]["volumes"] == benchmark["services"]["benchmark"]["volumes"]
     assert "result-coordination:/work/cache/perf-benchmark/result-sealing" in benchmark["services"]["benchmark"]["volumes"]
     assert "ports" not in benchmark["services"]["results"]
     gateway = benchmark["services"]["workbench"]
@@ -535,26 +534,11 @@ def test_minimal_collector_keeps_its_original_memory_budget():
     assert _collector_memory_budget("config.minimal.alloy") == (256 * 1024 ** 2, 64 * 1024 ** 2)
 
 
-def test_default_compose_is_read_only_and_web_start_is_opt_in():
+def test_default_compose_serves_presets_and_can_launch_runs():
     compose = yaml.safe_load((DEPLOY / "benchmark/compose.yaml").read_text())
-    results = compose["services"]["results"]
-    assert "--config-root" not in results["command"]
-    assert results["volumes"] == [
-        "workspace:/work:ro", "result-coordination:/work/cache/perf-benchmark/result-sealing"]
-    assert "PERF_TARGET_API_KEY" not in results.get("environment", {})
-    assert results["stop_grace_period"] == "60s"
-    assert "volumes: !override" in (DEPLOY / "benchmark/compose.web-start.yaml").read_text()
-    class _Loader(yaml.SafeLoader):
-        pass
-
-    def _override(loader, node):
-        if isinstance(node, yaml.SequenceNode):
-            return loader.construct_sequence(node)
-        return loader.construct_scalar(node)
-
-    _Loader.add_constructor("!override", _override)
-    overlay = yaml.load((DEPLOY / "benchmark/compose.web-start.yaml").read_text(), Loader=_Loader)
-    enabled = overlay["services"]["results"]
+    enabled = compose["services"]["results"]
+    assert enabled["stop_grace_period"] == "60s"
+    assert "PERF_WORKBENCH_PRESETS" not in enabled["environment"]
     command = enabled["command"]
     assert command[command.index("--config-root") + 1] == "/work/config"
     assert "workspace:/work:ro" not in enabled["volumes"]
@@ -573,7 +557,7 @@ def benchmark_deployment(tmp_path):
     project = tmp_path / "checkout"
     directory = project / "deploy/benchmark"
     directory.mkdir(parents=True)
-    for name in ("deploy.sh", "run.yaml", "compose.yaml", "compose.web-start.yaml"):
+    for name in ("deploy.sh", "run.yaml", "compose.yaml"):
         (directory / name).write_bytes((DEPLOY / "benchmark" / name).read_bytes())
     stage = project / ".build/benchmark-hub"
     stage.mkdir(parents=True)
@@ -611,7 +595,7 @@ def test_benchmark_deploy_requires_both_release_inputs_before_docker(
     assert not (script.parent / "config").exists()
 
 
-def test_plain_up_stays_read_only_until_web_start_is_explicit(tmp_path, benchmark_deployment):
+def test_plain_up_offers_web_launch(tmp_path, benchmark_deployment):
     script, _ = benchmark_deployment
     fake = tmp_path / "bin"
     fake.mkdir()
@@ -620,7 +604,7 @@ def test_plain_up_stays_read_only_until_web_start_is_explicit(tmp_path, benchmar
         "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$DOCKER_LOG\"\nexit 0\n", encoding="utf-8")
     (fake / "docker").chmod(0o755)
     env_file = tmp_path / "env"
-    env_file.write_text("PERF_BENCHMARK_WEB_START=1\nWEB_START_RUN=1\n", encoding="utf-8")
+    env_file.touch()
     config, data, tokenizer = tmp_path / "config", tmp_path / "data", tmp_path / "tokenizer"
     base = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "DOCKER_LOG": str(log),
             "DEPLOY_ENV_FILE": str(env_file), "BENCHMARK_CONFIG": str(config),
@@ -634,17 +618,12 @@ def test_plain_up_stays_read_only_until_web_start_is_explicit(tmp_path, benchmar
 
     plain, recorded = run("up")
     assert plain.returncode == 0, plain.stderr
-    assert "compose.web-start.yaml" not in recorded
-    assert "Web start is off" in plain.stdout
-    assert "POST /api/control/* is unavailable" in plain.stdout
-    enabled, recorded = run("up", "web-start")
-    assert enabled.returncode == 0, enabled.stderr
-    assert "compose.web-start.yaml" in recorded
-    assert "Web start Run is on" in enabled.stdout
-    assert "--config-root /work/config" in enabled.stdout
+    assert "compose.yaml" in recorded
+    assert "Start a benchmark:" in plain.stdout
+    assert "#/control" in plain.stdout
     rejected, _ = run("up", "control")
     assert rejected.returncode == 2
-    extra, _ = run("up", "web-start", "please")
+    extra, _ = run("up", "web-start")
     assert extra.returncode == 2
 
 

@@ -1,0 +1,64 @@
+name: 单轮 OpenQA · 固定请求速率
+seed: 42
+logging:
+  level: INFO
+  stream: stderr
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: /work/targets
+  advertise_host: results
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://observation:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: "<| STR |>"  # 数据目录下的文件或目录，例如 open_qa.jsonl
+      split: train
+      batch_rows: 128
+      cache_dir: /work/cache/datasets
+  normalization:
+    plugin: openqa
+    settings:
+      tokenizer_path: /work/tokenizer
+  selector:
+    plugin: all
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: "<| STR |>"  # 例如 http://gpu-server:8000
+      model: "<| STR |>"  # 服务返回的模型 ID
+      stream: true
+      timeout_seconds: 120
+      connection_scope: session
+      cache_isolation: none
+      max_tokens: 256
+      api_key: "<| STR? |>"  # 服务无需鉴权时留空
+  scheduler:
+    plugin: turn-open-loop
+    settings:
+      request_rate: "<| FLOAT |>"  # 例如 5
+      arrival_distribution: constant
+      max_pending_requests: 256
+      stop:
+        duration_s: "<| FLOAT |>"  # 例如 60 秒
+      on_exhausted: cycle
+      repetitions: 1
+  metrics:
+    plugin: standard
+    settings:
+      memory_limit: 512MB
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/04-open-loop-single-openqa.db
+  exporter:
+    plugins:
+    - plugin: html

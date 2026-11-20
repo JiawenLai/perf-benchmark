@@ -194,7 +194,7 @@ class Coordinator:
     async def execute(self, config: dict, *, base_dir: Path | None = None,
                       cancellation: CancellationToken | None = None,
                       evidence: dict | None = None, preparation: TrialPreparation | None = None,
-                      live_display=None) -> Run:
+                      live_display=None, run_id: str | None = None) -> Run:
         self._validate(config)
         config, tool_content = parse_dataset_config(config)
         evidence = require_metadata(evidence or {}, event="run.evidence")
@@ -211,7 +211,8 @@ class Coordinator:
             resources.callback(shutdown_logging)
             root = base_dir or Path.cwd()
             load_configured_hooks(self.hook_registry, config.get("hooks", {}), root)
-            run = Run(name=str(config.get("name", "run")))
+            name = str(config.get("name", "run"))
+            run = Run(name=name) if run_id is None else Run(name=name, id=run_id)
             dispatcher = EventDispatcher(
                 run, self.hook_registry, config.get("hooks", {}), HookContext(run.id, run.name, root),
             )
@@ -222,6 +223,8 @@ class Coordinator:
             )
             if not isinstance(before, dict) or not isinstance(before["name"], str) or not before["name"]:
                 raise TypeError("run.before_start requires a non-empty name")
+            if run_id is not None and before["name"] != name:
+                raise ValueError("run.before_start cannot rename a registered task")
             run.name = before["name"]
             run.metadata = require_metadata(before["metadata"], event="run.before_start")
             run.metadata["seed"] = seed

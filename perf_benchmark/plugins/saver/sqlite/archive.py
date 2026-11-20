@@ -2,7 +2,7 @@
 
 Concrete SQLite Saver storage policy. No metric calculation or optional SDKs.
 """
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -276,13 +276,37 @@ def _quality_totals(db, run_id, temporary):
 
 
 @contextmanager
+def result_lease(source, *, timeout=30):
+    """Hold a shared process-safe lease over an operation, including pre-Run work."""
+    source = Path(source).resolve()
+    leases = _coordination(source) / 'leases'
+    try:
+        with _lock(source).acquire(timeout=timeout):
+            leases.mkdir(exist_ok=True)
+            lease = FileLock(leases / (uuid4().hex + '.lock'), thread_local=False)
+            lease.acquire()
+    except Timeout as exc:
+        raise ResultBusyError('storage_active') from exc
+    try:
+        yield
+    finally:
+        # No subsequent operation reuses this unique lease path. Releasing it
+        # needs no registry lock, including while another reader is registering.
+        lease.release()
+        Path(lease.lock_file).unlink(missing_ok=True)
+
+
+def reader_lease(location):
+    """Cover a whole offline query addressed by the SQLite file or its archive."""
+    path = Path(location).resolve()
+    return result_lease(path.with_suffix('') if path.is_dir() else path)
+
+
+@contextmanager
 def detail_lease(source, *, now=None):
-    """Register independent reader locks; cleanup never removes an active reader."""
     source = Path(source).resolve()
     directory = archive_path(source)
-    lease_directory = _coordination(source) / 'leases'
-    lease = None
-    with _lock(source):
+    with result_lease(source):
         if directory.exists():
             expiry = read_info(directory)['detail_expires_at']
         elif source.exists():
@@ -293,15 +317,47 @@ def detail_lease(source, *, now=None):
             raise ValueError('detail_unavailable')
         if expiry is not None and (now or utc_now()) >= datetime.fromisoformat(expiry):
             raise ValueError('detail_expired')
-        lease_directory.mkdir(exist_ok=True)
-        lease = FileLock(str(lease_directory / (uuid4().hex + '.lock')))
-        lease.acquire()
-    try:
         yield
-    finally:
-        with _lock(source):
-            lease.release()
-            Path(lease.lock_file).unlink(missing_ok=True)
+
+
+class ResultBusyError(RuntimeError):
+    """An active operation currently owns this result."""
+
+
+def _check_readers(source):
+    for path in (_coordination(source) / 'leases').glob('*.lock'):
+        try:
+            with FileLock(path, timeout=0):
+                pass
+        except Timeout as exc:
+            raise ResultBusyError('reader_active') from exc
+        path.unlink(missing_ok=True)
+
+
+@contextmanager
+def exclusive_result(source, *, deleting=False):
+    """Exclude reader registration, writers and sealing while changing a task."""
+    source = Path(source).resolve()
+    root = _sealing_root()
+    coordination = _coordination(source)
+    registry = FileLock(root / 'access.lock', timeout=0)
+    with ExitStack() as locks:
+        try:
+            locks.enter_context(registry)
+            locks.enter_context(FileLock(coordination / 'seal.lock', timeout=0))
+            locks.enter_context(FileLock(coordination / 'access.lock', timeout=0))
+            writer = root / (coordination.name + '.writer')
+            if writer.exists():
+                with FileLock(writer, timeout=0):
+                    pass
+            _check_readers(source)
+        except Timeout as exc:
+            raise ResultBusyError('storage_active') from exc
+        # Only a rename must exclude the pending-seal dispatcher's path check.
+        # An ordinary sweep releases the machine-wide lock before verifying files.
+        if not deleting:
+            registry.release()
+        yield
 
 
 def cleanup(directory, *, now=None):
@@ -311,39 +367,43 @@ def cleanup(directory, *, now=None):
     source = directory.parent / info['source_name']
     if archive_path(source) != directory:
         raise ValueError('archive source location mismatch')
-    with FileLock(_coordination(source) / 'seal.lock', timeout=-1), _lock(source):
-        info = read_info(directory, verify=True)
-        expiry = info['detail_expires_at']
-        if expiry is None:
-            return {'run_id': info['run_id'], 'state': 'expiry_unknown'}
-        if (now or utc_now()) < datetime.fromisoformat(expiry):
-            return {'run_id': info['run_id'], 'state': 'retained'}
-        leases = _coordination(source) / 'leases'
-        for path in sorted(leases.glob('*.lock')):
-            try:
-                with FileLock(path, timeout=0):
-                    pass
-            except Timeout:
-                return {'run_id': info['run_id'], 'state': 'reader_active'}
-            path.unlink(missing_ok=True)
-        from .parquet_reader import SummaryReader
-        reader = SummaryReader(directory)
-        if reader.run_ids() != (info['run_id'],):
-            raise ValueError('invalid permanent Run identity')
-        for _ in reader.iter_summary_records(info['run_id']):
-            pass
-        if source.exists():
-            with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as db:
-                actual = db.execute('SELECT database_id FROM result_identity').fetchone()[0]
-                revision = db.execute('SELECT revision FROM result_state').fetchone()[0]
-                if (actual, revision) != (info['database_id'], info['revision']):
-                    return {'run_id': info['run_id'], 'state': 'source_changed'}
-            for suffix in ('', '-wal', '-shm'):
-                Path(str(source) + suffix).unlink(missing_ok=True)
-        if (directory / 'details').exists():
-            shutil.rmtree(directory / 'details')
-        _sync_directory(directory)
-        return {'run_id': info['run_id'], 'state': 'detail_expired'}
+    try:
+        with exclusive_result(source):
+            return cleanup_locked(source, directory, now=now)
+    except ResultBusyError as exc:
+        return {'run_id': info['run_id'], 'state': str(exc)}
+
+
+def cleanup_locked(source, directory, *, now=None, expected_run_id=None):
+    """Caller holds exclusive_result. Verify permanent facts before removing details."""
+    info = read_info(directory, verify=True)
+    if expected_run_id is not None and info['run_id'] != expected_run_id:
+        raise ValueError('archive task identity mismatch')
+    if info['source_name'] != source.name or archive_path(source) != directory:
+        raise ValueError('archive source location mismatch')
+    expiry = info['detail_expires_at']
+    if expiry is None:
+        return {'run_id': info['run_id'], 'state': 'expiry_unknown'}
+    if (now or utc_now()) < datetime.fromisoformat(expiry):
+        return {'run_id': info['run_id'], 'state': 'retained'}
+    from .parquet_reader import SummaryReader
+    reader = SummaryReader(directory)
+    if reader.run_ids() != (info['run_id'],):
+        raise ValueError('invalid permanent Run identity')
+    for _ in reader.iter_summary_records(info['run_id']):
+        pass
+    if source.exists():
+        with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as db:
+            actual = db.execute('SELECT database_id FROM result_identity').fetchone()[0]
+            revision = db.execute('SELECT revision FROM result_state').fetchone()[0]
+            if (actual, revision) != (info['database_id'], info['revision']):
+                return {'run_id': info['run_id'], 'state': 'source_changed'}
+    for suffix in ('', '-wal', '-shm'):
+        Path(str(source) + suffix).unlink(missing_ok=True)
+    if (directory / 'details').exists():
+        shutil.rmtree(directory / 'details')
+    _sync_directory(directory)
+    return {'run_id': info['run_id'], 'state': 'detail_expired'}
 
 
 
@@ -369,7 +429,7 @@ def _active_writers(root):
 def register_writer(source):
     """Hold a process-safe lifetime lease before requests can be scheduled."""
     root = _sealing_root()
-    with FileLock(root / 'access.lock', timeout=-1):
+    with FileLock(root / 'access.lock', timeout=-1), _lock(source):
         if archive_path(source).exists():
             raise ValueError('cannot write a frozen result archive')
         key = sha256(str(Path(source).resolve()).encode()).hexdigest()

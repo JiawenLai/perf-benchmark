@@ -441,17 +441,18 @@ test("Mock demo: actual local start, completion, cancellation and failure", asyn
       .locator(".control-jobs li")
       .filter({ hasText: config })
       .first();
-    await expect(job.getByRole("link", { name: "查看测试结果" })).toBeVisible({
+    await expect(job.getByRole("link", { name: "查看任务" })).toBeVisible({
       timeout: 40_000,
     });
     if (status === "cancelled") {
-      await job.getByRole("button", { name: "取消测试" }).click();
+      await job.getByRole("button", { name: "停止测试" }).click();
       await expect(job.getByRole("button", { name: "继续运行" })).toBeFocused();
-      await job.getByRole("button", { name: "确认取消", exact: true }).click();
+      await job.getByRole("button", { name: "确认停止", exact: true }).click();
     }
-    await expect(
-      job.getByRole("link", { name: "查看测试结果" }),
-    ).toHaveAttribute("href", `#/runs/${encodeURIComponent(runId)}`);
+    await expect(job.getByRole("link", { name: "查看任务" })).toHaveAttribute(
+      "href",
+      `#/runs/${encodeURIComponent(runId)}`,
+    );
     await expect
       .poll(
         async () => {
@@ -463,5 +464,33 @@ test("Mock demo: actual local start, completion, cancellation and failure", asyn
         { timeout: 40_000 },
       )
       .toBe(status);
+    if (status === "succeeded") {
+      await expect
+        .poll(async () => {
+          const jobs = await (
+            await page.request.get("/api/control/jobs")
+          ).json();
+          return jobs.jobs.find((item: { id: string }) => item.id === runId)
+            ?.process_state;
+        })
+        .toBe("exited");
+      await job.getByRole("link", { name: "查看任务" }).click();
+      await page.getByText("任务信息", { exact: true }).click();
+      const downloading = page.waitForEvent("download");
+      await page.getByRole("link", { name: "下载诊断日志" }).click();
+      const log = await downloading;
+      expect(log.suggestedFilename()).toBe("task.log");
+      expect(await log.failure()).toBeNull();
+      await page.getByRole("button", { name: "删除整个任务" }).click();
+      const confirm = page.getByRole("dialog", { name: "永久删除任务？" });
+      await expect(confirm).toContainText(runId.slice(4, 12));
+      await confirm.getByRole("button", { name: "确认删除" }).click();
+      await expect(page).toHaveURL(/#\/runs$/);
+      expect((await page.request.get(`/api/runs/${runId}`)).status()).toBe(404);
+      const listed = await (
+        await page.request.get("/api/runs?search=" + runId)
+      ).json();
+      expect(listed.total).toBe(0);
+    }
   }
 });

@@ -7,6 +7,9 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { taskFailureReason } from "../TaskStatus";
+import StopTask from "../StopTask";
+import DeleteTask from "../DeleteTask";
 import CopyButton from "../CopyButton";
 import {
   Link,
@@ -48,7 +51,7 @@ import MetricExplorer from "../MetricExplorer";
 import ResultMetrics, { RESULT_METRIC_GROUPS } from "../ResultMetrics";
 import "../results.css";
 import "../task-detail.css";
-import { windowLabel, trialLabel } from "../labels";
+import { taskLabel, windowLabel, trialLabel } from "../labels";
 const ResultDashboard = lazy(() => import("../ResultDashboard"));
 
 function timeBound(value: string | undefined, empty: string) {
@@ -161,8 +164,9 @@ export default function Run({
   const [paused, setPaused] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const run = useRead(`/api/runs/${encodeURIComponent(id)}`);
-  const trials = useRead(path(id, "trials"));
   const row = run.data?.items?.[0];
+  const hasResults = !!row && row.results_ready !== false;
+  const trials = useRead(path(id, "trials"), hasResults);
   const view =
     fullResults || panel === "results"
       ? "results"
@@ -223,20 +227,25 @@ export default function Run({
       trial: !fullResults || chartOverview ? undefined : query.trial,
       window: query.window || "overall",
     }),
-    !!row,
+    hasResults,
   );
   const windows = useRead(
     path(id, "windows", {
       trial: view === "results" ? undefined : query.trial,
     }),
-    !!row,
+    hasResults,
   );
   const metricGroup =
     RESULT_METRIC_GROUPS.find(
       (group) => group.id === params.get("metric_group"),
     )?.id ?? "latency";
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const refresh = useRefresh(!row || !terminal(row.status), id, !paused);
+  const finishing =
+    row?.managed_task === true &&
+    terminal(row.status) &&
+    row.process_state === "running";
+  const active = !row || !terminal(row.status) || finishing;
+  const refresh = useRefresh(active, id, !paused);
   const change = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -281,9 +290,12 @@ export default function Run({
       window: query.window || "overall",
       view: query.view || "distribution",
     }),
-    fullResults && resultSection === "details" && !!expanded.statistics,
+    hasResults &&
+      fullResults &&
+      resultSection === "details" &&
+      !!expanded.statistics,
   );
-  const resultsReady = !!row && !!trials.data && !!values.data;
+  const resultsReady = hasResults && !!trials.data && !!values.data;
   const resultLoading = !row ? (
     run.isPending ? (
       <div className="empty" role="status">
@@ -599,52 +611,121 @@ export default function Run({
       compact
     />
   );
+  const header = (
+    <header className="desk-header">
+      <div className="desk-identity">
+        <div className="run-breadcrumb">
+          <RunSwitcher id={id} name={row ? text(row.name) : undefined} />
+        </div>
+        <div className="desk-title">
+          <h1>{row ? text(row.name) : "测试任务"}</h1>
+          {row && <State value={row.status} label={taskLabel(row.status)} />}
+        </div>
+      </div>
+      {row && hasResults && (
+        <div className="desk-run-totals" aria-label="任务累计请求结果">
+          <span className="desk-total-success">
+            累计成功<strong>{numeric(row.succeeded_turns) ?? "—"}</strong>
+          </span>
+          <span className="desk-total-failed">
+            累计失败<strong>{numeric(row.failed_turns) ?? "—"}</strong>
+          </span>
+          <span>
+            累计取消<strong>{numeric(row.cancelled_turns) ?? "—"}</strong>
+          </span>
+        </div>
+      )}
+      <div className="desk-header-actions">
+        {row?.managed_task === true &&
+          settings?.control_enabled &&
+          row.process_state === "running" && (
+            <StopTask id={id} name={text(row.name)} />
+          )}
+        {row && active && (
+          <button
+            aria-pressed={paused}
+            onClick={() => setPaused((value) => !value)}
+          >
+            {paused ? "继续更新" : "暂停更新"}
+          </button>
+        )}
+        <button onClick={() => void refresh()}>刷新</button>
+        <details className="run-task-actions">
+          <summary>任务信息</summary>
+          <div className="run-task-menu">
+            <span className="identity">{id}</span>
+            <CopyButton key={id} value={id} label="复制任务编号" />
+            {row?.managed_task === true && row.log_available === true && (
+              <a href={`api/runs/${encodeURIComponent(id)}/task.log`} download>
+                下载诊断日志
+              </a>
+            )}
+            {row?.report_available === true && (
+              <a
+                href={`api/runs/${encodeURIComponent(id)}/report.html`}
+                download
+              >
+                下载 HTML 报告
+              </a>
+            )}
+            {row?.managed_task === true && settings?.control_enabled && (
+              <DeleteTask
+                id={id}
+                name={text(row.name)}
+                blockedReason={
+                  finishing
+                    ? "收尾仍在进行，结束后即可删除。"
+                    : active
+                      ? "请先停止测试，等待任务结束后再删除。"
+                      : undefined
+                }
+              />
+            )}
+          </div>
+        </details>
+      </div>
+    </header>
+  );
+
+  if (row?.results_ready === false) {
+    return (
+      <div className="run-workbench run-desk">
+        {header}
+        <section className="panel" aria-label="任务启动状态">
+          <h2>
+            {row.status === "failed"
+              ? "任务启动失败"
+              : row.status === "cancelled"
+                ? "任务已停止"
+                : "正在准备测试…"}
+          </h2>
+          <p role="status">
+            {row.status === "failed"
+              ? taskFailureReason(row.failure_reason)
+              : terminal(row.status)
+                ? "任务已结束，尚未生成测试结果。"
+                : "首次结果写入后，本页将自动显示测试进度。"}
+          </p>
+          <ErrorMessage error={run.error} />
+        </section>
+      </div>
+    );
+  }
   return (
     <div
       className={`run-workbench run-desk ${fullResults ? "desk-detail-page" : ""}`}
     >
-      <header className="desk-header">
-        <div className="desk-identity">
-          <div className="run-breadcrumb">
-            <RunSwitcher id={id} name={row ? text(row.name) : undefined} />
-          </div>
-          <div className="desk-title">
-            <h1>{row ? text(row.name) : "测试任务"}</h1>
-            {row && <State value={row.status} />}
-          </div>
-        </div>
-        {row && (
-          <div className="desk-run-totals" aria-label="任务累计请求结果">
-            <span className="desk-total-success">
-              累计成功<strong>{numeric(row.succeeded_turns) ?? "—"}</strong>
-            </span>
-            <span className="desk-total-failed">
-              累计失败<strong>{numeric(row.failed_turns) ?? "—"}</strong>
-            </span>
-            <span>
-              累计取消<strong>{numeric(row.cancelled_turns) ?? "—"}</strong>
-            </span>
-          </div>
-        )}
-        <div className="desk-header-actions">
-          {row && !terminal(row.status) && (
-            <button
-              aria-pressed={paused}
-              onClick={() => setPaused((value) => !value)}
-            >
-              {paused ? "继续更新" : "暂停更新"}
-            </button>
-          )}
-          <button onClick={() => void refresh()}>刷新</button>
-          <details className="run-task-actions">
-            <summary>任务信息</summary>
-            <div className="run-task-menu">
-              <span className="identity">{id}</span>
-              <CopyButton key={id} value={id} label="复制任务编号" />
-            </div>
-          </details>
-        </div>
-      </header>
+      {header}
+      {row?.status === "failed" && (
+        <p className="notice error">
+          <strong>失败原因</strong> · {taskFailureReason(row.failure_reason)}
+        </p>
+      )}
+      {row?.detail_state === "expired" && (
+        <p className="notice" role="status">
+          请求明细已超过七天保留期，汇总结果仍可查看。
+        </p>
+      )}
       <TaskNavigation
         active={view}
         hrefs={{
@@ -671,7 +752,7 @@ export default function Run({
           className={`notice ${row.status === "failed" ? "error" : "warning"}`}
           role="status"
         >
-          {row.status === "failed" ? "测试失败" : "测试已取消"}
+          {row.status === "failed" ? "测试失败" : "测试已停止"}
           ，仅保留已保存的结果，不能作为完整测试结论。
         </div>
       )}

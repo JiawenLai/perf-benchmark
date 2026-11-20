@@ -1,5 +1,5 @@
 # 自适应 SLO 并发搜索；search 与 values 互斥。所有 Trial 开启 observation。
-# 每点 100 个 Session；--smoke 改为 8 个；阈值仅为演示，按目标服务要求修改。
+# 每档 128 个会话，至少 100 个有效请求；发压窗口包含的请求数另行核验。
 # Mock 上限 16 若全部通过，结果是 upper_limit_passed，不是实际容量上限。
 # 当前 LongBench/ShareGPT 是格式样例；正式压测请替换完整数据。
 name: 11-slo-search-multiturn-sharegpt
@@ -58,29 +58,25 @@ pipeline:
           initial: 1          # 从 1 开始；通过则倍增至 2/4/8/16，失败时缩小区间。
           resolution: 1       # 通过/失败边界间距达到 1 后复测确认。
           max_trials: 20      # 总 Trial 预算，包含 repetitions 和最终复测。
-          timeout_s: 1800     # 整次搜索最多 30 分钟，不是每个请求的超时。
+          timeout_s: 14400    # 整次搜索预算（含边界复测），单位为秒。
+        validity:
+          min_duration_s: 30
+          max_scheduler_lag_ms: 20
+          load_tolerance_ratio: 0.1
         slo:
           window: overall
-          min_samples: 5      # 演示值；有效样本不足为 indeterminate；smoke 不改 SLO。
+          min_samples: 100    # 发压窗口及分布指标的有效样本下限。
           rules:
           - metric: ttft
-            statistic: p99
+            statistic: p90
             op: le
-            value: 1s
+            value: 10s
           - metric: tpot
             statistic: am
             op: le
-            value: 50ms
-          - metric: e2e
-            statistic: p99
-            op: le
-            value: 5s
-          - metric: success_rate
-            statistic: value
-            op: ge
-            value: 0.99
+            value: 30ms
       stop:
-        session_count: 100
+        session_count: 128
       on_exhausted: cycle
       repetitions: 1
   metrics:
