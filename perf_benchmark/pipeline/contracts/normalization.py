@@ -30,6 +30,8 @@ NORMALIZED_SCHEMA = pa.schema([pa.field("source_order", pa.int64(), nullable=Fal
         pa.field("context_mode", pa.string(), nullable=False),
         pa.field("request_payload_offset", pa.int64(), nullable=False),
         pa.field("request_payload_bytes", pa.int64(), nullable=False),
+        pa.field("snapshot_fields", pa.list_(pa.string())),
+        pa.field("snapshot_mid_system", pa.bool_()),
         pa.field("extra_headers_payload_offset", pa.int64()),
         pa.field("extra_headers_payload_bytes", pa.int64()),
         pa.field("recorded_response_payload_offset", pa.int64()),

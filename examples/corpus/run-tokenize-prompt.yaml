@@ -11,6 +11,12 @@
 # hit-rate assumption in the manifest. That rate is still a generation control,
 # not a measured prefix-cache hit rate. N prefixes are not a hit rate of 1/N.
 name: tokenid-tokenize-prompt
+hooks:
+  events:
+    trial.before_start:
+      - hook: request-parameters
+        settings:
+          parameters: {temperature: 0}
 pipeline:
   loader:
     plugin: hf-datasets
@@ -29,7 +35,6 @@ pipeline:
       model: benchmark-model
       stream: true
       cache_isolation: none
-      extra_body: {temperature: 0}
   scheduler:
     plugin: turn-closed-loop
     settings:

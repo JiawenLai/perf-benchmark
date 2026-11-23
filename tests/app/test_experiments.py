@@ -8,6 +8,8 @@ from aiohttp.test_utils import TestClient, TestServer
 import pytest
 import yaml
 
+from tests.request_hooks import request_parameters
+
 from perf_benchmark.app.evidence import apply_gpu_count, conditions, quality
 from perf_benchmark.app.preparation import ServicePreparation, PreparationCancelled
 from perf_benchmark.app import experiments
@@ -19,11 +21,11 @@ from perf_benchmark.runtime.cancellation import CancellationToken
 
 
 def config():
-    return {'pipeline': {'loader': {'plugin': 'hf-datasets', 'settings': {'dataset': 'json', 'data_files': ['local.jsonl'], 'token': 'PRIVATE'}},
+    return request_parameters({'pipeline': {'loader': {'plugin': 'hf-datasets', 'settings': {'dataset': 'json', 'data_files': ['local.jsonl'], 'token': 'PRIVATE'}},
         'normalization': {'plugin': 'openqa', 'settings': {}}, 'selector': {'plugin': 'all', 'settings': {}},
         'executor': {'plugin': 'openai-completions', 'settings': {'model': 'model', 'base_url': 'http://localhost',
-                    'extra_headers': {'X-Private': 'PRIVATE'}, 'extra_body': {'temperature': 0}}}},
-        'application': {'conditions': {'quantization': 'none', 'template': 'template-v1'}}}
+                    'extra_headers': {'X-Private': 'PRIVATE'}}}},
+        'application': {'conditions': {'quantization': 'none', 'template': 'template-v1'}}}, temperature=0)
 
 
 def test_gpu_count_is_declared_and_not_inferred_from_cuda(monkeypatch):

@@ -13,14 +13,14 @@ from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, vali
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 
 
-def _runtime(ctx, **settings):
+def _runtime(ctx, *, request_parameters=None, **settings):
     plugin = OpenAIChatExecutor(validate({
         "base_url": "http://127.0.0.1:1",
         "model": "test-model",
         **settings,
     }))
     return RustHttpExecutorRuntime(
-        plugin, plugin.settings_for_trial(ExecutorTrial("request-contract")),
+        plugin, plugin.settings_for_trial(ExecutorTrial("request-contract", request_parameters or {})),
         ctx.cancellation, "openai-chat",
     )
 
@@ -37,15 +37,15 @@ def _attempt(ctx, request, *, mode="snapshot", previous=()):
     return AttemptInput.capture(session, turn, {}, attempt=1, payloads=ctx.payloads)
 
 
-async def test_snapshot_extension_collision_fails_without_retaining_payload_views(trial_context):
-    # Removing collision detection would emit duplicate temperature keys on the wire.
+@pytest.mark.parametrize("key, value", [("temperature", 0.2), ("max_tokens", None)])
+async def test_snapshot_extension_collision_fails_without_retaining_payload_views(trial_context, key, value):
     ctx = trial_context("executor")
     attempt = _attempt(ctx, {
-        "messages": [{"role": "user", "content": "hello"}], "temperature": 0.9,
+        "messages": [{"role": "user", "content": "hello"}], key: 1,
     })
-    runtime = _runtime(ctx, extra_body={"temperature": 0.2})
+    runtime = _runtime(ctx, request_parameters={key: value})
     try:
-        with pytest.raises(ValueError, match="extra_body conflicts with dataset fields") as failure:
+        with pytest.raises(ValueError, match="request parameters conflict with dataset fields") as failure:
             await runtime.prepare_attempt(attempt)
     finally:
         await runtime.close()
@@ -58,7 +58,7 @@ async def test_snapshot_combined_parameters_enforce_inline_limit(trial_context):
     # This extension alone fits the limit; the complete generated parameters do not.
     ctx = trial_context("executor")
     attempt = _attempt(ctx, {"messages": [{"role": "user", "content": "hello"}]})
-    runtime = _runtime(ctx, extra_body={"extension": "x" * 65500})
+    runtime = _runtime(ctx, request_parameters={"extension": "x" * 65500})
     try:
         with pytest.raises(ValueError, match="inline request parameters exceed") as failure:
             await runtime.prepare_attempt(attempt)
@@ -153,7 +153,7 @@ async def test_qwen_recorded_history_preserves_roles_and_audits_mid_system(trial
     )
     runtime = _runtime(
         ctx, qwen_mid_system="render_in_place",
-        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+        request_parameters={"chat_template_kwargs": {"enable_thinking": False}},
     )
     try:
         prepared = await runtime.prepare_attempt(attempt)

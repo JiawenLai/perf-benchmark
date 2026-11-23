@@ -20,7 +20,7 @@ from perf_benchmark.pipeline.contracts.selector import SELECTED_SCHEMA
 from perf_benchmark.pipeline.resources import finish_task
 
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 _FILES = ("selected.arrow", "payloads.blob")
 
 

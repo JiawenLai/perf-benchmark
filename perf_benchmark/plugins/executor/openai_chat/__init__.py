@@ -4,19 +4,17 @@ from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.plugins import register_plugin
 from perf_benchmark.plugins.executor.openai_chat.cache_prefix import chat_prefix_renderer, chat_prefix_runtime
-from perf_benchmark.plugins.executor.openai_chat.qwen_mid_system import parse_mode
+from perf_benchmark.plugins.executor.openai_chat.qwen_mid_system import MODE_RENDER, parse_mode
 from perf_benchmark.plugins.executor.openai_chat.request import build_chat_request
 from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
     parse_system_prompt_settings,
     reject_verbatim_system_prompt,
     resolve_system_prompt,
 )
-from perf_benchmark.runtime.http.request import HttpRequestPlugin
-from perf_benchmark.runtime.http.request import validate_api_keys, validate_cache_isolation, validate_extra_body
+from perf_benchmark.runtime.http.request import HttpRequestPlugin, validate_api_keys, validate_cache_isolation
 from perf_benchmark.core.validation import positive_int, validate_extra_headers
 from perf_benchmark.runtime.http.rust_executor import RustHttpExecutorRuntime
 from perf_benchmark.pipeline.contracts.normalization import message_profile
@@ -32,7 +30,6 @@ _SETTING_KEYS = {
     "aisbench_tokenizer_path",
     "stream",
     "timeout_seconds",
-    "extra_body",
     "max_tokens",
     "cache_isolation",
     "connection_scope",
@@ -75,10 +72,6 @@ def validate(settings):
     validate_extra_headers(parsed.setdefault("extra_headers", {}))
     validate_api_keys(parsed)
     validate_cache_isolation(parsed)
-    validate_extra_body(parsed.setdefault("extra_body", {}), owned={
-        "messages", "model", "stream", "max_tokens", "max_completion_tokens",
-        "cache_salt", "cache_isolation", "stream_options",
-    })
     positive_int(parsed.get("max_tokens"), "max_tokens", optional=True)
     parse_system_prompt_settings(parsed)
     parse_mode(parsed)
@@ -89,6 +82,10 @@ def validate(settings):
     return parsed
 
 
+def _parameters(value):
+    positive_int(value.get("max_tokens"), "request_parameters.max_tokens", optional=True)
+
+
 @register_plugin(
     stage="executor",
     name="openai-chat",
@@ -96,6 +93,9 @@ def validate(settings):
     settings_parser=validate,
 )
 class OpenAIChatExecutor(HttpRequestPlugin):
+    snapshot_kind = "chat"
+    snapshot_stream_usage = True
+    validate_request_parameters = staticmethod(_parameters)
     supports_start_notifications = True
 
     async def create_runtime(self, trial, ctx):
@@ -107,7 +107,7 @@ class OpenAIChatExecutor(HttpRequestPlugin):
                 self._reference_tokenizer = await asyncio.to_thread(ReferenceTokenizer, base / Path(path).expanduser())
             tokenizer = self._reference_tokenizer
         return _ChatRuntime(
-            self, self.settings_for_trial(trial), ctx.cancellation, 'openai-chat', ctx.quality_capture,
+            self, self.settings_for_trial(trial, ctx), ctx.cancellation, 'openai-chat', ctx.quality_capture,
             capture_response_frames=ctx.capture_response_frames, reference_tokenizer=tokenizer,
         )
 
@@ -137,15 +137,19 @@ class OpenAIChatExecutor(HttpRequestPlugin):
         """Reject verbatim bodies before any request is admitted."""
         reject_verbatim_system_prompt(self.resolved_system_prompt(), context_modes)
 
-    def settings_for_trial(self, trial: ExecutorTrial):
-        settings = thaw_snapshot(self.settings)
-        parameters = thaw_snapshot(trial.request_parameters)
-        validate_extra_body(parameters, owned={
-            "messages", "model", "stream", "max_tokens", "max_completion_tokens",
-            "cache_salt", "cache_isolation", "stream_options",
-        })
-        settings["extra_body"] = {**settings["extra_body"], **parameters}
-        settings["_trial_id"] = trial.id
+    def snapshot_generated_fields(self, settings, fixed):
+        names = super().snapshot_generated_fields(settings, fixed) | {"max_tokens"}
+        if fixed:
+            names.add("ignore_eos")
+        return names
+
+    def validate_snapshot_fields(self, settings, names, fields, mid_system):
+        if mid_system and settings.get("qwen_mid_system") == MODE_RENDER:
+            fields = fields - {"chat_template", "chat_template_kwargs"}
+        super().validate_snapshot_fields(settings, names, fields, mid_system)
+
+    def settings_for_trial(self, trial: ExecutorTrial, ctx=None):
+        settings = super().settings_for_trial(trial, ctx)
         settings["system_prompt"] = self.resolved_system_prompt()
         return settings
 

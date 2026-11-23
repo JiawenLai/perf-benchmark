@@ -125,7 +125,6 @@ def prepare_ours(
                 "stream": stream, "timeout_seconds": 300,
                 "connection_scope": "trial", "cache_isolation": "none",
                 "max_tokens": completion_tokens,
-                "extra_body": {"temperature": 0},
             }},
             "scheduler": {"plugin": "turn-closed-loop", "settings": {
                 "max_concurrency": concurrency,
@@ -137,10 +136,14 @@ def prepare_ours(
             "exporter": {},
         },
     }
+    parameters = {"temperature": 0}
     if reasoning_effort is not None:
-        config["pipeline"]["executor"]["settings"]["extra_body"]["reasoning_effort"] = reasoning_effort
+        parameters["reasoning_effort"] = reasoning_effort
     if disable_thinking:
-        config["pipeline"]["executor"]["settings"]["extra_body"]["chat_template_kwargs"] = {"enable_thinking": False}
+        parameters["chat_template_kwargs"] = {"enable_thinking": False}
+    config["hooks"] = {"events": {"trial.before_start": [
+        {"hook": "request-parameters", "settings": {"parameters": parameters}},
+    ]}}
     # JSON is a YAML subset supported by the production config loader. This
     # avoids introducing a second YAML library solely for the benchmark runner.
     config_path = output_dir / "Run.yaml"

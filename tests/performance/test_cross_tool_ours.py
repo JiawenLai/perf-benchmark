@@ -25,7 +25,7 @@ def test_ours_runner_prepares_real_service_workload(tmp_path, tokenizer_path):
     assert executor["base_url"] == "http://127.0.0.1:11434"
     assert executor["model"] == "qwen3.5:0.8b"
     assert executor["max_tokens"] == 32
-    assert executor["extra_body"] == {"temperature": 0}
+    assert config["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {"temperature": 0}
     rows = [json.loads(line) for line in (output / "fixture.jsonl").read_text().splitlines()]
     assert len(rows) == 2
     assert all(row["messages"] == [{"role": "user", "content": "Hello"}] for row in rows)
@@ -38,7 +38,7 @@ def test_ours_runner_preserves_explicit_reasoning_effort(tmp_path, tokenizer_pat
         request_count=1, reasoning_effort="none",
     )
     config = json.loads(Path(command[-1]).read_text())
-    assert config["pipeline"]["executor"]["settings"]["extra_body"] == {
+    assert config["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {
         "temperature": 0, "reasoning_effort": "none",
     }
 
@@ -53,9 +53,10 @@ def test_ours_runner_preserves_distinct_prompts_and_generation_bound(tmp_path, t
     )
     rows = [json.loads(line) for line in (output / "fixture.jsonl").read_text().splitlines()]
     assert [row["messages"][0]["content"] for row in rows] == prompts
-    executor = json.loads(Path(command[-1]).read_text())["pipeline"]["executor"]["settings"]
+    config = json.loads(Path(command[-1]).read_text())
+    executor = config["pipeline"]["executor"]["settings"]
     assert executor["max_tokens"] == 256
-    assert executor["extra_body"] == {"temperature": 0, "reasoning_effort": "none"}
+    assert config["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {"temperature": 0, "reasoning_effort": "none"}
     with pytest.raises(ValueError, match="exactly requests"):
         prepare_ours(tmp_path / "mismatch", "http://127.0.0.1:11434/v1", tokenizer_path,
                      request_count=3, prompts=prompts)

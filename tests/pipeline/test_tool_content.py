@@ -18,6 +18,8 @@ from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
 from transformers import PreTrainedTokenizerFast
 
+from tests.request_hooks import request_parameters
+
 from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.core.tokenization import ModelTokenizer
 from perf_benchmark.corpus.common import read_yaml
@@ -33,7 +35,6 @@ from perf_benchmark.pipeline.preparation.streaming import PreparedCorpus
 from perf_benchmark.pipeline.preparation.tool_content import (
     convert_request,
     dataset_mode,
-    parse_dataset_config,
 )
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.plugins.exporter.console.render import render_report as render_console
@@ -163,18 +164,7 @@ def test_missing_required_tool_fields_raise(payload):
 
 def test_dataset_mode_rejects_unknown_values():
     assert dataset_mode({}) == "send"
-    original = {"dataset": {"tool_content": "text"}, "pipeline": {"executor": {"settings": {
-        "extra_body": {"tools": [1], "tool_choice": "auto", "parallel_tool_calls": True, "temperature": 0},
-    }}}}
-    config = deepcopy(original)
-    parsed, mode = parse_dataset_config(config)
-    assert mode == "text"
-    assert config == original
-    assert parsed is not config
-    assert parsed["pipeline"]["executor"]["settings"]["extra_body"] == {"temperature": 0}
-    send_config = {"dataset": {"tool_content": "send"}}
-    same, send_mode = parse_dataset_config(send_config)
-    assert send_mode == "send" and same is send_config
+    assert dataset_mode({"dataset": {"tool_content": "text"}}) == "text"
     with pytest.raises(ValueError, match="send or text"):
         dataset_mode({"dataset": {"tool_content": "drop"}})
     with pytest.raises(ValueError, match="unknown dataset"):
@@ -402,10 +392,9 @@ def test_responses_snapshot_contains_no_function_items(tmp_path, tokenizer_path,
         assert "tools" not in stored
         plugin = ResponsesExecutor(validate_responses({
             "base_url": "http://127.0.0.1:9", "model": "m", "stream": False,
-            "extra_body": {"temperature": 0},
         }))
         attempt = AttemptInput.capture(session, session.turns[0], {}, attempt=1, payloads=ctx.payloads)
-        spec = plugin.build_request(attempt, plugin.settings_for_trial(ExecutorTrial("responses")))
+        spec = plugin.build_request(attempt, plugin.settings_for_trial(ExecutorTrial("responses", {"temperature": 0})))
         body = await spec.build_body(spec)
         raw = b"".join(bytes(segment) for segment in body.segments)
         body.release()
@@ -516,7 +505,6 @@ def test_send_responses_and_completions_bodies_match_base():
         before = tool_content_module.conversions
         responses = ResponsesExecutor(validate_responses({
             "base_url": "http://127.0.0.1:9", "model": "m", "stream": False,
-            "extra_body": {"temperature": 0},
         }))
         completions = OpenAICompletionsExecutor(validate_completions({
             "base_url": "http://127.0.0.1:9", "model": "m", "stream": True,
@@ -524,7 +512,7 @@ def test_send_responses_and_completions_bodies_match_base():
         responses_attempt = AttemptInput.capture(session, responses_turn, {}, attempt=1, payloads=payloads)
         completions_attempt = AttemptInput.capture(session, completions_turn, {}, attempt=1, payloads=payloads)
         responses_spec = responses.build_request(
-            responses_attempt, responses.settings_for_trial(ExecutorTrial("responses")),
+            responses_attempt, responses.settings_for_trial(ExecutorTrial("responses", {"temperature": 0})),
         )
         completions_spec = completions.build_request(
             completions_attempt, completions.settings_for_trial(ExecutorTrial("completions")),
@@ -548,8 +536,8 @@ def test_send_responses_and_completions_bodies_match_base():
     asyncio.run(scenario())
 
 
-def _config(source, base_url, database, mode, *, extra_body, normalization="openai-messages", normalization_settings=None):
-    return {
+def _config(source, base_url, database, mode, *, parameters, normalization="openai-messages", normalization_settings=None):
+    return request_parameters({
         "name": f"tool-{mode}",
         "dataset": {"tool_content": mode},
         "logging": {"level": "WARNING", "stream": "stderr"},
@@ -561,7 +549,6 @@ def _config(source, base_url, database, mode, *, extra_body, normalization="open
             "selector": {"plugin": "all", "settings": {}},
             "executor": {"plugin": "openai-chat", "settings": {
                 "base_url": base_url, "model": "mock", "max_tokens": 4, "stream": True,
-                "extra_body": extra_body,
             }},
             "scheduler": {"plugin": "turn-closed-loop", "settings": {
                 "max_concurrency": 1, "stop": {"session_count": 1}, "on_exhausted": "error",
@@ -571,7 +558,7 @@ def _config(source, base_url, database, mode, *, extra_body, normalization="open
             "exporter": {},
         },
         "hooks": {"events": {"trial.before_start": [{"hook": "inject"}]}},
-    }
+    }, **parameters)
 
 
 async def _server(received):
@@ -597,6 +584,7 @@ async def _server(received):
 class _Inject:
     async def handle(self, event, payload, ctx):
         payload["request_parameters"] = {
+            **payload["request_parameters"],
             "tools": [{"type": "function", "function": {"name": "injected"}}],
             "tool_choice": "none",
             "parallel_tool_calls": False,
@@ -633,7 +621,7 @@ async def test_text_wire_body_drops_dataset_and_injected_tools(tmp_path, tokeniz
         coordinator.hook_registry.register(HookSpec("inject", lambda settings: _Inject(), "test"))
         config = _config(
             source, str(server.make_url("")).rstrip("/"), tmp_path / "text.db", "text",
-            extra_body={"tools": [{"type": "function", "function": {"name": "from-extra"}}], "tool_choice": "required",
+            parameters={"tools": [{"type": "function", "function": {"name": "from-extra"}}], "tool_choice": "required",
                         "parallel_tool_calls": True, "top_p": 1},
             normalization_settings={"tokenizer_path": str(tokenizer_path)},
         )
@@ -701,7 +689,7 @@ async def test_send_wire_body_keeps_tools_and_skips_conversion(tmp_path, tokeniz
     coordinator.hook_registry.register(HookSpec("inject", lambda settings: _Inject(), "test"))
     config = _config(
         source, str(server.make_url("")).rstrip("/"), tmp_path / "send.db", "send",
-        extra_body={"top_p": 1},
+        parameters={"top_p": 1},
         normalization_settings={"tokenizer_path": str(tokenizer_path)},
     )
     try:

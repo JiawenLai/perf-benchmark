@@ -46,10 +46,18 @@ class SelectorContext:
 
 
 @dataclass(frozen=True, slots=True)
+class SnapshotCatalog:
+    payloads: BlobStore
+    # Group by input kind, fixed output, and presence of a non-leading system message.
+    fields: Mapping[tuple[str, bool, bool], frozenset[str] | None]
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutorContext:
     cancellation: CancellationToken
     quality_capture: QualityCapture | None = None
     capture_response_frames: bool = False
+    snapshots: SnapshotCatalog | None = None
 
 
 @dataclass(frozen=True, slots=True)

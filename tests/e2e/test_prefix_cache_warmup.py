@@ -125,7 +125,7 @@ def _config(source, base_url, database, warmup_requests, adapter="vllm"):
                     "base_url": base_url,
                     "model": "mock",
                     "max_tokens": 3,
-                    "extra_body": {},
+
                 },
             },
             "scheduler": {

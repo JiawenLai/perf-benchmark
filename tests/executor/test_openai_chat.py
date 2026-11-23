@@ -22,9 +22,10 @@ def _plugin(settings):
     return OpenAIChatExecutor(validate(settings))
 
 
-def _runtime(settings, ctx):
+def _runtime(settings, ctx, parameters=None):
     plugin = _plugin(settings)
-    return RustHttpExecutorRuntime(plugin, plugin.settings, ctx.cancellation, "openai-chat")
+    trial_settings = plugin.settings_for_trial(ExecutorTrial("trial", parameters or {}))
+    return RustHttpExecutorRuntime(plugin, trial_settings, ctx.cancellation, "openai-chat")
 
 
 def _attempt_input(session, turn, ctx, *, live_history=None, attempt=1, cache_domain="formal"):
@@ -92,9 +93,9 @@ async def test_trial_request_parameters_are_applied_and_isolated(
 ):
     settings = {
         "base_url": "http://127.0.0.1:1", "model": "default", "stream": True,
-        "max_tokens": 50, "extra_body": {"temperature": 0.9, "top_p": 0.8},
+        "max_tokens": 50,
     }
-    overrides = {"temperature": 0.1, "thinking": {"enabled": False}}
+    overrides = {"temperature": 0.1, "top_p": 0.8, "thinking": {"enabled": False}}
     original = deepcopy(overrides)
     trial = ExecutorTrial("trial", overrides)
     executor_ctx = stage_context("executor", settings)
@@ -121,7 +122,7 @@ async def test_trial_request_parameters_are_applied_and_isolated(
             assert body["ignore_eos"] is True
         assert following.settings["base_url"] == settings["base_url"]
         assert following.settings["model"] == settings["model"]
-        assert runtime.settings["extra_body"]["thinking"] == original["thinking"]
+        assert runtime.settings["request_parameters"]["thinking"] == original["thinking"]
     finally:
         await runtime.close()
         await following.close()
@@ -151,6 +152,54 @@ async def test_trial_request_parameters_preserve_output_contract(
     finally:
         await runtime.close()
         ctx.payloads.close()
+
+
+@pytest.mark.parametrize(
+    "policy, requested, budget, error",
+    [
+        (None, 7, None, None),
+        ("natural", None, None, None),
+        ("natural", 7, 5, None),
+        ("fixed", 7, 7, None),
+        ("fixed", 7, None, "fixed output contract"),
+        ("fixed", 7, 5, "fixed output contract"),
+    ],
+)
+async def test_request_parameters_controls_output_budget(trial_context, policy, requested, budget, error):
+    ctx = trial_context("executor")
+    turn = await _turn(ctx, "turn", "input")
+    turn.requested_output_tokens = requested
+    if policy:
+        turn.metadata["dataset_output_policy"] = policy
+    ctx.payloads.seal()
+    ignore_eos = policy == "fixed"
+    runtime = _runtime(
+        {"base_url": "http://127.0.0.1:1", "model": "test"},
+        ctx, {"max_tokens": budget, "ignore_eos": ignore_eos, "temperature": 0.3},
+    )
+    session = Session(turns=[turn], id="session-fixture-166")
+    try:
+        if error:
+            with pytest.raises(ValueError, match=error):
+                await _prepare(runtime, session, turn, ctx)
+        else:
+            prepared = await _prepare(runtime, session, turn, ctx)
+            body = json.loads(b"".join(prepared.body.segments))
+            assert body["max_tokens"] == budget
+            assert body["ignore_eos"] is ignore_eos
+            assert body["temperature"] == 0.3
+            assert prepared.request_facts.requested_output_tokens == budget
+    finally:
+        await runtime.close()
+        ctx.payloads.close()
+
+
+@pytest.mark.parametrize("budget", [True, 0, -1, 2.5, "5"])
+def test_request_parameters_rejects_invalid_output_budget(budget):
+    with pytest.raises((TypeError, ValueError), match=r"request_parameters\.max_tokens"):
+        _plugin({"base_url": "http://127.0.0.1:1", "model": "test"}).settings_for_trial(
+            ExecutorTrial("trial", {"max_tokens": budget}),
+        )
 
 
 @pytest.mark.parametrize(
@@ -194,8 +243,8 @@ async def test_fixed_dataset_rejects_conflicting_stops(trial_context, defaults):
     turn.metadata["dataset_output_policy"] = "fixed"
     ctx.payloads.seal()
     runtime = _runtime(
-        {"base_url": "http://127.0.0.1:1", "model": "test", "extra_body": defaults},
-        ctx,
+        {"base_url": "http://127.0.0.1:1", "model": "test"},
+        ctx, defaults,
     )
     try:
         with pytest.raises(ValueError, match="fixed output conflicts"):
@@ -241,10 +290,10 @@ async def test_executor_creates_unprepared_runtime(trial_context, stage_context)
     "settings,parameters,match",
     [
         ({"cache_isolation": "yes"}, {}, "cache_isolation"),
-        ({}, {"request_parameters": {"cache_isolation": "none"}}, "generated fields"),
+        ({}, {"request_parameters": {"cache_isolation": "none"}}, "cannot contain"),
         ({"cache_salt_on_cycle": True}, {}, "unknown"),
-        ({"extra_body": {"cache_salt": "fixed"}}, {}, "generated fields"),
-        ({}, {"request_parameters": {"cache_salt": "fixed"}}, "generated fields"),
+        ({"extra_body": {"cache_salt": "fixed"}}, {}, "unknown"),
+        ({}, {"request_parameters": {"cache_salt": "fixed"}}, "cannot contain"),
     ],
 )
 async def test_cycle_cache_salt_configuration_is_strict(stage_context, settings, parameters, match):
@@ -476,9 +525,8 @@ async def test_executor_settings_build_body_and_select_response_mode(
                 "model": "configured-model",
                 "stream": stream,
                 "max_tokens": 5,
-                "extra_body": parameters,
             },
-            ctx,
+            ctx, parameters,
         )
         try:
             await runtime.prepare()
@@ -754,8 +802,8 @@ async def test_runtime_releases_unsent_body_with_retained_preparation(trial_cont
     ctx.payloads.seal()
     session = Session(turns=[turn], id="session-fixture-751")
     session.link()
-    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test",
-                        "extra_body": {"temperature": 0.2}}, ctx)
+    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test"},
+                       ctx, {"temperature": 0.2})
     prepared = await _prepare(runtime, session, turn, ctx)
     retained = []
     if send:
@@ -790,9 +838,8 @@ async def test_body_construction_failure_releases_partial_views(trial_context, f
     session = Session(turns=turns, id="session-fixture-786")
     session.link()
     settings: dict[str, Any] = {"base_url": "http://127.0.0.1:1", "model": "test"}
-    if failure == "parameters":
-        settings["extra_body"] = {"extra": "x" * 65500}
-    runtime = _runtime(settings, ctx)
+    parameters = {"extra": "x" * 65500} if failure == "parameters" else {}
+    runtime = _runtime(settings, ctx, parameters)
     with pytest.raises((ValueError, RuntimeError)) as retained:
         await _prepare(runtime, session, turns[-1], ctx)
     await runtime.close()
@@ -833,8 +880,8 @@ async def test_cancelled_preparation_is_joined_before_mmap_close(trial_context, 
         return body
 
     monkeypatch.setattr(runtime_module, "_build_body", blocked)
-    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test",
-                        "extra_body": {"temperature": 0.2}}, ctx)
+    runtime = _runtime({"base_url": "http://127.0.0.1:1", "model": "test"},
+                       ctx, {"temperature": 0.2})
     preparing = asyncio.create_task(
         _prepare(runtime, session, turns[-1], ctx, live_history=history)
     )

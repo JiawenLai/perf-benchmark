@@ -85,8 +85,7 @@ async def offline_scope_evidence(messages, output, protocol):
             if protocol == "chat":
                 plugin = openai_chat.OpenAIChatExecutor(openai_chat.validate({**options, "max_tokens": 16}))
             else:
-                plugin = openai_responses.ResponsesExecutor(openai_responses.validate({
-                    **options, "extra_body": {"max_output_tokens": 16}}))
+                plugin = openai_responses.ResponsesExecutor(openai_responses.validate(options))
             for scope in SCOPES:
                 by_trial = []
                 for trial_no in range(2):
@@ -99,7 +98,9 @@ async def offline_scope_evidence(messages, output, protocol):
                         session = Session(id=f"s-{trial_no}-{index}", turns=[turn], metadata={"cycle": cycle})
                         session.link()
                         value = AttemptInput.capture(session, turn, {}, attempt=1, payloads=store)
-                        settings = plugin.settings_for_trial(ExecutorTrial(trial_id))
+                        settings = plugin.settings_for_trial(ExecutorTrial(
+                            trial_id, {"max_output_tokens": 16} if protocol == "responses" else {},
+                        ))
                         spec = plugin.build_request(value, settings)
                         body = await spec.build_body(spec)
                         try:
@@ -163,9 +164,9 @@ def configuration(base, output, scope, mode, dataset, protocol):
         settings = {key: executor[key] for key in (
             "base_url", "model", "timeout_seconds", "verify_ssl", "extra_headers", "api_keys", "api_key_sampling"
         ) if key in executor}
-        extra = {key: value for key, value in executor.get("extra_body", {}).items() if key != "max_tokens"}
-        settings.update(cache_isolation=mode, stream=True, connection_scope="trial",
-                        extra_body={**extra, "max_output_tokens": 16})
+        settings.update(cache_isolation=mode, stream=True, connection_scope="trial")
+        bindings = config.setdefault("hooks", {}).setdefault("events", {}).setdefault("trial.before_start", [])
+        bindings.append({"hook": "request-parameters", "settings": {"parameters": {"max_output_tokens": 16}}})
         config["pipeline"]["executor"] = {"plugin": "openai-responses", "settings": settings}
     config["pipeline"]["scheduler"] = {"plugin": "turn-closed-loop", "settings": {
         "max_concurrency": 1, "repetitions": 2, "stop": {"session_count": 4},

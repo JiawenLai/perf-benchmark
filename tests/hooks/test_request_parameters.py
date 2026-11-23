@@ -15,7 +15,9 @@ async def test_request_parameters_merge_once_per_trial_without_sharing_values(tm
     dispatcher = EventDispatcher(
         run, create_registry(), {"events": {TRIAL_BEFORE_START: [
             {"hook": "request-parameters", "settings": settings},
-            {"hook": "request-parameters", "settings": {"parameters": {"temperature": 0.1}}},
+            {"hook": "request-parameters", "settings": {"parameters": {
+                "temperature": 0.1, "max_tokens": None, "ignore_eos": False,
+            }}},
         ]}}, HookContext(run.id, run.name, tmp_path),
     )
     original = {
@@ -25,6 +27,7 @@ async def test_request_parameters_merge_once_per_trial_without_sharing_values(tm
     first = await dispatcher.emit(TRIAL_BEFORE_START, original)
     assert first == {**original, "request_parameters": {
         "top_p": 0.5, "thinking": {"enabled": False}, "temperature": 0.1,
+        "max_tokens": None, "ignore_eos": False,
     }}
     assert isinstance(first, dict)
     first["request_parameters"]["thinking"]["enabled"] = True
@@ -39,7 +42,7 @@ async def test_request_parameters_merge_once_per_trial_without_sharing_values(tm
 @pytest.mark.parametrize("parameters", [
     None, [], {"messages": []}, {"headers": {"Authorization": "secret"}},
     {"extra_headers": {"X-Test": "x"}}, {"model": "other"}, {"stream": False},
-    {"max_tokens": 10},
+    {"max_completion_tokens": 10},
     {"api_key": "secret"}, {"api_keys": [{"env": "TARGET_KEY"}]},
     {"api_key_sampling": "weighted"}, {"input": "body"}, {"temperature": float("nan")},
     {"thinking": object()}, {"extra": "x" * 65536}, {1: "invalid key"},

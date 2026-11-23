@@ -11,6 +11,12 @@
 # overlapping requests in one prefix group can miss before the prefix is stored.
 # on_exhausted: error does not replay the corpus.
 name: tokenid-prefix
+hooks:
+  events:
+    trial.before_start:
+      - hook: request-parameters
+        settings:
+          parameters: {temperature: 0}
 pipeline:
   loader:
     plugin: hf-datasets
@@ -29,7 +35,6 @@ pipeline:
       model: benchmark-model
       stream: true
       cache_isolation: none
-      extra_body: {temperature: 0}
   scheduler:
     plugin: turn-closed-loop
     settings:

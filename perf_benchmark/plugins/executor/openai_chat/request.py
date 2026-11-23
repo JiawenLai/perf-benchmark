@@ -4,8 +4,6 @@ import asyncio
 from dataclasses import replace
 
 from collections.abc import Mapping
-from copy import deepcopy
-import json
 import orjson
 
 from perf_benchmark import _native
@@ -23,7 +21,8 @@ from perf_benchmark.plugins.executor.openai_chat.system_prompt import (
 )
 from perf_benchmark.runtime.http.request import PreparedBody, HttpRequestSpec
 from perf_benchmark.runtime.http.request import (
-    cache_phase, execution_fingerprint, json_prefix_segments, merge_extra_body, tool_content_record,
+    cache_phase, encode_request_parameters, execution_fingerprint, json_prefix_segments, merge_request_parameters,
+    needs_snapshot_collision_check, require_disjoint_request_fields, tool_content_record,
 )
 
 _MAX_INLINE_PARAMETERS_BYTES = 64 * 1024
@@ -35,20 +34,23 @@ def build_chat_request(value, settings, headers, cache_salt=None, marker=None):
         raise TypeError(f"openai-chat requires chat input, got {turn.input_kind}")
     if not settings.get("base_url") or not settings.get("model"):
         raise ValueError("base_url and model are required")
-    extra = deepcopy(settings.get("extra_body", {}))
+    extra = settings.get("request_parameters", {})
     max_tokens = turn.requested_output_tokens
     if max_tokens is None:
         max_tokens = settings.get("max_tokens")
-    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
+    server_default_budget = "max_tokens" in extra and extra["max_tokens"] is None
+    request_budget = extra.get("max_tokens", max_tokens)
+    if not server_default_budget and (
+        isinstance(request_budget, bool) or not isinstance(request_budget, int) or request_budget <= 0
+    ):
         raise ValueError(
             f"{turn.id}: requested_output_tokens or executor.max_tokens required"
         )
     stream = bool(settings.get("stream", True))
-    parameters = {
-        "model": settings["model"],
-        "max_tokens": max_tokens,
-        "stream": stream,
-    }
+    parameters = {"model": settings["model"]}
+    if "max_tokens" not in extra:
+        parameters["max_tokens"] = request_budget
+    parameters["stream"] = stream
     if cache_salt is not None:
         parameters["cache_salt"] = cache_salt
     system_prompt = settings.get("system_prompt")
@@ -61,21 +63,29 @@ def build_chat_request(value, settings, headers, cache_salt=None, marker=None):
     if fixed:
         if (
             any(extra.get(key) for key in ("stop", "stop_token_ids"))
-            or extra.get("ignore_eos") is False
+            or extra.get("ignore_eos", True) is not True
         ):
             raise ValueError("fixed output conflicts with explicit stop conditions")
-        parameters["ignore_eos"] = True
-    parameters = merge_extra_body(parameters, extra)
+        if "ignore_eos" not in extra:
+            parameters["ignore_eos"] = True
+    parameters = merge_request_parameters(parameters, extra)
+    render_mid_system = settings.get("qwen_mid_system") == MODE_RENDER
+    check_collision = needs_snapshot_collision_check(settings, value)
+    encoded_parameters = settings.get("_encoded_request_parameters")
 
     def body(spec):
         parameters = spec.parameters
         effective = parameters.get("max_tokens")
         if "max_completion_tokens" in parameters:
             raise ValueError("request parameters must use max_tokens for the output target")
-        if isinstance(effective, bool) or not isinstance(effective, int) or effective <= 0:
-            raise ValueError("request max_tokens must be a positive integer")
-        if fixed and (effective != max_tokens or parameters.get("ignore_eos") is not True):
+        if fixed and (
+            effective is None or effective != max_tokens or parameters.get("ignore_eos") is not True
+        ):
             raise ValueError("request parameters violate the fixed output contract")
+        if not (server_default_budget and "max_tokens" in parameters and effective is None) and (
+            isinstance(effective, bool) or not isinstance(effective, int) or effective <= 0
+        ):
+            raise ValueError("request max_tokens must be a positive integer or an explicit null")
         if natural and parameters.get("ignore_eos") is True:
             raise ValueError("request parameters violate the natural output contract")
         effective_stream = parameters.get("stream")
@@ -94,14 +104,13 @@ def build_chat_request(value, settings, headers, cache_salt=None, marker=None):
         merge_out = []
         audit_out = []
         # Mid-system injection varies per request, so its fingerprint is not cached.
-        render_mid_system = settings.get("qwen_mid_system") == MODE_RENDER
         if not render_mid_system:
             record, fingerprint = _trial_fingerprint(
                 settings, value.session.metadata, spec.url, parameters,
             )
         body = _build_body(
-            parameters, value, bool(extra), system_prompt, merge_out, marker,
-            render_mid_system, audit_out,
+            parameters, value, check_collision, system_prompt, merge_out, marker,
+            render_mid_system, audit_out, encoded_parameters,
         )
         if render_mid_system:
             record = tool_content_record(value.session.metadata)
@@ -129,12 +138,9 @@ def build_chat_request(value, settings, headers, cache_salt=None, marker=None):
             raise
 
     async def prepare_body(spec):
-        # Snapshot splicing does not parse, copy or scan the body. Only bounded
-        # request parameters and already prepared profiles are processed here.
-        # render_in_place reads roles on a worker thread and does not rewrite them.
+        # Preflighted snapshots only splice encoded parameters and the mmap view.
         if (
-            turn.context_mode == "snapshot" and not extra and not marker
-            and settings.get("qwen_mid_system") != MODE_RENDER
+            turn.context_mode == "snapshot" and not check_collision and not marker and not render_mid_system
         ):
             return body(spec)
         return await asyncio.to_thread(body, spec)
@@ -170,10 +176,9 @@ def _snapshot_body(
     check_collision: bool = False,
     marker: str | None = None,
     encoded_snapshot: bytes | None = None,
+    encoded_parameters=None,
 ) -> PreparedBody:
-    encoded = json.dumps(dict(parameters), ensure_ascii=False, separators=(",", ":")).encode(
-        "utf-8"
-    )
+    encoded = encode_request_parameters(parameters, encoded_parameters)
     if len(encoded) > _MAX_INLINE_PARAMETERS_BYTES:
         raise ValueError("inline request parameters exceed 64 KiB")
     prefix = b"{" if encoded == b"{}" else encoded[:-1] + b","
@@ -182,8 +187,8 @@ def _snapshot_body(
     try:
         if len(value) < 2 or value[0] != ord("{") or value[-1] != ord("}"):
             raise ValueError("snapshot payload must be a JSON object")
-        if check_collision and (collision := orjson.loads(value).keys() & parameters.keys()):
-            raise ValueError(f"extra_body conflicts with dataset fields: {', '.join(sorted(collision))}")
+        if check_collision:
+            require_disjoint_request_fields(parameters, orjson.loads(value).keys())
         if marker:
             offset = _native.first_turn_prefix_offset("openai-chat", value)
             with value[1:-1] as inner:
@@ -197,7 +202,7 @@ def _snapshot_body(
             value.release()
 
 
-def _adapt_snapshot(parameters, value, audit_out):
+def _adapt_snapshot(parameters, value, audit_out, check_collision):
     view = value.payloads.view(value.turn.request_payload_ref)
     try:
         raw = bytes(view)
@@ -207,6 +212,8 @@ def _adapt_snapshot(parameters, value, audit_out):
     if not isinstance(request, dict):
         raise ValueError("qwen_mid_system requires a JSON object snapshot")
     audit = apply_to_parameters(parameters, request)
+    if check_collision:
+        require_disjoint_request_fields(parameters, request.keys())
     if audit is None:
         return None
     if audit_out is not None:
@@ -240,16 +247,16 @@ def _release_views(segments) -> None:
 
 def _build_body(
     parameters, value, check_collision=False, system_prompt=None, merge_out=None, marker=None,
-    render_mid_system=False, audit_out=None,
+    render_mid_system=False, audit_out=None, encoded_parameters=None,
 ):
     turn = value.turn
     if turn.context_mode == "snapshot":
         if system_prompt:
             raise ValueError(VERBATIM_SYSTEM_PROMPT_ERROR)
-        encoded_snapshot = _adapt_snapshot(parameters, value, audit_out) if render_mid_system else None
+        encoded_snapshot = _adapt_snapshot(parameters, value, audit_out, check_collision) if render_mid_system else None
         return _snapshot_body(
-            parameters, turn.request_payload_ref, value.payloads, check_collision, marker,
-            encoded_snapshot,
+            parameters, turn.request_payload_ref, value.payloads, check_collision and not render_mid_system,
+            marker, encoded_snapshot, encoded_parameters,
         )
     messages = attempt_message_segments(value)
     dropped = ()
@@ -262,7 +269,7 @@ def _build_body(
                 merge_out.append(merge)
         if render_mid_system:
             _adapt_segments(parameters, messages, audit_out)
-        return _request_body(parameters, messages, marker)
+        return _request_body(parameters, messages, marker, encoded_parameters)
     except BaseException:
         _release_views(messages)
         raise
@@ -274,12 +281,9 @@ def _request_body(
     parameters: Mapping[str, object],
     messages: tuple[bytes | memoryview, ...],
     marker: str | None = None,
+    encoded_parameters=None,
 ) -> PreparedBody:
-    encoded = json.dumps(
-        dict(parameters),
-        ensure_ascii=False,
-        separators=(",", ":"),
-    ).encode("utf-8")
+    encoded = encode_request_parameters(parameters, encoded_parameters)
     if len(encoded) > _MAX_INLINE_PARAMETERS_BYTES:
         raise ValueError("inline request parameters exceed 64 KiB")
     prefix = b'{"messages":[' if encoded == b"{}" else encoded[:-1] + b',"messages":['

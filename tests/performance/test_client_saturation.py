@@ -819,11 +819,13 @@ def test_prepared_identity_matches_production_materialization():
 
     trial = Trial(id="run:trial-1")
     seen = set()
+    plan_fields = {field.name for field in fields(_TurnPlan)}
     for ordinal in (0, 1, 10, 1000):
         session = BENCH.make_session(PayloadRef(0, 0), trial.id, 4, True,
                                      session_ordinal=ordinal)
         turns = tuple(_TurnPlan(**{field.name: getattr(turn, field.name)
-                                  for field in fields(_TurnPlan)}) for turn in session.turns)
+                                  for field in fields(turn) if field.name in plan_fields})
+                      for turn in session.turns)
         production = _materialize_session(_SessionPlan(0, "source", turns), trial, ordinal, cycle=2)
         assert session.id == production.id
         assert [turn.id for turn in session.turns] == [turn.id for turn in production.turns]

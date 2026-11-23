@@ -153,9 +153,14 @@ HTTP 请求的 salt、marker 和已有的 `cache_phase` 请求事实由同一个
 发送时的一 token 输出预算。这个入口只做协议正文变换。
 
 `ExecutionEngine` 独占状态收口、Attempt exactly-once release、Session/runtime close、取消和 live
-continuation 生命周期。`runtime/http/request.py` 只拥有分段正文、异步准备任务、Trace 传播和正文释放。
+continuation 生命周期。`runtime/http/request.py` 拥有公共请求参数合并、分段正文、异步准备任务、Trace 传播和正文释放。
 具体 Plugin 拥有 URL、headers、body、JSON、`[DONE]`、usage、continuation 和协议完成语义；
 Rust 公共 Host 拥有连接、HTTP 传输、socket 反压、原始 bytes 接收时间戳和资源释放。
+
+五个 HTTP Executor 共用 `trial.before_start` Hook 的请求参数入口。内置 `request-parameters`
+Hook 将 `settings.parameters` 写入 Trial 的 `request_parameters`。公共 HTTP 层接收这些冻结后的
+参数，在请求准备时与协议生成字段合并。协议校验字段类型、数据集冲突和输出约束。
+服务端字段名遵循协议，Chat/Completions 用 `max_tokens`，Responses 用 `max_output_tokens`。
 
 内置逐记录 Normalization 读取源记录顶层可选 `headers` 字典，将其保存到临时 BlobStore；
 Header 不进入请求 JSON body、metadata、Hook snapshot、SQLite 或派生结果。五个 HTTP Executor
@@ -242,9 +247,11 @@ Responses 终态由 Executor 判断：`completed` 成功；`incomplete` 只有�
 错误仅保留不超过128字节、由 ASCII 字母数字、下划线、连字符、点或冒号组成的结构化 code，不保留 message 或正文。
 预算终态保留 raw clocks 和 reasoning usage 并进入成功统计人口；非文本的 TPOT/prefill/decode 仍遵守 non_text_output。
 
-`HttpRequestSpec.build_body` 是异步 callable，由协议实现选择准备方式。已验证的 snapshot
-正文通过只读 mmap 分段拼接，且没有 extra body 合并时，直接完成有界参数编码与视图构造；
-需要解析原正文、合并动态字段或处理 live/recorded 上下文时，在 worker thread 执行。
+`HttpRequestSpec.build_body` 是异步 callable，由协议实现选择准备方式。数据集准备记录 snapshot
+的顶层字段，随选中数据和 BlobStore 一起进入准备缓存。Hook 结束后，Executor 创建时使用这些键检查
+参数冲突，并一次编码 Trial 的共用 JSON 字段。正式请求复用编码片段，编码仍需按请求生成的字段，
+再与只读 mmap 正文拼接。普通 snapshot 的冲突检查无需再次读取正文。独立预热输入及 Qwen 模板
+改写在各自的正文准备路径处理，live/recorded 继续按上下文组装。
 公共 RequestRuntime 继续拥有 prepare task、取消屏蔽、正文接管与 exactly-once 释放。
 
 `openai-chat` 的 `system_prompt` / `system_prompt_file` 在结构化 `recorded` / `live` 正文里合并为一条 system message，并出现在实际请求体中。任意 `context_mode=snapshot` 的原样正文在 load 阶段（`run.start` 之前）拒绝该配置，避免静默丢弃后仍把 prefix-cache / TTFT 记到服务端没看到的 prompt 上。对齐 AIPerf [#1328](https://github.com/ai-dynamo/aiperf/pull/1328) `3fc7d4c542`，该行为不在 PyPI `aiperf==0.13.0`。`openai-responses` 没有结构化合并，标为 N/A。详见 [raw payload 与 system prompt](aiperf-raw-payload-system-prompt.md)。不改 Observation，也不改 TTFT / ITL / TPOT / E2E 公式。
@@ -669,8 +676,11 @@ live continuation 是 Session 私有的 `Continuation(payload, profile)`，不�
 
 `openai-completions` 使用 `HttpRequestPlugin` / `RustHttpExecutorRuntime`，输入契约是
 `input_kind=completion`、`context_mode=snapshot`，正文为 `{"prompt": "文本"}`。
-端点固定 `/v1/completions`，只接受单一 completion，固定输出目标使用 `max_tokens` 和
-`ignore_eos=true`。冲突的 stop、echo、n、best_of 配置在执行前拒绝，不回退到 chat。
+端点固定 `/v1/completions`，只接受单一 completion，默认以 `max_tokens` 和
+`ignore_eos=true` 执行固定输出并校验实际输出 token 数。Hook 参数 `max_tokens` 接受正整数和
+`null`。显式 `null` 由服务端决定预算，显式 `ignore_eos: false` 允许 EOS 提前结束，
+这两种情况都不做固定 token 数校验。`fixed` 数据集要求保留原目标和固定输出。token-prefix
+预热要求保留一 token 预算。冲突的 stop、echo、n、best_of 配置在执行前拒绝。
 JSON/SSE 解码位于该插件的 Rust crate，公共传输继续拥有原始 bytes 时间戳、取消与清理。
 usage 缺失保留未知；请求中声明固定长度不代表服务端已被验证会遵循该长度。
 

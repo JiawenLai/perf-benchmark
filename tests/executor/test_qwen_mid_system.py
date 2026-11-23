@@ -11,7 +11,7 @@ import jinja2
 import pytest
 
 from perf_benchmark.core.models import Session, Turn
-from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan
+from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan, ExecutorTrial
 from perf_benchmark.plugins.executor.openai_chat import OpenAIChatExecutor, validate
 from perf_benchmark.plugins.executor.openai_chat.qwen_mid_system import (
     apply_to_parameters,
@@ -96,9 +96,10 @@ async def _snapshot(ctx, request):
     ), payload
 
 
-def _runtime(settings, ctx):
+def _runtime(settings, ctx, request_parameters=None):
     plugin = OpenAIChatExecutor(validate(settings))
-    return RustHttpExecutorRuntime(plugin, plugin.settings, ctx.cancellation, "openai-chat")
+    return RustHttpExecutorRuntime(plugin, plugin.settings_for_trial(ExecutorTrial("trial", request_parameters or {})),
+                                   ctx.cancellation, "openai-chat")
 
 
 async def _prepare(runtime, session, turn, ctx):
@@ -107,8 +108,8 @@ async def _prepare(runtime, session, turn, ctx):
     )
 
 
-async def _wire(ctx, request, settings):
-    runtime = _runtime(settings, ctx)
+async def _wire(ctx, request, settings, request_parameters=None):
+    runtime = _runtime(settings, ctx, request_parameters)
     turn, payload = await _snapshot(ctx, request)
     ctx.payloads.seal()
     prepared = await _prepare(runtime, Session(turns=[turn], id="session-qwen"), turn, ctx)
@@ -245,10 +246,8 @@ async def test_existing_template_kwargs_merge_without_rewriting_messages(trial_c
     body, facts, _payload, _raw = await _wire(
         ctx,
         request,
-        _settings(
-            qwen_mid_system="render_in_place",
-            extra_body={"chat_template_kwargs": {"preserve_thinking": False}},
-        ),
+        _settings(qwen_mid_system="render_in_place"),
+        request_parameters={"chat_template_kwargs": {"preserve_thinking": False}},
     )
     assert body["messages"] == _request()["messages"]
     assert body["tools"] == _request()["tools"]
@@ -262,11 +261,8 @@ async def test_existing_template_kwargs_merge_without_rewriting_messages(trial_c
 async def test_strategy_refuses_to_overwrite_a_caller_template(trial_context):
     ctx = trial_context("executor")
     runtime = _runtime(
-        _settings(
-            qwen_mid_system="render_in_place",
-            extra_body={"chat_template": "caller"},
-        ),
-        ctx,
+        _settings(qwen_mid_system="render_in_place"),
+        ctx, {"chat_template": "caller"},
     )
     turn, _payload = await _snapshot(ctx, _request())
     ctx.payloads.seal()

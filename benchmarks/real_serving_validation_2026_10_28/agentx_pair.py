@@ -75,7 +75,10 @@ def ours_configuration(prepared, directory, args, *, replay=False):
             "trajectory_start_min_ratio": 0, "trajectory_start_max_ratio": 0,
             "cache_warmup_requests_per_lane": 0, "warmup_timeout_s": 120}}
     return {"name": "agentx-prefix-" + ("replay" if replay else "finite"), "seed": 42,
-            "logging": {"level": "WARNING", "stream": "stderr"}, "pipeline": {
+            "logging": {"level": "WARNING", "stream": "stderr"},
+            "hooks": {"events": {"trial.before_start": [{"hook": "request-parameters", "settings": {
+                "parameters": {"temperature": 0, "chat_template_kwargs": {"enable_thinking": False}},
+            }}]}}, "pipeline": {
                 "loader": {"plugin": "hf-datasets", "settings": {
                     "dataset": "parquet", "data_files": str(prepared / "data.parquet"),
                     "split": "train", "batch_rows": 8}},
@@ -83,8 +86,7 @@ def ours_configuration(prepared, directory, args, *, replay=False):
                 "selector": {"plugin": "trace-causal", "settings": {}},
                 "executor": {"plugin": "openai-chat", "settings": {
                     "base_url": args.base_url, "model": args.model, "stream": True,
-                    "timeout_seconds": 180, "connection_scope": "trial",
-                    "extra_body": {"temperature": 0, "chat_template_kwargs": {"enable_thinking": False}}}},
+                    "timeout_seconds": 180, "connection_scope": "trial"}},
                 "scheduler": scheduler, "metrics": {"plugin": "standard", "settings": {}},
                 "saver": {"plugin": "sqlite", "settings": {"path": str(directory / "ours.sqlite")}},
                 "exporter": {}}}

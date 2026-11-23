@@ -27,7 +27,7 @@ from perf_benchmark.pipeline.registry import StageRegistry
 from perf_benchmark.pipeline.resources import finish_task, own
 from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.pipeline.preparation.streaming import PreparedCorpus
-from perf_benchmark.pipeline.preparation.tool_content import parse_dataset_config
+from perf_benchmark.pipeline.preparation.tool_content import dataset_mode
 from perf_benchmark.pipeline.execution.trials import TrialController
 from perf_benchmark.pipeline.contracts.preparation import TrialPreparation
 from perf_benchmark.plugins import create_registry as create_stage_registry
@@ -196,7 +196,7 @@ class Coordinator:
                       evidence: dict | None = None, preparation: TrialPreparation | None = None,
                       live_display=None, run_id: str | None = None) -> Run:
         self._validate(config)
-        config, tool_content = parse_dataset_config(config)
+        tool_content = dataset_mode(config)
         evidence = require_metadata(evidence or {}, event="run.evidence")
         seed = random_seed(config.get("seed", 0))
         quality_settings = QualitySettings.parse(config.get("response_quality", {}), base_dir=base_dir)
@@ -313,6 +313,7 @@ class Coordinator:
                 executor_context = ExecutorContext(
                     ctx.cancellation, ctx.quality_capture,
                     capture_response_frames=metrics_plugin.describe().requires_response_frames,
+                    snapshots=await asyncio.to_thread(corpus.snapshot_catalog),
                 )
                 trials = TrialController(run, corpus, executor, metrics, sink, ctx, executor_context, preparation)
                 observation.watch("load", lambda: trials.diagnostics())

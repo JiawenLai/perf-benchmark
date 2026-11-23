@@ -409,7 +409,7 @@ def _run_config(source, base_url, database, mode, tokenizer):
             "normalization": {"plugin": "openai-messages", "settings": {"tokenizer_path": str(tokenizer)}},
             "selector": {"plugin": "all", "settings": {}},
             "executor": {"plugin": "openai-chat", "settings": {
-                "base_url": base_url, "model": "mock", "max_tokens": 4, "stream": False, "extra_body": {},
+                "base_url": base_url, "model": "mock", "max_tokens": 4, "stream": False,
                 # Session scope keeps one idle socket and closes the rest, so 10k requests
                 # park thousands of local ports in TIME_WAIT. macOS then fails the next trial's
                 # connects with TransportError. Trial scope reuses this concurrency window.

@@ -1,24 +1,23 @@
 """Segmented snapshot bodies and common HTTP configuration, without protocol policy."""
 
 import asyncio
-from collections.abc import Mapping
 from dataclasses import replace
 from urllib.parse import urlsplit
 
 import orjson
 
-from perf_benchmark.core.models import thaw_snapshot
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_number, validate_extra_headers
 from perf_benchmark.pipeline.contracts.executor import TurnRequestFacts
 from perf_benchmark.runtime.http.request import (
-    PreparedBody, HttpRequestSpec, cache_phase, execution_fingerprint, json_prefix_segments, tool_content_record,
-    validate_api_keys, validate_cache_isolation, validate_extra_body,)
+    PreparedBody, HttpRequestSpec, cache_phase, encode_request_parameters, execution_fingerprint, json_prefix_segments,
+    merge_request_parameters, needs_snapshot_collision_check, require_disjoint_request_fields, tool_content_record,
+    validate_api_keys, validate_cache_isolation,)
 
 
-def http_settings(settings, *, stream=False, prefix=False, owned_body=None):
+def http_settings(settings, *, stream=False, prefix=False):
     parsed = dict(settings)
-    allowed = {"base_url", "model", "extra_headers", "api_keys", "api_key_sampling", "timeout_seconds", "extra_body",
+    allowed = {"base_url", "model", "extra_headers", "api_keys", "api_key_sampling", "timeout_seconds",
                "connection_scope", "verify_ssl", "cache_isolation"} | ({"stream"} if stream else set())
     if unknown := set(parsed) - allowed:
         raise ValueError(f"unknown HTTP settings: {sorted(unknown)}")
@@ -37,18 +36,7 @@ def http_settings(settings, *, stream=False, prefix=False, owned_body=None):
     validate_extra_headers(parsed.setdefault("extra_headers", {}))
     validate_api_keys(parsed)
     validate_cache_isolation(parsed, prefix=prefix)
-    validate_extra_body(parsed.setdefault("extra_body", {}), owned=owned_body or set())
     return parsed
-
-
-def trial_settings(settings, trial, validate):
-    result = thaw_snapshot(settings)
-    overrides = thaw_snapshot(trial.request_parameters)
-    assert isinstance(result, dict) and isinstance(overrides, Mapping)
-    result["extra_body"] = {**result["extra_body"], **overrides}
-    validate(result["extra_body"])
-    result["_trial_id"] = trial.id
-    return result
 
 
 def snapshot_request(value, settings, *, path, parameters, input_kind, headers, expectations=None,
@@ -56,17 +44,20 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, headers, 
     turn = value.turn
     if turn.input_kind != input_kind or turn.context_mode != "snapshot":
         raise ValueError(f"{path} requires a {input_kind} snapshot")
+    overrides = settings.get("request_parameters", {})
+    parameters = merge_request_parameters(parameters, overrides)
+    check_collision = needs_snapshot_collision_check(settings, value)
+    encoded_parameters = settings.get("_encoded_request_parameters")
 
     def body(spec):
-        encoded = orjson.dumps(spec.parameters)
+        encoded = encode_request_parameters(spec.parameters, encoded_parameters)
         if len(encoded) > 65536:
             raise ValueError("inline request parameters exceed 64 KiB")
         with value.payloads.view(turn.request_payload_ref) as payload:
             if len(payload) < 2 or payload[0] != 123 or payload[-1] != 125:
                 raise ValueError("snapshot must be a JSON object")
-            snapshot = orjson.loads(payload) if settings.get("extra_body") else None
-            if snapshot is not None and (conflict := snapshot.keys() & spec.parameters.keys()):
-                raise ValueError(f"extra_body conflicts with dataset fields: {', '.join(sorted(conflict))}")
+            if check_collision:
+                require_disjoint_request_fields(spec.parameters, orjson.loads(payload).keys())
             if marker:
                 offset = locate_prefix(payload)
                 with payload[:-1] as prefix:
@@ -101,7 +92,7 @@ def snapshot_request(value, settings, *, path, parameters, input_kind, headers, 
             raise
 
     async def prepare_body(spec):
-        if not settings.get("extra_body") and not marker:
+        if not check_collision and not marker:
             return body(spec)
         return await asyncio.to_thread(body, spec)
 

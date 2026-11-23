@@ -29,6 +29,12 @@ application:
           settings:
             tokenizer_path: ../scenarios/fixtures/tokenizer
         selector: {plugin: all}
+hooks:
+  events:
+    trial.before_start:
+      - hook: request-parameters
+        settings:
+          parameters: {temperature: 0, ignore_eos: true}
 pipeline:
   loader:
     plugin: hf-datasets
@@ -48,7 +54,6 @@ pipeline:
       max_tokens: 1024            # 正式输出预算；逐记录 requested_output_tokens 若存在则优先。
       timeout_seconds: 900
       connection_scope: trial
-      extra_body: {temperature: 0, ignore_eos: true}
   scheduler:
     plugin: turn-closed-loop
     settings:

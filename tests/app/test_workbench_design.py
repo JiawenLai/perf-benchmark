@@ -19,11 +19,12 @@ async def test_launch_preview_is_allowlisted_and_contains_no_credentials(tmp_pat
             "source": "token_prefix", "tokens": 128, "max_requests": 50,
             "sessions": 4, "unknown": "PRIVATE",
         }}},
+        "hooks": {"events": {"trial.before_start": [{"hook": "request-parameters",
+            "settings": {"parameters": {"secret": "PRIVATE"}}}]}},
         "pipeline": {
             "executor": {"plugin": "openai-chat", "settings": {
                 "model": "fixture-model", "base_url": "https://user:password@host/v1?token=PRIVATE",
-                "api_key": "sk-PRIVATE123456", "headers": {"Authorization": "Bearer PRIVATE"},
-                "extra_body": {"secret": "PRIVATE"}}},
+                "api_key": "sk-PRIVATE123456", "headers": {"Authorization": "Bearer PRIVATE"}}},
             "loader": {"plugin": "hf-datasets", "settings": {"dataset": "json", "split": "train", "data_files": "PRIVATE.jsonl"}},
             "normalization": {"plugin": "openqa", "settings": {"tokenizer_path": "PRIVATE"}},
             "scheduler": {"plugin": "turn-closed-loop", "settings": {

@@ -36,7 +36,7 @@ def _turn(payloads, message, *, identifier="current", mode="snapshot", profile=N
     )
 
 
-async def _prepare(payloads, turns, *, history=None, **settings):
+async def _prepare(payloads, turns, *, history=None, request_parameters=None, **settings):
     plugin = OpenAIChatExecutor(validate({
         "base_url": "http://127.0.0.1:1",
         "model": "test-model",
@@ -47,7 +47,7 @@ async def _prepare(payloads, turns, *, history=None, **settings):
         Session(id="session", turns=turns), turns[-1], history or {},
         attempt=1, payloads=payloads,
     )
-    spec = plugin.build_request(value, plugin.settings_for_trial(ExecutorTrial("trial")))
+    spec = plugin.build_request(value, plugin.settings_for_trial(ExecutorTrial("trial", request_parameters or {})))
     body = await spec.build_body(spec)
     try:
         raw = b"".join(body.segments)
@@ -87,7 +87,7 @@ async def test_qwen_snapshot_rejects_non_string_roles(payloads, message):
     payloads.close()
 
 
-@pytest.mark.parametrize("location", ["snapshot", "extra_body"])
+@pytest.mark.parametrize("location", ["snapshot", "request_parameters"])
 @pytest.mark.parametrize("kwargs", [[], "invalid", 7])
 async def test_qwen_rejects_non_object_template_kwargs(payloads, location, kwargs):
     request = {"messages": [
@@ -101,7 +101,7 @@ async def test_qwen_rejects_non_object_template_kwargs(payloads, location, kwarg
         extra["chat_template_kwargs"] = kwargs
     turn = _turn(payloads, request)
     with pytest.raises(TypeError, match="chat_template_kwargs must be an object") as failure:
-        await _prepare(payloads, [turn], qwen_mid_system="render_in_place", extra_body=extra)
+        await _prepare(payloads, [turn], qwen_mid_system="render_in_place", request_parameters=extra)
     assert failure.value.__traceback__ is not None
     payloads.close()
 

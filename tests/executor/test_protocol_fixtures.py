@@ -79,7 +79,7 @@ def test_protocol_configs_bind_existing_stages():
         bound = registry.bind_pipeline(config["pipeline"])
         settings = bound["executor"].settings
         assert bound["executor"].spec.name == executor
-        assert "include_reasoning" not in settings["extra_body"]
+        assert "request_parameters" not in settings
         if stream is None:
             assert "stream" not in settings
         else:

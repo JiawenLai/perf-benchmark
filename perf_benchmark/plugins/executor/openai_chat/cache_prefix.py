@@ -89,5 +89,5 @@ class ChatPrefixRequests:
 
 def chat_prefix_runtime(executor, trial, ctx):
     settings = executor.settings_for_trial(trial)
-    settings["extra_body"] = {}
+    settings["request_parameters"] = {}
     return RustHttpExecutorRuntime(ChatPrefixRequests(executor), settings, ctx.cancellation, "openai-completions")

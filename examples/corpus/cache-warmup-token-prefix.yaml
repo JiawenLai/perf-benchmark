@@ -21,6 +21,12 @@ application:
       repeats: 2                  # A,A,B,B,C,C,D,D；副本数不指定实际 DP rank。
       concurrency: 8              # 预热并发可单独提高；请求全部走下面的 base_url。
       request_limit: 8
+hooks:
+  events:
+    trial.before_start:
+      - hook: request-parameters
+        settings:
+          parameters: {temperature: 0}
 pipeline:
   loader:
     plugin: hf-datasets
@@ -34,7 +40,6 @@ pipeline:
       model: benchmark-model
       stream: true
       cache_isolation: salt
-      extra_body: {temperature: 0}
   scheduler:
     plugin: turn-closed-loop
     settings:

@@ -14,6 +14,8 @@ import pytest
 
 from perf_benchmark.core.causal import CausalNode, Dependency
 from perf_benchmark.core.models import Run, Trial
+from perf_benchmark.pipeline.context import ExecutorContext
+from perf_benchmark.pipeline.contracts.executor import ExecutorTrial
 from perf_benchmark.pipeline.preparation import cache, streaming
 from perf_benchmark.pipeline.preparation.streaming import PreparedCorpus
 from perf_benchmark.plugins import create_registry
@@ -116,6 +118,8 @@ async def test_cross_run_hit_reuses_complete_inputs_and_keeps_run_resources_inde
             dependencies = (Dependency("turn-a1", "started", 5),) if draft.turn_id == "turn-a2" else ()
             yield replace(
                 draft,
+                request={**draft.request, "add_generation_prompt": False}
+                if draft.turn_id == "turn-a2" else draft.request,
                 recorded_response=record["response_body_content"],
                 causal=CausalNode("graph", draft.turn_id, draft.session_id, 0, draft.turn_order_key, dependencies),
             )
@@ -132,6 +136,8 @@ async def test_cross_run_hit_reuses_complete_inputs_and_keeps_run_resources_inde
     first = await create().prepare()
     assert tokenizer_calls == [True]
     assert first.run.metadata["preparation_cache"] == {"hit": False}
+    first_catalog = first.corpus.snapshot_catalog()
+    assert first_catalog.fields == {("chat", False, False): frozenset({"messages", "add_generation_prompt"})}
     first_plans, first_counts = first.corpus.plans, dict(first.run.counts)
     first_sessions = first.corpus.materialize_sessions(Trial(id="first-trial"))
     first_body = _json_payload(first, first_sessions[0].turns[0].request_payload_ref)
@@ -148,6 +154,18 @@ async def test_cross_run_hit_reuses_complete_inputs_and_keeps_run_resources_inde
     assert second.run.metadata["preparation_cache"] == third.run.metadata["preparation_cache"] == {"hit": True}
     assert second.run.counts == third.run.counts == first_counts
     assert second.corpus.plans == third.corpus.plans == first_plans
+    for preparation in (second, third):
+        catalog = preparation.corpus.snapshot_catalog()
+        assert catalog.payloads is preparation.corpus.payloads
+        assert catalog.fields == first_catalog.fields
+        executor = create_registry().bind("executor", "openai-chat", {
+            "base_url": "http://127.0.0.1:1", "model": "test",
+        }).plugin
+        with pytest.raises(ValueError, match="dataset fields: add_generation_prompt"):
+            executor.settings_for_trial(
+                ExecutorTrial("conflict", {"add_generation_prompt": True}),
+                ExecutorContext(preparation.ctx.cancellation, snapshots=catalog),
+            )
     assert second.corpus.max_graph_branches == 2
     assert second.corpus.requires_start_notifications
     assert second.lifecycle.started == ["loader", "normalization", "selector"]

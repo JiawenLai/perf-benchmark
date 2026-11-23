@@ -18,13 +18,24 @@ from perf_benchmark.runtime.http.request import PreparedBody
 
 
 @pytest.mark.parametrize('stream', [True, False])
-async def test_completions_transmits_text_and_records_transport_facts(trial_context, stage_context, stream):
+@pytest.mark.parametrize('parameters, expected_budget, expected_ignore_eos', [
+    ({}, 2, True),
+    ({'max_tokens': None}, None, None),
+    ({'max_tokens': 8}, 8, True),
+    ({'ignore_eos': False}, 2, False),
+])
+async def test_completions_transmits_text_and_records_transport_facts(
+    trial_context, stage_context, stream, parameters, expected_budget, expected_ignore_eos,
+):
     received = []
+    output_count = expected_budget if expected_ignore_eos else 1
+
     async def complete(request):
         body = await request.json()
         received.append(body)
-        response = {'choices': [{'index': 0, 'text': '答案', 'finish_reason': 'length'}],
-                    'usage': {'prompt_tokens': 3, 'completion_tokens': 2}}
+        response = {'choices': [{'index': 0, 'text': '答案',
+                                 'finish_reason': 'length' if expected_ignore_eos else 'stop'}],
+                    'usage': {'prompt_tokens': 3, 'completion_tokens': output_count}}
         if not stream:
             return web.json_response(response)
         result = web.StreamResponse(headers={'Content-Type': 'text/event-stream'})
@@ -45,7 +56,7 @@ async def test_completions_transmits_text_and_records_transport_facts(trial_cont
         session = Session(turns=[turn], id="session-fixture-39")
         session.link()
         ctx.payloads.seal()
-        runtime = await plugin.create_runtime(ExecutorTrial('trial'), stage_context('executor'))
+        runtime = await plugin.create_runtime(ExecutorTrial('trial', parameters), stage_context('executor'))
         try:
             await runtime.prepare()
             prepared = await runtime.prepare_attempt(AttemptInput.capture(session, turn, {}, attempt=1, payloads=ctx.payloads))
@@ -53,7 +64,8 @@ async def test_completions_transmits_text_and_records_transport_facts(trial_cont
             assert any(isinstance(s, memoryview) for s in prepared.body.segments)
             result = await runtime.execute_attempt(prepared, AttemptSignal(AttemptPlan()))
             assert result.status == 'succeeded'
-            assert result.usage['completion_tokens'] == 2
+            assert result.usage['completion_tokens'] == output_count
+            assert result.request_facts.requested_output_tokens == expected_budget
             assert result.request.started_ns is not None
             assert result.request.response_mode == ('stream' if stream else 'non_stream')
             assert result.continuation_payload is None
@@ -62,15 +74,19 @@ async def test_completions_transmits_text_and_records_transport_facts(trial_cont
             await runtime.close()
             ctx.payloads.close()
     assert received[0]['prompt'] == 'sample text'
-    assert received[0]['max_tokens'] == 2 and received[0]['ignore_eos'] is True
+    assert received[0]['max_tokens'] == expected_budget
+    if expected_ignore_eos is None:
+        assert 'ignore_eos' not in received[0]
+    else:
+        assert received[0]['ignore_eos'] is expected_ignore_eos
     assert 'messages' not in received[0]
 
 
-@pytest.mark.parametrize('defaults', [{'ignore_eos': False}, {'stop': ['end']}, {'n': 2},
+@pytest.mark.parametrize('defaults', [{'ignore_eos': None}, {'stop': ['end']}, {'n': 2},
                                       {'echo': True}, {'prompt': [1]}, {'stream_options': {'include_usage': False}}])
 def test_completions_rejects_conflicting_output_contract(defaults):
     with pytest.raises(ValueError):
-        validate({'base_url': 'http://localhost:8000', 'model': 'target', 'extra_body': defaults})
+        _cache_prefix_plugin().settings_for_trial(ExecutorTrial('trial', defaults))
 
 
 async def test_completions_sends_integer_prompt_array(trial_context, stage_context):
@@ -81,11 +97,12 @@ async def test_completions_sends_integer_prompt_array(trial_context, stage_conte
                                   'usage': {'prompt_tokens': 3, 'completion_tokens': 2}})
     app = web.Application()
     app.router.add_post('/v1/completions', complete)
+    parameters = {'temperature': 0}
     prompt = [11, 22, 33]
     async with TestServer(app) as server:
         plugin = OpenAICompletionsExecutor(validate({
             'base_url': str(server.make_url('')).rstrip('/'), 'model': 'target', 'stream': False,
-            'cache_isolation': 'none', 'extra_body': {'temperature': 0},
+            'cache_isolation': 'none',
         }))
         ctx = trial_context('executor')
         turn = Turn(id='t', request_payload_ref=ctx.payloads.append(b'{"prompt":[11,22,33]}'),
@@ -93,7 +110,7 @@ async def test_completions_sends_integer_prompt_array(trial_context, stage_conte
         session = Session(turns=[turn], id='session-token-ids')
         session.link()
         ctx.payloads.seal()
-        runtime = await plugin.create_runtime(ExecutorTrial('trial'), stage_context('executor'))
+        runtime = await plugin.create_runtime(ExecutorTrial('trial', parameters), stage_context('executor'))
         try:
             await runtime.prepare()
             prepared = await runtime.prepare_attempt(AttemptInput.capture(session, turn, {}, attempt=1, payloads=ctx.payloads))
@@ -152,21 +169,21 @@ def cache_prefix_input():
         store.close()
 
 
-def _cache_prefix_plugin(**extra_body):
+def _cache_prefix_plugin():
     return OpenAICompletionsExecutor(validate({
-        "base_url": "http://127.0.0.1:1", "model": "target", "cache_isolation": "salt", "extra_body": extra_body,
+        "base_url": "http://127.0.0.1:1", "model": "target", "cache_isolation": "salt",
     }))
 
 
 def test_cache_prefix_returns_original_token_ids_in_order(cache_prefix_input):
     payload = b'{"prompt":[10,11,0,11,21]}'
     value = cache_prefix_input(payload)
-    plugin = _cache_prefix_plugin(temperature=0, min_tokens=5)
+    plugin = _cache_prefix_plugin()
     trial = ExecutorTrial("trial", {"min_tokens": 1})
 
     assert json.loads(plugin.build_cache_prefix(value, trial, 4)) == {"prompt": [10, 11, 0, 11]}
     assert value.turn.requested_output_tokens == 8
-    assert plugin.settings["extra_body"]["min_tokens"] == 5
+    assert "request_parameters" not in plugin.settings
     assert trial.request_parameters["min_tokens"] == 1
     with value.payloads.view(value.turn.request_payload_ref) as original:
         assert bytes(original) == payload
@@ -205,15 +222,14 @@ def test_cache_prefix_requires_completion_snapshot(cache_prefix_input, input_kin
         _cache_prefix_plugin().build_cache_prefix(value, ExecutorTrial("trial"), 1)
 
 
-@pytest.mark.parametrize("from_trial", [False, True])
 @pytest.mark.parametrize("key,value", [
     ("truncate_prompt_tokens", 8), ("prompt_embeds", "sensitive"), ("suffix", "sensitive"),
     ("min_tokens", 2), ("min_tokens", "2"), ("min_tokens", True),
 ])
-def test_cache_prefix_rejects_conflicting_effective_parameters(cache_prefix_input, from_trial, key, value):
+def test_cache_prefix_rejects_conflicting_effective_parameters(cache_prefix_input, key, value):
     parameters = {key: value}
-    plugin = _cache_prefix_plugin(**({} if from_trial else parameters))
-    trial = ExecutorTrial("trial", parameters if from_trial else {})
+    plugin = _cache_prefix_plugin()
+    trial = ExecutorTrial("trial", parameters)
     attempt = cache_prefix_input(b'{"prompt":[10,11,12]}')
     with pytest.raises(ValueError, match=key) as failure:
         plugin.build_cache_prefix(attempt, trial, 1)

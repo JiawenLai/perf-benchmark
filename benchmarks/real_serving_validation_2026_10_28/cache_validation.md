@@ -2,7 +2,7 @@
 
 `cache_validation.py` 验证现有 `cache_isolation: none / salt / first_turn_prefix`，不改隔离合同。它以成功的 `openai-messages` / `openai-chat` 比较配置为输入，明确选择 `--protocol chat` 或 `--protocol responses`，复用实际应用入口，每个 case 独立 Run，正式事实通过 `ResultReader` 读取。
 
-两个明确协议分支分别生成 messages 或 input 消息，system/user 内容相同；Chat 配对 openai-messages/openai-chat，Responses 配对 openai-responses/openai-responses。Responses 使用 max_output_tokens=16；store=false 由现有 Executor 拥有并注入，离线真实 build_request 断言实际 wire 的 store 为 false。它不是 extra_body 可覆盖项。两个协议必须使用不同结果目录，独立呈现；Responses 不是 Chat 缺失 usage 时的自动 fallback。
+两个明确协议分支分别生成 messages 或 input 消息，system/user 内容相同；Chat 配对 openai-messages/openai-chat，Responses 配对 openai-responses/openai-responses。Responses 使用 max_output_tokens=16；store=false 由现有 Executor 拥有并注入，离线真实 build_request 断言实际 wire 的 store 为 false。该字段由协议固定，Hook 参数禁止覆盖。两个协议必须使用不同结果目录，独立呈现；Responses 不是 Chat 缺失 usage 时的自动 fallback。
 
 | 场景 | 数据集和调度 | 期望作用域 |
 | --- | --- | --- |

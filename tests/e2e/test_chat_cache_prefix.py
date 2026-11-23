@@ -6,6 +6,8 @@ from aiohttp import web
 import pytest
 
 from benchmarks.cache_warmup_mock import StatefulCacheMock, config, write_rows
+from tests.request_hooks import request_parameters
+
 from perf_benchmark.app.main import execute_config
 from perf_benchmark.app.preparation import PreparationFailed
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, archive
@@ -130,7 +132,7 @@ async def test_chat_render_and_repeated_prefix_fills_share_formal_service(
                 "multi_turn": True, "tokenizer_path": str(tokenizer_path),
             }},
         )
-        settings["pipeline"]["executor"]["settings"]["extra_body"] = {"temperature": 0.2}
+        request_parameters(settings, temperature=0.2)
         run = await execute_config(settings, tmp_path)
 
     assert run.status == "succeeded", run.error

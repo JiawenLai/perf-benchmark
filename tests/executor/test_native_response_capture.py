@@ -259,7 +259,7 @@ async def test_bridge_offers_handle_with_identity_and_preserves_live_continuatio
     assert await asyncio.to_thread(_read_body, capture["handle"]) == b"answer"
 
 
-@pytest.mark.parametrize("source", ["settings", "dataset"])
+@pytest.mark.parametrize("source", ["hook", "dataset"])
 async def test_multiple_candidates_rejected_before_request_preparation(trial_context, source):
     from perf_benchmark.core.models import Session, Turn
     from perf_benchmark.pipeline.context import ExecutorContext
@@ -272,8 +272,10 @@ async def test_multiple_candidates_rejected_before_request_preparation(trial_con
     turn = Turn(id="turn", request_payload_ref=payload, requested_output_tokens=2)
     session = Session(id="session", turns=[turn])
     receiver = SimpleNamespace(native_budget=_native.QualityBudget(8192, 4096))
-    plugin = OpenAIChatExecutor(validate({"base_url": "http://127.0.0.1:1", "model": "test", "extra_body": {"n": 2} if source == "settings" else {}}))
-    runtime = await plugin.create_runtime(ExecutorTrial("trial"), ExecutorContext(ctx.cancellation, receiver))
+    plugin = OpenAIChatExecutor(validate({"base_url": "http://127.0.0.1:1", "model": "test"}))
+    runtime = await plugin.create_runtime(
+        ExecutorTrial("trial", {"n": 2} if source == "hook" else {}), ExecutorContext(ctx.cancellation, receiver),
+    )
     try:
         await runtime.prepare()
         with pytest.raises(ValueError, match="single candidate"):

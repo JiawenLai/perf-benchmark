@@ -21,6 +21,8 @@ from benchmarks.cache_warmup_mock import (
     token_rows,
     write_rows,
 )
+from tests.request_hooks import request_parameters
+
 from perf_benchmark.app.main import execute_config
 from perf_benchmark.app.preparation import PreparationCancelled, PreparationFailed, ServicePreparation
 from perf_benchmark.corpus.trace_prepare import TRACE_SCHEMA
@@ -154,7 +156,7 @@ async def test_first_turns_preserve_responses_instructions_tools_and_output_budg
             "tokenizer_path": str(tokenizer_path),
         }}
         pipeline["executor"]["plugin"] = "openai-responses"
-        pipeline["executor"]["settings"]["extra_body"] = {"max_output_tokens": 9}
+        request_parameters(settings, max_output_tokens=9)
         run = await execute_config(settings, tmp_path)
 
     assert run.status == "succeeded", run.error

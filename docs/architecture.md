@@ -440,5 +440,5 @@ user 内容或 completions prompt 前幂等插入 `[rid:…]` marker；后续 sn
 划分，同一树的所有分支及 t* warmup/profiling 共享，新的树重放和 Trial 使用新值。
 原始 PayloadRef 不变，盐值及 marker 不进入持久化、日志或 Hook；事实只描述采用的机制。
 marker 会增加实际输入文本，不宣称已经补偿 token 数；服务端 usage 保留实测口径。
-两种机制的真实后端缓存效果均需验证。用户不能通过 `extra_body` 或 `request_parameters`
+两种机制的真实后端缓存效果均需验证。用户不能通过 `request_parameters`
 手工指定 `cache_salt` 或缓存隔离配置。

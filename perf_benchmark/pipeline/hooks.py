@@ -86,7 +86,7 @@ def require_request_parameters(value: object) -> dict:
         raise TypeError("request_parameters must be an object with string keys")
     forbidden = set(value) & {"messages", "input", "prompt", "query", "documents", "audio", "file",
         "headers", "extra_headers", "extra_body", "api_key", "api_keys", "api_key_sampling",
-        "base_url", "endpoint", "model", "stream", "max_tokens", "max_completion_tokens",
+        "base_url", "endpoint", "model", "stream", "max_completion_tokens",
         "cache_salt", "cache_isolation", "stream_options", "encoding_format",
         "return_documents", "store",}
     if forbidden:

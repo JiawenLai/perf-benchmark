@@ -11,6 +11,8 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 import pytest
 
+from tests.request_hooks import request_parameters
+
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.app.main import execute_config
 from perf_benchmark.app.preparation import PreparationFailed
@@ -67,7 +69,7 @@ def _config(
                 "settings": {
                     "base_url": base_url,
                     "model": "mock",
-                    "max_tokens": 3, "extra_body": {},
+                    "max_tokens": 3,
                 },
             },
             "scheduler": scheduler,
@@ -191,7 +193,7 @@ async def test_quality_samples_join_formal_turn_after_application_execution(tmp_
     server = await _mock_server(requests)
     try:
         config = _config(source, "gsm8k", {}, str(server.make_url("/")).rstrip("/"), database)
-        config["pipeline"]["executor"]["settings"]["extra_body"] = {"temperature": 0}
+        request_parameters(config, temperature=0)
         config["application"] = {
             "conditions": {"quantization": "none", "template": "template-v1"},
             "quality": {
@@ -1165,7 +1167,16 @@ async def test_native_execution_failure_fails_run_and_keeps_committed_turn(tmp_p
     assert runtimes[0].native.closed
 
 
-async def test_request_analysis_html_profiles_and_offline_replay(tmp_path, tokenizer_path):
+async def test_request_analysis_html_profiles_and_offline_replay(tmp_path, tokenizer_path, monkeypatch):
+    import orjson
+
+    loads = orjson.loads
+
+    def checked_loads(value, *args, **kwargs):
+        assert not isinstance(value, memoryview) or bytes(value[:13]) != b'{"messages":['
+        return loads(value, *args, **kwargs)
+
+    monkeypatch.setattr(orjson, "loads", checked_loads)
     from perf_benchmark.app.report import generate
     from perf_benchmark.core.tokenization import ModelTokenizer
 
@@ -1200,7 +1211,7 @@ async def test_request_analysis_html_profiles_and_offline_replay(tmp_path, token
         config = _config(source, 'openai-messages', {'tokenizer_path': str(tokenizer_path)},
                          str(server.make_url('')), database)
         config['pipeline']['executor']['settings'].update(stream=False)
-        config['pipeline']['executor']['settings']['extra_body'].update(temperature=0.2, top_p=0.8)
+        request_parameters(config, temperature=0.2, top_p=0.8, max_tokens=None, ignore_eos=False)
         config['pipeline']['exporter'] = {
             'plugins': [{'plugin': 'html', 'settings': {'output': str(report)}}],
         }
@@ -1214,7 +1225,9 @@ async def test_request_analysis_html_profiles_and_offline_replay(tmp_path, token
     assert profile['message_count'] == 5 and profile['history_message_count'] == 2
     assert profile['text_chars'] == 15 and profile['system_chars'] == profile['developer_chars'] == 3
     assert profile['tool_count'] == 1 and profile['model'] == 'mock' and profile['stream'] is False
-    assert profile['temperature'] == 0.2 and profile['top_p'] == 0.8 and profile['max_tokens'] == 3
+    assert profile['temperature'] == 0.2 and profile['top_p'] == 0.8
+    assert profile.get('max_tokens') is None
+    assert received[0][1]['max_tokens'] is None and received[0][1]['ignore_eos'] is False
     tokenizer = await asyncio.to_thread(ModelTokenizer, str(tokenizer_path))
     assert profile['system_tokens_estimate'] == len(tokenizer.encode('a b'))
     assert profile['tokenizer_fingerprint'] == tokenizer.fingerprint

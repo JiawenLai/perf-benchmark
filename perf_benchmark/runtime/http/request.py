@@ -24,7 +24,9 @@ if TYPE_CHECKING:
 from perf_benchmark.pipeline.contracts.executor import (AttemptInput, ExecutorPlugin, ExecutorTrial,
     TurnRequestFacts,)
 from perf_benchmark.pipeline.resources import finish_task
+from perf_benchmark.pipeline.hooks import require_request_parameters
 from perf_benchmark.core import validation
+from perf_benchmark.core.models import thaw_snapshot
 
 
 def validate_api_keys(settings: dict) -> None:
@@ -59,24 +61,34 @@ def validate_api_keys(settings: dict) -> None:
     settings["api_keys"] = normalized
 
 
-def validate_extra_body(value: object, *, owned: set[str]) -> dict[str, object]:
-    if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
-        raise ValueError("extra_body must be a JSON object with string keys")
-    if conflict := set(value) & owned:
-        raise ValueError(f"extra_body conflicts with generated fields: {', '.join(sorted(conflict))}")
-    try:
-        encoded = json.dumps(value, allow_nan=False, ensure_ascii=False).encode()
-    except (TypeError, ValueError) as exc:
-        raise ValueError("extra_body must contain finite JSON values") from exc
-    if len(encoded) > 64 * 1024:
-        raise ValueError("extra_body must not exceed 64 KiB")
-    return value
-
-
-def merge_extra_body(base: dict, extra: Mapping[str, object]) -> dict:
+def merge_request_parameters(base: dict, extra: Mapping[str, object]) -> dict:
     if conflict := base.keys() & extra.keys():
-        raise ValueError(f"extra_body conflicts with generated fields: {', '.join(sorted(conflict))}")
+        raise ValueError(f"request parameters conflict with generated fields: {', '.join(sorted(conflict))}")
     return {**base, **extra}
+
+
+def require_disjoint_request_fields(parameters, fields):
+    if conflict := parameters.keys() & fields:
+        raise ValueError(f"request parameters conflict with dataset fields: {', '.join(sorted(conflict))}")
+
+
+def needs_snapshot_collision_check(settings, value):
+    return bool(settings.get("request_parameters")) and settings.get("_validated_snapshots") is not value.payloads
+
+
+def encode_request_parameters(parameters, encoded=None):
+    if not encoded:
+        return orjson.dumps(parameters)
+    members = []
+    for name, value in parameters.items():
+        cached = encoded.get(name)
+        if cached is not None and (
+            cached[0] is value or (type(cached[0]) is type(value) and cached[0] == value)
+        ):
+            members.append(cached[1])
+        else:
+            members.append(orjson.dumps({name: value})[1:-1])
+    return b"{" + b",".join(members) + b"}"
 
 
 def tool_content_record(metadata: object) -> dict[str, object] | None:
@@ -164,6 +176,11 @@ class PreparedRequest:
 
 
 class HttpRequestPlugin(ExecutorPlugin):
+    validate_request_parameters: Callable[[dict], None] | None = None
+    snapshot_kind: str | None = None
+    snapshot_defaults: tuple[tuple[str, object], ...] = ()
+    snapshot_stream_usage = False
+
     def __init__(self, settings: Mapping[str, object]) -> None:
         self.settings = settings
         self._cache_isolation_key = secrets.token_bytes(32)
@@ -221,8 +238,46 @@ class HttpRequestPlugin(ExecutorPlugin):
         if any(key.lower() in {"traceparent", "tracestate"} for key in headers):
             raise ValueError("managed tracing conflicts with Executor trace headers")
 
-    @abstractmethod
-    def settings_for_trial(self, trial: ExecutorTrial) -> Mapping[str, object]: ...
+    def snapshot_generated_fields(self, settings, fixed):
+        names = {"model", *(key for key, _ in self.snapshot_defaults)}
+        if "stream" in settings:
+            names.add("stream")
+        if self.snapshot_stream_usage and settings.get("stream"):
+            names.add("stream_options")
+        if settings.get("cache_isolation") == "salt":
+            names.add("cache_salt")
+        return names
+
+    def settings_for_trial(self, trial: ExecutorTrial, ctx=None) -> dict:
+        settings = thaw_snapshot(self.settings)
+        parameters = require_request_parameters(thaw_snapshot(trial.request_parameters))
+        if self.validate_request_parameters is not None:
+            self.validate_request_parameters(parameters)
+        settings["request_parameters"] = parameters
+        settings["_trial_id"] = trial.id
+        if not parameters:
+            return settings
+        common = dict(self.snapshot_defaults)
+        common.update({key: settings[key] for key in ("model", "stream", "max_tokens") if key in settings})
+        if self.snapshot_stream_usage and settings.get("stream"):
+            common["stream_options"] = {"include_usage": True}
+        common.update(parameters)
+        settings["_encoded_request_parameters"] = {
+            key: (value, json.dumps({key: value}, ensure_ascii=False, separators=(",", ":")).encode()[1:-1])
+            for key, value in common.items()
+        }
+        if self.snapshot_kind is not None and ctx is not None and ctx.snapshots is not None:
+            for (kind, fixed, mid_system), fields in ctx.snapshots.fields.items():
+                if kind == self.snapshot_kind:
+                    if fields is None:
+                        raise ValueError(f"{kind} request parameters require object snapshots")
+                    names = dict.fromkeys(self.snapshot_generated_fields(settings, fixed) | parameters.keys())
+                    self.validate_snapshot_fields(settings, names, fields, mid_system)
+            settings["_validated_snapshots"] = ctx.snapshots.payloads
+        return settings
+
+    def validate_snapshot_fields(self, settings, names, fields, mid_system):
+        require_disjoint_request_fields(names, fields)
 
     @abstractmethod
     def build_request(self, value: AttemptInput, settings: Mapping[str, object]

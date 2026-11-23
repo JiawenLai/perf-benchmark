@@ -28,8 +28,8 @@ typed settings 的稳定哈希复用已安装的 Hugging Face `Hasher`；tokeniz
 
 ## 存储与生命周期
 
-默认路径为 `platformdirs.user_cache_path("perf-benchmark") / "prepared/v1"`，macOS 通常为
-`~/Library/Caches/perf-benchmark/prepared/v1`。这是输入资产缓存，包含数据集请求正文与数据集
+默认路径为 `platformdirs.user_cache_path("perf-benchmark") / "prepared/v2"`，macOS 通常为
+`~/Library/Caches/perf-benchmark/prepared/v2`。这是输入资产缓存，包含数据集请求正文与数据集
 提供的 headers，和 Run SQLite/Parquet 正式结果的七天保留策略无关。manifest 只保存哈希与
 无正文计数，不保存原始配置或连接凭据。
 

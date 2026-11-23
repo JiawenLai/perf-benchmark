@@ -188,8 +188,12 @@ async def offline_check(item: dict, output: Path) -> dict:
 def config(item: dict, output: Path, base_url: str, model: str, max_tokens: int) -> dict:
     plugin = item["plugin"]
     executor_settings = {"base_url": base_url, "model": model, "timeout_seconds": 180}
+    hooks = {}
     if item["executor"] == "openai-responses":
-        executor_settings.update(stream=True, connection_scope="trial", extra_body={"max_output_tokens": max_tokens})
+        executor_settings.update(stream=True, connection_scope="trial")
+        hooks = {"events": {"trial.before_start": [
+            {"hook": "request-parameters", "settings": {"parameters": {"max_output_tokens": max_tokens}}},
+        ]}}
     elif item["executor"] not in {"openai-embeddings", "rerank"}:
         executor_settings.update(stream=True, max_tokens=max_tokens, connection_scope="trial")
     selector = {"plugin": "all", "settings": {}}
@@ -208,7 +212,7 @@ def config(item: dict, output: Path, base_url: str, model: str, max_tokens: int)
         scheduler = {"plugin": "trace-timeline", "settings": {
             "max_concurrency": 1, "max_pending_requests": 1, "time_scale": 1,
         }}
-    return {"name": "real-normalization-" + plugin, "seed": 42,
+    return {"name": "real-normalization-" + plugin, "seed": 42, "hooks": hooks,
             "logging": {"level": "WARNING", "stream": "stderr"},
             "pipeline": {
                 "loader": {"plugin": "hf-datasets", "settings": {

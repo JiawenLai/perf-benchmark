@@ -139,7 +139,9 @@ async def run_ours(directory, full, *, mode, prefix_tokens, routes):
     mock = StatefulCacheMock(routes=(FIRST_RANK, *routes), capacity=512)
     async with mock.listen() as (url, targets):
         cfg = config(source, database, url, targets, cache_warmup=policy, sessions=len(full))
-        cfg["pipeline"]["executor"]["settings"]["extra_body"] = {"temperature": 0}
+        cfg["hooks"] = {"events": {"trial.before_start": [
+            {"hook": "request-parameters", "settings": {"parameters": {"temperature": 0}}},
+        ]}}
         if mode == "first_turns":
             cfg["pipeline"]["normalization"] = {"plugin": "openai-messages"}
             cfg["pipeline"]["executor"]["plugin"] = "openai-chat"

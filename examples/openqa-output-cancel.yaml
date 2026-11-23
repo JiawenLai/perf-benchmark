@@ -5,7 +5,12 @@ logging:
 hooks:
   modules: []
   manifests: []
-  events: {}
+  events:
+    trial.before_start:
+      - hook: request-parameters
+        settings:
+          parameters:
+            think: false
 pipeline:
   loader:
     plugin: hf-datasets
@@ -34,8 +39,6 @@ pipeline:
       stream: true
       timeout_seconds: 60
       max_tokens: 50
-      extra_body:
-        think: false
   scheduler:
     plugin: turn-closed-loop
     settings:

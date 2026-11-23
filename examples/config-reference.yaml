@@ -3,7 +3,7 @@
 # =============================================================================
 # 范围：Run 的公开配置、全部 81 个 Stage Plugin、内置 Hook、离线数据与实验配置、公开 CLI 参数。
 # 第 7–10 节的独立入口均为注释，不能直接作为 Run 顶层字段；Docker/Grafana 的外部配置不在此定义。
-# load_kwargs、extra_body、自定义 Hook settings 是开放字典：外部库/服务可扩展键，
+# load_kwargs、Hook parameters、自定义 Hook settings 是开放字典：外部库/服务可扩展键，
 # 本文件列出工具自身定义的键与常用透传示例，不把外部扩展声称为固定完整枚举。
 #
 # 阅读方式：
@@ -50,7 +50,7 @@ seed: 42                               # 可选；默认 0；任意整数，可�
 #   配对不到 name 时省略 name=。缺 id、name 或 arguments 字符串直接 ValueError，不补默认值。
 #   转换后按顺序合并相邻同 role 消息，中间空一行，角色交替，不丢文本。
 #   Responses 的 function_call / function_call_output 按同样规则变成 assistant / user 文本。
-#   extra_body 和 trial.before_start 注入的 tools、tool_choice、parallel_tool_calls 也会丢掉。
+#   trial.before_start 注入的 tools、tool_choice、parallel_tool_calls 也会丢掉。
 #   输入长度按转换后的消息重算，不含 tools schema。
 #   Run metadata、execution_fingerprint、控制台和 HTML 报告记下 tool_content=text
 #   以及转换过的 tool_call / tool_result 数量。text 与 send 的结果不能放在同一比较组。
@@ -139,8 +139,12 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   #       settings:                    # 默认 {}，但 request-parameters 要求恰好包含 parameters 键。
   #         parameters:                # 必填 JSON 对象，字符串键；UTF-8 JSON <=64 KiB，禁止 NaN/Infinity。
   #           temperature: 0.7         # 模型参数透传；本工具不校验该值范围，服务端决定接受范围。
-  #           think: false             # 服务端自定义请求字段；覆盖 extra_body 中的同名键。
-  # parameters 禁止消息/输入、请求头、鉴权、地址、model/stream/max_tokens 等 Executor 字段。
+  #           think: false             # 服务端自定义请求字段；后绑定的 Hook 覆盖前一个 Hook 的同名参数。
+  #           max_tokens: null        # Chat / Completions；null 由服务端决定，正整数显式设上限。
+  #           ignore_eos: false       # Chat / Completions；遵循 EOS。可省略，让协议选择默认行为。
+  # parameters 禁止消息/输入、请求头、鉴权、地址、model/stream 等 Executor 字段。
+  # Responses 输出预算用 max_output_tokens；Embeddings 用 dimensions；Rerank 用 top_n。
+  # fixed 数据集要求原输出目标和 ignore_eos=true；natural Chat 不接受 ignore_eos=true。
   # 五种 Executor 均禁止用户直接设置 cache_salt；cache_isolation 是 Executor 设置。
   # run.before_start：只可改 name/metadata；trial.before_start：只可改 name/metadata/request_parameters。
   # before_start 的 mode 默认 inline；其余事件默认且必须 background，后台修改返回值不影响执行。
@@ -272,8 +276,8 @@ pipeline:
       # salt：发送顶层 cache_salt；first_turn_prefix：在有效输入前缀插入文本 marker。
       # 普通回放每个 Trial/cycle 使用独立作用域；agentx-replay 的同一树共享，跨重放更换。
       # 服务预热要求 salt 或 first_turn_prefix，使用独立域。cache_warmup 要求 salt，复用正式 cycle 0 的域。
-      # 只记录已发送的机制，不证明后端缓存隔离；这些控制项不得放入 extra_body 或 Trial 参数。
-      max_tokens: 256                  # 可选默认输出预算；Turn.requested_output_tokens 优先；两者皆无则请求失败。
+      # 只记录已发送的机制，不证明后端缓存隔离；这些控制项不得放入 Trial 参数。
+      max_tokens: 256                  # 可选默认输出预算；Turn.requested_output_tokens 优先；无任何预算配置时请求失败。
       # system_prompt: "You are a terse assistant."  # 与 system_prompt_file 互斥；默认不注入。
       # system_prompt_file: prompts/system.txt       # 相对本 YAML；load 前读一次。UTF-8 原文。
       # aisbench_tokenizer_path: ./model-tokenizer   # metrics.aisbench 开启时可用。请使用对端相同的本地 tokenizer 与模板。
@@ -284,18 +288,6 @@ pipeline:
       # qwen_mid_system: "off"         # 默认 off；off | render_in_place，仅 Chat。
       # render_in_place 保留中途 system 消息位置，附加内置 Qwen 模板供服务端渲染；不与自定义 chat_template 混用。
       # YAML 中 off 请写成 "off"，避免 YAML 1.1 将裸 off 解析为 false。
-      extra_body: {}                   # 默认 {}；增量 JSON 顶层字段，支持服务端自定义键；冲突时报错。
-        # model/stream/max_tokens/messages/stream_options 由 Executor 或数据集生成，不能在这里覆盖。
-        # temperature: 0.7             # 可选透传；控制采样温度；本工具无固定默认/范围，按目标服务文档填写。
-        # top_p: 0.9                   # 可选透传；采样参数；本工具无固定默认/范围，具体支持由服务端决定。
-        # stop: ["END"]                # 可选停止字符串/列表；本工具不统一校验其类型/范围；服务端解释。
-        # ignore_eos: true             # 可选服务端扩展；不是每个 OpenAI-compatible 服务都支持。
-        # stop_token_ids: [123]        # 可选服务端扩展；token ID 必须适用于服务端 tokenizer。
-        # think: false                 # 可选服务端扩展；如某些 Ollama 模型；不是通用协议保证。
-        # 更多键照目标服务要求放这里，不要直接加到 executor.settings。
-        # 小参数 JSON（不含消息正文）编码后最多 64 KiB；不能借这个字典嵌入大段正文。
-        # 数据集 dataset_output_policy=fixed 时强制 ignore_eos=true，拒绝显式 stop/stop_token_ids。
-        # dataset_output_policy=natural 时拒绝 ignore_eos=true；它们是数据集 metadata，不是 Run 配置键。
 
   scheduler:                           # 决定负载模型、到达、并发、retry/cancel；Session 内 Turn 始终串行。
     # turn-* 调度独立 Turn，每个 Session 恰好一轮；session-* 调度完整会话，允许一轮或多轮。
@@ -778,9 +770,9 @@ pipeline:
 #
 # 新增 Executor：
 # openai-responses：配对同名 Normalization；base_url/model、stream、HTTP 通用设置；
-#   extra_body 可增量添加 max_output_tokens/temperature/top_p/parallel_tool_calls/tool_choice 及自定义字段。
-# openai-embeddings：配对 embedding；非流式 float；extra_body 可添加 dimensions 及自定义字段。
-# rerank：配对 rerank；非流式；extra_body 可添加 top_n 及自定义字段。
+#   Hook 可增量添加 max_output_tokens/temperature/top_p/parallel_tool_calls/tool_choice 及自定义字段。
+# openai-embeddings：配对 embedding；非流式 float；Hook 可添加 dimensions 及自定义字段。
+# rerank：配对 rerank；非流式；Hook 可添加 top_n 及自定义字段。
 # openai-chat/openai-completions/openai-responses/openai-embeddings/rerank 五协议共用
 # extra_headers/api_keys/api_key_sampling/timeout_seconds/connection_scope/verify_ssl。
 #
@@ -889,17 +881,20 @@ pipeline:
 #   max_context_chars 必填正整数。字符/token/行数上限分别按其名称单位解释，不可互换。
 #
 # 7.2 Executor：下面列出每种实现的全部顶层 settings；开放字典的服务参数不枚举为工具字段。
-# 公共十项：base_url、model、extra_headers、api_keys、api_key_sampling、timeout_seconds、extra_body、
+# 公共九项：base_url、model、extra_headers、api_keys、api_key_sampling、timeout_seconds、
 #           connection_scope、verify_ssl、cache_isolation。必填/默认/约束见第 4 节。
-# openai-chat：公共十项 + endpoint、stream、max_tokens、system_prompt、system_prompt_file、qwen_mid_system、aisbench_tokenizer_path。
-# openai-completions：公共十项 + stream（默认 true）、max_tokens（可选）；固定 /v1/completions。
-# openai-responses：公共十项 + stream（默认 true）；固定 /v1/responses；不接受顶层 max_tokens/endpoint。
-#   输出预算来自快照或 extra_body.max_output_tokens；store=false 由协议管理，不可覆盖。
-# openai-embeddings：仅公共十项；固定 /v1/embeddings、非流式、encoding_format=float。
-# rerank：仅公共十项；固定 /v1/rerank、非流式、return_documents=false。
+# Hook 请求参数入口见第 3 节。
+# openai-chat：公共九项 + endpoint、stream、max_tokens、system_prompt、system_prompt_file、qwen_mid_system、aisbench_tokenizer_path。
+# openai-completions：公共九项 + stream（默认 true）、max_tokens（可选）；固定 /v1/completions。
+#   Hook 的 max_tokens 可设正整数或 null；null 或 ignore_eos=false 时不做固定长度校验。
+#   fixed 数据集保留原固定预算；token_prefix 预热要求一 token 预算。
+# openai-responses：公共九项 + stream（默认 true）；固定 /v1/responses；不接受顶层 max_tokens/endpoint。
+#   输出预算来自快照或 Hook 的 max_output_tokens（正整数或 null）；store=false 由协议管理。
+# openai-embeddings：仅公共九项；固定 /v1/embeddings、非流式、encoding_format=float。
+# rerank：仅公共九项；固定 /v1/rerank、非流式、return_documents=false。
 #   Embeddings/Rerank 不允许 first_turn_prefix；可用 none/salt。stream/encoding_format/return_documents
-#   不是这两种 Executor 的配置字段；dimensions/top_n 等由 extra_body 或数据快照提供。
-# Chat 的 max_completion_tokens 也不是 settings 字段；不能在 extra_body 覆盖其输出预算。
+#   不是这两种 Executor 的配置字段；dimensions/top_n 等由 Hook 或数据快照提供。
+# Chat 的 max_completion_tokens 是保留字段；在 Hook parameters 使用 max_tokens 指定输出预算。
 #
 # 7.3 Selector 与 Trace Scheduler：独立于四种普通负载，不套用普通 stop/cycle/sweep。
 # selector trace-timeline.settings：limit 可选正整数，默认不限制；按 trace 时间选择。

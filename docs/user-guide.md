@@ -369,7 +369,7 @@ HF_HUB_OFFLINE=1 uv run perf-benchmark run /tmp/my-benchmark.yaml
 <原始 content；parts 数组只拼接 text>
 ```
 
-配对不到 name 时省略 `name=`。缺少 id、name 或 arguments 字符串会 `ValueError`，不会静默补齐。转换后按原顺序把相邻同 role 消息用空行合并，让角色交替，不丢文本。Responses API 的 `function_call` / `function_call_output` 按同样规则变成 assistant / user 文本。`extra_body` 和 Trial 请求参数里的 `tools`、`tool_choice`、`parallel_tool_calls` 同样丢掉。
+配对不到 name 时省略 `name=`。缺少 id、name 或 arguments 字符串会 `ValueError`，不会静默补齐。转换后按原顺序把相邻同 role 消息用空行合并，让角色交替，不丢文本。Responses API 的 `function_call` / `function_call_output` 按同样规则变成 assistant / user 文本。Trial 请求参数里的 `tools`、`tool_choice`、`parallel_tool_calls` 同样丢掉。
 
 输入长度按转换后的消息重新计算，不含 tools schema，并记录相对 `send` 的差值。Run metadata 和 `execution_fingerprint` 写入 `tool_content=text` 以及转换过的 tool_call / tool_result 数量。控制台和 HTML 报告会标出这一模式。默认 `send` 不写入比较条件，和引入该选项之前、没有这个键的结果仍可放在同一组。`text` 不能与 `send` 放在同一比较组。准备缓存的身份包含 `tool_content`，升级后已有缓存会失效并在下一次准备时重建一次。以工具调用为核心的数据集（目前是 BFCL）在 `text` 下于准备阶段拒绝，错误为 `bfcl: 该数据集以工具调用为核心，请用 tool_content=send`。Responses 请求在 turn metadata 和 `execution_fingerprint` 中记录同一组 `tool_content=text` 计数。
 

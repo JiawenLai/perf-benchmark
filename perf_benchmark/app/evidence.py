@@ -89,11 +89,12 @@ def _tokenizer_version(config, base_dir: Path | None) -> dict:
     return {"value": name, "status": "observed"}
 
 
-def _generation(settings):
-    result = {key: value for key, value in settings.get("extra_body", {}).items()
-              if key in GENERATION_KEYS}
-    if "max_tokens" in settings:
-        result["max_tokens"] = settings["max_tokens"]
+def _generation(config, settings):
+    result = {"max_tokens": settings["max_tokens"]} if "max_tokens" in settings else {}
+    for binding in config.get("hooks", {}).get("events", {}).get("trial.before_start", ()):
+        if binding.get("hook") == "request-parameters":
+            parameters = binding.get("settings", {}).get("parameters", {})
+            result.update({key: value for key, value in parameters.items() if key in GENERATION_KEYS})
     return result
 
 
@@ -138,7 +139,7 @@ def conditions(config, declarations, base_dir: Path | None = None):
     add("protocol", executor.get("plugin"))
     add("model", settings.get("model"))
     add("seed", config.get("seed", 0))
-    add("generation", _generation(settings))
+    add("generation", _generation(config, settings))
     add("stream", settings.get("stream"))
     scheduler = pipeline.get("scheduler", {})
     add("scheduler.plugin", scheduler.get("plugin"))
@@ -229,7 +230,7 @@ def quality(settings, config, base) -> dict:
     executor = config["pipeline"]["executor"]["settings"]
     identity = config.get("application", {}).get("conditions", {})
     expected = {"model": executor.get("model"), "quantization": identity.get("quantization"),
-                "template": identity.get("template"), "generation": _generation(executor)}
+                "template": identity.get("template"), "generation": _generation(config, executor)}
     actual = {"model": evaluated.get("model"), "quantization": evaluated.get("model_args", {}).get("quantization"),
               "template": settings.get("template_id"), "generation": {k: v for k, v in evaluated.get("generation_config", {}).items() if k in GENERATION_KEYS}}
     checks = {k: "unverified" if actual[k] is None or expected[k] is None else "match" if actual[k] == expected[k] else "mismatch" for k in expected}

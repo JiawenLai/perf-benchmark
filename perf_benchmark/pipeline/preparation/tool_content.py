@@ -1,6 +1,5 @@
 """Rewrite dataset tool calls into plain text once, while a payload is prepared."""
 
-import copy
 from dataclasses import replace
 
 from perf_benchmark.pipeline.contracts.normalization import (RecordNormalizationError, TokenTexts,
@@ -23,20 +22,6 @@ def dataset_mode(config):
     if mode not in {"send", "text"}:
         raise ValueError("dataset.tool_content must be send or text")
     return mode
-
-
-def parse_dataset_config(config):
-    mode = dataset_mode(config)
-    if mode != "text":
-        return config, mode
-    config = copy.deepcopy(config)
-    pipeline = config.get("pipeline")
-    executor = pipeline.get("executor") if isinstance(pipeline, dict) else None
-    settings = executor.get("settings") if isinstance(executor, dict) else None
-    extra = settings.get("extra_body") if isinstance(settings, dict) else None
-    if isinstance(extra, dict):
-        settings["extra_body"] = strip_dataset_tool_fields(extra)
-    return config, mode
 
 
 def strip_dataset_tool_fields(value):

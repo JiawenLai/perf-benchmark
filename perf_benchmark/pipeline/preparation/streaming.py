@@ -25,7 +25,7 @@ from perf_benchmark.core.tokenization import ModelTokenizer
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.core.validation import positive_int, validate_extra_headers
 from perf_benchmark.pipeline.context import (
-    LoaderContext, NormalizationContext, RunContext, SelectorContext,)
+    LoaderContext, NormalizationContext, RunContext, SelectorContext, SnapshotCatalog,)
 from perf_benchmark.pipeline.contracts.loader import (DatasetSource, LoaderPlugin,
     SOURCE_ORDER_COLUMN,)
 from perf_benchmark.pipeline.contracts.normalization import (NORMALIZED_SCHEMA, NormalizationPlugin,
@@ -199,6 +199,15 @@ def _normalized_row(draft: TurnDraft, payloads: BlobStore,) -> dict[str, object]
         "requested_output_tokens": draft.requested_output_tokens, "created_at": draft.created_at,
         "causal": asdict(draft.causal) if draft.causal else None,
         "metadata_json": compact_json_text(metadata),}
+    if draft.context_mode == "snapshot" and isinstance(draft.request, dict):
+        row["snapshot_fields"] = list(draft.request) if all(
+            isinstance(key, str) for key in draft.request
+        ) else list(json.loads(compact_json_text(draft.request)))
+        messages = draft.request.get("messages")
+        row["snapshot_mid_system"] = isinstance(messages, list) and any(
+            index and isinstance(message, Mapping) and message.get("role") == "system"
+            for index, message in enumerate(messages)
+        )
     for name, value in (("request", draft.request), ("extra_headers", draft.extra_headers or None),
         ("recorded_response", draft.recorded_response),):
         ref = payloads.append(compact_json_text(value).encode()) if name == "request" or value is not None else None
@@ -332,6 +341,8 @@ class _TurnPlan:
     profile: RequestProfile | None
     recorded_profile: RequestProfile | None
     extra_headers_payload_ref: PayloadRef | None = None
+    snapshot_fields: tuple[str, ...] | None = None
+    snapshot_mid_system: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,6 +355,7 @@ class _SessionPlan:
 def _decode_session_plans(batches: tuple[pa.RecordBatch, ...]) -> tuple[_SessionPlan, ...]:
     # Only SelectorHost produces this immutable schema and validates its order.
     sessions: list[_SessionPlan] = []
+    field_sets: dict[tuple[str, ...], tuple[str, ...]] = {}
     rows = chain.from_iterable(batch.to_pylist() for batch in batches)
     for source_id, group in groupby(rows, key=lambda row: str(row["session_id"])):
         turns = []
@@ -356,6 +368,9 @@ def _decode_session_plans(batches: tuple[pa.RecordBatch, ...]) -> tuple[_Session
                 row[f"{name}_payload_ref"] = PayloadRef(offset, row[f"{name}_payload_bytes"]) if offset is not None else None
             for name in ("profile", "recorded_profile"):
                 row[name] = RequestProfile(**json.loads(row[f"{name}_json"])) if row[f"{name}_json"] else None
+            if row["snapshot_fields"] is not None:
+                names = tuple(row["snapshot_fields"])
+                row["snapshot_fields"] = field_sets.setdefault(names, names)
             metadata = {"source_session_id": source_id, "source_turn_id": str(row["turn_id"]), **metadata}
             if metadata.get("tool_content") == "text":
                 metadata = freeze_snapshot(metadata)
@@ -387,7 +402,8 @@ def _materialize_session(plan: _SessionPlan, trial: Trial, ordinal: int, *,
     cycle: int | None = None, tool_content: Mapping[str, object] | None = None,
     replay_id: str | None = None,) -> Session:
     turns = [Turn(id=f"{trial.id}:turn-{ordinal}-{turn.ordinal}",
-                **{f.name: getattr(turn, f.name) for f in fields(_TurnPlan) if f.name != "metadata"},
+                **{f.name: getattr(turn, f.name) for f in fields(_TurnPlan)
+                   if f.name not in {"metadata", "snapshot_fields", "snapshot_mid_system"}},
                 metadata=_turn_metadata(turn),) for turn in plan.turns]
     if replay_id is not None:
         from dataclasses import replace
@@ -478,6 +494,22 @@ class PreparedCorpus:
     async def from_selected(cls, payloads: BlobStore, selected: SelectedDataset) -> PreparedCorpus:
         """Decode validated selected batches; the caller owns the sealed payload store."""
         return cls(payloads, await in_worker(_decode_session_plans, selected.batches))
+
+    def snapshot_catalog(self) -> SnapshotCatalog:
+        groups: dict[tuple[str, bool, bool], set[str] | None] = {}
+        for plan in self.plans:
+            for turn in plan.turns:
+                if turn.context_mode != "snapshot":
+                    continue
+                fixed = turn.metadata.get("dataset_output_policy") == "fixed"
+                key = (turn.input_kind, fixed, bool(turn.snapshot_mid_system))
+                if turn.snapshot_fields is None:
+                    groups[key] = None
+                elif (names := groups.setdefault(key, set())) is not None:
+                    names.update(turn.snapshot_fields)
+        return SnapshotCatalog(self.payloads, MappingProxyType({
+            key: frozenset(names) if names is not None else None for key, names in groups.items()
+        }))
 
     @property
     def requires_start_notifications(self):

@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import yaml
 
+from tests.request_hooks import request_parameters
+
 from perf_benchmark.app.evidence import quality
 from perf_benchmark.core.models import Run, Session, Trial
 from perf_benchmark.pipeline.contracts.results import (
@@ -29,13 +31,13 @@ def private_sealing_root(tmp_path, monkeypatch):
 
 
 def _config():
-    return {
+    return request_parameters({
         "pipeline": {
             "normalization": {"plugin": "gsm8k", "settings": {}},
-            "executor": {"plugin": "openai-chat", "settings": {"model": "model", "extra_body": {"temperature": 0}}},
+            "executor": {"plugin": "openai-chat", "settings": {"model": "model"}},
         },
         "application": {"conditions": {"quantization": "none", "template": "template-v1"}},
-    }
+    }, temperature=0)
 
 
 def _association(tmp_path):

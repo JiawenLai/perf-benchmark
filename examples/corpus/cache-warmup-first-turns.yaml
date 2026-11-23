@@ -13,6 +13,12 @@ application:
     cache_warmup:
       source: first_turns
       sessions: 1
+hooks:
+  events:
+    trial.before_start:
+      - hook: request-parameters
+        settings:
+          parameters: {temperature: 0}
 pipeline:
   loader:
     plugin: hf-datasets
@@ -32,7 +38,6 @@ pipeline:
       stream: true
       cache_isolation: salt
       max_tokens: 32
-      extra_body: {temperature: 0}
   scheduler:
     plugin: session-closed-loop
     settings:

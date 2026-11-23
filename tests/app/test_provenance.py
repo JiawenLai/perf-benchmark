@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.request_hooks import request_parameters
+
 from perf_benchmark.app.evidence import conditions
 from perf_benchmark.plugins.exporter.html import HtmlExporter, parse_settings
 
@@ -141,7 +143,7 @@ async def test_planted_secrets_are_absent_from_evidence_and_html(tmp_path, stage
     settings = value["pipeline"]["executor"]["settings"]
     settings["base_url"] = f"http://user:{FAKE_KEY}@127.0.0.1:9/v1"
     settings["extra_headers"] = {"Authorization": f"Bearer {FAKE_KEY}"}
-    settings["extra_body"] = {"temperature": 0, "api_key": FAKE_KEY, "pem": PEM}
+    request_parameters(value, temperature=0, api_key=FAKE_KEY, pem=PEM)
     value["pipeline"]["loader"]["settings"]["token"] = FAKE_KEY
     value["pipeline"]["loader"]["settings"]["data_files"] = [
         f"https://user:{FAKE_KEY}@example.test/data?token={FAKE_KEY}",
