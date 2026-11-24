@@ -33,7 +33,9 @@ export default function WorkbenchShell({
   focused: boolean;
 }) {
   const { pathname } = useLocation();
-  const { name, back } = pageNavigation(pathname);
+  const pagePath = pathname.replace(/\/$/, "");
+  const { name, back } = pageNavigation(pagePath);
+  const settingsPage = pagePath === "/settings";
   useEffect(() => {
     document.title = `${name} · perf-benchmark`;
   }, [name]);
@@ -68,12 +70,22 @@ export default function WorkbenchShell({
           </span>
         </div>
       </header>
-      <div className="function-heading">
+      <div
+        className={
+          settingsPage
+            ? "function-heading settings-heading"
+            : "function-heading"
+        }
+      >
         <Link className="page-back" to={back} aria-label="返回首页">
           <ArrowLeftIcon size={16} aria-hidden="true" />
           <span>返回</span>
         </Link>
-        <p className="function-name">{name}</p>
+        {settingsPage ? (
+          <h1 className="function-name">{name}</h1>
+        ) : (
+          <p className="function-name">{name}</p>
+        )}
       </div>
       <main
         key={pathname}

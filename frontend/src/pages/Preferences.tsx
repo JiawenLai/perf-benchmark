@@ -263,10 +263,6 @@ export default function Preferences({ settings }: { settings?: Settings }) {
   };
   return (
     <div className="settings-page setup-page">
-      <header className="setup-page-head">
-        <h1>设置</h1>
-        <p>配置运行监控与测试结果的展示，管理测试场景。</p>
-      </header>
       <div className="preferences-shell">
         <div
           aria-orientation="vertical"

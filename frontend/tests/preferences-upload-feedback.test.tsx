@@ -167,11 +167,13 @@ it("replaces the failed upload notification with the retry progress and final su
     id,
     description: expect.stringContaining("临时上传失败"),
   });
-  fetch.mockImplementation(async (url: URL) =>
-    url.pathname.endsWith("/upload")
-      ? response({ config: "uploaded.yaml" })
-      : response({ configs: ["uploaded.yaml"] }),
-  );
+  fetch.mockImplementation(async (url: URL) => {
+    if (url.pathname.endsWith("/upload"))
+      return response({ config: "uploaded.yaml" });
+    if (url.pathname.endsWith("/scenario-source"))
+      return response({ content: "name: sample", revision: "r1" });
+    return response({ configs: ["uploaded.yaml"] });
+  });
   fireEvent.click(screen.getByRole("button", { name: "校验并上传" }));
   expect(notify.loading).toHaveBeenLastCalledWith("正在校验并上传场景…", {
     id,

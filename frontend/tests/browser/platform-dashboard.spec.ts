@@ -129,6 +129,10 @@ for (const width of [1440, 900, 390]) {
       await expect(page.locator(".function-name")).toHaveText(title);
       await expect(page.locator(".workbench-masthead nav")).toHaveCount(0);
       await expect(page.locator("h1")).toHaveCount(1);
+      if (path === "settings") {
+        await expect(page.locator(".function-heading h1")).toHaveText(title);
+        await expect(page.locator(".setup-page-head")).toHaveCount(0);
+      }
       await page.getByRole("link", { name: "返回首页", exact: true }).click();
       await expect(page).toHaveURL(/#\/dashboard$/);
     }

@@ -22,7 +22,9 @@
   padding-block: 8px;
 }
 
-.workbench-page.menu-workspace .function-heading .page-back {
+.workbench-page.menu-workspace
+  .function-heading:not(.settings-heading)
+  .page-back {
   padding-inline: 0;
   border: 0;
   background: transparent;
@@ -34,14 +36,26 @@
   white-space: nowrap;
 }
 
-.workbench-page.menu-workspace .function-heading .page-back:hover {
+.workbench-page.menu-workspace
+  .function-heading:not(.settings-heading)
+  .page-back:hover {
   color: var(--wb-accent);
 }
 
-.workbench-page.menu-workspace .function-name {
+.workbench-page.menu-workspace p.function-name {
   padding-left: 16px;
   border-left: 1px solid var(--wb-line);
   font: 400 13px/20px var(--wb-font-body);
+}
+
+.workbench-page.menu-workspace .settings-heading {
+  padding-block: 16px;
+}
+
+.workbench-page.menu-workspace .settings-heading h1 {
+  color: var(--cobalt-ink);
+  font: 600 30px/1.2 var(--cobalt-font-display);
+  letter-spacing: -0.028em;
 }
 
 .workbench-page.menu-workspace
