@@ -10,10 +10,16 @@ COPY frontend ./
 COPY README.md /build/README.md
 COPY docs/*.md /build/docs/
 COPY docs/research/*.md /build/docs/research/
+COPY docs/datasets/*.md /build/docs/datasets/
+COPY docs/site /build/docs/site
 COPY examples/*.yaml /build/examples/
 COPY examples/README.md /build/examples/README.md
 COPY examples/scenarios/README.md /build/examples/scenarios/README.md
 COPY examples/corpus/*.yaml /build/examples/corpus/
+COPY examples/workbench/*.yaml /build/examples/workbench/
+COPY examples/observation/observe.yaml examples/observation/ollama.yaml /build/examples/observation/
+COPY perf_benchmark/plugins/saver/sqlite/schema.py /build/perf_benchmark/plugins/saver/sqlite/schema.py
+COPY perf_benchmark/app/scenario_templates/*.yaml /build/perf_benchmark/app/scenario_templates/
 RUN npm run build
 FROM ${RUST_IMAGE} AS rust
 FROM ${UV_IMAGE} AS uv

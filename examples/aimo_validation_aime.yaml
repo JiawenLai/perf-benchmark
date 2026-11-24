@@ -26,6 +26,7 @@ pipeline:
   normalization:
     plugin: aimo_validation_aime
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       split: train
   selector:
     plugin: all

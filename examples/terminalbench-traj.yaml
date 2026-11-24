@@ -22,6 +22,7 @@ pipeline:
   normalization:
     plugin: terminalbench_traj
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       max_isl: 20000
   selector:
     plugin: all

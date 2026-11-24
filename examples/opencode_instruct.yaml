@@ -28,6 +28,7 @@ pipeline:
   normalization:
     plugin: opencode_instruct
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: train
       split: train
       max_rows: 8

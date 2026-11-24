@@ -1,0 +1,38 @@
+# Prepare source: azure-2024 with dataset prepare-trace before running.
+name: azure-2024-prepared
+seed: 7
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: parquet
+      data_files: [/absolute/path/to/prepared/data.parquet]
+      split: train
+      batch_rows: 128
+  normalization:
+    plugin: azure-2024
+    settings: {}
+  selector:
+    plugin: trace-timeline
+    settings: {}
+  executor:
+    plugin: openai-completions
+    settings:
+      base_url: http://127.0.0.1:8000
+      model: target-model
+      stream: true
+      connection_scope: trial
+  scheduler:
+    plugin: trace-timeline
+    settings:
+      max_concurrency: 16
+      max_pending_requests: 128
+      time_scale: 1.0
+  metrics:
+    plugin: standard
+    settings: {}
+  saver:
+    plugin: sqlite
+    settings:
+      path: results/trace-azure-2024.db
+  exporter: {}

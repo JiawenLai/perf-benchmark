@@ -1,46 +1,5797 @@
 {
-  "agenttrove": {"source":"仓库兼容样例 examples/data/agenttrove.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":25,"p95":31,"max":31,"bins":[[4,1],[5,2]]},"output":{"n":3,"p50":8,"p95":9,"max":9,"bins":[[3,1],[4,2]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":4,"max":4,"bins":[[0,2],[3,1]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "agentx": {"source":"Hugging Face semianalysisai/cc-traces-weka-062126-256k · 8fecd2fc56694469f758f0afbbb6335ad3043740 · 代表性回放样本","inputCounting":"轨迹记录的输入长度","requests":150,"sessions":4,"outputSources":{"trace":150},"metrics":{"input":{"n":150,"p50":138882,"p95":242546,"max":252412,"bins":[[9,1],[15,12],[16,23],[17,24],[18,90]]},"output":{"n":150,"p50":324,"p95":2035,"max":10909,"bins":[[0,1],[2,1],[3,1],[5,2],[6,2],[7,30],[8,28],[9,33],[10,35],[11,10],[12,3],[13,3],[14,1]]},"turns":{"n":4,"p50":31,"p95":75,"max":75,"bins":[[1,1],[5,1],[6,1],[7,1]]}},"inputByTurn":[{"turn":1,"input":{"n":4,"p50":20359,"p95":138882,"max":138882},"growth":null},{"turn":2,"input":{"n":3,"p50":61585,"p95":70406,"max":70406},"growth":{"n":3,"p50":1483,"p95":69948,"max":69948}},{"turn":3,"input":{"n":3,"p50":62107,"p95":75600,"max":75600},"growth":{"n":3,"p50":522,"p95":5194,"max":5194}},{"turn":4,"input":{"n":3,"p50":63398,"p95":81307,"max":81307},"growth":{"n":3,"p50":1291,"p95":5707,"max":5707}},{"turn":5,"input":{"n":3,"p50":95460,"p95":97645,"max":97645},"growth":{"n":3,"p50":14153,"p95":34247,"max":34247}},{"turn":6,"input":{"n":3,"p50":97645,"p95":139054,"max":139054},"growth":{"n":3,"p50":1162,"p95":43594,"max":43594}},{"turn":7,"input":{"n":3,"p50":98935,"p95":150455,"max":150455},"growth":{"n":3,"p50":1290,"p95":11401,"max":11401}},{"turn":8,"input":{"n":3,"p50":101825,"p95":153730,"max":153730},"growth":{"n":3,"p50":2890,"p95":3275,"max":3275}},{"turn":9,"input":{"n":3,"p50":104523,"p95":157196,"max":157196},"growth":{"n":3,"p50":3465,"p95":3466,"max":3466}},{"turn":10,"input":{"n":3,"p50":115731,"p95":161110,"max":161110},"growth":{"n":3,"p50":3914,"p95":11208,"max":11208}},{"turn":11,"input":{"n":3,"p50":116254,"p95":162720,"max":162720},"growth":{"n":3,"p50":1226,"p95":1610,"max":1610}},{"turn":12,"input":{"n":3,"p50":116584,"p95":164077,"max":164077},"growth":{"n":3,"p50":330,"p95":1357,"max":1357}},{"turn":13,"input":{"n":3,"p50":117555,"p95":165367,"max":165367},"growth":{"n":3,"p50":1290,"p95":10186,"max":10186}},{"turn":14,"input":{"n":3,"p50":118525,"p95":167617,"max":167617},"growth":{"n":3,"p50":1674,"p95":2250,"max":2250}},{"turn":15,"input":{"n":3,"p50":119560,"p95":168139,"max":168139},"growth":{"n":3,"p50":522,"p95":1035,"max":1035}},{"turn":16,"input":{"n":3,"p50":120850,"p95":171349,"max":171349},"growth":{"n":3,"p50":1290,"p95":3210,"max":3210}},{"turn":17,"input":{"n":3,"p50":121244,"p95":173727,"max":173727},"growth":{"n":3,"p50":1930,"p95":2378,"max":2378}},{"turn":18,"input":{"n":3,"p50":121510,"p95":175337,"max":175337},"growth":{"n":3,"p50":1291,"p95":1610,"max":1610}},{"turn":19,"input":{"n":3,"p50":121840,"p95":175603,"max":175603},"growth":{"n":3,"p50":330,"p95":2442,"max":2442}},{"turn":20,"input":{"n":3,"p50":122235,"p95":178172,"max":178172},"growth":{"n":3,"p50":1674,"p95":2569,"max":2569}},{"turn":21,"input":{"n":3,"p50":128643,"p95":179782,"max":179782},"growth":{"n":3,"p50":1610,"p95":6408,"max":6408}},{"turn":22,"input":{"n":3,"p50":129165,"p95":180816,"max":180816},"growth":{"n":3,"p50":650,"p95":1034,"max":1034}},{"turn":23,"input":{"n":3,"p50":129303,"p95":181402,"max":181402},"growth":{"n":3,"p50":586,"p95":1610,"max":1610}},{"turn":24,"input":{"n":3,"p50":130467,"p95":182116,"max":182116},"growth":{"n":3,"p50":1164,"p95":1738,"max":1738}},{"turn":25,"input":{"n":3,"p50":132205,"p95":182767,"max":182767},"growth":{"n":3,"p50":1291,"p95":1738,"max":1738}},{"turn":26,"input":{"n":3,"p50":134008,"p95":183291,"max":183291},"growth":{"n":3,"p50":524,"p95":1803,"max":1803}},{"turn":27,"input":{"n":3,"p50":134465,"p95":183942,"max":183942},"growth":{"n":3,"p50":457,"p95":651,"max":651}},{"turn":28,"input":{"n":3,"p50":134987,"p95":185232,"max":185232},"growth":{"n":3,"p50":522,"p95":1290,"max":1290}},{"turn":29,"input":{"n":3,"p50":135317,"p95":186521,"max":186521},"growth":{"n":3,"p50":1289,"p95":1994,"max":1994}},{"turn":30,"input":{"n":3,"p50":135775,"p95":186851,"max":186851},"growth":{"n":3,"p50":458,"p95":2314,"max":2314}},{"turn":31,"input":{"n":3,"p50":136297,"p95":188461,"max":188461},"growth":{"n":3,"p50":1035,"p95":1610,"max":1610}},{"turn":32,"input":{"n":2,"p50":137268,"p95":190455,"max":190455},"growth":{"n":2,"p50":971,"p95":1994,"max":1994}},{"turn":33,"input":{"n":2,"p50":137338,"p95":192129,"max":192129},"growth":{"n":2,"p50":70,"p95":1674,"max":1674}},{"turn":34,"input":{"n":2,"p50":137925,"p95":192651,"max":192651},"growth":{"n":2,"p50":522,"p95":587,"max":587}},{"turn":35,"input":{"n":2,"p50":138063,"p95":193109,"max":193109},"growth":{"n":2,"p50":138,"p95":458,"max":458}},{"turn":36,"input":{"n":2,"p50":138329,"p95":193696,"max":193696},"growth":{"n":2,"p50":266,"p95":587,"max":587}},{"turn":37,"input":{"n":2,"p50":138595,"p95":194090,"max":194090},"growth":{"n":2,"p50":266,"p95":394,"max":394}},{"turn":38,"input":{"n":2,"p50":138733,"p95":194676,"max":194676},"growth":{"n":2,"p50":138,"p95":586,"max":586}},{"turn":39,"input":{"n":2,"p50":139383,"p95":196221,"max":196221},"growth":{"n":2,"p50":650,"p95":1545,"max":1545}},{"turn":40,"input":{"n":2,"p50":149568,"p95":196551,"max":196551},"growth":{"n":2,"p50":330,"p95":10185,"max":10185}},{"turn":41,"input":{"n":2,"p50":139383,"p95":196690,"max":196690},"growth":{"n":2,"p50":-10185,"p95":139,"max":139}},{"turn":42,"input":{"n":2,"p50":139649,"p95":198620,"max":198620},"growth":{"n":2,"p50":266,"p95":1930,"max":1930}},{"turn":43,"input":{"n":2,"p50":149835,"p95":204069,"max":204069},"growth":{"n":2,"p50":5449,"p95":10186,"max":10186}},{"turn":44,"input":{"n":1,"p50":205553,"p95":205553,"max":205553},"growth":{"n":1,"p50":1484,"p95":1484,"max":1484}},{"turn":45,"input":{"n":1,"p50":206907,"p95":206907,"max":206907},"growth":{"n":1,"p50":1354,"p95":1354,"max":1354}},{"turn":46,"input":{"n":1,"p50":209156,"p95":209156,"max":209156},"growth":{"n":1,"p50":2249,"p95":2249,"max":2249}},{"turn":47,"input":{"n":1,"p50":209486,"p95":209486,"max":209486},"growth":{"n":1,"p50":330,"p95":330,"max":330}},{"turn":48,"input":{"n":1,"p50":210712,"p95":210712,"max":210712},"growth":{"n":1,"p50":1226,"p95":1226,"max":1226}},{"turn":49,"input":{"n":1,"p50":210781,"p95":210781,"max":210781},"growth":{"n":1,"p50":69,"p95":69,"max":69}},{"turn":50,"input":{"n":1,"p50":212071,"p95":212071,"max":212071},"growth":{"n":1,"p50":1290,"p95":1290,"max":1290}},{"turn":51,"input":{"n":1,"p50":211202,"p95":211202,"max":211202},"growth":{"n":1,"p50":-869,"p95":-869,"max":-869}},{"turn":52,"input":{"n":1,"p50":213260,"p95":213260,"max":213260},"growth":{"n":1,"p50":2058,"p95":2058,"max":2058}},{"turn":53,"input":{"n":1,"p50":215064,"p95":215064,"max":215064},"growth":{"n":1,"p50":1804,"p95":1804,"max":1804}},{"turn":54,"input":{"n":1,"p50":215842,"p95":215842,"max":215842},"growth":{"n":1,"p50":778,"p95":778,"max":778}},{"turn":55,"input":{"n":1,"p50":217645,"p95":217645,"max":217645},"growth":{"n":1,"p50":1803,"p95":1803,"max":1803}},{"turn":56,"input":{"n":1,"p50":219321,"p95":219321,"max":219321},"growth":{"n":1,"p50":1676,"p95":1676,"max":1676}},{"turn":57,"input":{"n":1,"p50":220355,"p95":220355,"max":220355},"growth":{"n":1,"p50":1034,"p95":1034,"max":1034}},{"turn":58,"input":{"n":1,"p50":221837,"p95":221837,"max":221837},"growth":{"n":1,"p50":1482,"p95":1482,"max":1482}},{"turn":59,"input":{"n":1,"p50":223832,"p95":223832,"max":223832},"growth":{"n":1,"p50":1995,"p95":1995,"max":1995}},{"turn":60,"input":{"n":1,"p50":225442,"p95":225442,"max":225442},"growth":{"n":1,"p50":1610,"p95":1610,"max":1610}},{"turn":61,"input":{"n":1,"p50":228972,"p95":228972,"max":228972},"growth":{"n":1,"p50":3530,"p95":3530,"max":3530}},{"turn":62,"input":{"n":1,"p50":230838,"p95":230838,"max":230838},"growth":{"n":1,"p50":1866,"p95":1866,"max":1866}},{"turn":63,"input":{"n":1,"p50":232832,"p95":232832,"max":232832},"growth":{"n":1,"p50":1994,"p95":1994,"max":1994}},{"turn":64,"input":{"n":1,"p50":234186,"p95":234186,"max":234186},"growth":{"n":1,"p50":1354,"p95":1354,"max":1354}},{"turn":65,"input":{"n":1,"p50":235796,"p95":235796,"max":235796},"growth":{"n":1,"p50":1610,"p95":1610,"max":1610}},{"turn":66,"input":{"n":1,"p50":236382,"p95":236382,"max":236382},"growth":{"n":1,"p50":586,"p95":586,"max":586}},{"turn":67,"input":{"n":1,"p50":236968,"p95":236968,"max":236968},"growth":{"n":1,"p50":586,"p95":586,"max":586}},{"turn":68,"input":{"n":1,"p50":242546,"p95":242546,"max":242546},"growth":{"n":1,"p50":5578,"p95":5578,"max":5578}},{"turn":69,"input":{"n":1,"p50":244028,"p95":244028,"max":244028},"growth":{"n":1,"p50":1482,"p95":1482,"max":1482}},{"turn":70,"input":{"n":1,"p50":245638,"p95":245638,"max":245638},"growth":{"n":1,"p50":1610,"p95":1610,"max":1610}},{"turn":71,"input":{"n":1,"p50":247377,"p95":247377,"max":247377},"growth":{"n":1,"p50":1739,"p95":1739,"max":1739}},{"turn":72,"input":{"n":1,"p50":248028,"p95":248028,"max":248028},"growth":{"n":1,"p50":651,"p95":651,"max":651}},{"turn":73,"input":{"n":1,"p50":250471,"p95":250471,"max":250471},"growth":{"n":1,"p50":2443,"p95":2443,"max":2443}},{"turn":74,"input":{"n":1,"p50":251441,"p95":251441,"max":251441},"growth":{"n":1,"p50":970,"p95":970,"max":970}},{"turn":75,"input":{"n":1,"p50":252412,"p95":252412,"max":252412},"growth":{"n":1,"p50":971,"p95":971,"max":971}}]},
-  "aimo_validation_aime": {"source":"仓库兼容样例 examples/data/aimo_validation_aime.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":19,"p95":26,"max":26,"bins":[[5,3]]},"output":{"n":3,"p50":14,"p95":16,"max":16,"bins":[[4,2],[5,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "arena_hard": {"source":"仓库兼容样例 examples/data/arena-hard.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{},"metrics":{"input":{"n":1,"p50":25,"p95":25,"max":25,"bins":[[5,1]]},"output":null,"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "aya": {"source":"仓库兼容样例 examples/data/aya.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":17,"p95":19,"max":19,"bins":[[4,1],[5,2]]},"output":{"n":3,"p50":7,"p95":12,"max":12,"bins":[[3,2],[4,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "belebele": {"source":"仓库兼容样例 examples/data/belebele.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":61,"p95":66,"max":66,"bins":[[6,2],[7,1]]},"output":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "bfcl": {"source":"仓库兼容样例 examples/data/bfcl-simple.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{},"metrics":{"input":{"n":1,"p50":312,"p95":312,"max":312,"bins":[[9,1]]},"output":null,"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "bigcodebench": {"source":"仓库兼容样例 examples/data/bigcodebench.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{},"metrics":{"input":{"n":1,"p50":17,"p95":17,"max":17,"bins":[[5,1]]},"output":null,"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "chinese_r1": {"source":"仓库兼容样例 examples/data/chinese_r1.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":15,"p95":16,"max":16,"bins":[[4,2],[5,1]]},"output":{"n":3,"p50":15,"p95":17,"max":17,"bins":[[3,1],[4,1],[5,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "codefeedback": {"source":"仓库兼容样例 examples/data/codefeedback.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":15,"p95":16,"max":16,"bins":[[4,2],[5,1]]},"output":{"n":3,"p50":7,"p95":14,"max":14,"bins":[[3,2],[4,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "codeforces": {"source":"仓库兼容样例 examples/data/codeforces.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":2},"metrics":{"input":{"n":3,"p50":48,"p95":67,"max":67,"bins":[[5,1],[6,1],[7,1]]},"output":{"n":2,"p50":4,"p95":8,"max":8,"bins":[[3,1],[4,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "cruxeval": {"source":"仓库兼容样例 examples/data/cruxeval.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":98,"p95":104,"max":104,"bins":[[7,3]]},"output":{"n":3,"p50":3,"p95":7,"max":7,"bins":[[2,2],[3,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "ds1000": {"source":"仓库兼容样例 examples/data/ds1000.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":27,"p95":27,"max":27,"bins":[[5,3]]},"output":{"n":3,"p50":20,"p95":20,"max":20,"bins":[[5,3]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "frames": {"source":"仓库兼容样例 examples/data/frames.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":16,"p95":19,"max":19,"bins":[[5,3]]},"output":{"n":3,"p50":2,"p95":8,"max":8,"bins":[[1,1],[2,1],[4,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "global_mmlu": {"source":"仓库兼容样例 examples/data/global-mmlu.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":46,"p95":46,"max":46,"bins":[[6,3]]},"output":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "gsm8k": {"source":"Hugging Face openai/gsm8k · main / test 全量 · 740312add88f781978c0658806c59bc2815b9866","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1319,"sessions":1319,"outputSources":{"tokenized_reference":1319},"metrics":{"input":{"n":1319,"p50":83,"p95":131,"max":214,"bins":[[6,152],[7,1090],[8,77]]},"output":{"n":1319,"p50":117,"p95":224,"max":413,"bins":[[5,2],[6,123],[7,630],[8,534],[9,30]]},"turns":{"n":1319,"p50":1,"p95":1,"max":1,"bins":[[1,1319]]},"context":{"n":1319,"p50":1,"p95":1,"max":1,"bins":[[1,1319]]},"system":{"n":1319,"p50":0,"p95":0,"max":0,"bins":[[0,1319]]},"tools":{"n":1319,"p50":0,"p95":0,"max":0,"bins":[[0,1319]]},"calls":{"n":1319,"p50":0,"p95":0,"max":0,"bins":[[0,1319]]}}},
-  "helpsteer3": {"source":"仓库兼容样例 examples/data/helpsteer3.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":15,"p95":46,"max":46,"bins":[[4,2],[6,1]]},"output":{"n":3,"p50":5,"p95":7,"max":7,"bins":[[3,3]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":2,"max":2,"bins":[[1,2],[2,1]]},"system":{"n":3,"p50":0,"p95":4,"max":4,"bins":[[0,2],[3,1]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "hermes_fc": {"source":"仓库兼容样例 examples/data/hermes-fc.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":1},"metrics":{"input":{"n":3,"p50":342,"p95":359,"max":359,"bins":[[9,3]]},"output":{"n":1,"p50":11,"p95":11,"max":11,"bins":[[4,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":22,"p95":22,"max":22,"bins":[[4,1],[5,2]]},"tools":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "hotpot_qa": {"source":"仓库兼容样例 examples/data/hotpot-qa.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{"dataset_count":1},"metrics":{"input":{"n":1,"p50":45,"p95":45,"max":45,"bins":[[6,1]]},"output":{"n":1,"p50":4,"p95":4,"max":4,"bins":[[3,1]]},"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "ifeval": {"source":"仓库兼容样例 examples/data/ifeval.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{},"metrics":{"input":{"n":1,"p50":16,"p95":16,"max":16,"bins":[[5,1]]},"output":null,"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "instructcoder": {"source":"仓库兼容样例 examples/data/instructcoder.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{"dataset_count":1},"metrics":{"input":{"n":1,"p50":29,"p95":29,"max":29,"bins":[[5,1]]},"output":{"n":1,"p50":12,"p95":12,"max":12,"bins":[[4,1]]},"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "livecodebench": {"source":"仓库兼容样例 examples/data/livecodebench.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{},"metrics":{"input":{"n":1,"p50":36,"p95":36,"max":36,"bins":[[6,1]]},"output":null,"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "longbench_v2": {"source":"仓库兼容样例 examples/data/longbench-v2.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{"dataset_count":1},"metrics":{"input":{"n":1,"p50":50,"p95":50,"max":50,"bins":[[6,1]]},"output":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "longwriter": {"source":"仓库兼容样例 examples/data/longwriter.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":2,"sessions":2,"outputSources":{"tokenized_reference":2},"metrics":{"input":{"n":2,"p50":17,"p95":23,"max":23,"bins":[[5,2]]},"output":{"n":2,"p50":3,"p95":27,"max":27,"bins":[[2,1],[5,1]]},"turns":{"n":2,"p50":1,"p95":1,"max":1,"bins":[[1,2]]},"context":{"n":2,"p50":1,"p95":1,"max":1,"bins":[[1,2]]},"system":{"n":2,"p50":0,"p95":4,"max":4,"bins":[[0,1],[3,1]]},"tools":{"n":2,"p50":0,"p95":0,"max":0,"bins":[[0,2]]},"calls":{"n":2,"p50":0,"p95":0,"max":0,"bins":[[0,2]]}}},
-  "math_500": {"source":"仓库兼容样例 examples/data/math-500.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{"dataset_count":1},"metrics":{"input":{"n":1,"p50":37,"p95":37,"max":37,"bins":[[6,1]]},"output":{"n":1,"p50":8,"p95":8,"max":8,"bins":[[4,1]]},"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "mbpp": {"source":"仓库兼容样例 examples/data/mbpp.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{"dataset_count":1},"metrics":{"input":{"n":1,"p50":18,"p95":18,"max":18,"bins":[[5,1]]},"output":{"n":1,"p50":12,"p95":12,"max":12,"bins":[[4,1]]},"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "mmlu_pro": {"source":"仓库兼容样例 examples/data/mmlu-pro.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{"dataset_count":1},"metrics":{"input":{"n":1,"p50":45,"p95":45,"max":45,"bins":[[6,1]]},"output":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}},
-  "mooncake_hf": {"source":"仓库兼容样例 examples/data/mooncake-hf-trajectory.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":2,"outputSources":{},"metrics":{"input":{"n":3,"p50":255,"p95":301,"max":301,"bins":[[4,1],[8,1],[9,1]]},"output":null,"turns":{"n":2,"p50":1,"p95":2,"max":2,"bins":[[1,1],[2,1]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":5,"p95":5,"max":5,"bins":[[0,1],[3,2]]},"tools":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[0,1],[1,2]]},"calls":{"n":3,"p50":0,"p95":1,"max":1,"bins":[[0,2],[1,1]]}},"inputByTurn":[{"turn":1,"input":{"n":2,"p50":13,"p95":255,"max":255},"growth":null},{"turn":2,"input":{"n":1,"p50":301,"p95":301,"max":301},"growth":{"n":1,"p50":46,"p95":46,"max":46}}]},
-  "multihop_rag": {"source":"仓库兼容样例 examples/data/multihop-rag.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":192,"p95":192,"max":192,"bins":[[7,1],[8,2]]},"output":{"n":3,"p50":4,"p95":5,"max":5,"bins":[[2,1],[3,2]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "nemotron_agentic": {"source":"仓库兼容样例 examples/data/nemotron-agentic.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":3077,"p95":4755,"max":4755,"bins":[[12,2],[13,1]]},"output":{"n":3,"p50":108,"p95":311,"max":311,"bins":[[5,1],[7,1],[9,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":6,"max":6,"bins":[[1,2],[3,1]]},"system":{"n":3,"p50":1180,"p95":1180,"max":1180,"bins":[[11,3]]},"tools":{"n":3,"p50":14,"p95":14,"max":14,"bins":[[4,3]]},"calls":{"n":3,"p50":1,"p95":2,"max":2,"bins":[[1,2],[2,1]]}}},
-  "numinamath_cot": {"source":"仓库兼容样例 examples/data/numinamath-cot.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":32,"p95":38,"max":38,"bins":[[5,1],[6,2]]},"output":{"n":3,"p50":14,"p95":15,"max":15,"bins":[[4,3]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "opencode_instruct": {"source":"仓库兼容样例 examples/data/opencode_instruct.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":15,"p95":16,"max":16,"bins":[[4,2],[5,1]]},"output":{"n":3,"p50":6,"p95":8,"max":8,"bins":[[3,2],[4,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "opencodereasoning": {"source":"仓库兼容样例 examples/data/opencodereasoning.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":15,"p95":16,"max":16,"bins":[[4,2],[5,1]]},"output":{"n":3,"p50":6,"p95":7,"max":7,"bins":[[3,3]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "openr1_math": {"source":"仓库兼容样例 examples/data/openr1_math.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":2},"metrics":{"input":{"n":3,"p50":15,"p95":17,"max":17,"bins":[[4,2],[5,1]]},"output":{"n":2,"p50":5,"p95":8,"max":8,"bins":[[3,1],[4,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "openthoughts": {"source":"仓库兼容样例 examples/data/openthoughts.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":24,"p95":24,"max":24,"bins":[[4,1],[5,2]]},"output":{"n":3,"p50":8,"p95":9,"max":9,"bins":[[3,1],[4,2]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":3,"p95":4,"max":4,"bins":[[0,1],[2,1],[3,1]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "pubmedqa": {"source":"仓库兼容样例 examples/data/pubmedqa.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":25,"p95":29,"max":29,"bins":[[5,3]]},"output":{"n":3,"p50":8,"p95":9,"max":9,"bins":[[3,1],[4,2]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "qasper": {"source":"仓库兼容样例 examples/data/qasper.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":41,"p95":41,"max":41,"bins":[[6,3]]},"output":{"n":3,"p50":7,"p95":8,"max":8,"bins":[[1,1],[3,1],[4,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "sharegpt": {"source":"Hugging Face Aeala/ShareGPT_Vicuna_unfiltered · ShareGPT_V4.3_unfiltered_cleaned_split.json · 8b0048ad6ae8c22f46a78c15559dec98feef5539 · 前 128 个 ID 唯一且含至少两轮完整问答的会话","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":521,"sessions":128,"outputSources":{"tokenized_reference":521},"metrics":{"input":{"n":521,"p50":618,"p95":1754,"max":2153,"bins":[[4,5],[5,47],[6,26],[7,18],[8,42],[9,84],[10,150],[11,147],[12,2]]},"output":{"n":521,"p50":262,"p95":683,"max":870,"bins":[[1,4],[2,3],[3,3],[4,6],[5,9],[6,30],[7,57],[8,140],[9,210],[10,59]]},"turns":{"n":128,"p50":4,"p95":8,"max":12,"bins":[[2,58],[3,61],[4,9]]},"context":{"n":521,"p50":3,"p95":7,"max":12,"bins":[[1,128],[2,215],[3,160],[4,18]]},"system":{"n":521,"p50":0,"p95":0,"max":0,"bins":[[0,521]]},"tools":{"n":521,"p50":0,"p95":0,"max":0,"bins":[[0,521]]},"calls":{"n":521,"p50":0,"p95":0,"max":0,"bins":[[0,521]]}},"inputByTurn":[{"turn":1,"input":{"n":128,"p50":41,"p95":895,"max":1664},"growth":null},{"turn":2,"input":{"n":128,"p50":393,"p95":1480,"max":1831},"growth":{"n":128,"p50":300,"p95":789,"max":1064}},{"turn":3,"input":{"n":87,"p50":689,"p95":1416,"max":1669},"growth":{"n":87,"p50":294,"p95":756,"max":866}},{"turn":4,"input":{"n":70,"p50":933,"p95":1771,"max":2021},"growth":{"n":70,"p50":303,"p95":566,"max":618}},{"turn":5,"input":{"n":47,"p50":1282,"p95":1880,"max":2041},"growth":{"n":47,"p50":309,"p95":489,"max":731}},{"turn":6,"input":{"n":29,"p50":1526,"p95":1873,"max":1917},"growth":{"n":29,"p50":298,"p95":470,"max":586}},{"turn":7,"input":{"n":14,"p50":1517,"p95":2153,"max":2153},"growth":{"n":14,"p50":258,"p95":510,"max":510}},{"turn":8,"input":{"n":9,"p50":1706,"p95":2112,"max":2112},"growth":{"n":9,"p50":170,"p95":565,"max":565}},{"turn":9,"input":{"n":4,"p50":1186,"p95":1482,"max":1482},"growth":{"n":4,"p50":171,"p95":305,"max":305}},{"turn":10,"input":{"n":2,"p50":1287,"p95":1721,"max":1721},"growth":{"n":2,"p50":101,"p95":268,"max":268}},{"turn":11,"input":{"n":2,"p50":1570,"p95":1963,"max":1963},"growth":{"n":2,"p50":242,"p95":283,"max":283}},{"turn":12,"input":{"n":1,"p50":1955,"p95":1955,"max":1955},"growth":{"n":1,"p50":385,"p95":385,"max":385}}]},
-  "swebench_verified": {"source":"Hugging Face SWE-bench/SWE-bench_Verified · test 全量 · 91aa3ed51b709be6457e12d00300a6a596d4c6a3","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":500,"sessions":500,"outputSources":{},"metrics":{"input":{"n":500,"p50":329,"p95":1137,"max":2028,"bins":[[6,10],[7,57],[8,127],[9,158],[10,107],[11,41]]},"output":null,"turns":{"n":500,"p50":1,"p95":1,"max":1,"bins":[[1,500]]},"context":{"n":500,"p50":1,"p95":1,"max":1,"bins":[[1,500]]},"system":{"n":500,"p50":0,"p95":0,"max":0,"bins":[[0,500]]},"tools":{"n":500,"p50":0,"p95":0,"max":0,"bins":[[0,500]]},"calls":{"n":500,"p50":0,"p95":0,"max":0,"bins":[[0,500]]}}},
-  "terminalbench_traj": {"source":"仓库兼容样例 examples/data/terminalbench-traj.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":2,"sessions":2,"outputSources":{"dataset_count":1},"metrics":{"input":{"n":2,"p50":2771,"p95":3772,"max":3772,"bins":[[12,2]]},"output":{"n":1,"p50":2572,"p95":2572,"max":2572,"bins":[[12,1]]},"turns":{"n":2,"p50":1,"p95":1,"max":1,"bins":[[1,2]]},"context":{"n":2,"p50":1,"p95":2,"max":2,"bins":[[1,1],[2,1]]},"system":{"n":2,"p50":111,"p95":764,"max":764,"bins":[[7,1],[10,1]]},"tools":{"n":2,"p50":0,"p95":0,"max":0,"bins":[[0,2]]},"calls":{"n":2,"p50":0,"p95":0,"max":0,"bins":[[0,2]]}}},
-  "toolace": {"source":"仓库兼容样例 examples/data/toolace.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":2},"metrics":{"input":{"n":3,"p50":373,"p95":449,"max":449,"bins":[[9,3]]},"output":{"n":2,"p50":15,"p95":17,"max":17,"bins":[[4,1],[5,1]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":2,"p95":2,"max":2,"bins":[[1,1],[2,2]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":2,"p95":2,"max":2,"bins":[[1,1],[2,2]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}}},
-  "toucan": {"source":"仓库兼容样例 examples/data/toucan.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":3,"outputSources":{"tokenized_reference":3},"metrics":{"input":{"n":3,"p50":1323,"p95":2401,"max":2401,"bins":[[11,2],[12,1]]},"output":{"n":3,"p50":495,"p95":500,"max":500,"bins":[[9,3]]},"turns":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":6,"p95":8,"max":8,"bins":[[3,2],[4,1]]},"calls":{"n":3,"p50":2,"p95":3,"max":3,"bins":[[2,3]]}}},
-  "tracelab": {"source":"仓库兼容样例 examples/data/tracelab.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":3,"sessions":2,"outputSources":{"dataset_count":3},"metrics":{"input":{"n":3,"p50":14,"p95":14,"max":14,"bins":[[4,3]]},"output":{"n":3,"p50":15,"p95":30,"max":30,"bins":[[4,2],[5,1]]},"turns":{"n":2,"p50":1,"p95":2,"max":2,"bins":[[1,1],[2,1]]},"context":{"n":3,"p50":1,"p95":1,"max":1,"bins":[[1,3]]},"system":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"tools":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]},"calls":{"n":3,"p50":0,"p95":0,"max":0,"bins":[[0,3]]}},"inputByTurn":[{"turn":1,"input":{"n":2,"p50":14,"p95":14,"max":14},"growth":null},{"turn":2,"input":{"n":1,"p50":14,"p95":14,"max":14},"growth":{"n":1,"p50":0,"p95":0,"max":0}}]},
-  "wildbench": {"source":"仓库兼容样例 examples/data/wildbench.jsonl","inputCounting":"qwen3-5 chat template，指纹 a4d9677438b7","requests":1,"sessions":1,"outputSources":{"dataset_count":1},"metrics":{"input":{"n":1,"p50":15,"p95":15,"max":15,"bins":[[4,1]]},"output":{"n":1,"p50":20,"p95":20,"max":20,"bins":[[5,1]]},"turns":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"context":{"n":1,"p50":1,"p95":1,"max":1,"bins":[[1,1]]},"system":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"tools":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]},"calls":{"n":1,"p50":0,"p95":0,"max":0,"bins":[[0,1]]}}}
+  "aimo_validation_aime": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            90
+          ]
+        ],
+        "max": 0,
+        "n": 90,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            90
+          ]
+        ],
+        "max": 1,
+        "n": 90,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            6,
+            5
+          ],
+          [
+            7,
+            56
+          ],
+          [
+            8,
+            27
+          ],
+          [
+            9,
+            2
+          ]
+        ],
+        "max": 403,
+        "n": 90,
+        "p50": 100,
+        "p95": 227
+      },
+      "output": {
+        "bins": [
+          [
+            8,
+            2
+          ],
+          [
+            9,
+            6
+          ],
+          [
+            10,
+            14
+          ],
+          [
+            11,
+            24
+          ],
+          [
+            12,
+            34
+          ],
+          [
+            13,
+            10
+          ]
+        ],
+        "max": 5861,
+        "n": 90,
+        "p50": 1972,
+        "p95": 4676
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            90
+          ]
+        ],
+        "max": 0,
+        "n": 90,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            90
+          ]
+        ],
+        "max": 0,
+        "n": 90,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            90
+          ]
+        ],
+        "max": 1,
+        "n": 90,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 90
+    },
+    "requests": 90,
+    "sessions": 90,
+    "source": "ModelScope AI-MO/aimo-validation-aime · default/train 完整 split · 4ed831a2",
+    "sourceFiles": [
+      {
+        "path": "data/train-00000-of-00001.parquet",
+        "sha256": "025484a99fea498e7d0c3b0ee42afcbec0176405c19c5dbf557b9f6ca6445675"
+      }
+    ],
+    "sourceRows": 90,
+    "sourceUrl": "https://www.modelscope.cn/datasets/AI-MO/aimo-validation-aime/files"
+  },
+  "arena_hard": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            500
+          ]
+        ],
+        "max": 0,
+        "n": 500,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            500
+          ]
+        ],
+        "max": 1,
+        "n": 500,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            5,
+            168
+          ],
+          [
+            6,
+            169
+          ],
+          [
+            7,
+            77
+          ],
+          [
+            8,
+            33
+          ],
+          [
+            9,
+            30
+          ],
+          [
+            10,
+            16
+          ],
+          [
+            11,
+            6
+          ],
+          [
+            12,
+            1
+          ]
+        ],
+        "max": 2321,
+        "n": 500,
+        "p50": 41,
+        "p95": 441
+      },
+      "output": null,
+      "system": {
+        "bins": [
+          [
+            0,
+            500
+          ]
+        ],
+        "max": 0,
+        "n": 500,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            500
+          ]
+        ],
+        "max": 0,
+        "n": 500,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            500
+          ]
+        ],
+        "max": 1,
+        "n": 500,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {},
+    "requests": 500,
+    "sessions": 500,
+    "source": "ModelScope lmarena-ai/arena-hard-auto-v0.1 · train 完整 split · f30f318c",
+    "sourceFiles": [
+      {
+        "path": "data/train-00000-of-00001.parquet",
+        "sha256": "e089977d079cc676987cdfab0ff13527f99149f35de8d6d1aaf1f8e64f5024ae"
+      }
+    ],
+    "sourceRows": 500,
+    "sourceUrl": "https://www.modelscope.cn/datasets/lmarena-ai/arena-hard-auto-v0.1/files"
+  },
+  "aya": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            250
+          ]
+        ],
+        "max": 0,
+        "n": 250,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            250
+          ]
+        ],
+        "max": 1,
+        "n": 250,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            4,
+            46
+          ],
+          [
+            5,
+            162
+          ],
+          [
+            6,
+            14
+          ],
+          [
+            7,
+            16
+          ],
+          [
+            8,
+            11
+          ],
+          [
+            9,
+            1
+          ]
+        ],
+        "max": 344,
+        "n": 250,
+        "p50": 19,
+        "p95": 127
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            6
+          ],
+          [
+            2,
+            14
+          ],
+          [
+            3,
+            13
+          ],
+          [
+            4,
+            38
+          ],
+          [
+            5,
+            83
+          ],
+          [
+            6,
+            49
+          ],
+          [
+            7,
+            29
+          ],
+          [
+            8,
+            15
+          ],
+          [
+            9,
+            3
+          ]
+        ],
+        "max": 443,
+        "n": 250,
+        "p50": 23,
+        "p95": 161
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            250
+          ]
+        ],
+        "max": 0,
+        "n": 250,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            250
+          ]
+        ],
+        "max": 0,
+        "n": 250,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            250
+          ]
+        ],
+        "max": 1,
+        "n": 250,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 250
+    },
+    "requests": 250,
+    "sessions": 250,
+    "source": "ModelScope CohereForAI/aya_dataset · default/test 完整 split，统计 zho · 44ac2405",
+    "sourceFiles": [
+      {
+        "path": "data/test-00000-of-00001.parquet",
+        "sha256": "52bbb79461bff9887c9987a5737d9a06f5ec6c78c08d770828c37fc182ce2cca"
+      }
+    ],
+    "sourceRows": 1750,
+    "sourceUrl": "https://www.modelscope.cn/datasets/CohereForAI/aya_dataset/files"
+  },
+  "belebele": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            900
+          ]
+        ],
+        "max": 0,
+        "n": 900,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            900
+          ]
+        ],
+        "max": 1,
+        "n": 900,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            7,
+            214
+          ],
+          [
+            8,
+            674
+          ],
+          [
+            9,
+            12
+          ]
+        ],
+        "max": 365,
+        "n": 900,
+        "p50": 153,
+        "p95": 228
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            900
+          ]
+        ],
+        "max": 1,
+        "n": 900,
+        "p50": 1,
+        "p95": 1
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            900
+          ]
+        ],
+        "max": 0,
+        "n": 900,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            900
+          ]
+        ],
+        "max": 0,
+        "n": 900,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            900
+          ]
+        ],
+        "max": 1,
+        "n": 900,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 900
+    },
+    "requests": 900,
+    "sessions": 900,
+    "source": "ModelScope facebook/belebele · zho_Hans/test 完整 split · 4fdc0fb9",
+    "sourceFiles": [
+      {
+        "path": "data/zho_Hans.jsonl",
+        "sha256": "f3b7915eaa27e44225979ffd38708c5beee63d28bea27a91253e5fe68e2fa147"
+      }
+    ],
+    "sourceRows": 900,
+    "sourceUrl": "https://www.modelscope.cn/datasets/facebook/belebele/files"
+  },
+  "bfcl": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            400
+          ]
+        ],
+        "max": 0,
+        "n": 400,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            400
+          ]
+        ],
+        "max": 1,
+        "n": 400,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            9,
+            399
+          ],
+          [
+            10,
+            1
+          ]
+        ],
+        "max": 525,
+        "n": 400,
+        "p50": 371,
+        "p95": 434
+      },
+      "output": null,
+      "system": {
+        "bins": [
+          [
+            0,
+            400
+          ]
+        ],
+        "max": 0,
+        "n": 400,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            1,
+            400
+          ]
+        ],
+        "max": 1,
+        "n": 400,
+        "p50": 1,
+        "p95": 1
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            400
+          ]
+        ],
+        "max": 1,
+        "n": 400,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {},
+    "requests": 400,
+    "sessions": 400,
+    "source": "Hugging Face gorilla-llm/Berkeley-Function-Calling-Leaderboard · simple 全文件 · 61fc0608cfd831fcfbbaa676ebdfef0ed963eeda",
+    "sourceFiles": [
+      {
+        "path": "BFCL_v3_simple.json",
+        "sha256": "fbc37b2ad252bf9af985582e0e07b456173fe627d957491472ea9cef5fb83158"
+      }
+    ],
+    "sourceRows": 400,
+    "sourceUrl": "https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard/tree/61fc0608cfd831fcfbbaa676ebdfef0ed963eeda"
+  },
+  "bigcodebench": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            1140
+          ]
+        ],
+        "max": 0,
+        "n": 1140,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            1140
+          ]
+        ],
+        "max": 1,
+        "n": 1140,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            7,
+            377
+          ],
+          [
+            8,
+            658
+          ],
+          [
+            9,
+            101
+          ],
+          [
+            10,
+            3
+          ],
+          [
+            11,
+            1
+          ]
+        ],
+        "max": 1301,
+        "n": 1140,
+        "p50": 146,
+        "p95": 297
+      },
+      "output": null,
+      "system": {
+        "bins": [
+          [
+            0,
+            1140
+          ]
+        ],
+        "max": 0,
+        "n": 1140,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            1140
+          ]
+        ],
+        "max": 0,
+        "n": 1140,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            1140
+          ]
+        ],
+        "max": 1,
+        "n": 1140,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {},
+    "requests": 1140,
+    "sessions": 1140,
+    "source": "ModelScope evalscope/bigcodebench · v0.1.4 完整 split · 6c363f4e",
+    "sourceFiles": [
+      {
+        "path": "data/v0.1.4-00000-of-00001.parquet",
+        "sha256": "d9a4965821c9507ebdfb551c288656b2d5fe553234f5183044333ca8a4018267"
+      }
+    ],
+    "sourceRows": 1140,
+    "sourceUrl": "https://www.modelscope.cn/datasets/evalscope/bigcodebench/files"
+  },
+  "chinese_r1": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            109999
+          ]
+        ],
+        "max": 0,
+        "n": 109999,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            109999
+          ]
+        ],
+        "max": 1,
+        "n": 109999,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            4,
+            503
+          ],
+          [
+            5,
+            49386
+          ],
+          [
+            6,
+            37465
+          ],
+          [
+            7,
+            17468
+          ],
+          [
+            8,
+            4228
+          ],
+          [
+            9,
+            703
+          ],
+          [
+            10,
+            193
+          ],
+          [
+            11,
+            52
+          ],
+          [
+            12,
+            1
+          ]
+        ],
+        "max": 2109,
+        "n": 109999,
+        "p50": 34,
+        "p95": 125
+      },
+      "output": {
+        "bins": [
+          [
+            6,
+            96
+          ],
+          [
+            7,
+            46
+          ],
+          [
+            8,
+            179
+          ],
+          [
+            9,
+            4956
+          ],
+          [
+            10,
+            38847
+          ],
+          [
+            11,
+            54470
+          ],
+          [
+            12,
+            7627
+          ],
+          [
+            13,
+            3087
+          ],
+          [
+            14,
+            663
+          ],
+          [
+            15,
+            28
+          ]
+        ],
+        "max": 31029,
+        "n": 109999,
+        "p50": 1140,
+        "p95": 3278
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            109999
+          ]
+        ],
+        "max": 0,
+        "n": 109999,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            109999
+          ]
+        ],
+        "max": 0,
+        "n": 109999,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            109999
+          ]
+        ],
+        "max": 1,
+        "n": 109999,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 109999
+    },
+    "requests": 109999,
+    "sessions": 109999,
+    "source": "ModelScope liucong/Chinese-DeepSeek-R1-Distill-data-110k · default/train 全 110,000 条，排除 1 条空输入 · 82319e5e",
+    "sourceFiles": [
+      {
+        "path": "distill_r1_110k.jsonl",
+        "sha256": "2886e97825073f6eb45b1e9df2fd44aa01c82726bd267af36ab720af2cd314dd"
+      }
+    ],
+    "sourceRows": 109999,
+    "sourceUrl": "https://www.modelscope.cn/datasets/liucong/Chinese-DeepSeek-R1-Distill-data-110k/files"
+  },
+  "codefeedback": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            156525
+          ]
+        ],
+        "max": 0,
+        "n": 156525,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            156525
+          ]
+        ],
+        "max": 1,
+        "n": 156525,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            4,
+            8
+          ],
+          [
+            5,
+            6467
+          ],
+          [
+            6,
+            29821
+          ],
+          [
+            7,
+            42004
+          ],
+          [
+            8,
+            41946
+          ],
+          [
+            9,
+            31489
+          ],
+          [
+            10,
+            4088
+          ],
+          [
+            11,
+            417
+          ],
+          [
+            12,
+            281
+          ],
+          [
+            13,
+            4
+          ]
+        ],
+        "max": 5871,
+        "n": 156525,
+        "p50": 127,
+        "p95": 444
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            24
+          ],
+          [
+            2,
+            32
+          ],
+          [
+            3,
+            114
+          ],
+          [
+            4,
+            531
+          ],
+          [
+            5,
+            1886
+          ],
+          [
+            6,
+            4164
+          ],
+          [
+            7,
+            8290
+          ],
+          [
+            8,
+            30665
+          ],
+          [
+            9,
+            77098
+          ],
+          [
+            10,
+            31699
+          ],
+          [
+            11,
+            1945
+          ],
+          [
+            12,
+            75
+          ],
+          [
+            13,
+            2
+          ]
+        ],
+        "max": 5027,
+        "n": 156525,
+        "p50": 350,
+        "p95": 742
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            156525
+          ]
+        ],
+        "max": 0,
+        "n": 156525,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            156525
+          ]
+        ],
+        "max": 0,
+        "n": 156525,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            156525
+          ]
+        ],
+        "max": 1,
+        "n": 156525,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 156525
+    },
+    "requests": 156525,
+    "sessions": 156525,
+    "source": "ModelScope m-a-p/CodeFeedback-Filtered-Instruction · default/train 全 156,526 条，排除 1 条空回答，纳入所有语言 · 281cc2c0",
+    "sourceFiles": [
+      {
+        "path": "CodeFeedback-Filtered-Instruction.jsonl",
+        "sha256": "6dd3f7797cd86a7e437de660ad259c50835812f8e309d893f09de77b2ee80063"
+      }
+    ],
+    "sourceRows": 156525,
+    "sourceUrl": "https://www.modelscope.cn/datasets/m-a-p/CodeFeedback-Filtered-Instruction/files"
+  },
+  "codeforces": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            468
+          ]
+        ],
+        "max": 0,
+        "n": 468,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            468
+          ]
+        ],
+        "max": 1,
+        "n": 468,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            8,
+            8
+          ],
+          [
+            9,
+            164
+          ],
+          [
+            10,
+            271
+          ],
+          [
+            11,
+            25
+          ]
+        ],
+        "max": 1268,
+        "n": 468,
+        "p50": 587,
+        "p95": 1033
+      },
+      "output": {
+        "bins": [
+          [
+            6,
+            2
+          ],
+          [
+            7,
+            16
+          ],
+          [
+            8,
+            52
+          ],
+          [
+            9,
+            96
+          ],
+          [
+            10,
+            67
+          ],
+          [
+            11,
+            26
+          ],
+          [
+            12,
+            1
+          ]
+        ],
+        "max": 3615,
+        "n": 260,
+        "p50": 405,
+        "p95": 1373
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            468
+          ]
+        ],
+        "max": 0,
+        "n": 468,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            468
+          ]
+        ],
+        "max": 0,
+        "n": 468,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            468
+          ]
+        ],
+        "max": 1,
+        "n": 468,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 260
+    },
+    "requests": 468,
+    "sessions": 468,
+    "source": "ModelScope open-r1/codeforces · default/test 完整 split，应用题面长度过滤 · 84e03a8b",
+    "sourceFiles": [
+      {
+        "path": "data/test-00000-of-00001.parquet",
+        "sha256": "f3e241f6a111822aed1ee6800d3d3f73917ea4d10e70e264b47a7bcdba4cbf31"
+      }
+    ],
+    "sourceRows": 468,
+    "sourceUrl": "https://www.modelscope.cn/datasets/open-r1/codeforces/files"
+  },
+  "cruxeval": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            799
+          ]
+        ],
+        "max": 0,
+        "n": 799,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            799
+          ]
+        ],
+        "max": 1,
+        "n": 799,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            7,
+            260
+          ],
+          [
+            8,
+            539
+          ]
+        ],
+        "max": 231,
+        "n": 799,
+        "p50": 138,
+        "p95": 174
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            185
+          ],
+          [
+            2,
+            115
+          ],
+          [
+            3,
+            190
+          ],
+          [
+            4,
+            180
+          ],
+          [
+            5,
+            111
+          ],
+          [
+            6,
+            18
+          ]
+        ],
+        "max": 45,
+        "n": 799,
+        "p50": 6,
+        "p95": 24
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            799
+          ]
+        ],
+        "max": 0,
+        "n": 799,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            799
+          ]
+        ],
+        "max": 0,
+        "n": 799,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            799
+          ]
+        ],
+        "max": 1,
+        "n": 799,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 799
+    },
+    "requests": 799,
+    "sessions": 799,
+    "source": "Hugging Face cruxeval-org/cruxeval · b96af0450242eb4da433032b90998f25588a5d0f · test 全 800 条，排除 1 条不符合 predict_output 输入要求的记录",
+    "sourceRows": 799,
+    "sourceUrl": "https://huggingface.co/datasets/cruxeval-org/cruxeval/tree/b96af0450242eb4da433032b90998f25588a5d0f"
+  },
+  "ds1000": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            1000
+          ]
+        ],
+        "max": 0,
+        "n": 1000,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            1000
+          ]
+        ],
+        "max": 1,
+        "n": 1000,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            6,
+            18
+          ],
+          [
+            7,
+            164
+          ],
+          [
+            8,
+            259
+          ],
+          [
+            9,
+            390
+          ],
+          [
+            10,
+            148
+          ],
+          [
+            11,
+            20
+          ],
+          [
+            12,
+            1
+          ]
+        ],
+        "max": 2889,
+        "n": 1000,
+        "p50": 277,
+        "p95": 764
+      },
+      "output": {
+        "bins": [
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            32
+          ],
+          [
+            4,
+            126
+          ],
+          [
+            5,
+            293
+          ],
+          [
+            6,
+            355
+          ],
+          [
+            7,
+            140
+          ],
+          [
+            8,
+            53
+          ]
+        ],
+        "max": 233,
+        "n": 1000,
+        "p50": 35,
+        "p95": 129
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            1000
+          ]
+        ],
+        "max": 0,
+        "n": 1000,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            1000
+          ]
+        ],
+        "max": 0,
+        "n": 1000,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            1000
+          ]
+        ],
+        "max": 1,
+        "n": 1000,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 1000
+    },
+    "requests": 1000,
+    "sessions": 1000,
+    "source": "ModelScope xlangai/DS-1000 · test 完整 split · 4d19c1f9",
+    "sourceFiles": [
+      {
+        "path": "test.jsonl",
+        "sha256": "26a492838b05f9d030b2f08a5715c6bafecafb601c157da912bf417fd8b0d363"
+      }
+    ],
+    "sourceRows": 1000,
+    "sourceUrl": "https://www.modelscope.cn/datasets/xlangai/DS-1000/files"
+  },
+  "frames": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            824
+          ]
+        ],
+        "max": 0,
+        "n": 824,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            824
+          ]
+        ],
+        "max": 1,
+        "n": 824,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            5,
+            130
+          ],
+          [
+            6,
+            597
+          ],
+          [
+            7,
+            92
+          ],
+          [
+            8,
+            5
+          ]
+        ],
+        "max": 162,
+        "n": 824,
+        "p50": 42,
+        "p95": 73
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            56
+          ],
+          [
+            2,
+            255
+          ],
+          [
+            3,
+            285
+          ],
+          [
+            4,
+            115
+          ],
+          [
+            5,
+            68
+          ],
+          [
+            6,
+            35
+          ],
+          [
+            7,
+            9
+          ],
+          [
+            9,
+            1
+          ]
+        ],
+        "max": 296,
+        "n": 824,
+        "p50": 4,
+        "p95": 35
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            824
+          ]
+        ],
+        "max": 0,
+        "n": 824,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            824
+          ]
+        ],
+        "max": 0,
+        "n": 824,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            824
+          ]
+        ],
+        "max": 1,
+        "n": 824,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 824
+    },
+    "requests": 824,
+    "sessions": 824,
+    "source": "Hugging Face google/frames-benchmark · test 完整 split · 58d9fb6330f3ab1316d1eca12e5e8ef23dcc22ef",
+    "sourceRows": 824,
+    "sourceUrl": "https://huggingface.co/datasets/google/frames-benchmark/tree/58d9fb6330f3ab1316d1eca12e5e8ef23dcc22ef"
+  },
+  "global_mmlu": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            14042
+          ]
+        ],
+        "max": 0,
+        "n": 14042,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            14042
+          ]
+        ],
+        "max": 1,
+        "n": 14042,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            6,
+            3677
+          ],
+          [
+            7,
+            6881
+          ],
+          [
+            8,
+            2575
+          ],
+          [
+            9,
+            878
+          ],
+          [
+            10,
+            31
+          ]
+        ],
+        "max": 823,
+        "n": 14042,
+        "p50": 83,
+        "p95": 278
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            14042
+          ]
+        ],
+        "max": 1,
+        "n": 14042,
+        "p50": 1,
+        "p95": 1
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            14042
+          ]
+        ],
+        "max": 0,
+        "n": 14042,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            14042
+          ]
+        ],
+        "max": 0,
+        "n": 14042,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            14042
+          ]
+        ],
+        "max": 1,
+        "n": 14042,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 14042
+    },
+    "requests": 14042,
+    "sessions": 14042,
+    "source": "ModelScope CohereLabs/Global-MMLU · zh/test 完整 split · 572de38c",
+    "sourceFiles": [
+      {
+        "path": "zh/test-00000-of-00001.parquet",
+        "sha256": "e1ba0c287b650043b8686fa5c506d1f2718b098a7f88f724ade55a76f0062ae7"
+      }
+    ],
+    "sourceRows": 14042,
+    "sourceUrl": "https://www.modelscope.cn/datasets/CohereLabs/Global-MMLU/files"
+  },
+  "gsm8k": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            8792
+          ]
+        ],
+        "max": 0,
+        "n": 8792,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            8792
+          ]
+        ],
+        "max": 1,
+        "n": 8792,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            6,
+            1050
+          ],
+          [
+            7,
+            7322
+          ],
+          [
+            8,
+            420
+          ]
+        ],
+        "max": 238,
+        "n": 8792,
+        "p50": 82,
+        "p95": 127
+      },
+      "output": {
+        "bins": [
+          [
+            5,
+            6
+          ],
+          [
+            6,
+            796
+          ],
+          [
+            7,
+            4466
+          ],
+          [
+            8,
+            3300
+          ],
+          [
+            9,
+            224
+          ]
+        ],
+        "max": 453,
+        "n": 8792,
+        "p50": 113,
+        "p95": 229
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            8792
+          ]
+        ],
+        "max": 0,
+        "n": 8792,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            8792
+          ]
+        ],
+        "max": 0,
+        "n": 8792,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            8792
+          ]
+        ],
+        "max": 1,
+        "n": 8792,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 8792
+    },
+    "requests": 8792,
+    "sessions": 8792,
+    "source": "Hugging Face openai/gsm8k · main/train + main/test，两份完整 split · 740312add88f781978c0658806c59bc2815b9866",
+    "sourceRows": 8792,
+    "sourceUrl": "https://huggingface.co/datasets/openai/gsm8k/tree/740312add88f781978c0658806c59bc2815b9866"
+  },
+  "helpsteer3": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            1912
+          ]
+        ],
+        "max": 0,
+        "n": 1912,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            1017
+          ],
+          [
+            2,
+            579
+          ],
+          [
+            3,
+            267
+          ],
+          [
+            4,
+            46
+          ],
+          [
+            5,
+            3
+          ]
+        ],
+        "max": 22,
+        "n": 1912,
+        "p50": 1,
+        "p95": 6
+      },
+      "input": {
+        "bins": [
+          [
+            4,
+            66
+          ],
+          [
+            5,
+            382
+          ],
+          [
+            6,
+            196
+          ],
+          [
+            7,
+            136
+          ],
+          [
+            8,
+            171
+          ],
+          [
+            9,
+            240
+          ],
+          [
+            10,
+            303
+          ],
+          [
+            11,
+            265
+          ],
+          [
+            12,
+            150
+          ],
+          [
+            13,
+            3
+          ]
+        ],
+        "max": 4389,
+        "n": 1912,
+        "p50": 257,
+        "p95": 2479
+      },
+      "output": {
+        "bins": [
+          [
+            3,
+            2
+          ],
+          [
+            4,
+            15
+          ],
+          [
+            5,
+            32
+          ],
+          [
+            6,
+            71
+          ],
+          [
+            7,
+            166
+          ],
+          [
+            8,
+            302
+          ],
+          [
+            9,
+            717
+          ],
+          [
+            10,
+            545
+          ],
+          [
+            11,
+            59
+          ],
+          [
+            12,
+            3
+          ]
+        ],
+        "max": 2267,
+        "n": 1912,
+        "p50": 387,
+        "p95": 935
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            1912
+          ]
+        ],
+        "max": 0,
+        "n": 1912,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            1912
+          ]
+        ],
+        "max": 0,
+        "n": 1912,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            1912
+          ]
+        ],
+        "max": 1,
+        "n": 1912,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 1912
+    },
+    "requests": 1912,
+    "sessions": 1912,
+    "source": "Hugging Face nvidia/HelpSteer3 · f6d145777bcbde96137596340fab89793acd1031 · preference/validation 全 2,017 条，排除 8 条空文本，跳过平分",
+    "sourceRows": 2009,
+    "sourceUrl": "https://huggingface.co/datasets/nvidia/HelpSteer3/tree/f6d145777bcbde96137596340fab89793acd1031"
+  },
+  "hermes_fc": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            1832
+          ]
+        ],
+        "max": 0,
+        "n": 1832,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            1832
+          ]
+        ],
+        "max": 1,
+        "n": 1832,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            9,
+            2
+          ],
+          [
+            10,
+            550
+          ],
+          [
+            11,
+            544
+          ],
+          [
+            12,
+            736
+          ]
+        ],
+        "max": 4095,
+        "n": 1832,
+        "p50": 1293,
+        "p95": 3623
+      },
+      "output": {
+        "bins": [
+          [
+            7,
+            2
+          ],
+          [
+            8,
+            6
+          ],
+          [
+            9,
+            2
+          ]
+        ],
+        "max": 492,
+        "n": 10,
+        "p50": 154,
+        "p95": 492
+      },
+      "system": {
+        "bins": [
+          [
+            7,
+            1832
+          ]
+        ],
+        "max": 100,
+        "n": 1832,
+        "p50": 90,
+        "p95": 100
+      },
+      "tools": {
+        "bins": [
+          [
+            1,
+            950
+          ],
+          [
+            2,
+            671
+          ],
+          [
+            3,
+            211
+          ]
+        ],
+        "max": 6,
+        "n": 1832,
+        "p50": 1,
+        "p95": 4
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            1832
+          ]
+        ],
+        "max": 1,
+        "n": 1832,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 10
+    },
+    "requests": 1832,
+    "sessions": 1832,
+    "source": "ModelScope NousResearch/hermes-function-calling-v1 · func_calling_singleturn/train 全 1,893 条，排除 61 条缺少有效工具定义的源记录 · c384ee10",
+    "sourceFiles": [
+      {
+        "path": "func-calling-singleturn.json",
+        "sha256": "fb2df9fe3f295dfd65b223c2dbf04d6b90006357d737f8f8927749f0bea09527"
+      }
+    ],
+    "sourceRows": 1832,
+    "sourceUrl": "https://www.modelscope.cn/datasets/NousResearch/hermes-function-calling-v1/files"
+  },
+  "hotpot_qa": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            7370
+          ]
+        ],
+        "max": 0,
+        "n": 7370,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            7370
+          ]
+        ],
+        "max": 1,
+        "n": 7370,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            7,
+            2
+          ],
+          [
+            8,
+            16
+          ],
+          [
+            9,
+            23
+          ],
+          [
+            10,
+            651
+          ],
+          [
+            11,
+            6532
+          ],
+          [
+            12,
+            146
+          ]
+        ],
+        "max": 2346,
+        "n": 7370,
+        "p50": 1412,
+        "p95": 1955
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            858
+          ],
+          [
+            2,
+            2627
+          ],
+          [
+            3,
+            3094
+          ],
+          [
+            4,
+            713
+          ],
+          [
+            5,
+            72
+          ],
+          [
+            6,
+            6
+          ]
+        ],
+        "max": 55,
+        "n": 7370,
+        "p50": 4,
+        "p95": 10
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            7370
+          ]
+        ],
+        "max": 0,
+        "n": 7370,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            7370
+          ]
+        ],
+        "max": 0,
+        "n": 7370,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            7370
+          ]
+        ],
+        "max": 1,
+        "n": 7370,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 7370
+    },
+    "requests": 7370,
+    "sessions": 7370,
+    "source": "Hugging Face hotpotqa/hotpot_qa · distractor/validation 全 7,405 条，排除 35 条含空证据句的记录，上下文截断至 8,000 字符 · 1908d6afbbead072334abe2965f91bd2709910ab",
+    "sourceFiles": [
+      {
+        "path": "distractor/validation-00000-of-00001.parquet",
+        "sha256": "c20b638ca82b21d04fe12e14ff417ad05153d4d215a65de54497fca4e972f7c6"
+      }
+    ],
+    "sourceRows": 7370,
+    "sourceUrl": "https://huggingface.co/datasets/hotpotqa/hotpot_qa/tree/1908d6afbbead072334abe2965f91bd2709910ab"
+  },
+  "ifeval": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            541
+          ]
+        ],
+        "max": 0,
+        "n": 541,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            541
+          ]
+        ],
+        "max": 1,
+        "n": 541,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            5,
+            25
+          ],
+          [
+            6,
+            363
+          ],
+          [
+            7,
+            150
+          ],
+          [
+            8,
+            2
+          ],
+          [
+            9,
+            1
+          ]
+        ],
+        "max": 373,
+        "n": 541,
+        "p50": 51,
+        "p95": 93
+      },
+      "output": null,
+      "system": {
+        "bins": [
+          [
+            0,
+            541
+          ]
+        ],
+        "max": 0,
+        "n": 541,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            541
+          ]
+        ],
+        "max": 0,
+        "n": 541,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            541
+          ]
+        ],
+        "max": 1,
+        "n": 541,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {},
+    "requests": 541,
+    "sessions": 541,
+    "source": "ModelScope opencompass/ifeval · train 完整 split · f9fb91b6",
+    "sourceFiles": [
+      {
+        "path": "ifeval_input_data.jsonl",
+        "sha256": "6a85310ca8ce15eff755aa08a3a4ff931c7e273e7515ebb3c492ea85fd8288f2"
+      }
+    ],
+    "sourceRows": 541,
+    "sourceUrl": "https://www.modelscope.cn/datasets/opencompass/ifeval/files"
+  },
+  "longalpaca": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            11998
+          ]
+        ],
+        "max": 0,
+        "n": 11998,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            11998
+          ]
+        ],
+        "max": 1,
+        "n": 11998,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            5,
+            834
+          ],
+          [
+            6,
+            2082
+          ],
+          [
+            7,
+            134
+          ],
+          [
+            8,
+            19
+          ],
+          [
+            9,
+            5
+          ],
+          [
+            10,
+            17
+          ],
+          [
+            11,
+            31
+          ],
+          [
+            12,
+            95
+          ],
+          [
+            13,
+            3666
+          ],
+          [
+            14,
+            3149
+          ],
+          [
+            15,
+            1928
+          ],
+          [
+            16,
+            32
+          ],
+          [
+            17,
+            6
+          ]
+        ],
+        "max": 80139,
+        "n": 11998,
+        "p50": 7712,
+        "p95": 25372
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            144
+          ],
+          [
+            2,
+            166
+          ],
+          [
+            3,
+            289
+          ],
+          [
+            4,
+            710
+          ],
+          [
+            5,
+            569
+          ],
+          [
+            6,
+            391
+          ],
+          [
+            7,
+            701
+          ],
+          [
+            8,
+            3690
+          ],
+          [
+            9,
+            5319
+          ],
+          [
+            10,
+            19
+          ]
+        ],
+        "max": 785,
+        "n": 11998,
+        "p50": 241,
+        "p95": 373
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            11998
+          ]
+        ],
+        "max": 0,
+        "n": 11998,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            11998
+          ]
+        ],
+        "max": 0,
+        "n": 11998,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            11998
+          ]
+        ],
+        "max": 1,
+        "n": 11998,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 11998
+    },
+    "requests": 11998,
+    "sessions": 11998,
+    "source": "ModelScope AI-ModelScope/LongAlpaca-12k · 全文件 12,000 条，排除 2 条空答案 · 559070ea",
+    "sourceFiles": [
+      {
+        "path": "LongAlpaca-12k_.csv",
+        "sha256": "d308e8b4c0a2c95eccdee6780a046c3b691340d5a696cb13f83df37ece3b9707"
+      }
+    ],
+    "sourceRows": 11998,
+    "sourceUrl": "https://www.modelscope.cn/datasets/AI-ModelScope/LongAlpaca-12k/files"
+  },
+  "longbench_v2": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            503
+          ]
+        ],
+        "max": 0,
+        "n": 503,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            503
+          ]
+        ],
+        "max": 1,
+        "n": 503,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            14,
+            22
+          ],
+          [
+            15,
+            89
+          ],
+          [
+            16,
+            71
+          ],
+          [
+            17,
+            116
+          ],
+          [
+            18,
+            105
+          ],
+          [
+            19,
+            48
+          ],
+          [
+            20,
+            19
+          ],
+          [
+            21,
+            22
+          ],
+          [
+            22,
+            10
+          ],
+          [
+            23,
+            1
+          ]
+        ],
+        "max": 4523420,
+        "n": 503,
+        "p50": 102521,
+        "p95": 1153205
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            503
+          ]
+        ],
+        "max": 1,
+        "n": 503,
+        "p50": 1,
+        "p95": 1
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            503
+          ]
+        ],
+        "max": 0,
+        "n": 503,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            503
+          ]
+        ],
+        "max": 0,
+        "n": 503,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            503
+          ]
+        ],
+        "max": 1,
+        "n": 503,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 503
+    },
+    "requests": 503,
+    "sessions": 503,
+    "source": "ModelScope ZhipuAI/LongBench-v2 · train 完整 split，保留全部原始上下文 · 6a226395",
+    "sourceFiles": [
+      {
+        "path": "data.json",
+        "sha256": "15d61c22d92c96900b3c4948b6aeea218d3214b676a65df48e7b8555604c7fe2"
+      }
+    ],
+    "sourceRows": 503,
+    "sourceUrl": "https://www.modelscope.cn/datasets/ZhipuAI/LongBench-v2/files"
+  },
+  "longwriter": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            6000
+          ]
+        ],
+        "max": 0,
+        "n": 6000,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            6000
+          ]
+        ],
+        "max": 1,
+        "n": 6000,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            4,
+            53
+          ],
+          [
+            5,
+            1338
+          ],
+          [
+            6,
+            1507
+          ],
+          [
+            7,
+            930
+          ],
+          [
+            8,
+            846
+          ],
+          [
+            9,
+            616
+          ],
+          [
+            10,
+            372
+          ],
+          [
+            11,
+            194
+          ],
+          [
+            12,
+            77
+          ],
+          [
+            13,
+            66
+          ],
+          [
+            14,
+            1
+          ]
+        ],
+        "max": 10569,
+        "n": 6000,
+        "p50": 67,
+        "p95": 1149
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            4,
+            1
+          ],
+          [
+            5,
+            2
+          ],
+          [
+            6,
+            2
+          ],
+          [
+            7,
+            1
+          ],
+          [
+            8,
+            3
+          ],
+          [
+            9,
+            1
+          ],
+          [
+            10,
+            7
+          ],
+          [
+            11,
+            610
+          ],
+          [
+            12,
+            2815
+          ],
+          [
+            13,
+            2148
+          ],
+          [
+            14,
+            379
+          ],
+          [
+            15,
+            29
+          ]
+        ],
+        "max": 28703,
+        "n": 6000,
+        "p50": 3719,
+        "p95": 8944
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            6000
+          ]
+        ],
+        "max": 0,
+        "n": 6000,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            6000
+          ]
+        ],
+        "max": 0,
+        "n": 6000,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            6000
+          ]
+        ],
+        "max": 1,
+        "n": 6000,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 6000
+    },
+    "requests": 6000,
+    "sessions": 6000,
+    "source": "ModelScope AI-ModelScope/LongWriter-6k · train 完整 split · 82783cf8",
+    "sourceFiles": [
+      {
+        "path": "long.jsonl",
+        "sha256": "baac20a6fe9fc9d8ad600c8f1e98214f4b9590d810c9c9c875237d57b8342f52"
+      }
+    ],
+    "sourceRows": 6000,
+    "sourceUrl": "https://www.modelscope.cn/datasets/AI-ModelScope/LongWriter-6k/files"
+  },
+  "math_500": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            500
+          ]
+        ],
+        "max": 0,
+        "n": 500,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            500
+          ]
+        ],
+        "max": 1,
+        "n": 500,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            6,
+            167
+          ],
+          [
+            7,
+            252
+          ],
+          [
+            8,
+            61
+          ],
+          [
+            9,
+            16
+          ],
+          [
+            10,
+            4
+          ]
+        ],
+        "max": 857,
+        "n": 500,
+        "p50": 76,
+        "p95": 241
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            117
+          ],
+          [
+            2,
+            180
+          ],
+          [
+            3,
+            123
+          ],
+          [
+            4,
+            63
+          ],
+          [
+            5,
+            15
+          ],
+          [
+            6,
+            2
+          ]
+        ],
+        "max": 32,
+        "n": 500,
+        "p50": 2,
+        "p95": 11
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            500
+          ]
+        ],
+        "max": 0,
+        "n": 500,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            500
+          ]
+        ],
+        "max": 0,
+        "n": 500,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            500
+          ]
+        ],
+        "max": 1,
+        "n": 500,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 500
+    },
+    "requests": 500,
+    "sessions": 500,
+    "source": "ModelScope AI-ModelScope/MATH-500 · test 完整 split · afe14c89",
+    "sourceFiles": [
+      {
+        "path": "test.jsonl",
+        "sha256": "35dc41080a3680858b27fa7e0533d2d547825316fc5dafe5d316f4ccc5a06132"
+      }
+    ],
+    "sourceRows": 500,
+    "sourceUrl": "https://www.modelscope.cn/datasets/AI-ModelScope/MATH-500/files"
+  },
+  "mbpp": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            257
+          ]
+        ],
+        "max": 0,
+        "n": 257,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            257
+          ]
+        ],
+        "max": 1,
+        "n": 257,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            5,
+            211
+          ],
+          [
+            6,
+            46
+          ]
+        ],
+        "max": 59,
+        "n": 257,
+        "p50": 26,
+        "p95": 41
+      },
+      "output": {
+        "bins": [
+          [
+            4,
+            7
+          ],
+          [
+            5,
+            82
+          ],
+          [
+            6,
+            108
+          ],
+          [
+            7,
+            48
+          ],
+          [
+            8,
+            12
+          ]
+        ],
+        "max": 221,
+        "n": 257,
+        "p50": 41,
+        "p95": 125
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            257
+          ]
+        ],
+        "max": 0,
+        "n": 257,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            257
+          ]
+        ],
+        "max": 0,
+        "n": 257,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            257
+          ]
+        ],
+        "max": 1,
+        "n": 257,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 257
+    },
+    "requests": 257,
+    "sessions": 257,
+    "source": "ModelScope google-research-datasets/mbpp · sanitized/test 完整 split · 6acf29d3",
+    "sourceFiles": [
+      {
+        "path": "sanitized/test-00000-of-00001.parquet",
+        "sha256": "e9e9efa2c0d59ef5e55537a9d126b8f875d5ac010a8d75628d76824884e15850"
+      }
+    ],
+    "sourceRows": 257,
+    "sourceUrl": "https://www.modelscope.cn/datasets/google-research-datasets/mbpp/files"
+  },
+  "mmlu_pro": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            12032
+          ]
+        ],
+        "max": 0,
+        "n": 12032,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            12032
+          ]
+        ],
+        "max": 1,
+        "n": 12032,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            6,
+            101
+          ],
+          [
+            7,
+            2887
+          ],
+          [
+            8,
+            6018
+          ],
+          [
+            9,
+            2674
+          ],
+          [
+            10,
+            339
+          ],
+          [
+            11,
+            13
+          ]
+        ],
+        "max": 1670,
+        "n": 12032,
+        "p50": 178,
+        "p95": 448
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            12032
+          ]
+        ],
+        "max": 1,
+        "n": 12032,
+        "p50": 1,
+        "p95": 1
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            12032
+          ]
+        ],
+        "max": 0,
+        "n": 12032,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            12032
+          ]
+        ],
+        "max": 0,
+        "n": 12032,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            12032
+          ]
+        ],
+        "max": 1,
+        "n": 12032,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 12032
+    },
+    "requests": 12032,
+    "sessions": 12032,
+    "source": "ModelScope TIGER-Lab/MMLU-Pro · test 完整 split · 7e91ba66",
+    "sourceFiles": [
+      {
+        "path": "data/test-00000-of-00001.parquet",
+        "sha256": "0e24a191921c2f453518a537a8b2117bd137e7714d4ef1565e9ba06c1ecb9ad8"
+      }
+    ],
+    "sourceRows": 12032,
+    "sourceUrl": "https://www.modelscope.cn/datasets/TIGER-Lab/MMLU-Pro/files"
+  },
+  "multihop_rag": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            2556
+          ]
+        ],
+        "max": 0,
+        "n": 2556,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            2556
+          ]
+        ],
+        "max": 1,
+        "n": 2556,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            6,
+            117
+          ],
+          [
+            7,
+            184
+          ],
+          [
+            8,
+            2248
+          ],
+          [
+            9,
+            7
+          ]
+        ],
+        "max": 325,
+        "n": 2556,
+        "p50": 190,
+        "p95": 225
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            1650
+          ],
+          [
+            2,
+            284
+          ],
+          [
+            3,
+            619
+          ],
+          [
+            4,
+            3
+          ]
+        ],
+        "max": 12,
+        "n": 2556,
+        "p50": 1,
+        "p95": 5
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            2556
+          ]
+        ],
+        "max": 0,
+        "n": 2556,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            2556
+          ]
+        ],
+        "max": 0,
+        "n": 2556,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            2556
+          ]
+        ],
+        "max": 1,
+        "n": 2556,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 2556
+    },
+    "requests": 2556,
+    "sessions": 2556,
+    "source": "Hugging Face yixuantt/MultiHopRAG · MultiHopRAG.json 全文件，单段证据截断至 400 字符 · 71ac0d0bd1f951d2d6b70311f7d2ae404e1ffa82",
+    "sourceFiles": [
+      {
+        "path": "MultiHopRAG.json",
+        "sha256": "03cfb4926461f868684903aadc8024447bdda5bb3f6804741424cce338515bff"
+      }
+    ],
+    "sourceRows": 2556,
+    "sourceUrl": "https://huggingface.co/datasets/yixuantt/MultiHopRAG/tree/71ac0d0bd1f951d2d6b70311f7d2ae404e1ffa82"
+  },
+  "numinamath_cot": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            100
+          ]
+        ],
+        "max": 0,
+        "n": 100,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            100
+          ]
+        ],
+        "max": 1,
+        "n": 100,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            6,
+            15
+          ],
+          [
+            7,
+            49
+          ],
+          [
+            8,
+            34
+          ],
+          [
+            9,
+            2
+          ]
+        ],
+        "max": 365,
+        "n": 100,
+        "p50": 98,
+        "p95": 214
+      },
+      "output": {
+        "bins": [
+          [
+            6,
+            1
+          ],
+          [
+            7,
+            7
+          ],
+          [
+            8,
+            23
+          ],
+          [
+            9,
+            39
+          ],
+          [
+            10,
+            23
+          ],
+          [
+            11,
+            7
+          ]
+        ],
+        "max": 1119,
+        "n": 100,
+        "p50": 322,
+        "p95": 1043
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            100
+          ]
+        ],
+        "max": 0,
+        "n": 100,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            100
+          ]
+        ],
+        "max": 0,
+        "n": 100,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            100
+          ]
+        ],
+        "max": 1,
+        "n": 100,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 100
+    },
+    "requests": 100,
+    "sessions": 100,
+    "source": "ModelScope AI-MO/NuminaMath-CoT · default/test 完整 split · 37f43c55",
+    "sourceFiles": [
+      {
+        "path": "data/test-00000-of-00001.parquet",
+        "sha256": "62f94a9529fadf5fa08711ac932205eb4ee9fe57320052c8bb6a61ba0759d731"
+      }
+    ],
+    "sourceRows": 100,
+    "sourceUrl": "https://www.modelscope.cn/datasets/AI-MO/NuminaMath-CoT/files"
+  },
+  "openthoughts": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            113957
+          ]
+        ],
+        "max": 0,
+        "n": 113957,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            113957
+          ]
+        ],
+        "max": 1,
+        "n": 113957,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            9,
+            95337
+          ],
+          [
+            10,
+            16516
+          ],
+          [
+            11,
+            2080
+          ],
+          [
+            12,
+            22
+          ],
+          [
+            13,
+            1
+          ],
+          [
+            14,
+            1
+          ]
+        ],
+        "max": 13877,
+        "n": 113957,
+        "p50": 349,
+        "p95": 827
+      },
+      "output": {
+        "bins": [
+          [
+            9,
+            31
+          ],
+          [
+            10,
+            1683
+          ],
+          [
+            11,
+            13025
+          ],
+          [
+            12,
+            28878
+          ],
+          [
+            13,
+            34744
+          ],
+          [
+            14,
+            27485
+          ],
+          [
+            15,
+            8074
+          ],
+          [
+            16,
+            33
+          ],
+          [
+            17,
+            4
+          ]
+        ],
+        "max": 91307,
+        "n": 113957,
+        "p50": 5338,
+        "p95": 17804
+      },
+      "system": {
+        "bins": [
+          [
+            8,
+            113957
+          ]
+        ],
+        "max": 241,
+        "n": 113957,
+        "p50": 241,
+        "p95": 241
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            113957
+          ]
+        ],
+        "max": 0,
+        "n": 113957,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            113957
+          ]
+        ],
+        "max": 1,
+        "n": 113957,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 113957
+    },
+    "requests": 113957,
+    "sessions": 113957,
+    "source": "ModelScope open-thoughts/OpenThoughts-114k · default/train 完整 split · d9fcc6a0",
+    "sourceFiles": [
+      {
+        "path": "data/train-00000-of-00006.parquet",
+        "sha256": "11c37cde12bed21dff55e71ebeea3fa1616cf86432575926992129087bf75848"
+      },
+      {
+        "path": "data/train-00001-of-00006.parquet",
+        "sha256": "3146129eb2d332e8e5c3644a98d4924b7d64c4501d6687c6c131d89f5c807291"
+      },
+      {
+        "path": "data/train-00002-of-00006.parquet",
+        "sha256": "30e5a10472e3759c0c40b38495427cc75146b0aac1ea96c71f33dcd58ab2503e"
+      },
+      {
+        "path": "data/train-00003-of-00006.parquet",
+        "sha256": "859fe59a022e7cc161b60211bbea77a1b88e136ea80c21c25158001e720f0138"
+      },
+      {
+        "path": "data/train-00004-of-00006.parquet",
+        "sha256": "fd1006c99941b068fd8b67554244af5534c11fcaeb175bfe6f3687129177e580"
+      },
+      {
+        "path": "data/train-00005-of-00006.parquet",
+        "sha256": "bd455b4a7638967557919b683297f8f4014efe58a7c75c90cc5da62e88bced1f"
+      }
+    ],
+    "sourceRows": 113957,
+    "sourceUrl": "https://www.modelscope.cn/datasets/open-thoughts/OpenThoughts-114k/files"
+  },
+  "pubmedqa": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            1000
+          ]
+        ],
+        "max": 0,
+        "n": 1000,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            1000
+          ]
+        ],
+        "max": 1,
+        "n": 1000,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            7,
+            3
+          ],
+          [
+            8,
+            165
+          ],
+          [
+            9,
+            772
+          ],
+          [
+            10,
+            60
+          ]
+        ],
+        "max": 838,
+        "n": 1000,
+        "p50": 343,
+        "p95": 521
+      },
+      "output": {
+        "bins": [
+          [
+            4,
+            7
+          ],
+          [
+            5,
+            189
+          ],
+          [
+            6,
+            565
+          ],
+          [
+            7,
+            234
+          ],
+          [
+            8,
+            5
+          ]
+        ],
+        "max": 160,
+        "n": 1000,
+        "p50": 47,
+        "p95": 87
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            1000
+          ]
+        ],
+        "max": 0,
+        "n": 1000,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            1000
+          ]
+        ],
+        "max": 0,
+        "n": 1000,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            1000
+          ]
+        ],
+        "max": 1,
+        "n": 1000,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 1000
+    },
+    "requests": 1000,
+    "sessions": 1000,
+    "source": "Hugging Face qiaojin/PubMedQA · pqa_labeled/train 完整 split · 9001f2853fb87cab8d220904e0de81ac6973b318",
+    "sourceFiles": [
+      {
+        "path": "pqa_labeled/train-00000-of-00001.parquet",
+        "sha256": "3d56bd1abc11884579ecc3aab9dd3cdfce8b7cf54715daeca93b8022b7be231c"
+      }
+    ],
+    "sourceRows": 1000,
+    "sourceUrl": "https://huggingface.co/datasets/qiaojin/PubMedQA/tree/9001f2853fb87cab8d220904e0de81ac6973b318"
+  },
+  "qasper": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            999
+          ]
+        ],
+        "max": 0,
+        "n": 999,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            999
+          ]
+        ],
+        "max": 1,
+        "n": 999,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            10,
+            999
+          ]
+        ],
+        "max": 1021,
+        "n": 999,
+        "p50": 798,
+        "p95": 892
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            133
+          ],
+          [
+            2,
+            159
+          ],
+          [
+            3,
+            122
+          ],
+          [
+            4,
+            193
+          ],
+          [
+            5,
+            214
+          ],
+          [
+            6,
+            135
+          ],
+          [
+            7,
+            36
+          ],
+          [
+            8,
+            7
+          ]
+        ],
+        "max": 243,
+        "n": 999,
+        "p50": 11,
+        "p95": 59
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            999
+          ]
+        ],
+        "max": 0,
+        "n": 999,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            999
+          ]
+        ],
+        "max": 0,
+        "n": 999,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            999
+          ]
+        ],
+        "max": 1,
+        "n": 999,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 999
+    },
+    "requests": 999,
+    "sessions": 999,
+    "source": "Hugging Face allenai/qasper · qasper/validation 全 281 篇，排除 1 篇章节名缺失的论文，上下文截断至 4,000 字符 · fdc9d8214fbab5dd782958601db4d678e6934a54",
+    "sourceFiles": [
+      {
+        "path": "0000.parquet",
+        "sha256": "089781b91c337d348dd9e8b57cc8adc100ed2d9cab84a6127402bcccf1559222"
+      }
+    ],
+    "sourceRows": 280,
+    "sourceUrl": "https://huggingface.co/datasets/allenai/qasper/resolve/refs%2Fconvert%2Fparquet/qasper/validation/0000.parquet"
+  },
+  "sharegpt": {
+    "coverage": "full",
+    "inputByTurn": [
+      {
+        "growth": null,
+        "input": {
+          "max": 27477,
+          "n": 44009,
+          "p50": 41,
+          "p95": 1314
+        },
+        "turn": 1
+      },
+      {
+        "growth": {
+          "max": 1904,
+          "n": 27756,
+          "p50": 305,
+          "p95": 828
+        },
+        "input": {
+          "max": 2266,
+          "n": 27756,
+          "p50": 389,
+          "p95": 1323
+        },
+        "turn": 2
+      },
+      {
+        "growth": {
+          "max": 1847,
+          "n": 20183,
+          "p50": 315,
+          "p95": 783
+        },
+        "input": {
+          "max": 2263,
+          "n": 20183,
+          "p50": 723,
+          "p95": 1659
+        },
+        "turn": 3
+      },
+      {
+        "growth": {
+          "max": 1481,
+          "n": 14484,
+          "p50": 308,
+          "p95": 691
+        },
+        "input": {
+          "max": 2305,
+          "n": 14484,
+          "p50": 1019,
+          "p95": 1829
+        },
+        "turn": 4
+      },
+      {
+        "growth": {
+          "max": 1590,
+          "n": 9907,
+          "p50": 290,
+          "p95": 595
+        },
+        "input": {
+          "max": 2261,
+          "n": 9907,
+          "p50": 1238,
+          "p95": 1920
+        },
+        "turn": 5
+      },
+      {
+        "growth": {
+          "max": 1348,
+          "n": 6474,
+          "p50": 262,
+          "p95": 524
+        },
+        "input": {
+          "max": 2218,
+          "n": 6474,
+          "p50": 1396,
+          "p95": 1977
+        },
+        "turn": 6
+      },
+      {
+        "growth": {
+          "max": 1526,
+          "n": 4068,
+          "p50": 232,
+          "p95": 453
+        },
+        "input": {
+          "max": 2220,
+          "n": 4068,
+          "p50": 1491,
+          "p95": 2015
+        },
+        "turn": 7
+      },
+      {
+        "growth": {
+          "max": 988,
+          "n": 2414,
+          "p50": 194,
+          "p95": 421
+        },
+        "input": {
+          "max": 2234,
+          "n": 2414,
+          "p50": 1479,
+          "p95": 2025
+        },
+        "turn": 8
+      },
+      {
+        "growth": {
+          "max": 887,
+          "n": 1512,
+          "p50": 162,
+          "p95": 369
+        },
+        "input": {
+          "max": 2210,
+          "n": 1512,
+          "p50": 1472,
+          "p95": 2020
+        },
+        "turn": 9
+      },
+      {
+        "growth": {
+          "max": 736,
+          "n": 1066,
+          "p50": 134,
+          "p95": 340
+        },
+        "input": {
+          "max": 2170,
+          "n": 1066,
+          "p50": 1443,
+          "p95": 2020
+        },
+        "turn": 10
+      },
+      {
+        "growth": {
+          "max": 1048,
+          "n": 745,
+          "p50": 115,
+          "p95": 284
+        },
+        "input": {
+          "max": 2234,
+          "n": 745,
+          "p50": 1398,
+          "p95": 2041
+        },
+        "turn": 11
+      },
+      {
+        "growth": {
+          "max": 782,
+          "n": 547,
+          "p50": 107,
+          "p95": 307
+        },
+        "input": {
+          "max": 2176,
+          "n": 547,
+          "p50": 1391,
+          "p95": 2003
+        },
+        "turn": 12
+      },
+      {
+        "growth": {
+          "max": 454,
+          "n": 409,
+          "p50": 106,
+          "p95": 275
+        },
+        "input": {
+          "max": 2176,
+          "n": 409,
+          "p50": 1404,
+          "p95": 1949
+        },
+        "turn": 13
+      },
+      {
+        "growth": {
+          "max": 531,
+          "n": 338,
+          "p50": 95,
+          "p95": 278
+        },
+        "input": {
+          "max": 2138,
+          "n": 338,
+          "p50": 1439,
+          "p95": 1996
+        },
+        "turn": 14
+      },
+      {
+        "growth": {
+          "max": 321,
+          "n": 268,
+          "p50": 81,
+          "p95": 196
+        },
+        "input": {
+          "max": 2120,
+          "n": 268,
+          "p50": 1367,
+          "p95": 2005
+        },
+        "turn": 15
+      },
+      {
+        "growth": {
+          "max": 391,
+          "n": 224,
+          "p50": 83,
+          "p95": 224
+        },
+        "input": {
+          "max": 2201,
+          "n": 224,
+          "p50": 1368,
+          "p95": 2049
+        },
+        "turn": 16
+      },
+      {
+        "growth": {
+          "max": 290,
+          "n": 177,
+          "p50": 72,
+          "p95": 189
+        },
+        "input": {
+          "max": 2147,
+          "n": 177,
+          "p50": 1392,
+          "p95": 2046
+        },
+        "turn": 17
+      },
+      {
+        "growth": {
+          "max": 195,
+          "n": 146,
+          "p50": 73,
+          "p95": 165
+        },
+        "input": {
+          "max": 2151,
+          "n": 146,
+          "p50": 1390,
+          "p95": 2022
+        },
+        "turn": 18
+      },
+      {
+        "growth": {
+          "max": 241,
+          "n": 118,
+          "p50": 62,
+          "p95": 151
+        },
+        "input": {
+          "max": 2097,
+          "n": 118,
+          "p50": 1375,
+          "p95": 2012
+        },
+        "turn": 19
+      },
+      {
+        "growth": {
+          "max": 308,
+          "n": 100,
+          "p50": 58,
+          "p95": 181
+        },
+        "input": {
+          "max": 2125,
+          "n": 100,
+          "p50": 1415,
+          "p95": 1959
+        },
+        "turn": 20
+      },
+      {
+        "growth": {
+          "max": 448,
+          "n": 85,
+          "p50": 69,
+          "p95": 165
+        },
+        "input": {
+          "max": 2116,
+          "n": 85,
+          "p50": 1452,
+          "p95": 1954
+        },
+        "turn": 21
+      },
+      {
+        "growth": {
+          "max": 239,
+          "n": 72,
+          "p50": 47,
+          "p95": 131
+        },
+        "input": {
+          "max": 2114,
+          "n": 72,
+          "p50": 1475,
+          "p95": 2005
+        },
+        "turn": 22
+      },
+      {
+        "growth": {
+          "max": 227,
+          "n": 65,
+          "p50": 50,
+          "p95": 116
+        },
+        "input": {
+          "max": 2144,
+          "n": 65,
+          "p50": 1508,
+          "p95": 2082
+        },
+        "turn": 23
+      },
+      {
+        "growth": {
+          "max": 567,
+          "n": 55,
+          "p50": 54,
+          "p95": 249
+        },
+        "input": {
+          "max": 2032,
+          "n": 55,
+          "p50": 1422,
+          "p95": 1996
+        },
+        "turn": 24
+      },
+      {
+        "growth": {
+          "max": 142,
+          "n": 45,
+          "p50": 56,
+          "p95": 140
+        },
+        "input": {
+          "max": 2016,
+          "n": 45,
+          "p50": 1493,
+          "p95": 1958
+        },
+        "turn": 25
+      },
+      {
+        "growth": {
+          "max": 354,
+          "n": 41,
+          "p50": 47,
+          "p95": 239
+        },
+        "input": {
+          "max": 2086,
+          "n": 41,
+          "p50": 1576,
+          "p95": 2040
+        },
+        "turn": 26
+      },
+      {
+        "growth": {
+          "max": 142,
+          "n": 34,
+          "p50": 45,
+          "p95": 130
+        },
+        "input": {
+          "max": 2014,
+          "n": 34,
+          "p50": 1519,
+          "p95": 2014
+        },
+        "turn": 27
+      },
+      {
+        "growth": {
+          "max": 143,
+          "n": 32,
+          "p50": 51,
+          "p95": 131
+        },
+        "input": {
+          "max": 2130,
+          "n": 32,
+          "p50": 1579,
+          "p95": 2111
+        },
+        "turn": 28
+      },
+      {
+        "growth": {
+          "max": 88,
+          "n": 26,
+          "p50": 45,
+          "p95": 80
+        },
+        "input": {
+          "max": 2077,
+          "n": 26,
+          "p50": 1459,
+          "p95": 2071
+        },
+        "turn": 29
+      },
+      {
+        "growth": {
+          "max": 141,
+          "n": 24,
+          "p50": 44,
+          "p95": 109
+        },
+        "input": {
+          "max": 2180,
+          "n": 24,
+          "p50": 1492,
+          "p95": 2156
+        },
+        "turn": 30
+      },
+      {
+        "growth": {
+          "max": 208,
+          "n": 21,
+          "p50": 37,
+          "p95": 84
+        },
+        "input": {
+          "max": 1914,
+          "n": 21,
+          "p50": 1523,
+          "p95": 1902
+        },
+        "turn": 31
+      },
+      {
+        "growth": {
+          "max": 134,
+          "n": 20,
+          "p50": 32,
+          "p95": 93
+        },
+        "input": {
+          "max": 1953,
+          "n": 20,
+          "p50": 1352,
+          "p95": 1931
+        },
+        "turn": 32
+      },
+      {
+        "growth": {
+          "max": 139,
+          "n": 19,
+          "p50": 34,
+          "p95": 139
+        },
+        "input": {
+          "max": 2017,
+          "n": 19,
+          "p50": 1388,
+          "p95": 2017
+        },
+        "turn": 33
+      },
+      {
+        "growth": {
+          "max": 56,
+          "n": 17,
+          "p50": 37,
+          "p95": 56
+        },
+        "input": {
+          "max": 2066,
+          "n": 17,
+          "p50": 1425,
+          "p95": 2066
+        },
+        "turn": 34
+      },
+      {
+        "growth": {
+          "max": 73,
+          "n": 15,
+          "p50": 31,
+          "p95": 73
+        },
+        "input": {
+          "max": 1939,
+          "n": 15,
+          "p50": 1429,
+          "p95": 1939
+        },
+        "turn": 35
+      },
+      {
+        "growth": {
+          "max": 48,
+          "n": 15,
+          "p50": 30,
+          "p95": 48
+        },
+        "input": {
+          "max": 1982,
+          "n": 15,
+          "p50": 1456,
+          "p95": 1982
+        },
+        "turn": 36
+      },
+      {
+        "growth": {
+          "max": 86,
+          "n": 13,
+          "p50": 32,
+          "p95": 86
+        },
+        "input": {
+          "max": 2016,
+          "n": 13,
+          "p50": 1510,
+          "p95": 2016
+        },
+        "turn": 37
+      },
+      {
+        "growth": {
+          "max": 76,
+          "n": 13,
+          "p50": 31,
+          "p95": 76
+        },
+        "input": {
+          "max": 2063,
+          "n": 13,
+          "p50": 1570,
+          "p95": 2063
+        },
+        "turn": 38
+      },
+      {
+        "growth": {
+          "max": 45,
+          "n": 10,
+          "p50": 24,
+          "p95": 45
+        },
+        "input": {
+          "max": 2022,
+          "n": 10,
+          "p50": 1345,
+          "p95": 2022
+        },
+        "turn": 39
+      },
+      {
+        "growth": {
+          "max": 50,
+          "n": 10,
+          "p50": 23,
+          "p95": 50
+        },
+        "input": {
+          "max": 2054,
+          "n": 10,
+          "p50": 1372,
+          "p95": 2054
+        },
+        "turn": 40
+      },
+      {
+        "growth": {
+          "max": 73,
+          "n": 10,
+          "p50": 23,
+          "p95": 73
+        },
+        "input": {
+          "max": 2085,
+          "n": 10,
+          "p50": 1399,
+          "p95": 2085
+        },
+        "turn": 41
+      },
+      {
+        "growth": {
+          "max": 39,
+          "n": 8,
+          "p50": 22,
+          "p95": 39
+        },
+        "input": {
+          "max": 1723,
+          "n": 8,
+          "p50": 1320,
+          "p95": 1723
+        },
+        "turn": 42
+      },
+      {
+        "growth": {
+          "max": 56,
+          "n": 8,
+          "p50": 23,
+          "p95": 56
+        },
+        "input": {
+          "max": 1775,
+          "n": 8,
+          "p50": 1342,
+          "p95": 1775
+        },
+        "turn": 43
+      },
+      {
+        "growth": {
+          "max": 87,
+          "n": 8,
+          "p50": 28,
+          "p95": 87
+        },
+        "input": {
+          "max": 1833,
+          "n": 8,
+          "p50": 1370,
+          "p95": 1833
+        },
+        "turn": 44
+      },
+      {
+        "growth": {
+          "max": 60,
+          "n": 8,
+          "p50": 30,
+          "p95": 60
+        },
+        "input": {
+          "max": 1869,
+          "n": 8,
+          "p50": 1415,
+          "p95": 1869
+        },
+        "turn": 45
+      },
+      {
+        "growth": {
+          "max": 58,
+          "n": 7,
+          "p50": 27,
+          "p95": 58
+        },
+        "input": {
+          "max": 1916,
+          "n": 7,
+          "p50": 1442,
+          "p95": 1916
+        },
+        "turn": 46
+      },
+      {
+        "growth": {
+          "max": 32,
+          "n": 5,
+          "p50": 24,
+          "p95": 32
+        },
+        "input": {
+          "max": 1876,
+          "n": 5,
+          "p50": 1183,
+          "p95": 1876
+        },
+        "turn": 47
+      },
+      {
+        "growth": {
+          "max": 41,
+          "n": 5,
+          "p50": 32,
+          "p95": 41
+        },
+        "input": {
+          "max": 1917,
+          "n": 5,
+          "p50": 1216,
+          "p95": 1917
+        },
+        "turn": 48
+      },
+      {
+        "growth": {
+          "max": 84,
+          "n": 5,
+          "p50": 26,
+          "p95": 84
+        },
+        "input": {
+          "max": 1934,
+          "n": 5,
+          "p50": 1300,
+          "p95": 1934
+        },
+        "turn": 49
+      },
+      {
+        "growth": {
+          "max": 51,
+          "n": 5,
+          "p50": 35,
+          "p95": 51
+        },
+        "input": {
+          "max": 1985,
+          "n": 5,
+          "p50": 1336,
+          "p95": 1985
+        },
+        "turn": 50
+      },
+      {
+        "growth": {
+          "max": 40,
+          "n": 5,
+          "p50": 25,
+          "p95": 40
+        },
+        "input": {
+          "max": 2006,
+          "n": 5,
+          "p50": 1365,
+          "p95": 2006
+        },
+        "turn": 51
+      },
+      {
+        "growth": {
+          "max": 162,
+          "n": 4,
+          "p50": 28,
+          "p95": 162
+        },
+        "input": {
+          "max": 1642,
+          "n": 4,
+          "p50": 1295,
+          "p95": 1642
+        },
+        "turn": 52
+      },
+      {
+        "growth": {
+          "max": 71,
+          "n": 4,
+          "p50": 29,
+          "p95": 71
+        },
+        "input": {
+          "max": 1697,
+          "n": 4,
+          "p50": 1319,
+          "p95": 1697
+        },
+        "turn": 53
+      },
+      {
+        "growth": {
+          "max": 380,
+          "n": 4,
+          "p50": 28,
+          "p95": 380
+        },
+        "input": {
+          "max": 1725,
+          "n": 4,
+          "p50": 1343,
+          "p95": 1725
+        },
+        "turn": 54
+      },
+      {
+        "growth": {
+          "max": 63,
+          "n": 4,
+          "p50": 28,
+          "p95": 63
+        },
+        "input": {
+          "max": 1749,
+          "n": 4,
+          "p50": 1392,
+          "p95": 1749
+        },
+        "turn": 55
+      },
+      {
+        "growth": {
+          "max": 213,
+          "n": 4,
+          "p50": 22,
+          "p95": 213
+        },
+        "input": {
+          "max": 1771,
+          "n": 4,
+          "p50": 1565,
+          "p95": 1771
+        },
+        "turn": 56
+      },
+      {
+        "growth": {
+          "max": 247,
+          "n": 4,
+          "p50": 23,
+          "p95": 247
+        },
+        "input": {
+          "max": 1852,
+          "n": 4,
+          "p50": 1631,
+          "p95": 1852
+        },
+        "turn": 57
+      },
+      {
+        "growth": {
+          "max": 58,
+          "n": 3,
+          "p50": 25,
+          "p95": 58
+        },
+        "input": {
+          "max": 1816,
+          "n": 3,
+          "p50": 1689,
+          "p95": 1816
+        },
+        "turn": 58
+      },
+      {
+        "growth": {
+          "max": 67,
+          "n": 3,
+          "p50": 51,
+          "p95": 67
+        },
+        "input": {
+          "max": 1867,
+          "n": 3,
+          "p50": 1756,
+          "p95": 1867
+        },
+        "turn": 59
+      },
+      {
+        "growth": {
+          "max": 60,
+          "n": 3,
+          "p50": 30,
+          "p95": 60
+        },
+        "input": {
+          "max": 1890,
+          "n": 3,
+          "p50": 1816,
+          "p95": 1890
+        },
+        "turn": 60
+      },
+      {
+        "growth": {
+          "max": 51,
+          "n": 2,
+          "p50": 23,
+          "p95": 51
+        },
+        "input": {
+          "max": 1913,
+          "n": 2,
+          "p50": 1867,
+          "p95": 1913
+        },
+        "turn": 61
+      },
+      {
+        "growth": {
+          "max": 61,
+          "n": 2,
+          "p50": 22,
+          "p95": 61
+        },
+        "input": {
+          "max": 1935,
+          "n": 2,
+          "p50": 1928,
+          "p95": 1935
+        },
+        "turn": 62
+      },
+      {
+        "growth": {
+          "max": 23,
+          "n": 1,
+          "p50": 23,
+          "p95": 23
+        },
+        "input": {
+          "max": 1958,
+          "n": 1,
+          "p50": 1958,
+          "p95": 1958
+        },
+        "turn": 63
+      },
+      {
+        "growth": {
+          "max": 22,
+          "n": 1,
+          "p50": 22,
+          "p95": 22
+        },
+        "input": {
+          "max": 1980,
+          "n": 1,
+          "p50": 1980,
+          "p95": 1980
+        },
+        "turn": 64
+      },
+      {
+        "growth": {
+          "max": 22,
+          "n": 1,
+          "p50": 22,
+          "p95": 22
+        },
+        "input": {
+          "max": 2002,
+          "n": 1,
+          "p50": 2002,
+          "p95": 2002
+        },
+        "turn": 65
+      },
+      {
+        "growth": {
+          "max": 22,
+          "n": 1,
+          "p50": 22,
+          "p95": 22
+        },
+        "input": {
+          "max": 2024,
+          "n": 1,
+          "p50": 2024,
+          "p95": 2024
+        },
+        "turn": 66
+      },
+      {
+        "growth": {
+          "max": 21,
+          "n": 1,
+          "p50": 21,
+          "p95": 21
+        },
+        "input": {
+          "max": 2045,
+          "n": 1,
+          "p50": 2045,
+          "p95": 2045
+        },
+        "turn": 67
+      },
+      {
+        "growth": {
+          "max": 22,
+          "n": 1,
+          "p50": 22,
+          "p95": 22
+        },
+        "input": {
+          "max": 2067,
+          "n": 1,
+          "p50": 2067,
+          "p95": 2067
+        },
+        "turn": 68
+      },
+      {
+        "growth": {
+          "max": 51,
+          "n": 1,
+          "p50": 51,
+          "p95": 51
+        },
+        "input": {
+          "max": 2118,
+          "n": 1,
+          "p50": 2118,
+          "p95": 2118
+        },
+        "turn": 69
+      }
+    ],
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            135695
+          ]
+        ],
+        "max": 0,
+        "n": 135695,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            44009
+          ],
+          [
+            2,
+            47939
+          ],
+          [
+            3,
+            34933
+          ],
+          [
+            4,
+            7299
+          ],
+          [
+            5,
+            1265
+          ],
+          [
+            6,
+            244
+          ],
+          [
+            7,
+            6
+          ]
+        ],
+        "max": 69,
+        "n": 135695,
+        "p50": 2,
+        "p95": 8
+      },
+      "input": {
+        "bins": [
+          [
+            4,
+            2582
+          ],
+          [
+            5,
+            15278
+          ],
+          [
+            6,
+            9659
+          ],
+          [
+            7,
+            7698
+          ],
+          [
+            8,
+            10550
+          ],
+          [
+            9,
+            20441
+          ],
+          [
+            10,
+            30048
+          ],
+          [
+            11,
+            37592
+          ],
+          [
+            12,
+            1701
+          ],
+          [
+            13,
+            123
+          ],
+          [
+            14,
+            21
+          ],
+          [
+            15,
+            2
+          ]
+        ],
+        "max": 27477,
+        "n": 135695,
+        "p50": 535,
+        "p95": 1848
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            609
+          ],
+          [
+            2,
+            803
+          ],
+          [
+            3,
+            639
+          ],
+          [
+            4,
+            3012
+          ],
+          [
+            5,
+            5753
+          ],
+          [
+            6,
+            7733
+          ],
+          [
+            7,
+            15656
+          ],
+          [
+            8,
+            34622
+          ],
+          [
+            9,
+            48991
+          ],
+          [
+            10,
+            17801
+          ],
+          [
+            11,
+            71
+          ],
+          [
+            12,
+            1
+          ],
+          [
+            13,
+            2
+          ],
+          [
+            15,
+            2
+          ]
+        ],
+        "max": 31710,
+        "n": 135695,
+        "p50": 252,
+        "p95": 704
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            135695
+          ]
+        ],
+        "max": 0,
+        "n": 135695,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            135695
+          ]
+        ],
+        "max": 0,
+        "n": 135695,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            16253
+          ],
+          [
+            2,
+            13272
+          ],
+          [
+            3,
+            12070
+          ],
+          [
+            4,
+            2190
+          ],
+          [
+            5,
+            204
+          ],
+          [
+            6,
+            19
+          ],
+          [
+            7,
+            1
+          ]
+        ],
+        "max": 69,
+        "n": 44009,
+        "p50": 2,
+        "p95": 8
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 135695
+    },
+    "requests": 135695,
+    "sessions": 44009,
+    "source": "Hugging Face Aeala/ShareGPT_Vicuna_unfiltered · 8b0048ad6ae8c22f46a78c15559dec98feef5539 · V4.3 cleaned split 全文件 68,623 条，纳入全部 44,009 条符合完整 human/gpt 配对的会话",
+    "sourceRows": 44009,
+    "sourceUrl": "https://huggingface.co/datasets/Aeala/ShareGPT_Vicuna_unfiltered/tree/8b0048ad6ae8c22f46a78c15559dec98feef5539"
+  },
+  "swebench_verified": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            500
+          ]
+        ],
+        "max": 0,
+        "n": 500,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            500
+          ]
+        ],
+        "max": 1,
+        "n": 500,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            6,
+            10
+          ],
+          [
+            7,
+            57
+          ],
+          [
+            8,
+            127
+          ],
+          [
+            9,
+            158
+          ],
+          [
+            10,
+            107
+          ],
+          [
+            11,
+            41
+          ]
+        ],
+        "max": 2028,
+        "n": 500,
+        "p50": 329,
+        "p95": 1137
+      },
+      "output": null,
+      "system": {
+        "bins": [
+          [
+            0,
+            500
+          ]
+        ],
+        "max": 0,
+        "n": 500,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            500
+          ]
+        ],
+        "max": 0,
+        "n": 500,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            500
+          ]
+        ],
+        "max": 1,
+        "n": 500,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {},
+    "requests": 500,
+    "sessions": 500,
+    "source": "Hugging Face SWE-bench/SWE-bench_Verified · test 完整 split · 91aa3ed51b709be6457e12d00300a6a596d4c6a3",
+    "sourceRows": 500,
+    "sourceUrl": "https://huggingface.co/datasets/SWE-bench/SWE-bench_Verified/tree/91aa3ed51b709be6457e12d00300a6a596d4c6a3"
+  },
+  "toolace": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            10479
+          ]
+        ],
+        "max": 0,
+        "n": 10479,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            9981
+          ],
+          [
+            2,
+            366
+          ],
+          [
+            3,
+            132
+          ]
+        ],
+        "max": 5,
+        "n": 10479,
+        "p50": 1,
+        "p95": 1
+      },
+      "input": {
+        "bins": [
+          [
+            9,
+            2372
+          ],
+          [
+            10,
+            6162
+          ],
+          [
+            11,
+            1880
+          ],
+          [
+            12,
+            63
+          ],
+          [
+            13,
+            2
+          ]
+        ],
+        "max": 4571,
+        "n": 10479,
+        "p50": 709,
+        "p95": 1400
+      },
+      "output": {
+        "bins": [
+          [
+            3,
+            6
+          ],
+          [
+            4,
+            25
+          ],
+          [
+            5,
+            263
+          ],
+          [
+            6,
+            1304
+          ],
+          [
+            7,
+            845
+          ],
+          [
+            8,
+            578
+          ],
+          [
+            9,
+            220
+          ],
+          [
+            10,
+            25
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "max": 1174,
+        "n": 3268,
+        "p50": 65,
+        "p95": 299
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            10479
+          ]
+        ],
+        "max": 0,
+        "n": 10479,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            1,
+            2782
+          ],
+          [
+            2,
+            3549
+          ],
+          [
+            3,
+            3934
+          ],
+          [
+            4,
+            214
+          ]
+        ],
+        "max": 9,
+        "n": 10479,
+        "p50": 3,
+        "p95": 6
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            10479
+          ]
+        ],
+        "max": 1,
+        "n": 10479,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 3268
+    },
+    "requests": 10479,
+    "sessions": 10479,
+    "source": "Hugging Face Team-ACE/ToolACE · train 全 11,300 条，排除 821 条缺少有效定义或正文的轨迹 · 6bda777c88d21e5a204703c1ee45597a8fa4f734",
+    "sourceFiles": [
+      {
+        "path": "data.json",
+        "sha256": "ba12c083fca7e8da48c67ad5b895e495447da7c66e39a2e19742c082e6cb537e"
+      }
+    ],
+    "sourceRows": 10479,
+    "sourceUrl": "https://huggingface.co/datasets/Team-ACE/ToolACE/tree/6bda777c88d21e5a204703c1ee45597a8fa4f734"
+  },
+  "wildbench": {
+    "coverage": "full",
+    "inputCounting": "qwen3-5 chat template，指纹 a4d9677438b7",
+    "metrics": {
+      "calls": {
+        "bins": [
+          [
+            0,
+            1024
+          ]
+        ],
+        "max": 0,
+        "n": 1024,
+        "p50": 0,
+        "p95": 0
+      },
+      "context": {
+        "bins": [
+          [
+            1,
+            748
+          ],
+          [
+            2,
+            227
+          ],
+          [
+            3,
+            49
+          ]
+        ],
+        "max": 5,
+        "n": 1024,
+        "p50": 1,
+        "p95": 3
+      },
+      "input": {
+        "bins": [
+          [
+            6,
+            108
+          ],
+          [
+            7,
+            176
+          ],
+          [
+            8,
+            169
+          ],
+          [
+            9,
+            191
+          ],
+          [
+            10,
+            214
+          ],
+          [
+            11,
+            145
+          ],
+          [
+            12,
+            18
+          ],
+          [
+            13,
+            2
+          ],
+          [
+            14,
+            1
+          ]
+        ],
+        "max": 8444,
+        "n": 1024,
+        "p50": 321,
+        "p95": 1756
+      },
+      "output": {
+        "bins": [
+          [
+            1,
+            1
+          ],
+          [
+            4,
+            2
+          ],
+          [
+            5,
+            6
+          ],
+          [
+            6,
+            11
+          ],
+          [
+            7,
+            33
+          ],
+          [
+            8,
+            77
+          ],
+          [
+            9,
+            283
+          ],
+          [
+            10,
+            503
+          ],
+          [
+            11,
+            106
+          ],
+          [
+            12,
+            2
+          ]
+        ],
+        "max": 2464,
+        "n": 1024,
+        "p50": 577,
+        "p95": 1255
+      },
+      "system": {
+        "bins": [
+          [
+            0,
+            1024
+          ]
+        ],
+        "max": 0,
+        "n": 1024,
+        "p50": 0,
+        "p95": 0
+      },
+      "tools": {
+        "bins": [
+          [
+            0,
+            1024
+          ]
+        ],
+        "max": 0,
+        "n": 1024,
+        "p50": 0,
+        "p95": 0
+      },
+      "turns": {
+        "bins": [
+          [
+            1,
+            1024
+          ]
+        ],
+        "max": 1,
+        "n": 1024,
+        "p50": 1,
+        "p95": 1
+      }
+    },
+    "outputSources": {
+      "tokenized_reference": 1024
+    },
+    "requests": 1024,
+    "sessions": 1024,
+    "source": "ModelScope allenai/WildBench · v2/test 完整 split，按适配器标记过滤 · 3e346ad2",
+    "sourceFiles": [
+      {
+        "path": "v2/test-00000-of-00001.parquet",
+        "sha256": "e1fbdc5d46deca34e77f92991c23b0476860e26adf2bf28379a3bb3bf00d3ed6"
+      }
+    ],
+    "sourceRows": 1024,
+    "sourceUrl": "https://www.modelscope.cn/datasets/allenai/WildBench/files"
+  }
 }

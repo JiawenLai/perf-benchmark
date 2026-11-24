@@ -28,6 +28,7 @@ pipeline:
   normalization:
     plugin: helpsteer3
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: preference
       split: validation
       on_tie: skip

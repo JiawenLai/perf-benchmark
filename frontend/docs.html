@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#f7f9f7" />
+    <meta
+      name="description"
+      content="perf-benchmark 以工具高性能、测试结果准确和 Stage Plugin + Hook 扩展能力为目标。查阅测试场景、完整配置、启动命令和可观测性指南。"
+    />
+    <title>perf-benchmark · 文档</title>
+    <link rel="icon" href="./src/docs-site/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./src/docs-site/styles.css" />
+    <script type="module" src="./src/docs-site/app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到正文</a>
+    <header class="topbar">
+      <a class="brand" href="./docs" aria-label="perf-benchmark 首页"
+        ><span class="brand-mark" aria-hidden="true"
+          ><i></i><i></i><i></i><i></i></span
+        ><span>perf<span class="brand-hyphen">-</span>benchmark</span></a
+      >
+      <span class="brand-divider" aria-hidden="true"></span
+      ><span class="brand-caption">文档中心</span>
+      <nav class="top-nav" aria-label="主导航">
+        <a class="active" href="./docs">Docs</a>
+        <a href="./#/dashboard">返回工作台</a>
+      </nav>
+      <button class="search-trigger" type="button" aria-label="搜索文档">
+        <span class="search-glyph" aria-hidden="true"></span
+        ><span>搜索文档…</span><kbd>⌘ K</kbd>
+      </button>
+      <button
+        class="theme-toggle icon-button"
+        aria-label="切换深色模式"
+        title="切换主题"
+        type="button"
+      >
+        ◐
+      </button>
+      <button
+        class="menu-toggle icon-button"
+        aria-label="打开导航菜单"
+        aria-controls="sidebar"
+        aria-expanded="false"
+        type="button"
+      >
+        ☰
+      </button>
+    </header>
+    <div class="layout">
+      <aside class="sidebar" id="sidebar" aria-label="文档导航">
+        <nav class="sidebar-content" aria-label="总目录"></nav>
+        <div class="sidebar-footer">
+          <span class="snapshot-dot" aria-hidden="true"></span
+          ><span>随 perf-benchmark 构建分发</span>
+          <p>工具高性能 · 结果准确 · 扩展性好</p>
+        </div>
+      </aside>
+      <button
+        class="sidebar-backdrop"
+        aria-label="关闭导航菜单"
+        type="button"
+        hidden
+      ></button>
+      <main id="main" tabindex="-1"></main>
+    </div>
+    <dialog class="search-dialog" aria-labelledby="search-title">
+      <div class="search-head">
+        <span class="search-glyph" aria-hidden="true"></span
+        ><label class="sr-only" id="search-title" for="search-input"
+          >搜索文档</label
+        ><input
+          id="search-input"
+          type="search"
+          placeholder="搜索主题、配置、指标…"
+          autocomplete="off"
+        /><button type="button" class="search-close" aria-label="关闭搜索">
+          Esc
+        </button>
+      </div>
+      <div id="search-results" aria-live="polite"></div>
+      <div class="search-footer">
+        <span>搜索文档</span
+        ><span><kbd>↑</kbd> <kbd>↓</kbd> 选择 <kbd>↵</kbd> 打开</span>
+      </div>
+    </dialog>
+    <dialog class="screenshot-dialog" aria-labelledby="screenshot-title">
+      <div class="screenshot-head">
+        <h2 id="screenshot-title">界面截图</h2>
+        <button class="screenshot-close" type="button" aria-label="关闭截图">
+          关闭 ×
+        </button>
+      </div>
+      <img class="screenshot-full" alt="" />
+      <p class="screenshot-caption"></p>
+    </dialog>
+    <div class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

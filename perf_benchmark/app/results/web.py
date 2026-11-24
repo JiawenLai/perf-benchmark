@@ -45,18 +45,26 @@ async def settings(request):
                               "grafana_available": grafana, "tempo_available": tempo})
 
 
-def workbench_index():
-    path = ASSETS / "index.html"
+def workbench_index(filename="index.html"):
+    path = ASSETS / filename
     if ASSETS.is_symlink() or path.is_symlink() or not path.is_file():
         return None
     return path
 
 
-async def index(request):
-    path = workbench_index()
+def _html_response(filename):
+    path = workbench_index(filename)
     if path is None:
         raise web.HTTPServiceUnavailable(text="Workbench assets are not built; run npm ci and npm run build in frontend")
     return web.FileResponse(path)
+
+
+async def index(request):
+    return _html_response("index.html")
+
+
+async def docs_index(request):
+    return _html_response("docs.html")
 
 
 async def benchmarks(request):
@@ -101,7 +109,7 @@ async def open_benchmark(request):
 async def asset(request):
     name = request.match_info["name"]
     # Vite emits flat content-hashed files. Never follow symlinks or expose a directory.
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2|svg)", name):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2|svg|png)", name):
         raise web.HTTPNotFound()
     path = ASSETS / "assets" / name
     if ASSETS.is_symlink() or path.parent.is_symlink() or path.is_symlink() or not path.is_file():
@@ -115,7 +123,7 @@ def add_routes(app, *, control_enabled, grafana_url, grafana_health_url=None):
         app[GRAFANA_HEALTH] = health_url
     app[HUB] = BenchmarkHub("perf-benchmark")
     app.router.add_get("/", index)
-    app.router.add_get("/docs", index)
+    app.router.add_get("/docs", docs_index)
     app.router.add_get("/benchmarks", benchmarks)
     app.router.add_get("/benchmarks/assets/{name}", benchmark_asset)
     app.router.add_get("/benchmarks/health", benchmark_health)

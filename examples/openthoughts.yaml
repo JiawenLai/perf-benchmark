@@ -27,6 +27,7 @@ pipeline:
   normalization:
     plugin: openthoughts
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: default
       split: train
       max_rows: 8

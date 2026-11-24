@@ -27,6 +27,7 @@ pipeline:
   normalization:
     plugin: mooncake_hf
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       filters:
         keep: "yes"
   selector:

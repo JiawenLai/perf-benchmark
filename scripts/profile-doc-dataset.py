@@ -1,4 +1,4 @@
-"""Produce an aggregate-only catalogue profile from a local dataset and Run YAML."""
+"""Profile all rows in a declared local Chat dataset release or split without writing raw records."""
 
 import argparse
 import asyncio
@@ -107,26 +107,50 @@ def agentx_values(path):
     return values, output_sources, input_by_turn(inputs)
 
 
+def source_row_count(paths, builder):
+    if builder == "parquet":
+        return sum(pq.ParquetFile(path).metadata.num_rows for path in paths)
+    count = 0
+    for path in paths:
+        with path.open("rb") as source:
+            count += sum(bool(line.strip()) for line in source)
+    return count
+
+
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     parser.add_argument("--tokenizer", type=Path)
     parser.add_argument(
-        "--source", type=Path, help="Override the YAML with a local JSONL or Parquet file"
+        "--source", type=Path, nargs="+", required=True,
+        help="All local shards of the declared scope, in order (JSONL or Parquet)",
     )
     parser.add_argument(
         "--provenance",
         required=True,
-        help="Fixture name or upstream ID, revision and split/sampling rule",
+        help="Upstream ID, revision or checksum, and complete config/split or release file",
     )
+    parser.add_argument("--expected-rows", type=int, required=True, help="Raw row count for the complete scope")
     args = parser.parse_args()
+    paths = [path.absolute() for path in args.source]
+    if all(path.suffix == ".parquet" for path in paths):
+        builder = "parquet"
+    elif all(path.suffix == ".jsonl" for path in paths):
+        builder = "json"
+    else:
+        parser.error("--source must contain only Parquet or only JSONL shards")
+    if len({path.resolve() for path in paths}) != len(paths):
+        parser.error("--source contains duplicate shards")
+    source_rows = source_row_count(paths, builder)
+    if source_rows < 1 or source_rows != args.expected_rows:
+        parser.error(f"expected {args.expected_rows} source rows, found {source_rows}")
     pipeline = yaml.safe_load(args.config.read_text())["pipeline"]
     normalization = pipeline["normalization"]["plugin"]
     if normalization == "agentx":
-        if args.source is None:
-            parser.error("AgentX requires a prepared Parquet --source")
-        values, output_sources, by_turn = agentx_values(args.source)
-        input_counting = "轨迹记录的输入长度"
+        if len(paths) != 1 or builder != "parquet":
+            parser.error("AgentX requires one complete prepared Parquet --source")
+        values, output_sources, by_turn = agentx_values(paths[0])
+        input_counting = "准备产物记录的实际请求输入长度"
     else:
         if args.tokenizer is None:
             parser.error("Chat profiles require a local --tokenizer")
@@ -134,14 +158,12 @@ async def main():
         tokenizer = ModelTokenizer(path)
         source = {key: pipeline[key] for key in ("loader", "normalization")}
         settings = source["normalization"].setdefault("settings", {})
+        max_rows = settings.get("max_rows")
+        if type(max_rows) is int and 0 < max_rows < source_rows:
+            settings["max_rows"] = source_rows
         settings["tokenizer_path"] = str(path)
-        if args.source is not None:
-            loader = source["loader"]["settings"]
-            loader.update(
-                dataset="parquet" if args.source.suffix == ".parquet" else "json",
-                data_files=str(args.source.absolute()),
-                split="train",
-            )
+        loader = source["loader"]["settings"]
+        loader.update(dataset=builder, data_files=[str(path) for path in paths], split="train")
         values, output_sources, by_turn = await analyze_source(
             source, args.config.resolve().parent, lambda sessions: chat_values(sessions, tokenizer)
         )
@@ -152,6 +174,8 @@ async def main():
         json.dumps(
             {
                 "source": args.provenance,
+                "coverage": "full",
+                "sourceRows": source_rows,
                 "inputCounting": input_counting,
                 "requests": len(values["input"]),
                 "sessions": len(values["turns"]),

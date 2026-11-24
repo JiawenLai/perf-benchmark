@@ -26,6 +26,7 @@ pipeline:
   normalization:
     plugin: cruxeval
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       split: test
       mode: predict_output
   selector:

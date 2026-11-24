@@ -27,6 +27,7 @@ pipeline:
   normalization:
     plugin: codeforces
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: default
       split: test
       max_description_chars: 8000

@@ -22,6 +22,7 @@ pipeline:
   normalization:
     plugin: global_mmlu
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       language: zh
       split: test
   selector:

@@ -22,6 +22,7 @@ pipeline:
   normalization:
     plugin: nemotron_agentic
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       split: interactive_agent
   selector:
     plugin: all

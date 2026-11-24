@@ -22,6 +22,7 @@ pipeline:
   normalization:
     plugin: toucan
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: SFT
       max_isl: 16000
       max_rows: 8

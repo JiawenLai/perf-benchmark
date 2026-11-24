@@ -36,21 +36,27 @@ uv run perf-benchmark results serve --root /absolute/results \
 
 ### 浏览文档与数据集
 
-从首页点击 Docs 或打开 `http://127.0.0.1:8088/docs`。文档、已收录的配置示例和兼容目录随工作台静态资源构建，浏览这些内容时无需访问文档托管站。数据源下载入口会跳转到 Hugging Face、ModelScope 或发布者站点。
+从首页点击 Docs 或打开 `http://127.0.0.1:8088/docs`。工作台服务在这个地址提供文档站首页、搜索和使用指南。YAML 预览与下载在构建时读取仓库示例，指标页从结果格式定义读取契约版本。站内的「兼容数据集」进入随当前版本打包的数据集目录。Hugging Face、ModelScope 和发布者的数据下载地址仍指向各自站点。
 
-数据集详情显示样本范围和每项指标的有效分母。聊天长度来自本地 tokenizer 和归一化请求快照，参考输出来自数据集声明或参考回答分词。System prompt 只统计快照里的 system 文本。历史工具调用按快照里的 `messages[].tool_calls` 计数，同一历史出现在多次请求时会重复计入请求级分布。页面标明兼容样例、公开 split 或选取子集，缺失项显示为不可用。
+维护文档站时，在 [文档总目录](index.md) 中用二级标题划分栏目，用缩进列表表达子目录，再把每篇 Markdown 的相对路径加到列表中。新增指南可放在 `docs/site/`，每个文件独立成页。页面标题用 `#`，正文中的 `##` 到 `######` 会自动生成「本页目录」和跳转链接。窄屏可在正文开头展开目录。编辑后重新构建工作台静态资源。
+
+每个 Normalization 适配入口对应 `docs/datasets/<plugin>.md`。详情页同时展示数据列、来源、`pipeline.normalization.plugin` 和场景 YAML。「在本页查看上游 Markdown」会按需读取发布者的 README，适配说明和场景随工作台离线提供。
+
+有适配插件匹配的内置模板时，页面展示随工作台分发的 YAML。「打开工作台场景」使用当前保存的版本，「导入场景」将页面上的 YAML 保存为自定义场景。其余数据集页面提供可下载和导入的标记 YAML。启动页根据 `"<| STR |>"`、`"<| STR? |>"` 和其他类型标记生成表单，根据行尾注释提供填写提示。数据文件和 tokenizer 由服务端挂载，API Key 可在启动时填写。生产 Trace 先按对应页面的说明生成 Parquet。
+
+统计覆盖页面注明的完整配置、split 或发布文件。文件格式转换、归一化筛选及有效分母也一起注明。聊天长度用本地 tokenizer 统计完整请求快照，参考输出来自数据集声明或参考回答分词。System prompt 统计快照里的 system 文本。历史工具调用按快照中的 `messages[].tool_calls` 计数，同一历史随不同请求重发时会重复计入。暂时缺少完整数据的页面显示「暂无已核实的全量统计」。
 
 多轮画像按同一 Session 内的请求顺序显示每轮输入和相邻轮输入差值的 P50、P95 及有效会话数。首轮没有差值，后续差值只使用相邻两轮输入长度均已知的会话，保留上下文缩短时的负值。
 
 可用本地数据刷新目录画像。下面的命令只输出汇总统计，将结果更新到 `frontend/src/pages/docs/profiles.json` 对应条目后重新构建工作台：
 
 ```bash
-PYTHONPATH=. uv run python scripts/profile-doc-dataset.py examples/sharegpt-recorded-openai.yaml \
-  --tokenizer /absolute/tokenizer --source /absolute/sharegpt.jsonl \
-  --provenance '数据集 ID、revision、split 与取样规则'
+PYTHONPATH=. uv run python scripts/profile-doc-dataset.py examples/gsm8k-sample.yaml \
+  --tokenizer /absolute/tokenizer --source /absolute/train.parquet /absolute/test.parquet \
+  --expected-rows 8792 --provenance 'openai/gsm8k · 740312add88f781978c0658806c59bc2815b9866 · main/train + main/test'
 ```
 
-AgentX 使用 `examples/agentx-replay.yaml` 和已准备的 `data.parquet`，统计轨迹记录的输入输出和准备产物中的 Session。公开轨迹匿名化后缺少原始 system 文本和工具调用详情。
+`--expected-rows` 填上游完整范围的行数，以便检查缺片。示例的 `max_rows` 低于输入总行数时，脚本仅在本次统计中将上限提高到输入总行数。若源记录需要转换或有不兼容行，说明源行数及剔除规则，并填写转换产物行数。AgentX 使用 `examples/agentx-replay.yaml` 和准备好的完整 `data.parquet`，输入使用准备产物的请求长度，输出使用原始轨迹长度。公开轨迹匿名化后缺少原始 system 文本和工具调用详情。
 
 ### 从网页启动一次 Run
 

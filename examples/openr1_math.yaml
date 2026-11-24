@@ -28,6 +28,7 @@ pipeline:
   normalization:
     plugin: openr1_math
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: default
       split: train
       max_rows: 8

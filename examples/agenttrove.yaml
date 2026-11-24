@@ -29,6 +29,7 @@ pipeline:
   normalization:
     plugin: agenttrove
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: default
       split: train
       max_rows: 8

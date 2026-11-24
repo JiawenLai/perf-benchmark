@@ -1,6 +1,21 @@
 import { useEffect, useState } from "react";
-import { articleUrl, articles, loadArticle } from "./docs/articles";
-import { datasets, groups, type Dataset } from "./docs/datasets";
+import {
+  loadArticle,
+  type ArticleContent,
+  type ArticleHeading,
+} from "./docs/articles";
+import DatasetScenario from "./docs/DatasetScenario";
+import PageContents from "./docs/PageContents";
+import UpstreamCard from "./docs/UpstreamCard";
+import {
+  datasets,
+  datasetArticlePath,
+  datasetArticleId,
+  datasetCatalogUrl,
+  datasetUrl,
+  type Dataset,
+} from "./docs/datasets";
+import { documentLinks, groups } from "./docs/navigation";
 import profileData from "./docs/profiles.json";
 import "./docs/docs.css";
 
@@ -33,6 +48,8 @@ const metrics = [
 
 type Profile = {
   source: string;
+  sourceUrl?: string;
+  sourceRows: number;
   inputCounting: string;
   sessions: number;
   requests: number;
@@ -41,11 +58,11 @@ type Profile = {
   inputByTurn?: TurnInput[];
 };
 
-const profiles: Record<string, Profile> = profileData;
+const profiles: Partial<Record<string, Profile>> = profileData;
 const number = new Intl.NumberFormat("zh-CN");
-const datasetUrl = (id: string) => `./docs?dataset=${encodeURIComponent(id)}`;
 
 function SourceLinks({ dataset }: { dataset: Dataset }) {
+  if (!(dataset.hf || dataset.modelscope || dataset.official)) return null;
   return (
     <dl className="doc-sources">
       <div>
@@ -221,7 +238,15 @@ function InputByTurn({ rows }: { rows: TurnInput[] }) {
   );
 }
 
-function DatasetDetail({ id, dataset }: { id: string; dataset: Dataset }) {
+function DatasetDetail({
+  id,
+  dataset,
+  article,
+}: {
+  id: string;
+  dataset: Dataset;
+  article?: ArticleContent | null;
+}) {
   const profile = profiles[id];
   const group = groups.find((item) =>
     item.sections.some((section) => section.datasets.includes(id)),
@@ -229,23 +254,31 @@ function DatasetDetail({ id, dataset }: { id: string; dataset: Dataset }) {
   return (
     <>
       <p className="doc-breadcrumb">
-        <a href={`./docs#${group?.id ?? ""}`}>数据集目录</a>
+        <a
+          href={group ? `${datasetCatalogUrl}#${group.id}` : datasetCatalogUrl}
+        >
+          数据集目录
+        </a>
         {group && ` / ${group.title}`}
       </p>
       <h1>{id}</h1>
       <p>{dataset.description}</p>
       <SourceLinks dataset={dataset} />
-      <a href={articleUrl(dataset.page)}>查看适配与配置说明 →</a>
-      <h2>数据集统计</h2>
+      <DatasetScenario key={id} id={id} dataset={dataset} />
+      <Article article={article} />
+      <UpstreamCard key={id} dataset={dataset} />
+      <h2 id="dataset-stats">数据集统计</h2>
       {profile ? (
         <>
           <div className="doc-provenance">
             <p>
-              <strong>样本来源</strong> {profile.source}
+              <strong>全量范围</strong> {profile.source}{" "}
+              {profile.sourceUrl && <a href={profile.sourceUrl}>查看来源</a>}
             </p>
             <p>
-              <strong>统计规模</strong> {number.format(profile.sessions)} 个
-              Session · {number.format(profile.requests)} 个请求
+              <strong>统计规模</strong> {number.format(profile.sourceRows)}{" "}
+              条适配输入 → {number.format(profile.sessions)} 个 Session ·{" "}
+              {number.format(profile.requests)} 个请求
             </p>
             <p>
               <strong>输入口径</strong> {profile.inputCounting}
@@ -285,9 +318,7 @@ function DatasetDetail({ id, dataset }: { id: string; dataset: Dataset }) {
           </div>
         </>
       ) : (
-        <p className="doc-unavailable">
-          该来源尚无随文档发布的统计画像。适配方式和可用数据入口见上方说明。
-        </p>
+        <p className="doc-unavailable">该适配入口暂无已核实的全量统计。</p>
       )}
     </>
   );
@@ -298,7 +329,8 @@ function Directory() {
     <>
       <h1>兼容数据集</h1>
       <p className="doc-intro">
-        按工作负载选择数据集，查看下载来源、适配说明和样本统计。
+        {Object.keys(datasets).length} 个数据适配入口 ·{" "}
+        {Object.keys(profiles).length} 个已有全量统计
       </p>
       {groups.map((group) => (
         <section
@@ -322,7 +354,7 @@ function Directory() {
                       </a>
                       {profile && (
                         <small>
-                          {number.format(profile.requests)} 个已统计请求
+                          {number.format(profile.requests)} 个全量统计请求
                         </small>
                       )}
                     </li>
@@ -337,98 +369,100 @@ function Directory() {
   );
 }
 
-function scrollToAnchor() {
-  if (!location.hash) return;
-  try {
-    document
-      .getElementById(decodeURIComponent(location.hash.slice(1)))
-      ?.scrollIntoView();
-  } catch (error) {
-    if (!(error instanceof URIError)) throw error;
-  }
-}
-
-function Article({ path }: { path: string }) {
-  const [content, setContent] = useState<string | null>();
-  useEffect(() => {
-    void loadArticle(path).then(setContent, () => setContent(null));
-  }, [path]);
-  useEffect(scrollToAnchor, [content]);
-  if (content === undefined) return <p role="status">正在加载文档…</p>;
-  if (content === null) return <h1>文档不存在或暂时无法加载</h1>;
+function Article({ article }: { article?: ArticleContent | null }) {
+  if (article === undefined) return <p role="status">正在加载文档…</p>;
+  if (article === null) return <p role="alert">文档不存在或暂时无法加载</p>;
   return (
     <article
-      className="doc-article"
-      dangerouslySetInnerHTML={{ __html: content }}
+      className="doc-article article-body"
+      dangerouslySetInnerHTML={{ __html: article.html }}
     />
+  );
+}
+
+function AdjacentPages({ path }: { path: string }) {
+  const index = documentLinks.findIndex((page) => page.path === path);
+  if (index < 0) return null;
+  return (
+    <nav className="doc-pagination" aria-label="相邻文档">
+      {[documentLinks[index - 1], documentLinks[index + 1]].map(
+        (page, offset) =>
+          page ? (
+            <a key={page.href} href={page.href}>
+              <small>{offset === 0 ? "← 上一篇" : "下一篇 →"}</small>
+              <span>{page.title}</span>
+            </a>
+          ) : null,
+      )}
+    </nav>
   );
 }
 
 export default function Docs() {
   const params = new URLSearchParams(location.search);
   const page = params.get("page");
-  const id = params.get("dataset");
+  const id =
+    params.get("dataset") ?? (page ? datasetArticleId(page) : undefined);
   const dataset = id && Object.hasOwn(datasets, id) ? datasets[id] : null;
+  const directory = !id && page === "datasets";
+  const path = id
+    ? dataset
+      ? datasetArticlePath(id)
+      : null
+    : directory
+      ? null
+      : page;
+  const [article, setArticle] = useState<ArticleContent | null>();
   useEffect(() => {
-    document.title =
-      dataset && id
-        ? `${id} · perf-benchmark 文档`
-        : "perf-benchmark · 使用文档";
-    scrollToAnchor();
-  }, [dataset, id]);
+    if (!path) return;
+    let current = true;
+    void loadArticle(path).then(
+      (result) => {
+        if (current) setArticle(result);
+      },
+      () => {
+        if (current) setArticle(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [path]);
+  const title =
+    dataset && id
+      ? id
+      : directory
+        ? "兼容数据集"
+        : article?.headings.find((heading) => heading.level === 1)?.title;
+  useEffect(() => {
+    document.title = title
+      ? `${title} · perf-benchmark 文档`
+      : "perf-benchmark · 使用文档";
+  }, [title]);
+  let headings: ArticleHeading[] = article?.headings ?? [];
+  if (dataset)
+    headings = [
+      { id: "dataset-run", title: "可运行场景 YAML", level: 2 },
+      ...headings,
+      { id: "dataset-stats", title: "数据集统计", level: 2 },
+      ...(id && profiles[id]?.inputByTurn
+        ? [{ id: "doc-input-by-turn", title: "逐轮输入与增长", level: 3 }]
+        : []),
+    ];
   return (
-    <div className="docs-view workbench-page">
-      <header className="docs-header">
-        <span>
-          <strong>perf-benchmark</strong>
-          <span>使用文档</span>
-        </span>
-        <a href="./#/dashboard">返回工作台 ↗</a>
-      </header>
-      <div className="docs-layout">
-        <nav className="docs-nav" aria-label="文档导航">
-          <a
-            className="docs-nav-title"
-            href="./docs"
-            aria-current={!page && !id ? "page" : undefined}
-          >
-            兼容数据集
-          </a>
-          <ul>
-            {groups.map((group) => (
-              <li key={group.id}>
-                <a href={`./docs#${group.id}`}>{group.title}</a>
-              </li>
-            ))}
-          </ul>
-          <div className="docs-nav-title">指南</div>
-          <ul>
-            {articles.map(([target, label]) => (
-              <li key={target}>
-                <a
-                  href={articleUrl(target)}
-                  aria-current={page === target ? "page" : undefined}
-                >
-                  {label}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <main className="docs-content" id="main-content">
-          {page ? (
-            <Article path={page} />
-          ) : id ? (
-            dataset ? (
-              <DatasetDetail id={id} dataset={dataset} />
-            ) : (
-              <h1>数据集不存在</h1>
-            )
-          ) : (
-            <Directory />
-          )}
-        </main>
-      </div>
-    </div>
+    <PageContents headings={headings}>
+      {id ? (
+        dataset ? (
+          <DatasetDetail id={id} dataset={dataset} article={article} />
+        ) : (
+          <h1>数据集不存在</h1>
+        )
+      ) : directory ? (
+        <Directory />
+      ) : (
+        <Article article={article} />
+      )}
+      {path && article && <AdjacentPages path={path} />}
+    </PageContents>
   );
 }

@@ -27,6 +27,7 @@ pipeline:
   normalization:
     plugin: aya
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: default
       split: test
       language_code: zho

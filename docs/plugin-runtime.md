@@ -518,7 +518,7 @@ SQLite 仅在落库边界对嵌套字段编码 JSON；动态字段校验原值�
 不预先复制整棵 dict/list 树。保留字符串长度、有限数值、字段/凭据限制和 JSON key 排序；
 排序保证重复终态记录的字节级冲突检查稳定。
 
-schema 22 使用类型化 `request_facts`、公共画像/计划/错误字典及指标定义表，`quality_samples` 按 `request_id` 保存导入的样本分数。
+SQLite 使用类型化 `request_facts`、公共画像/计划/错误字典及指标定义表，`quality_samples` 按 `request_id` 保存导入的样本分数。
 字典哈希仅定位候选，完整规范内容比较才建立共享；缓存同时限制条目数和字节数。
 Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/修改/缺失项。
 共享的指标集合定义包含每个指标的名称、单位、来源、公式版本、统计字段结构和可用性/原因；数值不重算。
@@ -651,7 +651,7 @@ TrialContext 继承相同 seed，供公共执行层进行 Trace 采样；配置�
 冻结 `TrialOutcome`；提前访问报错。它携带 Trial 身份、终态、调度事实和已提交 MetricPoint。
 执行或收尾错误继续抛出，不返回伪完整结果。任务超时取消持久化取消的 Trial 及已执行部分结果。
 
-`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。schema 22 的
+`TrialHost.record_sweep(SweepRecord)` 通过公共 Saver 单 writer 写入并确认提交。SQLite 的
 `sweeps` 表保存有序定义、开始、逐 Trial 证据和搜索终态；`ResultReader.sweep_records(run_id)`
 以及 `read_updates()` 返回冻结记录。每条 SloCheck 保存原始阈值、规范化阈值/单位、实际值、
 样本数和判定原因。Trial metadata 的 `sweep_group/sweep_phase` 关联在超时前已开始的探测。

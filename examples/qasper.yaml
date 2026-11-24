@@ -30,6 +30,7 @@ pipeline:
   normalization:
     plugin: qasper
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: qasper
       split: validation
       max_context_chars: 4000

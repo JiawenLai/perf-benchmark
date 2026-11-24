@@ -21,7 +21,7 @@ pipeline:
       batch_rows: 8
   normalization:
     plugin: toolace
-    settings: {}
+    settings: {tokenizer_path: scenarios/fixtures/tokenizer}
   selector:
     plugin: all
     settings: {}

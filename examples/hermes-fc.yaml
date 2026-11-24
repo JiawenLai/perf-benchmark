@@ -23,6 +23,7 @@ pipeline:
   normalization:
     plugin: hermes_fc
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: func_calling_singleturn
   selector:
     plugin: all

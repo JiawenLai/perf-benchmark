@@ -22,6 +22,7 @@ pipeline:
   normalization:
     plugin: multihop_rag
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: MultiHopRAG
       max_evidence_chars: 400
   selector:

@@ -28,6 +28,7 @@ pipeline:
   normalization:
     plugin: pubmedqa
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: pqa_labeled
       split: train
   selector:

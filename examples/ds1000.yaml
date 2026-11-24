@@ -23,6 +23,7 @@ pipeline:
   normalization:
     plugin: ds1000
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       split: test
   selector:
     plugin: all

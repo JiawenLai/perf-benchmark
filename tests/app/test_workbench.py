@@ -10,6 +10,12 @@ import pytest
 
 from perf_benchmark.app.results import create_app
 from perf_benchmark.app.results import web as workbench
+from perf_benchmark.plugins import create_registry
+
+
+def test_dataset_markdown_covers_the_registered_normalization_plugins():
+    docs = Path(__file__).resolve().parents[2] / 'docs' / 'datasets'
+    assert {path.stem for path in docs.glob('*.md')} == set(create_registry().names('normalization'))
 
 
 @pytest.fixture
@@ -17,6 +23,7 @@ def assets(tmp_path, monkeypatch):
     directory = tmp_path / 'static'
     (directory / 'assets').mkdir(parents=True)
     (directory / 'index.html').write_text('<html lang="zh-CN"><div id="root"></div></html>')
+    (directory / 'docs.html').write_text('<html lang="zh-CN"><main id="main">文档总目录</main></html>')
     (directory / 'assets' / 'index-12345678.js').write_text('export const ready=true;')
     monkeypatch.setattr(workbench, 'ASSETS', directory)
     return directory
@@ -28,7 +35,8 @@ async def test_readonly_workbench_assets_and_api_cache(tmp_path, assets):
         assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
         docs = await client.get('/docs')
         assert docs.status == 200 and docs.headers['Cache-Control'] == 'no-store'
-        assert await docs.text() == await response.text()
+        assert '文档总目录' in await docs.text()
+        assert (await client.get('/docs?dataset=sharegpt')).status == 200
         response = await client.get('/assets/index-12345678.js')
         assert response.status == 200
         assert response.headers['Cache-Control'] == 'public, max-age=31536000, immutable'

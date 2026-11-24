@@ -31,8 +31,9 @@ pipeline:
       timeout_seconds: 60
       max_tokens: 256
   scheduler:
-    plugin: turn-closed-loop
+    plugin: session-closed-loop
     settings:
+      max_active_sessions: 1
       max_concurrency: 1
       stop:
         session_count: 1

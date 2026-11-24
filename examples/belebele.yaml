@@ -23,6 +23,7 @@ pipeline:
   normalization:
     plugin: belebele
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       language: zho_Hans
       split: test
   selector:

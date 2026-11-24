@@ -26,6 +26,7 @@ pipeline:
   normalization:
     plugin: frames
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       split: test
   selector:
     plugin: all

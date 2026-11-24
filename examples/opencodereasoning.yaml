@@ -28,6 +28,7 @@ pipeline:
   normalization:
     plugin: opencodereasoning
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       config: split_0
       split: split_0
       max_rows: 8

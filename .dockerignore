@@ -6,6 +6,12 @@
 !docs/*.md
 !docs/research/
 !docs/research/*.md
+!docs/datasets/
+!docs/datasets/*.md
+!docs/site/
+!docs/site/*.md
+!docs/site/**/
+!docs/site/**/*.md
 !.build/
 !.build/benchmark-hub/
 !.build/benchmark-hub/*.whl

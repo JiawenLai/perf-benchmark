@@ -4,8 +4,8 @@ import {
   useMutationState,
   useQueryClient,
 } from "@tanstack/react-query";
-import { api } from "./api";
 import { notify } from "./operation-feedback";
+import { uploadScenario } from "./scenario-upload";
 
 const SCENARIO_UPLOAD_KEY = ["scenario-upload"] as const;
 
@@ -40,10 +40,7 @@ export default function ScenarioImport({ enabled }: { enabled: boolean }) {
       pendingFile.current = null;
       if (!selected) throw new Error("请重新选择场景文件后上传。");
       try {
-        return await api<{ config: string }>("/api/control/upload", undefined, {
-          name: request.name,
-          content: await selected.text(),
-        });
+        return await uploadScenario(request.name, await selected.text());
       } catch (reason) {
         throw reason instanceof Error
           ? reason

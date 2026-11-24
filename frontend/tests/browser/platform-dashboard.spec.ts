@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 
 for (const [width, height] of [
   [1440, 900],
@@ -85,6 +86,9 @@ for (const width of [1440, 900, 390]) {
     await expect(docs).toHaveAttribute("href", "./docs");
     await docs.click();
     await expect(page).toHaveURL(/\/docs$/);
+    const navigation = page.getByRole("button", { name: "打开导航菜单" });
+    if (await navigation.isVisible()) await navigation.click();
+    await page.getByRole("link", { name: "兼容数据集", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "兼容数据集" }),
     ).toBeVisible();
@@ -93,15 +97,17 @@ for (const width of [1440, 900, 390]) {
       page.getByRole("heading", { name: "agentx", exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole("list", { name: "输入 tokens分布" }),
+      page.getByRole("heading", { name: "输入与适配" }),
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "下载与版本说明" }),
     ).toHaveAttribute("href", "https://inferencex.semianalysis.com/datasets");
-    await page.getByRole("link", { name: "查看适配与配置说明" }).click();
     await expect(
-      page.getByRole("heading", { name: "AgentX 正文与 Chat 快照" }),
-    ).toBeVisible();
+      page.getByRole("link", { name: "查看适配与配置说明" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("region", { name: "场景 YAML", exact: true }),
+    ).toContainText("plugin: agentx");
     await page.getByRole("link", { name: "返回工作台" }).click();
     await expect(page).toHaveURL(/#\/dashboard$/);
     await expect(
@@ -151,6 +157,24 @@ test("Platform dashboard docs preserve the workbench subpath", async ({
   await page.goto("/tools/#/dashboard");
   await page.getByRole("link", { name: "Docs", exact: true }).click();
   await expect(page).toHaveURL(/\/tools\/docs$/);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(
+    "工具高性能",
+  );
+  await page.getByRole("link", { name: "兼容数据集", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "兼容数据集", exact: true }),
+  ).toBeVisible();
+  const descriptionOffsets = await page
+    .locator(".doc-dataset-list a > span")
+    .evaluateAll((descriptions) =>
+      descriptions.map(
+        (description) => description.getBoundingClientRect().left,
+      ),
+    );
+  expect(descriptionOffsets).toHaveLength(57);
+  expect(
+    Math.max(...descriptionOffsets) - Math.min(...descriptionOffsets),
+  ).toBeLessThan(1);
   await page.getByRole("link", { name: /^gsm8k / }).click();
   await expect(
     page.getByRole("heading", { name: "gsm8k", exact: true }),
@@ -161,7 +185,26 @@ test("Platform dashboard docs preserve the workbench subpath", async ({
     "href",
     "https://www.modelscope.cn/datasets/AI-ModelScope/gsm8k",
   );
-  await expect(page.getByText("1,319 个 Session · 1,319 个请求")).toBeVisible();
+  await expect(
+    page.getByText("8,792 个 Session · 8,792 个请求", { exact: false }),
+  ).toBeVisible();
+  const example = page.getByRole("region", { name: "可运行场景 YAML" });
+  const yaml = example.getByRole("region", { name: "场景 YAML" });
+  await expect(yaml).toContainText('base_url: "<| STR |>"');
+  await expect(yaml).toContainText("plugin: gsm8k");
+  await expect(
+    example.getByRole("button", { name: "导入场景" }),
+  ).toBeDisabled();
+  await expect(example).toContainText("只读");
+  const downloaded = page.waitForEvent("download");
+  await example.getByRole("link", { name: "下载 YAML" }).click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toBe("dataset-gsm8k.yaml");
+  expect(await readFile(await download.path(), "utf8")).toBe(
+    await yaml.textContent(),
+  );
+  await expect(page.getByRole("heading", { name: "输入与适配" })).toBeVisible();
+  await expect(page).toHaveURL(/\/tools\/docs\?dataset=gsm8k$/);
   await expect(page.getByRole("table", { name: "逐轮输入与增长" })).toHaveCount(
     0,
   );
@@ -174,16 +217,304 @@ test("Platform dashboard docs preserve the workbench subpath", async ({
   const second = turns
     .getByRole("row")
     .filter({ has: page.getByRole("rowheader", { name: "2", exact: true }) });
-  await expect(second.getByRole("cell").last()).toContainText("+300");
+  await expect(second.getByRole("cell").last()).toContainText("+305");
   await expect(second.getByRole("cell").last()).toContainText(
-    "P95 +789 · 128 个会话",
+    "P95 +828 · 27,756 个会话",
   );
+  await page.goto("/tools/docs?dataset=agentx");
+  await expect(page.getByRole("link", { name: "准备 YAML" })).toHaveAttribute(
+    "href",
+    "./docs?page=examples%2Fagentx-prepare.yaml",
+  );
+  await expect(
+    page.getByRole("region", { name: "场景 YAML", exact: true }),
+  ).toContainText("data.parquet");
   await page.getByRole("link", { name: "离线数据准备" }).click();
   await expect(
     page.getByRole("heading", { name: "离线负载", exact: true }),
   ).toBeVisible();
   await page.getByRole("link", { name: "返回工作台" }).click();
   await expect(page).toHaveURL(/\/tools\/#\/dashboard$/);
+});
+
+test("the local docs site keeps its navigation and search on the workbench origin", async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  await page.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin
+      ? route.continue()
+      : route.abort(),
+  );
+  await page.goto("/tools/docs");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(
+    "测试结果准确",
+  );
+  await expect(page.locator('a[href*="#/roadmap"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "搜索文档" }).click();
+  const search = page.getByRole("dialog");
+  await search.getByRole("searchbox").fill("sharegpt");
+  await search.getByRole("link", { name: /^sharegpt /i }).click();
+  await expect(page).toHaveURL(/\/tools\/docs\?dataset=sharegpt$/);
+  await expect(
+    page.getByRole("heading", { name: "sharegpt", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Docs", exact: true }).click();
+  await expect(page).toHaveURL(/\/tools\/docs$/);
+  await page.getByRole("link", { name: "完整配置与命令" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "完整配置与启动命令",
+  );
+  const downloaded = page.waitForEvent("download");
+  await page
+    .getByRole("link", {
+      name: "下载 01-sweep-single-openqa.yaml",
+      exact: true,
+    })
+    .click();
+  const template = await downloaded;
+  expect(template.suggestedFilename()).toBe("01-sweep-single-openqa.yaml");
+  expect(await readFile(await template.path(), "utf8")).toBe(
+    await readFile(
+      new URL(
+        "../../../examples/workbench/01-sweep-single-openqa.yaml",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  await page.getByRole("link", { name: "指标与测量", exact: true }).click();
+  const schema = await readFile(
+    new URL(
+      "../../../perf_benchmark/plugins/saver/sqlite/schema.py",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const contract = schema.match(/^MEASUREMENT_CONTRACT = "([^"]+)"$/m)![1];
+  const schemaVersion = schema.match(/^ARTIFACT_SCHEMA_VERSION = (\d+)$/m)![1];
+  await expect(page.locator("main")).toContainText(contract);
+  await expect(page.locator("main")).toContainText(
+    `SQLite schema 为 ${schemaVersion}`,
+  );
+  await expect(page.locator("main")).toContainText("aisbench_stable");
+  await page.getByRole("link", { name: "可观测性指南" }).click();
+  const images = page.locator("main figure img");
+  await expect(images).toHaveCount(3);
+  for (const image of await images.all()) {
+    await image.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        image.evaluate((element) => (element as HTMLImageElement).naturalWidth),
+      )
+      .toBeGreaterThan(0);
+  }
+  await page.getByRole("link", { name: "放大工作台 Run 结果总览截图" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "工作台 · Run 结果总览" }),
+  ).toBeVisible();
+});
+
+test("local docs render the master navigation and keep Markdown headings linkable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/tools/docs?page=docs%2Findex.md");
+  const sidebar = page.getByRole("navigation", { name: "总目录" });
+  await expect(
+    sidebar.getByRole("link", { name: "文档总目录", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  await sidebar.getByRole("link", { name: "使用手册", exact: true }).click();
+  await expect(page).toHaveURL(/\/tools\/docs\?page=docs%2Fuser-guide\.md$/);
+  const toc = page.getByRole("navigation", { name: "本页目录" });
+  const result = toc.getByRole("link", { name: "5. 查看结果", exact: true });
+  await expect(result).toBeVisible();
+  const subsection = "在同一次 Chat 压测中查看 AISBench 口径";
+  const anchor = toc.getByRole("link", { name: subsection, exact: true });
+  const href = await anchor.getAttribute("href");
+  expect(decodeURIComponent(href!)).toBe(
+    "#在同一次-chat-压测中查看-aisbench-口径",
+  );
+  await anchor.click();
+  expect(new URL(page.url()).hash).toBe(href);
+  await expect(anchor).toHaveAttribute("aria-current", "location");
+  const target = page.getByRole("heading", { name: subsection, level: 4 });
+  await expect(target).toBeInViewport();
+  await expect(toc).toHaveCSS("position", "sticky");
+  expect((await toc.boundingBox())!.y).toBeCloseTo(94, 0);
+  await page.reload();
+  await expect(target).toBeInViewport();
+  await expect(anchor).toHaveAttribute("aria-current", "location");
+});
+
+test("local dataset docs expand the selected category and offer a narrow-screen table of contents", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/tools/docs?dataset=gsm8k");
+  const sidebar = page.getByRole("navigation", { name: "总目录" });
+  const datasetLink = sidebar.getByRole("link", { name: "gsm8k", exact: true });
+  await expect(datasetLink).toBeVisible();
+  await expect(datasetLink).toHaveAttribute("aria-current", "page");
+  expect(
+    await datasetLink.evaluate((link) => link.closest("details")?.open),
+  ).toBe(true);
+  await expect(
+    page
+      .getByRole("navigation", { name: "本页目录" })
+      .getByRole("link", { name: "可运行场景 YAML", exact: true }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const inline = page.locator(".doc-toc-inline");
+  await expect(inline).toBeVisible();
+  await expect(inline.getByRole("navigation")).toHaveCount(0);
+  await inline.locator("summary").click();
+  await inline.getByRole("link", { name: "输入与适配", exact: true }).click();
+  expect(decodeURIComponent(new URL(page.url()).hash)).toBe("#输入与适配");
+  await expect(
+    page.getByRole("heading", { name: "输入与适配" }),
+  ).toBeInViewport();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    ),
+  ).toBeLessThanOrEqual(1);
+});
+
+test("local dataset docs import the previewed YAML and select the saved scenario", async ({
+  page,
+}) => {
+  await page.goto("/control-test/docs?dataset=gsm8k");
+  const example = page.getByRole("region", { name: "可运行场景 YAML" });
+  const yaml = example.getByRole("region", { name: "场景 YAML" });
+  await expect(yaml).toContainText("plugin: gsm8k");
+  const upload = page.waitForResponse((response) =>
+    response.url().endsWith("/control-test/api/control/upload"),
+  );
+  await example.getByRole("button", { name: "导入场景" }).click();
+  const response = await upload;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toEqual({
+    name: "dataset-gsm8k.yaml",
+    content: await yaml.textContent(),
+  });
+  await expect(page).toHaveURL(/\/control-test\/docs\?dataset=gsm8k$/);
+  await example.getByRole("link", { name: "使用此场景" }).click();
+  await expect(page).toHaveURL(
+    /\/control-test\/#\/control\?config=dataset-gsm8k\.yaml$/,
+  );
+  await expect(page.getByLabel("测试配置")).toHaveValue("dataset-gsm8k.yaml");
+  await expect(page.getByLabel("服务地址")).toBeVisible();
+  await expect(page.getByLabel("模型名称")).toBeVisible();
+  await expect(page.getByLabel("数据集路径")).toBeVisible();
+});
+
+test("local dataset docs show the original YAML and open a modified workbench preset", async ({
+  page,
+}) => {
+  const filename = "05-open-loop-multiturn-sharegpt.yaml";
+  const name = "preset:05-open-loop-multiturn-sharegpt";
+  const update = "/control-test/api/control/update-scenario";
+  const original = await page.request.get(
+    "/control-test/api/control/template",
+    { params: { name } },
+  );
+  expect(original.ok()).toBe(true);
+  const yaml = await original.text();
+  const editedTitle = "ShareGPT 保存后的场景";
+  const edited = await page.request.post(update, {
+    data: { name, content: yaml.replace(/^name: .+/m, `name: ${editedTitle}`) },
+  });
+  expect(edited.ok()).toBe(true);
+  const uploads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/control-test/api/control/upload"))
+      uploads.push(request.url());
+  });
+  try {
+    await page.goto("/control-test/docs?dataset=sharegpt");
+    const example = page.getByRole("region", { name: "可运行场景 YAML" });
+    await example.getByLabel("内置场景").selectOption(filename);
+    await expect(
+      example.getByRole("region", { name: "场景 YAML" }),
+    ).toContainText("plugin: session-open-loop");
+    expect(
+      await example.getByRole("region", { name: "场景 YAML" }).textContent(),
+    ).toBe(yaml);
+    await expect(
+      example.getByRole("button", { name: "导入场景" }),
+    ).toBeEnabled();
+    await example.getByRole("link", { name: "打开工作台场景" }).click();
+    const config = page.getByLabel("测试配置");
+    await expect(config).toHaveValue(name);
+    await expect(config.locator("option:checked")).toHaveText(editedTitle);
+    await expect(page.getByLabel("数据集路径")).toBeVisible();
+    expect(uploads).toEqual([]);
+  } finally {
+    expect(
+      (await page.request.post(update, { data: { name, content: yaml } })).ok(),
+    ).toBe(true);
+  }
+});
+
+test("local dataset docs can import the original YAML when a preset has been removed", async ({
+  page,
+}) => {
+  const catalog = "**/control-test/api/control/configs";
+  await page.route(catalog, (route) =>
+    route.fulfill({ json: { configs: ["run.yaml"] } }),
+  );
+  await page.goto("/control-test/docs?dataset=sharegpt");
+  const example = page.getByRole("region", { name: "可运行场景 YAML" });
+  const filename = "05-open-loop-multiturn-sharegpt.yaml";
+  await example.getByLabel("内置场景").selectOption(filename);
+  const yaml = example.getByRole("region", { name: "场景 YAML" });
+  await expect(yaml).toContainText("plugin: session-open-loop");
+  const uploaded = page.waitForResponse((response) =>
+    response.url().endsWith("/control-test/api/control/upload"),
+  );
+  await example.getByRole("button", { name: "导入场景" }).click();
+  const response = await uploaded;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toEqual({
+    name: `dataset-${filename}`,
+    content: await yaml.textContent(),
+  });
+  await page.unroute(catalog);
+  await example.getByRole("link", { name: "使用此场景" }).click();
+  await expect(page.getByLabel("测试配置")).toHaveValue(`dataset-${filename}`);
+});
+
+test("local dataset docs render upstream Markdown on demand without leaving the page", async ({
+  page,
+}) => {
+  let upstreamRequests = 0;
+  await page.route(
+    "https://huggingface.co/datasets/openai/gsm8k/raw/main/README.md",
+    async (route) => {
+      upstreamRequests++;
+      await route.fulfill({
+        headers: {
+          "access-control-allow-origin": "*",
+          "content-type": "text/markdown",
+        },
+        body: "---\nlicense: mit\n---\n\n## Upstream dataset\n\n[Unsafe](javascript:alert(1))\n\n<script>throw new Error('upstream script')</script>",
+      });
+    },
+  );
+  await page.goto("/tools/docs?dataset=gsm8k");
+  await expect(page.getByRole("heading", { name: "输入与适配" })).toBeVisible();
+  expect(upstreamRequests).toBe(0);
+  await page.getByText("在本页查看上游 Markdown").click();
+  await expect(
+    page.getByRole("heading", { name: "Upstream dataset" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Unsafe" })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/tools\/docs\?dataset=gsm8k$/);
+  expect(upstreamRequests).toBe(1);
 });
 
 for (const [width, height] of [

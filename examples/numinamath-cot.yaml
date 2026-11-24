@@ -22,6 +22,7 @@ pipeline:
   normalization:
     plugin: numinamath_cot
     settings:
+      tokenizer_path: scenarios/fixtures/tokenizer
       split: test
   selector:
     plugin: all
