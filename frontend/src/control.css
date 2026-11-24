@@ -41,7 +41,7 @@
 }
 .workbench-page
   .setup-page.control-workspace
-  :is(button, select, input):focus-visible {
+  :is(button, select, input, textarea, summary):focus-visible {
   outline: 2px solid var(--cobalt-accent);
   outline-offset: 3px;
 }
@@ -70,6 +70,17 @@
 .preset-fields small {
   color: var(--cobalt-muted);
 }
+.preset-fields summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.preset-fields details[open] > summary {
+  margin-bottom: 12px;
+}
+.preset-fields textarea {
+  resize: vertical;
+}
+.preset-fields textarea,
 .preset-fields input {
   width: 100%;
   min-width: 0;

@@ -18,13 +18,14 @@ from perf_benchmark.plugins.loader.hf_datasets import validate_local_inputs
 
 WORK = Path(os.environ.get("PERF_WORKBENCH_WORK_ROOT", "/work")).resolve()
 MARKERS = {f"<| {kind}{suffix} |>": (kind, suffix == "")
-           for kind in ("STR", "INT", "FLOAT", "BOOL", "INT[]") for suffix in ("", "?")}
-RESERVED = re.compile(r"<\|(?:\s*(?:PAD|STR|INT(?:\[\])?|FLOAT|BOOL)\??\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>")
+           for kind in ("STR", "INT", "FLOAT", "BOOL", "INT[]", "STR[]") for suffix in ("", "?")}
+RESERVED = re.compile(r"<\|(?:\s*(?:PAD|(?:STR|INT)(?:\[\])?|FLOAT|BOOL)\??\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>")
 EXECUTOR = "/pipeline/executor/settings/"
 API_KEY = EXECUTOR + "api_key"
 DATASET = "/pipeline/loader/settings/data_files"
 TOKENIZER = "/pipeline/normalization/settings/tokenizer_path"
 KEY_ENV = "PERF_WORKBENCH_RUN_API_KEY"
+MONITOR_SERVICES = {"/observation/targets/engines": "inference", "/observation/targets/gpu": "gpu-exporter"}
 
 
 @dataclass
@@ -133,16 +134,48 @@ def _mounted_path(value, root, *, directory=False):
     return str(path)
 
 
+def _monitor_targets(endpoints, service):
+    targets = []
+    for line in endpoints:
+        endpoint = line.strip()
+        if not endpoint:
+            continue
+        try:
+            url = urlsplit(endpoint)
+            host = url.hostname
+            if (url.scheme not in ("http", "https") or not host or url.username is not None
+                    or re.search(r"[?#\\\s\x00-\x1f\x7f]", endpoint) or contains_secret(endpoint)
+                    or url.port == 0 or url.netloc.endswith(":")):
+                raise ValueError
+            port = url.port or (443 if url.scheme == "https" else 80)
+        except ValueError:
+            raise ValueError("监控地址需要独立的 HTTP(S) URL，不可包含凭据、查询参数或片段。") from None
+        address = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+        targets.append({"address": address, "scheme": url.scheme, "metrics_path": url.path or "/metrics",
+                        "service_name": service})
+    return targets
+
+
 def _validate(name, kind, value):
     valid = {
         "STR": lambda: isinstance(value, str) and value.strip() and "\x00" not in value,
         "INT": lambda: type(value) is int and abs(value) < 2**53,
         "FLOAT": lambda: type(value) in (int, float) and math.isfinite(value),
         "BOOL": lambda: type(value) is bool,
+        "STR[]": lambda: isinstance(value, list) and value and all(
+            isinstance(item, str) and item.strip() and "\x00" not in item and not RESERVED.search(item)
+            for item in value),
         "INT[]": lambda: isinstance(value, list) and value and all(type(item) is int and abs(item) < 2**53 for item in value),
     }
     if not valid[kind]():
         raise ValueError(f"请填写有效的 {kind} 参数：{name}。")
+    if name in MONITOR_SERVICES:
+        if kind not in ("STR", "STR[]"):
+            raise ValueError("监控地址需要 STR 或 STR[] 占位符。")
+        if kind == "STR[]" and any("," in item or "，" in item for item in value):
+            raise ValueError("监控地址列表的每一项只能填写一个 URL。")
+        endpoints = value.splitlines() if kind == "STR" else value
+        return _monitor_targets(endpoints, MONITOR_SERVICES[name])
     if name in (DATASET, TOKENIZER, EXECUTOR + "base_url", EXECUTOR + "model") and kind != "STR":
         raise ValueError(f"字段 {name} 需要 STR 占位符。")
     if name == EXECUTOR + "base_url":
@@ -174,7 +207,7 @@ def launch_yaml(template, inputs):
     omitted_items = {}
     for name, targets in bindings.items():
         raw = inputs.get(name)
-        if raw is None or (isinstance(raw, str) and not raw.strip()):
+        if raw is None or (isinstance(raw, str) and not raw.strip()) or (fields[name]["kind"] == "STR[]" and raw == []):
             if fields[name]["required"]:
                 raise ValueError(f"请填写必填参数 {name}。")
             for _, parent, key in targets:

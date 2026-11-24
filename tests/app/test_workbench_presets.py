@@ -12,6 +12,7 @@ from perf_benchmark.app.results import create_app
 DIRECTORY = Path("examples/workbench")
 TEMPLATES = sorted(DIRECTORY.glob("*.yaml"))
 ANSWERS = dict(base_url="http://inference:8000", model="chat", api_key="", data_files="requests.jsonl",
+               engines="https://inference:9443/prom/metrics", gpu=["http://gpu-a:9400/metrics", "http://[::1]:8082/metrics"],
                values=[1, 2, 4], min=2, max=4, max_concurrency=4, max_active_sessions=4,
                session_count=5, duration_s=8.5, request_rate=3.5, session_rate=2.5, gpu_count=1)
 
@@ -56,12 +57,20 @@ async def test_clean_workbench_serves_archived_templates_after_restart(workspace
 def test_typed_templates_bind_and_preserve_load_policy(path, workspace):
     template = presets.read_template(path)
     assert all(f["hint"] for f in template.fields.values())
-    assert {key for key, field in template.fields.items() if not field["required"]} == {presets.API_KEY}
+    assert {key for key, field in template.fields.items() if not field["required"]} == {
+        presets.API_KEY, "/observation/targets/engines", "/observation/targets/gpu"}
+    assert template.fields["/observation/targets/gpu"]["kind"] == "STR[]"
     answers = inputs(template.fields)
     del answers[presets.API_KEY]
     text, env = presets.launch_yaml(template, answers)
     assert not env and "<|" not in text
-    pipeline = yaml.safe_load(text)["pipeline"]
+    config = yaml.safe_load(text)
+    assert config["observation"]["targets"] == {
+        "engines": [{"address": "inference:9443", "scheme": "https", "metrics_path": "/prom/metrics", "service_name": "inference"}],
+        "gpu": [{"address": address, "scheme": "http", "metrics_path": "/metrics", "service_name": "gpu-exporter"}
+                for address in ("gpu-a:9400", "[::1]:8082")],
+    }
+    pipeline = config["pipeline"]
     original = yaml.safe_load((Path("examples/scenarios") / path.name).read_text())["pipeline"]
     assert pipeline["normalization"]["settings"]["tokenizer_path"] == str(workspace / "tokenizer")
     assert pipeline["loader"]["settings"]["data_files"] == str(workspace / "data/requests.jsonl")
@@ -110,6 +119,12 @@ async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
         params = {**inputs(fields), stream: False, presets.API_KEY: "example-credential"}
         values = "/pipeline/scheduler/settings/sweep/values"
         for change in ({stream: "false"}, {values: [True]}, {values: [1.2]}, {presets.DATASET: "/etc/passwd"},
+                       {"/observation/targets/engines": "ftp://bad:8000/metrics"},
+                       {"/observation/targets/gpu": "http://valid:9400/metrics"},
+                       {"/observation/targets/gpu": ["http://valid:9400/metrics", "http://user:pass@bad"]},
+                       {"/observation/targets/gpu": ["http://valid/metrics,http://other/metrics"]},
+                       {"/observation/targets/gpu": ["http://valid/<|STR[]?|>"]},
+                       {"/observation/targets/gpu": [False]},
                        {"fixed-setting": 3}, {presets.EXECUTOR + "base_url": "https://name:password@host"}):
             bad = await client.post("/api/control/start", json={"config": "custom.yaml", "parameters": params | change})
             assert bad.status == 400
@@ -127,6 +142,19 @@ async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
     settings = yaml.safe_load(text)["pipeline"]["executor"]["settings"]
     assert settings["stream"] is False and settings["api_keys"] == [{"env": presets.KEY_ENV}]
     assert (workspace / "custom.yaml").read_text() == source
+
+
+@pytest.mark.parametrize("group,endpoint,expected", [
+    ("gpu", [], {}), ("engines", "https://engine", {"engines": [
+        {"address": "engine:443", "scheme": "https", "metrics_path": "/metrics", "service_name": "inference"}]}),
+    ("gpu", ["http://gpu/custom"], {"gpu": [
+        {"address": "gpu:80", "scheme": "http", "metrics_path": "/custom", "service_name": "gpu-exporter"}]}),
+])
+def test_optional_monitoring_groups(workspace, group, endpoint, expected):
+    template = presets.read_template(TEMPLATES[0])
+    params = inputs({k: v for k, v in template.fields.items() if v["required"]})
+    rendered, _ = presets.launch_yaml(template, params | {f"/observation/targets/{group}": endpoint})
+    assert yaml.safe_load(rendered)["observation"]["targets"] == expected
 
 
 def test_reject_undersampled_search(workspace):
@@ -180,16 +208,22 @@ metadata:
   factor: &factor "<| FLOAT? |>"
   copy: *factor
   numbers: "<| INT[]? |>"
+  names: "<| STR[] |>"
+  extra: "<| STR[]? |>"
 """
     path = workspace / "optional.yaml"
     path.write_text(source)
     template = presets.read_template(path)
-    values = inputs({k: v for k, v in template.fields.items() if v["required"]})
+    values = inputs({k: v for k, v in template.fields.items() if v["required"] and k != "/metadata/names"})
+    with pytest.raises(ValueError, match="必填"):
+        presets.launch_yaml(template, values | {"/metadata/names": []})
+    template = presets.read_template(path)
+    values["/metadata/names"] = ["worker A", "worker B"]
     text, environment = presets.launch_yaml(template, values | {
         "/metadata/flags/2": 0, "/metadata/flags/3": False, "/metadata/numbers": None})
     assert not environment and "<|" not in text
     config = yaml.safe_load(text)
-    assert config["metadata"] == {"flags": ["keep", 0, False]}
+    assert config["metadata"] == {"flags": ["keep", 0, False], "names": ["worker A", "worker B"]}
     assert [type(x) for x in config["metadata"]["flags"]] == [str, int, bool]
     assert "api_key" not in config["pipeline"]["executor"]["settings"]
 

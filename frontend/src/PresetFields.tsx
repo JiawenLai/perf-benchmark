@@ -1,11 +1,11 @@
 export type PresetParameters = Record<
   string,
-  string | number | number[] | boolean
+  string | string[] | number | number[] | boolean
 >;
 export type PresetFieldsSchema = Record<
   string,
   {
-    kind: "STR" | "INT" | "FLOAT" | "INT[]" | "BOOL";
+    kind: "STR" | "STR[]" | "INT" | "FLOAT" | "INT[]" | "BOOL";
     hint: string;
     required: boolean;
   }
@@ -30,10 +30,15 @@ const labels: Record<string, string> = {
   stream: "流式响应",
 };
 const secretField = "/pipeline/executor/settings/api_key";
+const monitorLabels: Record<string, string> = {
+  "/observation/targets/engines": "推理引擎 Metrics 地址",
+  "/observation/targets/gpu": "GPU/NPU Exporter 地址",
+};
+type PresetControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const leaf = (key: string) => key.substring(key.lastIndexOf("/") + 1);
 
 const reservedMarker =
-  /<\|(?:\s*(?:PAD|STR|INT(?:\[\])?|FLOAT|BOOL)\??\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>/;
+  /<\|(?:\s*(?:PAD|(?:STR|INT)(?:\[\])?|FLOAT|BOOL)\??\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>/;
 const load = "/pipeline/scheduler/settings/";
 const positiveFields = new Set([
   ...[
@@ -63,22 +68,29 @@ function validServiceUrl(raw: string) {
   }
 }
 
+function validMonitorUrl(value: string) {
+  const authority = /^https?:\/\/([^/]+)/i.exec(value)?.[1];
+  return (
+    !!authority &&
+    !authority.includes("@") &&
+    !authority.endsWith(":") &&
+    validServiceUrl(value) &&
+    new URL(value).port !== "0"
+  );
+}
+
 export function readPreset(
   form: HTMLFormElement,
   fields: PresetFieldsSchema,
 ): PresetParameters | null {
   const values: PresetParameters = {};
-  function reject(
-    control: HTMLInputElement | HTMLSelectElement,
-    message: string,
-  ) {
+  function reject(control: PresetControl, message: string) {
     control.setCustomValidity(message);
     control.reportValidity();
     return null;
   }
   for (const [key, { kind, required }] of Object.entries(fields)) {
-    const control = form.elements.namedItem(key) as
-      HTMLInputElement | HTMLSelectElement;
+    const control = form.elements.namedItem(key) as PresetControl;
     const raw = control.value.trim();
     if (!control.reportValidity()) return null;
     if (!raw) {
@@ -87,6 +99,24 @@ export function readPreset(
     }
     if (reservedMarker.test(raw))
       return reject(control, "请将占位符替换为实际值。");
+    if (kind === "STR[]" || key in monitorLabels) {
+      const parts = raw
+        .split(kind === "STR[]" ? /[,\n]/ : /\n/)
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (!parts.length) return reject(control, "请至少填写一项。");
+      if (key in monitorLabels && kind === "STR[]" && raw.includes("，"))
+        return reject(control, "请用英文逗号或换行分隔监控地址。");
+      if (key in monitorLabels && parts.some((part) => !validMonitorUrl(part)))
+        return reject(
+          control,
+          "每个监控地址都需要是完整的 HTTP(S) URL，不含凭据、查询参数或片段。",
+        );
+      if (kind === "STR[]") {
+        values[key] = parts;
+        continue;
+      }
+    }
     if (key === "/pipeline/executor/settings/base_url" && !validServiceUrl(raw))
       return reject(
         control,
@@ -157,28 +187,34 @@ export default function PresetFields({
     <div
       className="preset-fields"
       onChange={(e) => {
-        for (const input of e.currentTarget.querySelectorAll<
-          HTMLInputElement | HTMLSelectElement
-        >("input:invalid, select:invalid"))
+        for (const input of e.currentTarget.querySelectorAll<PresetControl>(
+          "input:invalid, select:invalid, textarea:invalid",
+        ))
           input.setCustomValidity("");
       }}
     >
-      {["服务与数据", "场景参数"].map((title, i) => {
-        const group = entries.filter(
-          ([key]) =>
-            /^\/pipeline\/(loader|executor|normalization)\//.test(key) ===
-            (i === 0),
-        );
+      {["服务与数据", "场景参数", "服务监控"].map((title) => {
+        const group = entries.filter(([key]) => {
+          if (key in monitorLabels) return title === "服务监控";
+          return (
+            title ===
+            (/^\/pipeline\/(loader|executor|normalization)\//.test(key)
+              ? "服务与数据"
+              : "场景参数")
+          );
+        });
         if (!group.length) return null;
-        return (
-          <fieldset key={title}>
-            <legend>{title}</legend>
+        const monitoring = title === "服务监控";
+        const fieldset = (
+          <fieldset key={title} aria-label={monitoring ? title : undefined}>
+            {!monitoring && <legend>{title}</legend>}
             {group.map(([key, { kind, hint, required }]) => {
               const field = leaf(key);
               const label =
-                entries.filter(([k]) => leaf(k) === field).length > 1
+                monitorLabels[key] ??
+                (entries.filter(([k]) => leaf(k) === field).length > 1
                   ? key.slice(1)
-                  : (labels[field] ?? field);
+                  : (labels[field] ?? field));
               const id = "preset-" + key;
               return (
                 <div key={key}>
@@ -188,7 +224,17 @@ export default function PresetFields({
                       {required ? "必填" : "选填"}
                     </small>
                   </div>
-                  {kind === "BOOL" ? (
+                  {monitoring || kind === "STR[]" ? (
+                    <textarea
+                      id={id}
+                      name={key}
+                      rows={2}
+                      placeholder={hint}
+                      required={required}
+                      aria-describedby={id + "-requirement"}
+                      spellCheck={false}
+                    />
+                  ) : kind === "BOOL" ? (
                     <select
                       id={id}
                       name={key}
@@ -237,6 +283,20 @@ export default function PresetFields({
               );
             })}
           </fieldset>
+        );
+        if (!monitoring) return fieldset;
+        const required = group.some(([, field]) => field.required);
+        return (
+          <details
+            key={title}
+            open={required || undefined}
+            onInvalidCapture={(event) => {
+              event.currentTarget.open = true;
+            }}
+          >
+            <summary>{required ? title : "服务监控（选填）"}</summary>
+            {fieldset}
+          </details>
         );
       })}
     </div>

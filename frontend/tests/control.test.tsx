@@ -208,6 +208,16 @@ it("posts the selected YAML without loading or displaying task history", async (
 
 it("starts a preset with edited target and load fields", async () => {
   const fields = {
+    "/observation/targets/gpu": {
+      required: false,
+      kind: "STR[]",
+      hint: "例如 http://gpu-host:9400/metrics",
+    },
+    "/observation/targets/engines": {
+      required: false,
+      kind: "STR",
+      hint: "例如 http://model-host:8000/metrics",
+    },
     "/pipeline/executor/settings/base_url": {
       required: true,
       kind: "STR",
@@ -263,7 +273,24 @@ it("starts a preset with edited target and load fields", async () => {
   });
   expect(screen.getByLabelText("API Key")).not.toBeRequired();
   expect(screen.getByLabelText("模型名称")).toBeRequired();
+  const monitors = screen.getByText("服务监控（选填）");
+  expect(monitors.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(monitors);
+  expect(screen.getByLabelText("GPU/NPU Exporter 地址")).toHaveAttribute(
+    "placeholder",
+    fields["/observation/targets/gpu"].hint,
+  );
   for (const [label, invalid, valid] of [
+    [
+      "GPU/NPU Exporter 地址",
+      "http://a:9400/metrics\nftp://b",
+      "http://a:9400/metrics,https://b:8082/metrics, http://c/metrics\nhttp://d/metrics",
+    ],
+    [
+      "GPU/NPU Exporter 地址",
+      "http://a/metrics，http://b/metrics",
+      "http://a:9400/metrics,https://b:8082/metrics, http://c/metrics\nhttp://d/metrics",
+    ],
     ["模型名称", "  ", "my-model"],
     ["服务地址", "ftp://inference", "http://llm:8000"],
     ["并发档位", "1,1", "2,4,8"],
@@ -287,6 +314,12 @@ it("starts a preset with edited target and load fields", async () => {
     expect(posted(fetch, "/api/control/start")).toEqual({
       config: "nested/run.yaml",
       parameters: {
+        "/observation/targets/gpu": [
+          "http://a:9400/metrics",
+          "https://b:8082/metrics",
+          "http://c/metrics",
+          "http://d/metrics",
+        ],
         "/pipeline/executor/settings/base_url": "http://llm:8000",
         "/pipeline/executor/settings/model": "my-model",
         "/pipeline/scheduler/settings/sweep/values": [2, 4, 8],

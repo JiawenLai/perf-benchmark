@@ -9,6 +9,9 @@ observation:
   port: 0
   discovery_dir: /work/targets
   advertise_host: results
+  targets:
+    engines: "<| STR? |>"  # 推理引擎 Metrics URL，例如 http://model-host:8000/metrics；可留空
+    gpu: "<| STR[]? |>"  # 每行一个地址，或用英文逗号分隔，例如 http://gpu-host:9400/metrics, http://npu-host:8082/metrics
   poll_seconds: 2
   page_size: 500
   sample_rate: 0.01
