@@ -102,7 +102,7 @@ test("Secondary workflow: a task returns through home after request navigation",
   await expect(page.getByRole("textbox", { name: "搜索任务" })).toHaveValue("");
 });
 
-test("Secondary workflow: configuration survives reload, inline upload is ready and scene management stays reachable", async ({
+test("Secondary workflow: configuration survives reload, upload stays in settings and scene management stays reachable", async ({
   page,
 }) => {
   await page.goto("/#/control");
@@ -116,16 +116,16 @@ test("Secondary workflow: configuration survives reload, inline upload is ready 
   await expect(
     page.getByRole("button", { name: "启动测试", exact: true }),
   ).toBeEnabled();
-  await expect(page.getByLabel("场景 YAML", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("场景 YAML", { exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(/#\/control\?config=/);
   await page.getByRole("link", { name: "返回首页", exact: true }).click();
   await page
     .getByRole("region", { name: "功能入口", exact: true })
     .getByRole("link", { name: "设置", exact: true })
     .click();
-  await page.getByRole("tab", { name: "场景", exact: true }).click();
+  await page.getByRole("tab", { name: "场景管理", exact: true }).click();
   await expect(
-    page.getByRole("tab", { name: "场景", exact: true }),
+    page.getByRole("tab", { name: "场景管理", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
   await expect(page.getByLabel("场景 YAML", { exact: true })).toBeVisible();
   await page.reload();

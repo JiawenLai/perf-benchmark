@@ -235,22 +235,22 @@ test("Sonner feedback: cancellation only sends after confirmation and reports su
 }, testInfo) => {
   let submitted = 0;
   let release!: () => void;
-  await page.route("**/api/control/jobs?**", (route) =>
+  await page.route("**/api/runs?**", (route) =>
     route.fulfill({
       json: {
-        total: 1,
-        page: 1,
-        page_size: 10,
-        jobs: [
+        items: [
           {
             id: "feedback-job",
-            config: "02-运行与取消.yaml",
+            name: "反馈测试",
             status: "running",
-            can_cancel: true,
+            managed_task: true,
             process_state: "running",
-            run_id: null,
           },
         ],
+        total: 1,
+        page: 1,
+        page_size: 50,
+        counts: { total: 1, active: 1, history: 0 },
       },
     }),
   );
@@ -261,12 +261,12 @@ test("Sonner feedback: cancellation only sends after confirmation and reports su
     });
     await route.fulfill({ json: { cancel_requested: true } });
   });
-  await page.goto("/#/control");
-  const cancel = page.getByRole("button", { name: "停止测试", exact: true });
+  await page.goto("/#/runs");
+  const cancel = page.getByRole("button", { name: "停止", exact: true });
   await cancel.click();
   await expect(
     page.getByRole("button", { name: "继续运行", exact: true }),
-  ).toBeFocused();
+  ).toBeVisible();
   expect(submitted).toBe(0);
   await expect(page.getByTestId("operation-toast")).toHaveCount(0);
   await page.getByRole("button", { name: "继续运行", exact: true }).click();
@@ -274,13 +274,14 @@ test("Sonner feedback: cancellation only sends after confirmation and reports su
   await cancel.click();
   await page.getByRole("button", { name: "确认停止", exact: true }).click();
   const notice = page.getByTestId("operation-toast");
-  await expect(notice).toHaveAttribute("data-kind", "loading");
-  await expect(cancel).toBeDisabled();
+  await expect(
+    page.getByRole("dialog").getByRole("button", { name: /停止/ }),
+  ).toBeDisabled();
   await expect.poll(() => typeof release).toBe("function");
   release();
   await expect(notice).toHaveAttribute("data-kind", "success");
   await expect(notice).toContainText("任务已停止");
-  await expect(notice).toContainText("已写入的结果仍可查看");
+  await expect(notice).toContainText("反馈测试");
   expect(submitted).toBe(1);
   await page.screenshot({
     path: testInfo.outputPath("cancel-submitted-1440.png"),

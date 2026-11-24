@@ -56,3 +56,58 @@ async def test_upload_keeps_same_origin_and_readonly_boundary(tmp_path, scenario
         assert not list(tmp_path.glob('*'))
     async with TestClient(TestServer(create_app(tmp_path))) as client:
         assert (await client.post('/api/control/upload', json={})).status == 404
+
+
+async def test_manage_custom_scenario_without_changing_builtin_or_other_files(tmp_path, scenario, monkeypatch):
+    monkeypatch.setenv("PERF_TARGET_API_KEY", "test-only-key")
+    configs = tmp_path / 'scenes'
+    configs.mkdir()
+    nested = configs / 'team'
+    nested.mkdir()
+    original = nested / 'mine.yaml'
+    original.write_text(scenario)
+    outside = tmp_path / 'outside.yaml'
+    outside.write_text(scenario)
+    (configs / 'link.yaml').symlink_to(outside)
+    async with TestClient(TestServer(create_app(tmp_path, config_root=configs))) as client:
+        catalog = await (await client.get('/api/control/configs')).json()
+        preset = next(iter(catalog['titles']))
+        update = '/api/control/update-scenario'
+        remove = '/api/control/remove-scenario'
+        for name in ('preset:unknown', '../outside.yaml', str(original), 'link.yaml', 'missing.yaml'):
+            assert (await client.post(update, json={'name': name, 'content': scenario})).status == 400
+            assert (await client.post(remove, json={'name': name})).status == 400
+        assert (await client.post(update, json={'name': 'team/mine.yaml', 'content': 'broken: ['})).status == 400
+        assert original.read_text() == scenario
+        edited = '# revised\n' + scenario
+        assert (await client.post(update, json={'name': 'team/mine.yaml', 'content': edited})).status == 200
+        assert original.read_text() == edited
+        assert (await client.get('/api/control/config', params={'name': 'team/mine.yaml'})).status == 200
+        assert (await client.post(remove, json={'name': 'team/mine.yaml'})).status == 200
+        assert not original.exists()
+        catalog = await (await client.get('/api/control/configs')).json()
+        assert 'team/mine.yaml' not in catalog['configs'] and preset in catalog['configs']
+        assert outside.read_text() == scenario
+
+async def test_builtin_scenario_edits_and_removal_survive_restart(tmp_path):
+    source = '/api/control/scenario-source'
+    for step in range(3):
+        async with TestClient(TestServer(create_app(tmp_path, config_root=tmp_path))) as client:
+            catalog = await (await client.get('/api/control/configs')).json()
+            if step == 2:
+                assert name not in catalog['configs'] and name not in catalog['titles']
+                assert (await client.post(source, json={'name': name})).status == 404
+                break
+            if step == 0:
+                name = catalog['configs'][0]
+            current = await (await client.post(source, json={'name': name})).json()
+            if step == 0:
+                edited = current['content'].replace(catalog['titles'][name], '本地并发测试', 1)
+                payload = {'name': name, 'content': edited, 'revision': current['revision']}
+                assert (await client.post('/api/control/update-scenario', json=payload)).status == 200
+                assert (await client.post('/api/control/update-scenario', json=payload)).status == 409
+            else:
+                assert catalog['titles'][name] == '本地并发测试'
+                assert current['content'] == edited
+                assert (await (await client.get('/api/control/template', params={'name': name})).text()) == edited
+                assert (await client.post('/api/control/remove-scenario', json={'name': name, 'revision': current['revision']})).status == 200

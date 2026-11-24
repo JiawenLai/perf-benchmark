@@ -51,7 +51,9 @@ function setup() {
   const fetch = vi.fn(async (url: URL) =>
     url.pathname.endsWith("/upload")
       ? upload
-      : response({ configs: ["uploaded.yaml"] }),
+      : url.pathname.endsWith("/scenario-source")
+        ? response({ content: "name: sample", revision: "r1" })
+        : response({ configs: ["uploaded.yaml"] }),
   );
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({
@@ -116,7 +118,7 @@ function leave(kind: "tab" | "route") {
 function returnToScenarios(kind: "tab" | "route") {
   fireEvent.click(
     kind === "tab"
-      ? screen.getByRole("tab", { name: "场景" })
+      ? screen.getByRole("tab", { name: "场景管理" })
       : screen.getByRole("link", { name: "返回场景设置" }),
   );
 }

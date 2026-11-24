@@ -437,22 +437,20 @@ test("Mock demo: actual local start, completion, cancellation and failure", asyn
       page.url().split("/runs/")[1].split("?")[0],
     );
     await page.goBack();
-    const job = page
-      .locator(".control-jobs li")
-      .filter({ hasText: config })
-      .first();
-    await expect(job.getByRole("link", { name: "查看任务" })).toBeVisible({
-      timeout: 40_000,
-    });
-    if (status === "cancelled") {
-      await job.getByRole("button", { name: "停止测试" }).click();
-      await expect(job.getByRole("button", { name: "继续运行" })).toBeFocused();
-      await job.getByRole("button", { name: "确认停止", exact: true }).click();
-    }
-    await expect(job.getByRole("link", { name: "查看任务" })).toHaveAttribute(
-      "href",
-      `#/runs/${encodeURIComponent(runId)}`,
+    await page.getByRole("link", { name: "查看任务列表" }).click();
+    await page.getByPlaceholder("任务名称或 ID").fill(runId);
+    const taskLink = page.locator(
+      `a.task-name[href^="#/runs/${encodeURIComponent(runId)}"]`,
     );
+    const job = page.getByRole("row").filter({ has: taskLink });
+    await expect(job).toBeVisible({ timeout: 40_000 });
+    if (status === "cancelled") {
+      await job.getByRole("button", { name: "停止", exact: true }).click();
+      await page
+        .getByRole("dialog", { name: "停止测试任务？" })
+        .getByRole("button", { name: "确认停止" })
+        .click();
+    }
     await expect
       .poll(
         async () => {
@@ -474,7 +472,7 @@ test("Mock demo: actual local start, completion, cancellation and failure", asyn
             ?.process_state;
         })
         .toBe("exited");
-      await job.getByRole("link", { name: "查看任务" }).click();
+      await taskLink.first().click();
       await page.getByText("任务信息", { exact: true }).click();
       const downloading = page.waitForEvent("download");
       await page.getByRole("link", { name: "下载诊断日志" }).click();

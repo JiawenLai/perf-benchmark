@@ -1,12 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { api, type Settings } from "../api";
-import { ErrorMessage } from "../components";
+import { type Settings } from "../api";
 import { notify } from "../operation-feedback";
 import { metricHelp, metricLabel, statisticLabel } from "../labels";
 import ChartPages from "../ChartPages";
-import ScenarioImport from "../ScenarioImport";
+import ScenarioManager from "../ScenarioManager";
 import {
   CHARTS,
   DEFAULT_DISPLAY,
@@ -22,47 +20,10 @@ import {
 import "../menu-workspace.css";
 import DemoStatus, { isDemo } from "../platform/DemoStatus";
 import "../platform/setup-pages.css";
+import "../platform/settings-cobalt.css";
+import { ChartBarIcon, FilesIcon, PlayCircleIcon } from "@phosphor-icons/react";
 
 const DRAFT_KEY = "perf-benchmark.display.draft.v1";
-
-function Scenarios({ enabled }: { enabled: boolean }) {
-  const catalog = useQuery({
-    queryKey: ["api", "/api/control/configs"],
-    queryFn: ({ signal }) =>
-      api<{ configs: string[]; titles?: Record<string, string> }>(
-        "/api/control/configs",
-        signal,
-      ),
-    enabled,
-  });
-  return (
-    <>
-      <ScenarioImport enabled={enabled} />
-      {enabled && (
-        <section className="settings-row">
-          <div>
-            <h2>可用场景</h2>
-            <p>服务端已保存的场景配置。返回首页，进入“开始测试”使用。</p>
-          </div>
-          <div>
-            <ErrorMessage error={catalog.error} />
-            {catalog.isPending && <p role="status">正在读取场景…</p>}
-            <ul className="scenario-list">
-              {catalog.data?.configs.map((name) => (
-                <li key={name}>
-                  <span>{catalog.data.titles?.[name] ?? name}</span>
-                </li>
-              ))}
-            </ul>
-            {catalog.data && !catalog.data.configs.length && (
-              <p>还没有场景，上传一个 YAML 开始。</p>
-            )}
-          </div>
-        </section>
-      )}
-    </>
-  );
-}
 
 const COMMON_METRICS = [
   "ttft",
@@ -227,10 +188,25 @@ export default function Preferences({ settings }: { settings?: Settings }) {
       : "charts";
   const view: DisplayView =
     params.get("view") === "results" ? "results" : "scene";
+  const [yamlDirty, setYamlDirty] = useState(false);
+  useEffect(() => {
+    if (!yamlDirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [yamlDirty]);
+  useEffect(() => {
+    if (tab !== "scenarios") setYamlDirty(false);
+  }, [tab]);
   const setTab = (value: string) => {
+    if (value === tab) return true;
+    if (yamlDirty && !window.confirm("放弃当前 YAML 的未保存修改？"))
+      return false;
+    setYamlDirty(false);
     const next = new URLSearchParams(params);
     next.set("tab", value);
     setParams(next);
+    return true;
   };
   const [saveError, setSaveError] = useState<Error | null>(null);
   const [draftStorageFailed, setDraftStorageFailed] = useState(false);
@@ -238,9 +214,9 @@ export default function Preferences({ settings }: { settings?: Settings }) {
   const tabs = ["charts", "scenarios", ...(isDemo() ? ["demo"] : [])] as const;
   function moveTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next =
-      event.key === "ArrowRight"
+      event.key === "ArrowDown" || event.key === "ArrowRight"
         ? (index + 1) % tabs.length
-        : event.key === "ArrowLeft"
+        : event.key === "ArrowUp" || event.key === "ArrowLeft"
           ? (index - 1 + tabs.length) % tabs.length
           : event.key === "Home"
             ? 0
@@ -249,8 +225,7 @@ export default function Preferences({ settings }: { settings?: Settings }) {
               : null;
     if (next === null) return;
     event.preventDefault();
-    setTab(tabs[next] as typeof tab);
-    tabButtons.current[next]?.focus();
+    if (setTab(tabs[next])) tabButtons.current[next]?.focus();
   }
   const dirty = JSON.stringify(draft) !== JSON.stringify(preferences);
   useEffect(() => {
@@ -292,353 +267,380 @@ export default function Preferences({ settings }: { settings?: Settings }) {
         <h1>设置</h1>
         <p>配置运行监控与测试结果的展示，管理测试场景。</p>
       </header>
-      <div
-        className="settings-tabs setup-tabs"
-        role="tablist"
-        aria-label="设置分类"
-      >
-        <button
-          role="tab"
-          type="button"
-          id="settings-tab-charts"
-          aria-controls="settings-panel-charts"
-          tabIndex={tab === "charts" ? 0 : -1}
-          ref={(element) => {
-            tabButtons.current[0] = element;
-          }}
-          onKeyDown={(event) => moveTab(event, 0)}
-          aria-selected={tab === "charts"}
-          onClick={() => setTab("charts")}
+      <div className="preferences-shell">
+        <div
+          aria-orientation="vertical"
+          className="settings-tabs setup-tabs"
+          role="tablist"
+          aria-label="设置分类"
         >
-          图表
-        </button>
-        <button
-          role="tab"
-          type="button"
-          id="settings-tab-scenarios"
-          aria-controls="settings-panel-scenarios"
-          tabIndex={tab === "scenarios" ? 0 : -1}
-          ref={(element) => {
-            tabButtons.current[1] = element;
-          }}
-          onKeyDown={(event) => moveTab(event, 1)}
-          aria-selected={tab === "scenarios"}
-          onClick={() => setTab("scenarios")}
-        >
-          场景
-        </button>
-        {isDemo() && (
           <button
             role="tab"
             type="button"
-            id="settings-tab-demo"
-            aria-controls="settings-panel-demo"
-            tabIndex={tab === "demo" ? 0 : -1}
+            id="settings-tab-charts"
+            aria-controls="settings-panel-charts"
+            tabIndex={tab === "charts" ? 0 : -1}
             ref={(element) => {
-              tabButtons.current[2] = element;
+              tabButtons.current[0] = element;
             }}
-            onKeyDown={(event) => moveTab(event, 2)}
-            aria-selected={tab === "demo"}
-            onClick={() => setTab("demo")}
+            onKeyDown={(event) => moveTab(event, 0)}
+            aria-selected={tab === "charts"}
+            onClick={() => setTab("charts")}
           >
-            演示
+            <ChartBarIcon size={17} />
+            图表
           </button>
-        )}
-      </div>
-      {tab === "demo" ? (
-        <div role="tabpanel" id="settings-panel-demo" aria-label="演示设置">
-          <DemoStatus />
-        </div>
-      ) : tab === "scenarios" ? (
-        <div
-          role="tabpanel"
-          id="settings-panel-scenarios"
-          aria-label="场景设置"
-        >
-          <Scenarios enabled={!!settings?.control_enabled} />
-        </div>
-      ) : (
-        <div role="tabpanel" id="settings-panel-charts" aria-label="图表设置">
-          <div className="settings-scope-bar">
-            <label>
-              配置视图
-              <select
-                value={view}
-                aria-describedby="settings-scope-help"
-                onChange={(event) => {
-                  const next = new URLSearchParams(params);
-                  next.set("view", event.target.value);
-                  setParams(next);
-                  setSaveError(null);
-                }}
-              >
-                <option value="scene">运行监控</option>
-                <option value="results">测试结果</option>
-              </select>
-            </label>
-            <p id="settings-scope-help">
-              {view === "scene"
-                ? "“压测现场”中随时间更新的观测曲线。"
-                : "测试后查看正式结果与各轮次比较。"}
-              <span>
-                两个视图独立配置，只保存在本浏览器；不改变压测或统计。
-              </span>
-            </p>
-          </div>
-          <section className="settings-recommendation" aria-label="推荐配置">
-            <div>
-              <strong>
-                {view === "scene" ? "首次使用推荐配置" : "恢复完整的结果视图"}
-              </strong>
-              <p>
-                {view === "scene"
-                  ? "六个常用指标，均值 + P90。"
-                  : "全部结果图表与指标，均值 + P90 + P99。"}
-              </p>
-            </div>
-            <button type="button" onClick={recommend}>
-              使用推荐配置
+          <button
+            role="tab"
+            type="button"
+            id="settings-tab-scenarios"
+            aria-controls="settings-panel-scenarios"
+            tabIndex={tab === "scenarios" ? 0 : -1}
+            ref={(element) => {
+              tabButtons.current[1] = element;
+            }}
+            onKeyDown={(event) => moveTab(event, 1)}
+            aria-selected={tab === "scenarios"}
+            onClick={() => setTab("scenarios")}
+          >
+            <FilesIcon size={17} />
+            场景管理
+          </button>
+          {isDemo() && (
+            <button
+              role="tab"
+              type="button"
+              id="settings-tab-demo"
+              aria-controls="settings-panel-demo"
+              tabIndex={tab === "demo" ? 0 : -1}
+              ref={(element) => {
+                tabButtons.current[2] = element;
+              }}
+              onKeyDown={(event) => moveTab(event, 2)}
+              aria-selected={tab === "demo"}
+              onClick={() => setTab("demo")}
+            >
+              <PlayCircleIcon size={17} />
+              演示
             </button>
-          </section>
-          <div className="settings-editor">
-            <div className="settings-editor-controls">
-              <section className="settings-row settings-metric-options">
-                <div className="settings-section-heading">
-                  <h2>常用指标</h2>
-                  <span>{selected.metrics.length} 项已选</span>
-                </div>
-                <p>
-                  时间单位为 ms，输入/输出用量为 token。缺少观测数据时保留原因。
+          )}
+        </div>
+        <div className="preferences-pane">
+          {tab === "demo" ? (
+            <div role="tabpanel" id="settings-panel-demo" aria-label="演示设置">
+              <DemoStatus />
+            </div>
+          ) : tab === "scenarios" ? (
+            <div
+              role="tabpanel"
+              id="settings-panel-scenarios"
+              aria-label="场景设置"
+            >
+              <ScenarioManager
+                enabled={!!settings?.control_enabled}
+                dirty={yamlDirty}
+                setDirty={setYamlDirty}
+              />
+            </div>
+          ) : (
+            <div
+              role="tabpanel"
+              id="settings-panel-charts"
+              aria-label="图表设置"
+            >
+              <div className="settings-scope-bar">
+                <label>
+                  配置视图
+                  <select
+                    value={view}
+                    aria-describedby="settings-scope-help"
+                    onChange={(event) => {
+                      const next = new URLSearchParams(params);
+                      next.set("view", event.target.value);
+                      setParams(next);
+                      setSaveError(null);
+                    }}
+                  >
+                    <option value="scene">运行监控</option>
+                    <option value="results">测试结果</option>
+                  </select>
+                </label>
+                <p id="settings-scope-help">
+                  {view === "scene"
+                    ? "“压测现场”中随时间更新的观测曲线。"
+                    : "测试后查看正式结果与各轮次比较。"}
+                  <span>
+                    两个视图独立配置，只保存在本浏览器；不改变压测或统计。
+                  </span>
                 </p>
-                {view === "scene" && !selected.charts.includes("metrics") && (
-                  <div className="settings-choice-notice" role="status">
-                    指标曲线已隐藏，下面的指标选择暂不展示。
-                    <button
-                      type="button"
-                      onClick={() => toggle("charts", "metrics")}
-                    >
-                      显示指标曲线
-                    </button>
-                  </div>
-                )}
-                <div className="settings-checks settings-common-metrics">
-                  {COMMON_METRICS.map((key) => (
-                    <label key={key} title={metricHelp(key)}>
-                      <input
-                        type="checkbox"
-                        aria-label={metricLabel(key)}
-                        aria-describedby={`settings-metric-help-${key}`}
-                        checked={selected.metrics.includes(key)}
-                        onChange={() => toggle("metrics", key)}
-                      />
-                      <span>
-                        {metricLabel(key)}
-                        <small id={`settings-metric-help-${key}`}>
-                          {COMMON_METRIC_HELP[key]}
-                        </small>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-                <details className="settings-additional-metrics" key={view}>
-                  <summary>
-                    其他指标
-                    <span>
-                      {
-                        additionalMetrics.filter((key) =>
-                          selected.metrics.includes(key),
-                        ).length
-                      }{" "}
-                      / {additionalMetrics.length} 项已选
-                    </span>
-                  </summary>
-                  <div className="settings-checks">
-                    {additionalMetrics.map((key) => (
-                      <label key={key} title={metricHelp(key)}>
-                        <input
-                          type="checkbox"
-                          checked={selected.metrics.includes(key)}
-                          onChange={() => toggle("metrics", key)}
-                        />
-                        {metricLabel(key)}
-                      </label>
-                    ))}
-                  </div>
-                </details>
-                {(!selected.metrics.length || !selected.charts.length) && (
-                  <p className="settings-choice-notice" role="status">
-                    {!selected.charts.length
-                      ? "未选择图表，保存后当前视图将隐藏所有图表。"
-                      : "未选择指标，保存后指标曲线将为空。"}
-                    可用上方“使用推荐配置”恢复。
+              </div>
+              <section
+                className="settings-recommendation"
+                aria-label="推荐配置"
+              >
+                <div>
+                  <strong>
+                    {view === "scene"
+                      ? "首次使用推荐配置"
+                      : "恢复完整的结果视图"}
+                  </strong>
+                  <p>
+                    {view === "scene"
+                      ? "六个常用指标，均值 + P90。"
+                      : "全部结果图表与指标，均值 + P90 + P99。"}
                   </p>
+                </div>
+                <button type="button" onClick={recommend}>
+                  使用推荐配置
+                </button>
+              </section>
+              <div className="settings-editor">
+                <div className="settings-editor-controls">
+                  <section className="settings-row settings-metric-options">
+                    <div className="settings-section-heading">
+                      <h2>常用指标</h2>
+                      <span>{selected.metrics.length} 项已选</span>
+                    </div>
+                    <p>
+                      时间单位为 ms，输入/输出用量为
+                      token。缺少观测数据时保留原因。
+                    </p>
+                    {view === "scene" &&
+                      !selected.charts.includes("metrics") && (
+                        <div className="settings-choice-notice" role="status">
+                          指标曲线已隐藏，下面的指标选择暂不展示。
+                          <button
+                            type="button"
+                            onClick={() => toggle("charts", "metrics")}
+                          >
+                            显示指标曲线
+                          </button>
+                        </div>
+                      )}
+                    <div className="settings-checks settings-common-metrics">
+                      {COMMON_METRICS.map((key) => (
+                        <label key={key} title={metricHelp(key)}>
+                          <input
+                            type="checkbox"
+                            aria-label={metricLabel(key)}
+                            aria-describedby={`settings-metric-help-${key}`}
+                            checked={selected.metrics.includes(key)}
+                            onChange={() => toggle("metrics", key)}
+                          />
+                          <span>
+                            {metricLabel(key)}
+                            <small id={`settings-metric-help-${key}`}>
+                              {COMMON_METRIC_HELP[key]}
+                            </small>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    <details className="settings-additional-metrics" key={view}>
+                      <summary>
+                        其他指标
+                        <span>
+                          {
+                            additionalMetrics.filter((key) =>
+                              selected.metrics.includes(key),
+                            ).length
+                          }{" "}
+                          / {additionalMetrics.length} 项已选
+                        </span>
+                      </summary>
+                      <div className="settings-checks">
+                        {additionalMetrics.map((key) => (
+                          <label key={key} title={metricHelp(key)}>
+                            <input
+                              type="checkbox"
+                              checked={selected.metrics.includes(key)}
+                              onChange={() => toggle("metrics", key)}
+                            />
+                            {metricLabel(key)}
+                          </label>
+                        ))}
+                      </div>
+                    </details>
+                    {(!selected.metrics.length || !selected.charts.length) && (
+                      <p className="settings-choice-notice" role="status">
+                        {!selected.charts.length
+                          ? "未选择图表，保存后当前视图将隐藏所有图表。"
+                          : "未选择指标，保存后指标曲线将为空。"}
+                        可用上方“使用推荐配置”恢复。
+                      </p>
+                    )}
+                  </section>
+                </div>
+                <div className="settings-preview-column">
+                  <section className="settings-row settings-statistic-options">
+                    <div className="settings-section-heading">
+                      <h2>统计值</h2>
+                      <span>{selected.statistics.length} 项已选</span>
+                    </div>
+                    <p>
+                      推荐均值 + P90。均值看整体水平；P90 表示 90%
+                      的样本不超过它。
+                    </p>
+                    <div className="settings-checks">
+                      {STATISTICS.map((key) => (
+                        <label key={key}>
+                          <input
+                            type="checkbox"
+                            checked={selected.statistics.includes(key)}
+                            disabled={
+                              selected.statistics.length === 1 &&
+                              selected.statistics.includes(key)
+                            }
+                            onChange={() => toggle("statistics", key)}
+                          />
+                          {statisticLabel(key)}
+                        </label>
+                      ))}
+                    </div>
+                    <p className="settings-statistic-help">
+                      至少保留一项。统计值用于耗时、token
+                      用量等分布指标；吞吐、并发等单值指标不拆分统计线。
+                      运行监控的调和平均仅用于输入阶段吞吐、输出阶段吞吐；其他分布指标会忽略它，没有其他统计值时显示均值。
+                    </p>
+                  </section>
+                </div>
+                <div className="settings-editor-controls">
+                  <section className="settings-row settings-chart-options">
+                    <div className="settings-section-heading">
+                      <h2>显示图表</h2>
+                      <span>{selected.charts.length} 项已选</span>
+                    </div>
+                    <div className="settings-checks">
+                      {Object.entries(CHARTS[view]).map(([key, label]) => (
+                        <label key={key}>
+                          <input
+                            type="checkbox"
+                            checked={selected.charts.includes(key)}
+                            onChange={() => toggle("charts", key)}
+                          />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                  </section>
+                  <section className="settings-row settings-layout-panel">
+                    <div className="settings-section-heading">
+                      <h2>图表布局</h2>
+                      <p>超出每页容量后分页，窄屏自动减少列数。</p>
+                    </div>
+                    <div className="settings-fields">
+                      <label>
+                        每页行数
+                        <select
+                          value={selected.rows}
+                          onChange={(event) =>
+                            update({ rows: Number(event.target.value) })
+                          }
+                        >
+                          {[1, 2, 3, 4, 5, 6].map((rows) => (
+                            <option key={rows} value={rows}>
+                              {rows} 行
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        列数
+                        <select
+                          value={selected.columns}
+                          onChange={(event) =>
+                            update({ columns: Number(event.target.value) })
+                          }
+                        >
+                          {[1, 2, 3].map((columns) => (
+                            <option key={columns} value={columns}>
+                              {columns} 列
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  </section>
+                </div>
+                <div className="settings-preview-column">
+                  <DisplayPreview view={view} preference={selected} />
+                </div>
+              </div>
+            </div>
+          )}
+          {(tab === "charts" || dirty) && (
+            <div
+              className="settings-save settings-page-save"
+              aria-label="展示设置保存区"
+            >
+              <div className="settings-save-feedback">
+                <p className="settings-save-hint">
+                  {dirty ? "有未保存的调整" : "当前设置已应用"}
+                </p>
+                {saveError && (
+                  <div role="alert" className="notice error">
+                    <strong>
+                      {draftStorageFailed
+                        ? "设置未保存，当前调整仍保留在本页"
+                        : "设置未保存，草稿已保留"}
+                    </strong>
+                    <p>{saveError.message}</p>
+                  </div>
                 )}
-              </section>
-            </div>
-            <div className="settings-preview-column">
-              <section className="settings-row settings-statistic-options">
-                <div className="settings-section-heading">
-                  <h2>统计值</h2>
-                  <span>{selected.statistics.length} 项已选</span>
-                </div>
-                <p>
-                  推荐均值 + P90。均值看整体水平；P90 表示 90% 的样本不超过它。
-                </p>
-                <div className="settings-checks">
-                  {STATISTICS.map((key) => (
-                    <label key={key}>
-                      <input
-                        type="checkbox"
-                        checked={selected.statistics.includes(key)}
-                        disabled={
-                          selected.statistics.length === 1 &&
-                          selected.statistics.includes(key)
-                        }
-                        onChange={() => toggle("statistics", key)}
-                      />
-                      {statisticLabel(key)}
-                    </label>
-                  ))}
-                </div>
-                <p className="settings-statistic-help">
-                  至少保留一项。统计值用于耗时、token
-                  用量等分布指标；吞吐、并发等单值指标不拆分统计线。
-                  运行监控的调和平均仅用于输入阶段吞吐、输出阶段吞吐；其他分布指标会忽略它，没有其他统计值时显示均值。
-                </p>
-              </section>
-            </div>
-            <div className="settings-editor-controls">
-              <section className="settings-row settings-chart-options">
-                <div className="settings-section-heading">
-                  <h2>显示图表</h2>
-                  <span>{selected.charts.length} 项已选</span>
-                </div>
-                <div className="settings-checks">
-                  {Object.entries(CHARTS[view]).map(([key, label]) => (
-                    <label key={key}>
-                      <input
-                        type="checkbox"
-                        checked={selected.charts.includes(key)}
-                        onChange={() => toggle("charts", key)}
-                      />
-                      {label}
-                    </label>
-                  ))}
-                </div>
-              </section>
-              <section className="settings-row settings-layout-panel">
-                <div className="settings-section-heading">
-                  <h2>图表布局</h2>
-                  <p>超出每页容量后分页，窄屏自动减少列数。</p>
-                </div>
-                <div className="settings-fields">
-                  <label>
-                    每页行数
-                    <select
-                      value={selected.rows}
-                      onChange={(event) =>
-                        update({ rows: Number(event.target.value) })
-                      }
-                    >
-                      {[1, 2, 3, 4, 5, 6].map((rows) => (
-                        <option key={rows} value={rows}>
-                          {rows} 行
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    列数
-                    <select
-                      value={selected.columns}
-                      onChange={(event) =>
-                        update({ columns: Number(event.target.value) })
-                      }
-                    >
-                      {[1, 2, 3].map((columns) => (
-                        <option key={columns} value={columns}>
-                          {columns} 列
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              </section>
-            </div>
-            <div className="settings-preview-column">
-              <DisplayPreview view={view} preference={selected} />
-            </div>
-          </div>
-        </div>
-      )}
-      <div
-        className="settings-save settings-page-save"
-        aria-label="展示设置保存区"
-      >
-        <div className="settings-save-feedback">
-          <p className="settings-save-hint">
-            {dirty ? "有未保存的调整" : "当前设置已应用"}
-          </p>
-          {saveError && (
-            <div role="alert" className="notice error">
-              <strong>
-                {draftStorageFailed
-                  ? "设置未保存，当前调整仍保留在本页"
-                  : "设置未保存，草稿已保留"}
-              </strong>
-              <p>{saveError.message}</p>
+                {dirty && (
+                  <small>
+                    {draftStorageFailed
+                      ? "浏览器无法保留草稿，离开或刷新前请保存设置。"
+                      : "草稿已保留在当前浏览器会话，保存后应用。"}
+                  </small>
+                )}
+              </div>
+              <div className="settings-save-actions">
+                <button
+                  type="button"
+                  disabled={!dirty}
+                  onClick={() => {
+                    setDraft(preferences);
+                    setSaveError(null);
+                    notify.info("已放弃调整", {
+                      id: notificationId,
+                      description: "已恢复为保存的设置。",
+                    });
+                  }}
+                >
+                  放弃调整
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!dirty}
+                  onClick={() => {
+                    if (!dirty) return;
+                    try {
+                      saveDisplay(draft);
+                      setSaveError(null);
+                      notify.success("设置已保存", {
+                        id: notificationId,
+                        description:
+                          "本浏览器的运行监控与测试结果将使用此设置。",
+                      });
+                    } catch {
+                      const failure = new Error(
+                        "浏览器无法保存设置，请检查存储权限后重试。",
+                      );
+                      setSaveError(failure);
+                      notify.error("设置保存失败", {
+                        id: notificationId,
+                        description: failure.message,
+                      });
+                    }
+                  }}
+                >
+                  保存设置
+                </button>
+              </div>
             </div>
           )}
-          {dirty && (
-            <small>
-              {draftStorageFailed
-                ? "浏览器无法保留草稿，离开或刷新前请保存设置。"
-                : "草稿已保留在当前浏览器会话，保存后应用。"}
-            </small>
-          )}
-        </div>
-        <div className="settings-save-actions">
-          <button
-            type="button"
-            disabled={!dirty}
-            onClick={() => {
-              setDraft(preferences);
-              setSaveError(null);
-              notify.info("已放弃调整", {
-                id: notificationId,
-                description: "已恢复为保存的设置。",
-              });
-            }}
-          >
-            放弃调整
-          </button>
-          <button
-            type="button"
-            className="primary"
-            disabled={!dirty}
-            onClick={() => {
-              if (!dirty) return;
-              try {
-                saveDisplay(draft);
-                setSaveError(null);
-                notify.success("设置已保存", {
-                  id: notificationId,
-                  description: "本浏览器的运行监控与测试结果将使用此设置。",
-                });
-              } catch {
-                const failure = new Error(
-                  "浏览器无法保存设置，请检查存储权限后重试。",
-                );
-                setSaveError(failure);
-                notify.error("设置保存失败", {
-                  id: notificationId,
-                  description: failure.message,
-                });
-              }
-            }}
-          >
-            保存设置
-          </button>
         </div>
       </div>
     </div>

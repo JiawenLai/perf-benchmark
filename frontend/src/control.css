@@ -32,44 +32,6 @@
   margin: 4px 0 0;
   overflow-wrap: anywhere;
 }
-.control-jobs {
-  padding: 0;
-  list-style: none;
-}
-.control-jobs li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--wb-line-soft);
-}
-.control-jobs p {
-  margin: 4px 0 0;
-}
-
-.control-workspace .scenario-upload-row {
-  display: grid;
-  gap: 12px;
-  margin-top: 24px;
-  padding-top: 20px;
-  border-top: 1px solid var(--cobalt-rule);
-}
-.control-workspace .scenario-upload-row h2 {
-  margin: 0;
-  font-size: 16px;
-}
-.control-workspace .scenario-upload-row p {
-  margin-block: 8px;
-  overflow-wrap: anywhere;
-}
-.control-workspace .scenario-upload-steps {
-  display: none;
-}
-.control-workspace .scenario-upload-row .settings-save {
-  margin-top: 12px;
-}
 .workbench-page .setup-page.control-workspace :is(button, .button),
 .workbench-page
   .setup-page.control-workspace

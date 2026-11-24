@@ -275,58 +275,7 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.settings-page.setup-page .scenario-upload-row {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 24px;
-  padding: 16px 0;
-}
-.scenario-upload-row h2 + p {
-  margin-top: 8px;
-}
-.scenario-upload-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  list-style: none;
-  margin: 0 0 16px;
-  padding: 0;
-  color: var(--cobalt-muted);
-  font: 500 13px/1.5 var(--cobalt-font-display);
-}
-.scenario-upload-steps li[data-current="true"] {
-  color: var(--cobalt-accent);
-}
-.scenario-upload-steps li + li::before {
-  content: "→";
-  margin-right: 16px;
-  color: var(--cobalt-rule-2);
-}
-.scenario-upload-row form > label {
-  display: grid;
-  gap: 8px;
-  font: 500 13px/1.4 var(--cobalt-font-display);
-}
-.scenario-upload-row input[type="file"] {
-  width: 100%;
-  min-width: 0;
-  padding: 8px;
-  font: 400 14px/1.5 var(--cobalt-font-body);
-}
-.scenario-upload-row .scenario-upload-help {
-  margin-top: 8px;
-}
-.settings-page .scenario-list li {
-  gap: 16px;
-  padding-block: 12px;
-  border-color: var(--cobalt-rule);
-}
-.scenario-list li > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--cobalt-ink);
-  font: 400 13px/1.5 var(--cobalt-font-mono);
-}
+
 .setup-page.control-workspace .control-steps {
   gap: 16px;
   padding-block: 12px;
@@ -364,19 +313,13 @@
   color: var(--cobalt-muted);
   font: 400 12px/1.5 var(--cobalt-font-body);
 }
-.workbench-page .setup-page .control-layout {
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.44fr);
-  gap: 16px;
-  margin-top: 12px;
-}
 .workbench-page .setup-page .control-layout > .panel {
   padding: 16px;
   border: 1px solid var(--cobalt-rule);
   border-radius: 6px;
   background: var(--cobalt-paper);
 }
-.control-config-state,
-.control-job-count {
+.control-config-state {
   color: var(--cobalt-muted);
   font: 400 12px/1.4 var(--cobalt-font-body);
 }
@@ -439,33 +382,6 @@
   color: var(--cobalt-graphite-muted);
   font-size: 12px;
 }
-.setup-page .control-job-empty {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
-  padding: 16px 0;
-  text-align: left;
-}
-.control-job-empty > p {
-  margin: 0;
-  color: var(--cobalt-ink-2);
-  font: 500 14px/1.5 var(--cobalt-font-display);
-}
-.control-job-empty > small {
-  color: var(--cobalt-muted);
-  font: 400 12px/1.5 var(--cobalt-font-body);
-}
-.setup-page .control-jobs li {
-  padding-block: 12px;
-  border-color: var(--cobalt-rule);
-}
-.setup-page .control-jobs li > div:first-child {
-  min-width: 0;
-}
-.setup-page .control-jobs strong {
-  overflow-wrap: anywhere;
-  font: 500 14px/1.4 var(--cobalt-font-display);
-}
 .workbench-page .setup-page .control-start-form {
   display: grid;
   gap: 16px;
@@ -482,23 +398,6 @@
 .workbench-page .setup-page .control-start-action p {
   margin: 0;
   color: var(--cobalt-muted);
-}
-.workbench-page .setup-page .control-layout > .panel:last-child {
-  background: var(--cobalt-paper-2);
-}
-.workbench-page .setup-page .control-cancel-confirmation {
-  flex: 1 0 100%;
-  min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--cobalt-rule-2);
-  border-radius: 6px;
-  background: var(--cobalt-paper);
-}
-.workbench-page .setup-page .control-cancel-confirmation p {
-  margin: 8px 0 12px;
-  overflow-wrap: anywhere;
-  color: var(--cobalt-muted);
-  font: 400 12px/1.5 var(--cobalt-font-body);
 }
 .workbench-page .settings-page .settings-page-save {
   position: sticky;
@@ -558,9 +457,6 @@
   .settings-page .settings-save {
     width: 100%;
   }
-  .workbench-page .setup-page .control-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 @media (max-width: 640px) {
   .workbench-page .setup-page .setup-page-head {
@@ -595,10 +491,6 @@
   }
   .settings-save-actions button {
     padding-inline: 8px;
-  }
-  .settings-page.setup-page .scenario-upload-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
   }
   .setup-page.control-workspace .control-steps {
     grid-template-columns: minmax(0, 1fr);

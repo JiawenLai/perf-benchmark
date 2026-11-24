@@ -91,7 +91,7 @@ for (const width of [390, 1440]) {
       if (route.startsWith("/settings?tab=")) {
         await page
           .getByRole("tab", {
-            name: route.endsWith("scenarios") ? "场景" : "演示",
+            name: route.endsWith("scenarios") ? "场景管理" : "演示",
             exact: true,
           })
           .click();

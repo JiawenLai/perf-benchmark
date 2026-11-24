@@ -1,5 +1,6 @@
 """Bounded local child-process handles; SQLite remains the result authority."""
 import asyncio
+import hashlib
 from datetime import datetime, timezone
 import logging
 import os
@@ -12,6 +13,7 @@ from uuid import uuid4
 
 import orjson
 from aiohttp import web
+from filelock import FileLock
 
 from . import task_records, task_stop, workbench_presets
 from .redaction import DIAGNOSTIC_EXCEPTION_TYPES, diagnostic_cause
@@ -250,39 +252,116 @@ class RunControl:
         self.presets = workbench_presets.catalog(os.environ.get("PERF_WORKBENCH_PRESETS"))
         self.lock = asyncio.Lock()
 
+    def preset_override(self, name):
+        path = self.config_root / ".scenario-state" / self.presets[name][1].name
+        if path.is_symlink() or path.parent.is_symlink():
+            raise ValueError("场景目录无效。")
+        return path
+
     def configs(self):
         try:
+            titles = {}
+            for name, (title, _) in self.presets.items():
+                override = self.preset_override(name)
+                if not override.exists():
+                    titles[name] = title
+                elif override.stat().st_size:
+                    titles[name] = task_records.scenario_title(override)
             paths = [path for path in self.config_root.rglob("*")
                      if path.suffix in {".yaml", ".yml"} and path.is_file()
+                     and not any(part.startswith(".") for part in path.relative_to(self.config_root).parts)
                      and path.resolve().is_relative_to(self.config_root)]
         except OSError:
             raise ValueError("config root is not readable") from None
-        return [*self.presets, *sorted(str(path.relative_to(self.config_root)) for path in paths)]
+        names = [*titles, *sorted(str(path.relative_to(self.config_root)) for path in paths)]
+        return {"configs": names, "titles": titles} if self.presets else {"configs": names}
 
     def config_path(self, name):
+        if not isinstance(name, str) or not name or "\x00" in name:
+            raise ValueError("请选择已有的场景。")
+        if name in self.presets:
+            override = self.preset_override(name)
+            if not override.exists():
+                return self.presets[name][1]
+            if not override.stat().st_size:
+                raise web.HTTPNotFound(text="场景已删除。")
+            return override
+        if Path(name).is_absolute() or any(part.startswith(".") for part in Path(name).parts):
+            raise ValueError("select an existing YAML inside config root")
         try:
             path = (self.config_root / name).resolve(strict=True)
         except FileNotFoundError:
             raise ValueError("select an existing YAML inside config root") from None
         if (not path.is_file() or not path.is_relative_to(self.config_root)
+                or any(part.startswith(".") for part in path.relative_to(self.config_root).parts)
                 or path.suffix not in {".yaml", ".yml"}):
             raise ValueError("select an existing YAML inside config root")
         return path
 
-    def upload(self, name, content):
+    def scenario_source(self, name):
+        path = self.config_path(name)
+        with path.open("rb") as stream:
+            raw = stream.read(262145)
+        if len(raw) > 262144:
+            raise ValueError("在线编辑支持最大 256 KB 的 YAML 文件。")
+        try:
+            return {"content": raw.decode("utf-8"), "revision": hashlib.sha256(raw).hexdigest()}
+        except UnicodeDecodeError:
+            raise ValueError("场景文件需要使用 UTF-8 编码。") from None
+
+    def ensure_revision(self, name, revision):
+        if revision is not None and self.scenario_source(name)["revision"] != revision:
+            raise web.HTTPConflict(text="场景已被修改，请重新打开后再操作。")
+
+    def editable_scenario(self, name):
+        if isinstance(name, str) and name in self.presets:
+            self.config_path(name)
+            target = self.preset_override(name)
+            target.parent.mkdir(exist_ok=True, mode=0o700)
+            return target
+        if (not isinstance(name, str) or not name or "\\" in name or "\x00" in name
+                or any(part in {"", ".", ".."} for part in name.split("/"))
+                or name.startswith("preset:")):
+            raise ValueError("请选择已有的自定义场景。")
+        path = self.config_path(name)
+        if path != self.config_root / name or any(path == source.resolve() for _, source in self.presets.values()):
+            raise ValueError("仅可修改或删除自定义场景文件。")
+        return path
+
+    def remove_scenario(self, name, revision=None):
+        try:
+            with FileLock(self.config_root / ".scenarios.lock", timeout=10):
+                target = self.editable_scenario(name)
+                self.ensure_revision(name, revision)
+                if name in self.presets:
+                    # An empty override keeps the preset deleted after a service restart.
+                    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as marker:
+                        pass
+                    try:
+                        os.replace(marker.name, target)
+                    finally:
+                        Path(marker.name).unlink(missing_ok=True)
+                else:
+                    target.unlink()
+        except OSError:
+            raise ValueError("无法删除场景，请检查服务端场景目录权限。") from None
+
+    def upload(self, name, content, *, replace=False, revision=None):
         from .config import load_config
         from .control_config import config_summary
         from perf_benchmark.plugins import create_registry
 
-        if (not isinstance(name, str) or not name or len(name) > 160
+        if not replace and (not isinstance(name, str) or not name or len(name) > 160
                 or Path(name).name != name or any(c in name for c in ('/', '\\', '\x00'))
-                or name.startswith('.') or Path(name).suffix not in {'.yaml', '.yml'}
-                or not isinstance(content, str) or not content.strip()
+                or name.startswith('.') or name.startswith('preset:') or Path(name).suffix not in {'.yaml', '.yml'}):
+            raise ValueError('upload requires a YAML filename')
+        target = self.editable_scenario(name) if replace else self.config_root / name
+        if (not isinstance(content, str) or not content.strip()
                 or len(content.encode('utf-8')) > 262144):
             raise ValueError('upload requires a YAML filename and nonempty content up to 256 KB')
         temporary = None
         try:
-            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.config_root,
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target.parent,
                                              prefix='.upload-', delete=False) as stream:
                 temporary = Path(stream.name)
                 stream.write(content)
@@ -315,8 +394,12 @@ class RunControl:
                 # Validators may include arbitrary source values, including secrets.
                 raise ValueError('场景校验失败：请检查 YAML 结构、插件名称及其设置。') from None
             try:
-                # Atomic, no overwrite; the temporary file already has mode 0600.
-                os.link(temporary, self.config_root / name)
+                if replace:
+                    with FileLock(self.config_root / ".scenarios.lock", timeout=10):
+                        self.ensure_revision(name, revision)
+                        os.replace(temporary, self.editable_scenario(name))
+                else:
+                    os.link(temporary, target)
             except FileExistsError:
                 raise web.HTTPConflict(text='同名场景已存在，请重命名文件后上传。') from None
             return name
@@ -327,14 +410,19 @@ class RunControl:
                 temporary.unlink(missing_ok=True)
 
     async def start(self, name, parameters=None):
-        path = self.presets[name][1] if name in self.presets else self.config_path(name)
+        path = self.config_path(name)
+        base = self.presets[name][1].parent if name in self.presets else path.parent
         template = await asyncio.to_thread(workbench_presets.read_template, path)
         effective_yaml = environment = None
         if template:
+            template.base_dir = base
             effective_yaml, extra = await asyncio.to_thread(workbench_presets.launch_yaml, template, parameters)
-            environment = {**os.environ, **extra, "PERF_WORKBENCH_TEMPLATE_DIR": str(path.parent)}
+            environment = {**os.environ, **extra, "PERF_WORKBENCH_TEMPLATE_DIR": str(base)}
         elif parameters is not None:
             raise ValueError("该配置不支持场景表单参数。")
+        elif path.parent != base:
+            effective_yaml = await asyncio.to_thread(path.read_text, encoding="utf-8")
+            environment = {**os.environ, "PERF_WORKBENCH_TEMPLATE_DIR": str(base)}
         require_writable(self.result_root)
         async with self.lock:
             while len(self.jobs) >= self.limit:
@@ -560,7 +648,7 @@ async def endpoint(request):
                 raise ValueError("config summary requires config filename")
             def preview():
                 name = request.query["name"]
-                path = control.presets[name][1] if name in control.presets else control.config_path(name)
+                path = control.config_path(name)
                 try:
                     template = workbench_presets.read_template(path)
                 except (OSError, UnicodeError):
@@ -573,29 +661,38 @@ async def endpoint(request):
             name = request.query.get("name", "")
             if name not in control.presets:
                 raise web.HTTPNotFound()
-            path = control.presets[name][1]
+            path = control.config_path(name)
             return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="application/yaml",
                                 headers={"Content-Disposition": f'attachment; filename="{path.name}"'})
         elif action == "configs":
-            value = {"configs": await asyncio.to_thread(control.configs)}
-            if control.presets:
-                value["titles"] = {name: entry[0] for name, entry in control.presets.items()}
+            value = await asyncio.to_thread(control.configs)
         else:
             from .results.service import SERVICE
             value = await control.jobs_page(request.app[SERVICE], dict(request.query))
     else:
         from .results.service import SERVICE
         same_origin(request)
-        if action == "upload":
+        if action in {"upload", "update-scenario"}:
             request = request.clone(client_max_size=2 * 1024 * 1024)
         elif action == "start":
             request = request.clone(client_max_size=32 * 1024)
         value = await request.json()
-        if action == "upload":
-            if not isinstance(value, dict) or set(value) != {"name", "content"}:
+        if action == "scenario-source":
+            if not isinstance(value, dict) or set(value) != {"name"}:
+                raise ValueError("请选择要查看的场景。")
+            value = await asyncio.to_thread(control.scenario_source, value["name"])
+        elif action in {"upload", "update-scenario"}:
+            if not isinstance(value, dict) or set(value) - ({"revision"} if action == "update-scenario" else set()) != {"name", "content"}:
                 raise ValueError("upload requires name and content")
-            name = await asyncio.to_thread(control.upload, value["name"], value["content"])
-            value = {"config": name}
+            name = await asyncio.to_thread(control.upload, value["name"], value["content"],
+                                           replace=action == "update-scenario", revision=value.get("revision"))
+            value = ({"config": name, "revision": hashlib.sha256(value["content"].encode()).hexdigest()}
+                     if action == "update-scenario" else {"config": name})
+        elif action == "remove-scenario":
+            if not isinstance(value, dict) or set(value) - {"revision"} != {"name"}:
+                raise ValueError("请选择要删除的场景。")
+            await asyncio.to_thread(control.remove_scenario, value["name"], value.get("revision"))
+            value = {"removed": True}
         elif action == "start":
             if (not isinstance(value, dict) or set(value) - {"config", "parameters"}
                     or not isinstance(value.get("config"), str)):
@@ -634,7 +731,7 @@ def add_routes(app, config_root, result_root):
     from .results.service import SERVICE
     app[CONTROL] = RunControl(config_root, result_root, on_finished=app[SERVICE].catalog.invalidate)
     app.router.add_get("/api/control/{action:configs|config|template|jobs}", endpoint)
-    app.router.add_post("/api/control/{action:start|cancel|upload|delete}", endpoint)
+    app.router.add_post("/api/control/{action:start|cancel|upload|delete|update-scenario|remove-scenario|scenario-source}", endpoint)
     async def cleanup(app):
         await app[CONTROL].close()
     app.on_cleanup.append(cleanup)

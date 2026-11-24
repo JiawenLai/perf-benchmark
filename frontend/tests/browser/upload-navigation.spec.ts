@@ -31,7 +31,7 @@ async function leave(page: Page, kind: "tab" | "route") {
 
 async function returnToScenarios(page: Page, kind: "tab" | "route") {
   if (kind === "tab")
-    await page.getByRole("tab", { name: "场景", exact: true }).click();
+    await page.getByRole("tab", { name: "场景管理", exact: true }).click();
   else
     await page.evaluate(() => {
       window.location.hash = "/settings?tab=scenarios";

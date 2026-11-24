@@ -212,11 +212,7 @@
   box-shadow: none;
 }
 .workbench-page .control-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  align-items: start;
-  gap: 24px;
-  margin-top: 16px;
+  margin-top: 12px;
 }
 .workbench-page .control-layout > .panel {
   margin: 0;

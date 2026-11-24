@@ -1,0 +1,315 @@
+/* Hallmark · theme: Cobalt (by request) · shape: app screen · signature: live YAML beside the scenario ledger */
+/* Critique: repeated action buttons buried the selected scenario and the configuration it runs. */
+.workbench-page .settings-page .preferences-shell {
+  display: grid;
+  grid-template-columns: 156px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+.settings-page .preferences-pane {
+  min-width: 0;
+}
+.workbench-page .settings-page .preferences-shell > .settings-tabs {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: auto;
+  margin: 0;
+  padding: 4px;
+  gap: 4px;
+  background: var(--cobalt-paper-2);
+  border: 1px solid var(--cobalt-rule-2);
+}
+.workbench-page .preferences-shell .settings-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  min-height: 40px;
+  text-align: left;
+}
+.workbench-page .preferences-shell .settings-tabs button[aria-selected="true"] {
+  background: var(--cobalt-accent-wash);
+  color: var(--cobalt-accent-deep);
+  border-color: var(--cobalt-accent);
+}
+.settings-page .scenario-workspace {
+  min-width: 0;
+}
+.scenario-workspace .scenario-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--cobalt-rule);
+  padding-bottom: 12px;
+}
+.scenario-workspace h2 {
+  font: 600 18px/1.3 var(--cobalt-font-display);
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.settings-page .scenario-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--cobalt-muted);
+  border-radius: 5px;
+  background: var(--cobalt-paper);
+  padding-inline: 12px;
+  color: var(--cobalt-muted);
+  margin-bottom: 16px;
+}
+.workbench-page .settings-page .scenario-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 0;
+  height: 38px;
+}
+.scenario-split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
+  gap: 16px;
+  align-items: start;
+}
+.scenario-ledger,
+.yaml-pane {
+  min-width: 0;
+}
+.ledger-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--cobalt-muted);
+  font: 500 12px/1.5 var(--cobalt-font-body);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--cobalt-rule-2);
+}
+.workbench-page .settings-page .scenario-ledger .scenario-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.workbench-page .settings-page .scenario-ledger .scenario-list li {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--cobalt-rule);
+}
+.workbench-page .settings-page .scenario-ledger li button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  min-height: 43px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--cobalt-ink);
+  text-align: left;
+  font: 500 14px/1.45 var(--cobalt-font-body);
+  overflow-wrap: anywhere;
+}
+.workbench-page .settings-page .scenario-ledger li button:hover {
+  background: var(--cobalt-paper-2);
+}
+.workbench-page .settings-page .scenario-ledger li button[aria-pressed="true"] {
+  background: var(--cobalt-accent-wash);
+  border-color: var(--cobalt-rule-2);
+  color: var(--cobalt-accent-deep);
+  box-shadow: inset 3px 0 var(--cobalt-accent);
+}
+.scenario-ledger small {
+  color: var(--cobalt-muted);
+  font-size: 12px;
+}
+.yaml-pane {
+  background: var(--cobalt-graphite);
+  color: var(--cobalt-graphite-ink);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.yaml-pane > header,
+.yaml-pane > footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  background: var(--cobalt-graphite-2);
+  padding: 12px 12px;
+}
+.yaml-filename,
+.yaml-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.yaml-filename {
+  flex: 1;
+  font: 500 13px/1.5 var(--cobalt-font-mono);
+  overflow-wrap: anywhere;
+}
+.yaml-filename svg {
+  flex: none;
+}
+.workbench-page .settings-page .yaml-pane button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--cobalt-graphite-muted);
+  color: var(--cobalt-graphite-ink);
+  background: var(--cobalt-graphite-2);
+  box-shadow: none;
+}
+.workbench-page .settings-page .yaml-pane button:hover:enabled {
+  background: var(--cobalt-graphite-3);
+}
+.workbench-page .settings-page .yaml-pane button:disabled {
+  color: var(--cobalt-graphite-muted);
+  background: var(--cobalt-graphite);
+  cursor: not-allowed;
+}
+.yaml-pane > p,
+.yaml-error,
+.yaml-confirm {
+  padding: 12px;
+  margin: 0;
+}
+.yaml-confirm p {
+  margin: 8px 0 12px;
+}
+.workbench-page .settings-page .yaml-preview,
+.workbench-page .settings-page .yaml-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: clamp(350px, 54vh, 640px);
+  overflow: auto;
+  padding: 16px;
+  margin: 0;
+  white-space: pre;
+  tab-size: 2;
+  background: var(--cobalt-graphite);
+  color: var(--cobalt-graphite-ink);
+  border: 0;
+  border-radius: 0;
+  font: 400 13px/1.65 var(--cobalt-font-mono);
+}
+.yaml-preview code {
+  font: inherit;
+}
+.yaml-num {
+  display: inline-block;
+  user-select: none;
+  width: 3ch;
+  text-align: right;
+  margin-right: 2ch;
+  color: var(--cobalt-graphite-muted);
+}
+.yaml-line b {
+  color: var(--cobalt-accent-2);
+  font-weight: 500;
+}
+.yaml-comment {
+  color: var(--cobalt-graphite-muted);
+}
+.yaml-pane > footer span {
+  margin-right: auto;
+}
+.scenario-bar {
+  gap: 12px;
+  align-items: flex-start;
+}
+.scenario-upload-row {
+  min-width: 0;
+}
+.scenario-upload-row form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.scenario-upload-name {
+  overflow-wrap: anywhere;
+}
+.scenario-upload-row .scenario-file-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--cobalt-rule-2);
+  border-radius: 4px;
+  color: var(--cobalt-accent-deep);
+  background: var(--cobalt-paper);
+  cursor: pointer;
+}
+.scenario-upload-row .scenario-file-picker input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.scenario-file-picker:focus-within {
+  outline: 2px solid var(--cobalt-focus);
+}
+.scenario-file-picker:hover,
+.preferences-shell button:active:enabled {
+  background: var(--cobalt-accent-wash);
+}
+.preferences-shell :is(button, a, input, textarea):focus-visible {
+  outline: 2px solid var(--cobalt-focus);
+  outline-offset: 2px;
+}
+.preferences-shell .yaml-pane :is(button, textarea):focus-visible {
+  outline: 2px solid var(--cobalt-accent-2);
+  outline-offset: -2px;
+}
+@media (max-width: 1050px) {
+  .workbench-page .settings-page .preferences-shell {
+    grid-template-columns: 120px minmax(0, 1fr);
+    gap: 16px;
+  }
+  .scenario-split {
+    gap: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .workbench-page .settings-page .yaml-pane button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .scenario-bar {
+    flex-wrap: wrap;
+  }
+  .workbench-page .settings-page .preferences-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workbench-page .settings-page .preferences-shell > .settings-tabs {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .scenario-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .scenario-ledger .scenario-list {
+    max-height: 208px;
+    overflow: auto;
+  }
+}

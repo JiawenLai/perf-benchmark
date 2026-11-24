@@ -29,6 +29,10 @@ async function controlRoutes(
       return route.fulfill({
         json: { configs: ["run.yaml", "imported.yaml", "other.yaml"] },
       });
+    if (path === "/api/control/scenario-source")
+      return route.fulfill({
+        json: { content: "name: preview", revision: "r1" },
+      });
     if (path === "/api/control/config")
       return route.fulfill({
         json: {
@@ -99,47 +103,22 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
-test("accepted control POST opens the task before a stalled jobs refresh", async ({
-  page,
-}) => {
-  const refresh = deferred();
-  let reads = 0;
-  const writes = await controlRoutes(page, {
-    jobs: async (route) => {
-      reads += 1;
-      if (reads > 1) await refresh.promise;
-      return route.fulfill({
-        json: {
-          total: 1,
-          page: 1,
-          page_size: 10,
-          jobs: [
-            {
-              id: "run-1",
-              config: "run.yaml",
-              status: "running",
-              can_cancel: true,
-              process_state: "running",
-            },
-          ],
-        },
-      });
+test("the launch form does not request the task list", async ({ page }) => {
+  let historyRequests = 0;
+  await controlRoutes(page, {
+    jobs: (route) => {
+      historyRequests++;
+      return route.fulfill({ json: { jobs: [] } });
     },
   });
   await page.goto("/#/control?config=run.yaml");
-  await page.getByRole("button", { name: "启动测试", exact: true }).click();
-  try {
-    await expect.poll(() => reads).toBe(2);
-    await expect(page.getByTestId("operation-toast")).toContainText(
-      "启动请求已受理",
-    );
-    await expect(page).toHaveURL(/#\/runs\/run-new$/);
-    expect(writes).toEqual([
-      { endpoint: "start", body: { config: "run.yaml" } },
-    ]);
-  } finally {
-    refresh.resolve();
-  }
+  await expect(
+    page.getByRole("button", { name: "启动测试", exact: true }),
+  ).toBeEnabled();
+  await expect(page.getByText("已启动的测试")).toHaveCount(0);
+  await page.getByRole("link", { name: "查看任务列表" }).click();
+  await expect(page).toHaveURL(/#\/runs$/);
+  expect(historyRequests).toBe(0);
 });
 
 test("a pending start survives route navigation without allowing a second POST", async ({
@@ -165,7 +144,7 @@ test("a pending start survives route navigation without allowing a second POST",
     await expect(page.getByRole("status")).toContainText("run.yaml");
     await expect(
       page.getByRole("button", { name: "停止测试", exact: true }),
-    ).toBeDisabled();
+    ).toHaveCount(0);
     await page.locator(".control-start-form").dispatchEvent("submit");
     expect(writes).toEqual([
       { endpoint: "start", body: { config: "run.yaml" } },
@@ -178,129 +157,6 @@ test("a pending start survives route navigation without allowing a second POST",
   await expect(
     page.getByRole("button", { name: "启动测试", exact: true }),
   ).toBeEnabled();
-});
-
-test("a pending cancellation survives navigation and failure still requires a fresh confirmation", async ({
-  page,
-}) => {
-  const response = deferred();
-  let attempts = 0;
-  const writes = await controlRoutes(page, {
-    cancel: async (route) => {
-      attempts += 1;
-      if (attempts === 1) {
-        await response.promise;
-        return route.fulfill({
-          status: 404,
-          body: "process handle not owned by this service",
-        });
-      }
-      return route.fulfill({ json: { cancel_requested: true } });
-    },
-  });
-  await page.goto("/#/control?config=run.yaml");
-  await page.getByRole("button", { name: "停止测试", exact: true }).click();
-  await page.getByRole("button", { name: "确认停止", exact: true }).click();
-  await expect.poll(() => writes.length).toBe(1);
-  try {
-    await leaveAndReturn(page);
-    await expect(page.getByRole("status")).toContainText("run-1");
-    await expect(
-      page.getByRole("button", { name: "等待操作确认…", exact: true }),
-    ).toBeDisabled();
-    await expect(
-      page.getByRole("button", { name: "停止测试", exact: true }),
-    ).toBeDisabled();
-    await expect(
-      page.getByRole("button", { name: "确认停止", exact: true }),
-    ).toHaveCount(0);
-  } finally {
-    response.resolve();
-  }
-  await expect(page.getByTestId("operation-toast")).toContainText(
-    "未能确认停止请求",
-  );
-  const cancel = page.getByRole("button", { name: "停止测试", exact: true });
-  await expect(cancel).toBeEnabled();
-  await cancel.click();
-  expect(writes).toEqual([{ endpoint: "cancel", body: { id: "run-1" } }]);
-  await page.getByRole("button", { name: "确认停止", exact: true }).click();
-  await expect(
-    page.getByTestId("operation-toast").filter({ hasText: "任务已停止" }),
-  ).toContainText("已写入的结果仍可查看");
-  await expect(cancel).toBeFocused();
-  expect(writes).toEqual([
-    { endpoint: "cancel", body: { id: "run-1" } },
-    { endpoint: "cancel", body: { id: "run-1" } },
-  ]);
-});
-
-test("inline import stays local on a narrow screen and never starts the scenario automatically", async ({
-  page,
-}) => {
-  const writes = await controlRoutes(page, {});
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/#/control");
-  await page.getByLabel("场景 YAML").setInputFiles({
-    name: "imported.yaml",
-    mimeType: "text/yaml",
-    buffer: Buffer.from("name: imported"),
-  });
-  await page.getByRole("button", { name: "校验并上传", exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "测试配置" })).toHaveValue(
-    "imported.yaml",
-  );
-  await expect(page.getByText("preview-model", { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "启动测试", exact: true }),
-  ).toBeEnabled();
-  expect(writes).toEqual([
-    {
-      endpoint: "upload",
-      body: { name: "imported.yaml", content: "name: imported" },
-    },
-  ]);
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
-});
-
-test("an inline upload remains locked across routes without replacing the returning selection", async ({
-  page,
-}) => {
-  const response = deferred();
-  const writes = await controlRoutes(page, {
-    upload: async (route) => {
-      await response.promise;
-      return route.fulfill({ json: { config: "imported.yaml" } });
-    },
-  });
-  await page.goto("/#/control?config=run.yaml");
-  await page.getByLabel("场景 YAML").setInputFiles({
-    name: "imported.yaml",
-    mimeType: "text/yaml",
-    buffer: Buffer.from("name: imported"),
-  });
-  await page.getByRole("button", { name: "校验并上传", exact: true }).click();
-  await expect.poll(() => writes.length).toBe(1);
-  try {
-    await leaveAndReturn(page);
-    await expect(page.getByLabel("场景 YAML")).toBeDisabled();
-    await expect(
-      page.getByRole("button", { name: "正在校验并上传…", exact: true }),
-    ).toBeDisabled();
-  } finally {
-    response.resolve();
-  }
-  await expect(
-    page.getByRole("button", { name: "使用此场景", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "测试配置" })).toHaveValue(
-    "run.yaml",
-  );
-  expect(writes).toHaveLength(1);
 });
 
 test("changing the config before acceptance leaves the user in their selected config", async ({
@@ -327,32 +183,13 @@ test("changing the config before acceptance leaves the user in their selected co
   await expect(page).toHaveURL(/#\/control\?config=other.yaml$/);
 });
 
-test("the accepted ID opens startup details and returns to the same job", async ({
+test("the accepted ID opens startup details and back returns to the launch form", async ({
   page,
 }) => {
   const id = "run-0123456789abcdef";
   const name = "容量测试 · 2026-11-19 · 01234567";
   const writes = await controlRoutes(page, {
     start: (route) => route.fulfill({ json: { id } }),
-    jobs: (route) =>
-      route.fulfill({
-        json: {
-          total: 1,
-          page: 1,
-          page_size: 10,
-          jobs: [
-            {
-              id,
-              run_id: id,
-              name,
-              config: "run.yaml",
-              status: "running",
-              can_cancel: true,
-              process_state: "running",
-            },
-          ],
-        },
-      }),
   });
   await page.route("**/api/runs/" + id, (route) =>
     route.fulfill({
@@ -377,10 +214,9 @@ test("the accepted ID opens startup details and returns to the same job", async 
     page.getByRole("heading", { name: "正在准备测试…" }),
   ).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole("link", { name: "查看任务" })).toHaveAttribute(
-    "href",
-    "#/runs/" + id,
-  );
+  await expect(
+    page.getByRole("link", { name: "查看任务列表" }),
+  ).toHaveAttribute("href", "#/runs");
   expect(writes).toEqual([{ endpoint: "start", body: { config: "run.yaml" } }]);
 });
 
@@ -440,45 +276,45 @@ test("a failed task is deleted only after confirming its name, ID and permanent 
   expect(writes).toEqual([{ id }]);
 });
 
-test.describe("launch history", () => {
+test.describe("task list", () => {
   test.use({ hasTouch: true });
   test("filters across pages and reads a failure on focus, hover and touch", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 393, height: 852 });
     const reason = "模型服务拒绝连接";
-    const jobs = Array.from({ length: 11 }, (_, index) => ({
+    const jobs = Array.from({ length: 51 }, (_, index) => ({
       id: `history-${index}`,
       name: `容量测试 #${index + 1}`,
       config: "run.yaml",
       can_cancel: false,
       process_state: "exited",
-      status: index === 10 ? "failed" : "succeeded",
-      failure_reason: index === 10 ? reason : null,
+      status: index === 50 ? "failed" : "succeeded",
+      failure_reason: index === 50 ? reason : null,
     }));
-    await controlRoutes(page, {
-      jobs: async (route) => {
-        const params = new URL(route.request().url()).searchParams;
-        const page = Number(params.get("page"));
-        const size = Number(params.get("page_size"));
-        const status = params.get("status");
-        const filtered = jobs.filter((job) => !status || job.status === status);
-        return route.fulfill({
-          json: {
-            jobs: filtered.slice((page - 1) * size, page * size),
-            total: filtered.length,
-            page_size: size,
-            page,
-          },
-        });
-      },
+    await page.route("**/api/runs?**", async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const page = Number(params.get("page"));
+      const size = Number(params.get("page_size"));
+      const status = params.get("status");
+      const filtered = jobs.filter((job) => !status || job.status === status);
+      return route.fulfill({
+        json: {
+          items: filtered.slice((page - 1) * size, page * size),
+          total: filtered.length,
+          page_size: size,
+          page,
+        },
+      });
     });
-    await page.goto("/#/control");
-    await expect(page.getByText("11 项记录")).toBeVisible();
+    await page.goto("/#/runs");
+    await expect(
+      page.getByRole("link", { name: "容量测试 #1", exact: true }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "下一页" }).tap();
-    await expect(page.getByText("容量测试 #11", { exact: true })).toBeVisible();
+    await expect(page.getByText("容量测试 #51", { exact: true })).toBeVisible();
     await page.getByRole("combobox", { name: "状态" }).selectOption("failed");
-    await expect(page.getByText("1 项记录")).toBeVisible();
+    await expect(page.locator("tbody tr")).toHaveCount(1);
     await expect(page).not.toHaveURL(/page=2/);
     const badge = page.getByRole("button", { name: "失败，查看失败原因" });
     const tooltip = page.getByRole("tooltip");
@@ -486,7 +322,7 @@ test.describe("launch history", () => {
     await expect(tooltip).toHaveText(reason);
     await badge.press("Escape");
     await expect(tooltip).toHaveCount(0);
-    await page.getByRole("combobox", { name: "状态" }).focus();
+    await page.getByRole("link", { name: "容量测试 #51", exact: true }).focus();
     await page.keyboard.press("Tab");
     await expect(badge).toBeFocused();
     await expect(badge).toHaveAccessibleDescription(reason);

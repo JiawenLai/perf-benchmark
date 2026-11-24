@@ -128,7 +128,7 @@ function setup(
 
 it("opens the requested category and confirms the imported configuration with home guidance", async () => {
   setup("/settings?tab=scenarios");
-  expect(screen.getByRole("tab", { name: "场景" })).toHaveAttribute(
+  expect(screen.getByRole("tab", { name: "场景管理" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -155,7 +155,7 @@ it("keeps view and category in history and makes pending changes available acros
   fireEvent.change(screen.getByRole("combobox", { name: "每页行数" }), {
     target: { value: "2" },
   });
-  fireEvent.click(screen.getByRole("tab", { name: "场景" }));
+  fireEvent.click(screen.getByRole("tab", { name: "场景管理" }));
   expect(screen.getByLabelText("页面地址")).toHaveTextContent("tab=scenarios");
   expect(screen.getByText("有未保存的调整")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
@@ -304,82 +304,6 @@ it("identifies page-only recovery when both formal and draft storage are unavail
     screen.getByText("浏览器无法保留草稿，离开或刷新前请保存设置。"),
   ).toBeInTheDocument();
 });
-
-it.each(["/settings?tab=scenarios", "/control?config=existing.yaml"])(
-  "shares a pending upload across settings and start routes from %s without stale selection",
-  async (path) => {
-    let complete!: (response: Response) => void;
-    const fetch = setup(path, (url) =>
-      url.pathname === "/api/control/upload"
-        ? new Promise<Response>((resolve) => {
-            complete = resolve;
-          })
-        : undefined,
-    );
-    const file = new File(["name: sample"], "uploaded.yaml");
-    Object.defineProperty(file, "text", { value: async () => "name: sample" });
-    fireEvent.change(screen.getByLabelText("场景 YAML"), {
-      target: { files: [file] },
-    });
-    fireEvent.submit(
-      screen.getByRole("button", { name: "校验并上传" }).closest("form")!,
-    );
-    await waitFor(() =>
-      expect(
-        fetch.mock.calls.filter(
-          ([url]) => url.pathname === "/api/control/upload",
-        ),
-      ).toHaveLength(1),
-    );
-    const toControl = path.startsWith("/settings");
-    fireEvent.click(
-      screen.getByRole("link", {
-        name: toControl ? "进入启动页" : "进入场景设置",
-      }),
-    );
-    expect(screen.getByLabelText("场景 YAML")).toBeDisabled();
-    expect(screen.getByText(/正在等待场景导入确认/)).toHaveTextContent(
-      "uploaded.yaml",
-    );
-    fireEvent.submit(
-      screen.getByRole("button", { name: "正在校验并上传…" }).closest("form")!,
-    );
-    await act(async () =>
-      complete(new Response(JSON.stringify({ config: "uploaded.yaml" }))),
-    );
-    await waitFor(() =>
-      expect(screen.getByLabelText("场景 YAML")).toBeEnabled(),
-    );
-    expect(
-      fetch.mock.calls.filter(
-        ([url]) => url.pathname === "/api/control/upload",
-      ),
-    ).toHaveLength(1);
-    expect(
-      fetch.mock.calls.filter(([url]) => url.pathname === "/api/control/start"),
-    ).toHaveLength(0);
-    if (toControl) {
-      expect(screen.getByRole("combobox", { name: "测试配置" })).toHaveValue(
-        "existing.yaml",
-      );
-      expect(screen.getByLabelText("页面地址")).toHaveTextContent(
-        "/control?config=existing.yaml",
-      );
-      fireEvent.click(screen.getByRole("button", { name: "使用此场景" }));
-      await waitFor(() =>
-        expect(screen.getByRole("combobox", { name: "测试配置" })).toHaveValue(
-          "uploaded.yaml",
-        ),
-      );
-    } else {
-      expect(
-        screen.getByRole("status", { name: "场景导入完成" }),
-      ).toHaveTextContent(
-        "已导入 uploaded.yaml。返回首页，进入“开始测试”选择此场景。",
-      );
-    }
-  },
-);
 
 it("starts with six explained monitoring metrics and previews their actual units and statistics", () => {
   setup();

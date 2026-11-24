@@ -22,15 +22,8 @@ type ScenarioUploadState = {
   error: Error | null;
 };
 
-export default function ScenarioImport({
-  enabled,
-  onImported,
-}: {
-  enabled: boolean;
-  onImported?: (config: string) => void;
-}) {
+export default function ScenarioImport({ enabled }: { enabled: boolean }) {
   const notificationId = useId();
-  const helpId = useId();
   const client = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -127,91 +120,70 @@ export default function ScenarioImport({
     }
     uploadInFlight.current = true;
     pendingFile.current = file;
-    upload.mutate(
-      {
-        name: file.name,
-        operationId: `${notificationId}-${++nextOperation.current}`,
-        notificationId:
-          latestOperation?.request?.notificationId ?? notificationId,
-      },
-      { onSuccess: (result) => onImported?.(result.config) },
-    );
+    upload.mutate({
+      name: file.name,
+      operationId: `${notificationId}-${++nextOperation.current}`,
+      notificationId:
+        latestOperation?.request?.notificationId ?? notificationId,
+    });
   }
   return (
-    <section className="settings-row scenario-upload-row">
-      <div>
-        <h2>上传场景</h2>
-        <p>导入场景 YAML，校验通过后可在“开始测试”中选择。</p>
-      </div>
-      <div>
-        <ol className="scenario-upload-steps" aria-label="场景导入步骤">
-          <li data-current={!file && !busy && !uploaded}>选择文件</li>
-          <li data-current={busy}>服务端校验</li>
-          <li data-current={!!uploaded}>加入场景列表</li>
-        </ol>
-        {!enabled ? (
-          <p role="status">
-            当前服务为只读模式，未开放场景上传。已有结果仍可查看。
-          </p>
-        ) : (
-          <form onSubmit={submitUpload}>
-            <label>
-              场景 YAML
-              <input
-                ref={fileInput}
-                type="file"
-                accept=".yaml,.yml"
-                disabled={busy}
-                onChange={(e) => {
-                  setFile(e.target.files?.[0] ?? null);
-                  setValidationError(null);
-                  setHiddenOperation(
-                    latestOperation?.request?.operationId ?? null,
-                  );
-                }}
-                aria-describedby={helpId}
-              />
-            </label>
-            {busy && (
-              <p role="status">
-                正在等待场景导入确认：
-                {latestOperation?.request?.name ?? file?.name}
-                。确认前暂不可再次上传。
-              </p>
-            )}
-            <p id={helpId} className="scenario-upload-help">
-              最大 256
-              KB。相对路径以服务端场景目录为基准；数据文件需已存在于服务端。上传不会启动测试，也不会覆盖同名文件。
+    <section className="scenario-upload-row" aria-label="上传场景">
+      {!enabled ? (
+        <p role="status">
+          当前服务为只读模式，未开放场景上传。已有结果仍可查看。
+        </p>
+      ) : (
+        <form onSubmit={submitUpload}>
+          <label
+            className="scenario-file-picker"
+            title="选择 YAML 文件，最大 256 KB"
+          >
+            上传场景
+            <input
+              aria-label="场景 YAML"
+              ref={fileInput}
+              type="file"
+              accept=".yaml,.yml"
+              disabled={busy}
+              onChange={(e) => {
+                setFile(e.target.files?.[0] ?? null);
+                setValidationError(null);
+                setHiddenOperation(
+                  latestOperation?.request?.operationId ?? null,
+                );
+              }}
+            />
+          </label>
+          {busy && (
+            <p role="status">
+              正在等待场景导入确认：
+              {latestOperation?.request?.name ?? file?.name}
+              。确认前暂不可再次上传。
             </p>
-            <div className="settings-save">
-              <button className="primary" disabled={!file || busy}>
-                {busy ? "正在校验并上传…" : "校验并上传"}
-              </button>
-            </div>
-          </form>
-        )}
-        {error && (
-          <div role="alert" className="notice error">
-            <strong>场景导入遇到问题，请核对后重试。</strong>
-            <p>{error.message}</p>
-            {!file && currentOperation?.status === "error" && (
-              <p>请重新选择该场景文件后重试上传。</p>
-            )}
-          </div>
-        )}
-        {uploaded && (
-          <p role="status" aria-label="场景导入完成">
-            已导入 {uploaded}。
-            {onImported ? (
-              <button type="button" onClick={() => onImported(uploaded)}>
-                使用此场景
-              </button>
-            ) : (
-              "返回首页，进入“开始测试”选择此场景。"
-            )}
-          </p>
-        )}
-      </div>
+          )}
+          {file && <span className="scenario-upload-name">{file.name}</span>}
+          {(file || busy || currentOperation) && (
+            <button className="primary" disabled={!file || busy}>
+              {busy ? "正在校验并上传…" : "校验并上传"}
+            </button>
+          )}
+        </form>
+      )}
+      {error && (
+        <div role="alert" className="notice error">
+          <strong>场景导入遇到问题，请核对后重试。</strong>
+          <p>{error.message}</p>
+          {!file && currentOperation?.status === "error" && (
+            <p>请重新选择该场景文件后重试上传。</p>
+          )}
+        </div>
+      )}
+      {uploaded && (
+        <p role="status" aria-label="场景导入完成">
+          已导入 {uploaded}。返回首页，进入“开始测试”选择此场景。
+        </p>
+      )}
     </section>
   );
 }

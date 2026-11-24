@@ -48,13 +48,7 @@ def read_record(directory):
     return record
 
 
-def register(root, config_name, path, open_log, active):
-    from .task_retention import task_lease
-
-    runs = root / "runs"
-    runs.mkdir(mode=0o700, exist_ok=True)
-    if runs.is_symlink():
-        raise ValueError("invalid task root")
+def scenario_title(path):
     try:
         scenario = yaml.safe_load(path.read_text(encoding="utf-8")).get("name")
     except (ValueError, AttributeError, yaml.YAMLError):
@@ -63,6 +57,17 @@ def register(root, config_name, path, open_log, active):
         scenario = path.stem
     if not scenario.isprintable() or contains_secret(scenario):
         scenario = "场景"
+    return scenario
+
+
+def register(root, config_name, path, open_log, active):
+    from .task_retention import task_lease
+
+    runs = root / "runs"
+    runs.mkdir(mode=0o700, exist_ok=True)
+    if runs.is_symlink():
+        raise ValueError("invalid task root")
+    scenario = scenario_title(path)
     if contains_secret(config_name):
         config_name = "场景"
     with FileLock(runs / ".submit.lock", timeout=10):

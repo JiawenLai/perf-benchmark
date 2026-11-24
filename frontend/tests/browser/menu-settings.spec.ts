@@ -65,7 +65,7 @@ test("Menu settings uploads consecutive validated YAML files into the launch cat
     "Read-only fixture; upload is covered against the enabled demo server.",
   );
   await page.goto("/#/settings");
-  await page.getByRole("tab", { name: "场景", exact: true }).click();
+  await page.getByRole("tab", { name: "场景管理", exact: true }).click();
   const content = readFileSync(
     "../examples/quickstart-openai.yaml",
     "utf8",

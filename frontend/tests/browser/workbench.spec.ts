@@ -1634,16 +1634,13 @@ test("subpath deployment starts an actual CLI child, opens its stable task ID an
     .toBe(true);
   await expect(page).toHaveURL(/#\/runs\//);
   await page.goBack();
-  await expect(
-    page.getByRole("link", { name: "查看任务" }).first(),
-  ).toBeVisible();
+  await page.getByRole("link", { name: "查看任务列表" }).click();
   const response = await request.get("/control-test/api/control/jobs");
   const job = (await response.json()).jobs.find(
     (item: { id: string }) => item.id === id,
   );
   expect(job.run_id).toBeTruthy();
   expect(job.run_id).toBe(job.id);
-  await page.goto("/control-test/#/runs");
   await page.getByPlaceholder("任务名称或 ID").fill(id);
   const jobRow = page.getByRole("row").filter({
     has: page.locator(`a[href*="${id}"]`),
@@ -1806,4 +1803,68 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
     JSON.stringify({ peak, completed, series_response_bytes: bytes, memory }),
   );
   await cdp.detach();
+});
+
+test("subpath deployment manages custom scenarios only in settings", async ({
+  page,
+}, testInfo) => {
+  const base = "/control-test/#";
+  await page.goto(base + "/control");
+  await expect(page.getByRole("combobox", { name: "测试配置" })).toBeVisible();
+  await expect(page.locator("input[type=file]")).toHaveCount(0);
+  await page.screenshot({
+    path: testInfo.outputPath("create.png"),
+    fullPage: true,
+  });
+  await page.goto(base + "/settings?tab=scenarios");
+  const name = "qa-settings-managed.yaml";
+  const preset = await page.request.get(
+    "/control-test/api/control/template?name=preset%3A01-sweep-single-openqa",
+  );
+  expect(preset.ok()).toBeTruthy();
+  const content = await preset.text();
+  const file = (data: string) => ({
+    name,
+    mimeType: "application/yaml",
+    buffer: Buffer.from(data),
+  });
+  await page
+    .getByLabel("场景 YAML", { exact: true })
+    .setInputFiles(file(content));
+  await page.getByRole("button", { name: "校验并上传" }).click();
+  await page.getByRole("searchbox", { name: "搜索场景" }).fill(name);
+  const scene = page.locator(".scenario-list li").filter({ hasText: name });
+  await scene.getByRole("button").click();
+  const pane = page.getByRole("region", { name: "场景 YAML 编辑器" });
+  await pane.getByRole("button", { name: "编辑" }).click();
+  const yaml = pane.getByRole("textbox", { name: "编辑 YAML" });
+  await expect(yaml).toHaveValue(content);
+  const revised = content.replace(
+    'model: "<| STR |>"',
+    'model: "managed-model"',
+  );
+  expect(revised).not.toBe(content);
+  await yaml.fill(revised);
+  await pane.getByRole("button", { name: "校验并保存" }).click();
+  await expect(pane.getByRole("button", { name: "编辑" })).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("settings.png"),
+    fullPage: true,
+  });
+  await page.goto(base + "/control");
+  const picker = page.getByRole("combobox", { name: "测试配置" });
+  await picker.selectOption(name);
+  await expect(page.getByLabel("并发档位", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("模型名称", { exact: true })).toHaveCount(0);
+  await page.goto(base + "/settings?tab=scenarios");
+  await scene.getByRole("button").click();
+  await pane.getByRole("button", { name: "删除", exact: true }).click();
+  await pane.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(scene).toBeVisible();
+  await pane.getByRole("button", { name: "删除", exact: true }).click();
+  await pane.getByRole("button", { name: "确认删除" }).click();
+  await expect(scene).toHaveCount(0);
+  await page.goto(base + "/control");
+  await expect(picker.locator('option[value^="preset:"]')).toHaveCount(12);
+  await expect(picker.locator('option[value="' + name + '"]')).toHaveCount(0);
 });
