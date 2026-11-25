@@ -1865,6 +1865,6 @@ test("subpath deployment manages custom scenarios only in settings", async ({
   await pane.getByRole("button", { name: "确认删除" }).click();
   await expect(scene).toHaveCount(0);
   await page.goto(base + "/control");
-  await expect(picker.locator('option[value^="preset:"]')).toHaveCount(12);
+  await expect(picker.locator('option[value^="preset:"]')).toHaveCount(13);
   await expect(picker.locator('option[value="' + name + '"]')).toHaveCount(0);
 });

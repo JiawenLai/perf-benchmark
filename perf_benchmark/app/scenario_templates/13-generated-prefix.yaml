@@ -1,0 +1,51 @@
+name: 单轮合成 · 生成前缀数据并压测
+generate_dataset:
+  mode: tokenid
+  tokenize_prompt: true
+  model:
+    path: "<| STR |>"  # tokenizer 挂载目录内的子目录，根目录填 .
+    context_tokens: 32768
+  sessions: "<| INT |>"  # 生成的数据条数，例如 100
+  input: "<| INT |>"  # 每条输入的 token 数，例如 2048
+  output_tokens: "<| INT |>"  # 每条输出的 token 数，例如 256
+  shared_prefix_ratio: "<| FLOAT |>"  # 填 0 到 1，例如 0.5 表示每条输入的一半是共享前缀。
+  prefix_groups: 1
+  seed: 42
+  output_policy: fixed
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: /work/targets
+  advertise_host: results
+  targets:
+    engines: "<| STR? |>"  # 推理引擎 Metrics URL，例如 http://model-host:8000/metrics；可留空
+    gpu: "<| STR[]? |>"  # 每行一个地址，或用英文逗号分隔，例如 http://gpu-host:9400/metrics, http://npu-host:8082/metrics
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://observation:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: parquet, split: train, data_files: generated-prefix/data.parquet}
+  normalization: {plugin: tokenize-prompt, settings: {}}
+  selector: {plugin: all}
+  executor:
+    plugin: openai-completions
+    settings:
+      base_url: "<| STR |>"  # 支持 /v1/completions 和整数 token ID 的服务地址
+      model: "<| STR |>"  # 服务返回的模型 ID
+      api_key: "<| STR? |>"  # 无需鉴权时留空
+      stream: true
+      cache_isolation: none
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: "<| INT |>"  # 例如 1；每条生成数据运行一次
+      repetitions: 1
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/prefix.sqlite}}
+  exporter: {plugins: [{plugin: html}]}

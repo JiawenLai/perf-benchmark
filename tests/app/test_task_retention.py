@@ -36,12 +36,19 @@ def test_pre_run_failure_log_uses_finished_time_and_inclusive_expiry(tmp_path, t
                             diagnostic_cause="tokenizer path must be an existing local directory",
                             launch_error="SECRET_EXCEPTION_TEXT"))
     deadline = FINISHED + timedelta(days=7)
+    generated = task / "generated-prefix"
+    generated.mkdir()
+    (generated / "data.parquet").touch()
+    (generated / "manifest.yaml").touch()
     assert cleanup_tasks(tmp_path, now=deadline - timedelta(microseconds=1))[0]["state"] == "retained"
     assert (task / "task.log").exists()
+    assert (generated / "data.parquet").exists()
     with task_lease(tmp_path, ID):
         assert cleanup_tasks(tmp_path, now=deadline)[0]["state"] == "reader_active"
     assert cleanup_tasks(tmp_path, now=deadline)[0]["state"] == "detail_expired"
     assert not (task / "task.log").exists()
+    assert not (generated / "data.parquet").exists()
+    assert (generated / "manifest.yaml").exists()
     assert read_record(task)["status"] == "failed"
     service = ResultsService(tmp_path)
     listed = service.catalog.runs({"status": "failed"})["items"][0]

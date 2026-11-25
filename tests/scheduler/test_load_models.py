@@ -125,6 +125,24 @@ async def test_turn_closed_loop_merges_serial_sweep():
     assert all(fact.completed_sessions == 4 for fact in trials.scheduling)
 
 
+@pytest.mark.parametrize("count,expected", [(3, [3, 3, 3]), ([3, 2, 1], [3, 2, 1]),
+                                             ({"per_concurrency": 2}, [4, 2, 8])])
+async def test_session_counts_follow_concurrency_in_declared_order(count, expected):
+    settings = {"sweep": {"axis": "max_concurrency", "values": [2, 1, 4]}, "repetitions": 2,
+                "stop": {"session_count": count}, "on_exhausted": "cycle"}
+    trials = _Trials(1)
+    await _plugin("turn-closed-loop", settings).schedule(trials, _ctx())
+    assert [p.stop.session_count for p in trials.plans] == [n for n in expected for _ in range(2)]
+
+
+@pytest.mark.parametrize("count", [[1], [True, 2], [1, 0], {"per_concurrency": -3},
+                                   {"per_concurrency": 2, "fixed": 3}])
+def test_invalid_sweep_session_counts_are_rejected_at_binding(count):
+    with pytest.raises(ValueError):
+        _plugin("turn-closed-loop", {"sweep": {"axis": "max_concurrency", "values": [1, 2]},
+                                     "stop": {"session_count": count}, "on_exhausted": "cycle"})
+
+
 @pytest.mark.parametrize("turns", [1, 2, 7])
 async def test_session_closed_loop_separates_active_sessions_from_attempt_limit(turns):
     settings = {

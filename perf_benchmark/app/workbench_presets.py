@@ -25,6 +25,7 @@ API_KEY = EXECUTOR + "api_key"
 DATASET = "/pipeline/loader/settings/data_files"
 TOKENIZER = "/pipeline/normalization/settings/tokenizer_path"
 KEY_ENV = "PERF_WORKBENCH_RUN_API_KEY"
+SCHEDULER = "/pipeline/scheduler/settings/"
 MONITOR_SERVICES = {"/observation/targets/engines": "inference", "/observation/targets/gpu": "gpu-exporter"}
 
 
@@ -49,10 +50,22 @@ def catalog(directory=None):
     return entries
 
 
+def _concurrency_bound(settings):
+    sweep = settings.get("sweep", {})
+    if sweep.get("axis") != "max_concurrency":
+        return "max_concurrency", settings.get("max_concurrency")
+    if "search" not in sweep:
+        return "sweep/values", sweep.get("values")
+    search = sweep["search"]
+    if not isinstance(search, dict):
+        raise ValueError("并发搜索配置必须是对象。")
+    return "sweep/search/max", search.get("max")
+
+
 def read_template(path):
     """The composer gives source marks for comments and identity for scalar aliases."""
     source = path.read_text(encoding="utf-8")
-    if "<|" not in source and "\\" not in source:
+    if "<|" not in source and "\\" not in source and "generate_dataset" not in source:
         return None
     fields, nodes, containers = {}, {}, set()
     lines = source.splitlines()
@@ -93,7 +106,8 @@ def read_template(path):
     loader = yaml.SafeLoader(source)
     try:
         # A comment or an unrelated escaped string does not make an ordinary YAML a form.
-        if not any(isinstance(token, ScalarToken) and RESERVED.search(token.value) for token in yaml.scan(source)):
+        has_marker = any(isinstance(token, ScalarToken) and RESERVED.search(token.value) for token in yaml.scan(source))
+        if not has_marker and "generate_dataset" not in source:
             return None
         root = loader.get_single_node()
         if root is None:
@@ -101,12 +115,14 @@ def read_template(path):
         config = loader.construct_document(root)
         if not isinstance(config, dict):
             raise ValueError("场景 YAML 顶层必须是对象。")
+        if not has_marker and "generate_dataset" not in config:
+            return None
         visit(root, config, "", None, None)
     except (yaml.YAMLError, RecursionError, KeyError, IndexError, TypeError):
         raise ValueError("无法读取场景模板。") from None
     finally:
         loader.dispose()
-    if not fields:
+    if not fields and "generate_dataset" not in config:
         return None
     bindings = dict(nodes.values())
     if isinstance(config.get("name"), str) and config["name"] in MARKERS:
@@ -119,6 +135,26 @@ def read_template(path):
     if "api_key" in executor and (fields.get(API_KEY, {}).get("kind") != "STR"
                                   or len(bindings[API_KEY]) != 1 or "api_keys" in executor):
         raise ValueError("API Key 必须使用独立的 STR 占位符。")
+    scheduler = config["pipeline"].get("scheduler", {})
+    settings = scheduler.get("settings", {}) if isinstance(scheduler, dict) else {}
+    sweep = settings.get("sweep", {}) if isinstance(settings, dict) else {}
+    if not isinstance(scheduler, dict) or not isinstance(settings, dict) or not isinstance(sweep, dict):
+        raise ValueError("scheduler、settings 和 sweep 必须是对象。")
+    count = fields.get(SCHEDULER + "stop/session_count")
+    if count and count["kind"] == "INT[]" and sweep.get("axis") == "max_concurrency":
+        points = sweep.get("values")
+        if isinstance(points, list) and all(type(n) is int for n in points):
+            count["concurrency"] = points
+        else:
+            for key, places in bindings.items():
+                if any(p == SCHEDULER + "sweep/values" for p, _, _ in places):
+                    count["concurrency"] = key
+                    break
+    cap = fields.get(SCHEDULER + "max_active_sessions")
+    if cap and scheduler.get("plugin") == "session-closed-loop":
+        endpoint, bound = _concurrency_bound(settings)
+        cap["minimumFrom"] = next((key for key, places in bindings.items()
+                                   if any(p == SCHEDULER + endpoint for p, _, _ in places)), bound)
     return Template(path.resolve().parent, config, fields, bindings)
 
 
@@ -233,6 +269,13 @@ def launch_yaml(template, inputs):
     for items, indices in omitted_items.values():
         for index in sorted(indices, reverse=True):
             del items[index]
+    scheduler = config["pipeline"].get("scheduler", {})
+    settings = scheduler.get("settings", {})
+    if scheduler.get("plugin") == "session-closed-loop" and type(settings.get("max_active_sessions")) is int:
+        _, bound = _concurrency_bound(settings)
+        points = bound if isinstance(bound, list) else [bound]
+        if points and all(type(n) is int for n in points) and max(points) > settings["max_active_sessions"]:
+            raise ValueError(f"活跃会话上限至少应为 {max(points)}。")
     try:
         pipeline = config["pipeline"]
         # Map the Docker mount names to their equivalents on a native workbench.
@@ -270,7 +313,10 @@ def launch_yaml(template, inputs):
         if scheduler["stop"]["session_count"] < minimum:
             raise ValueError(f"当前搜索范围每档至少需要 {minimum} 个会话，请调整范围或模板的会话数。")
     loader = stages["loader"]
-    if loader.name == "hf-datasets":
+    if "generate_dataset" in config:
+        from .workbench_prefix import validate_generation
+        validate_generation(config, WORK / "tokenizer")
+    elif loader.name == "hf-datasets":
         try:
             validate_local_inputs(loader.settings, template.base_dir)
         except (OSError, ValueError):

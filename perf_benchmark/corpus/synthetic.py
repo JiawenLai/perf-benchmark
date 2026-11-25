@@ -220,6 +220,24 @@ def sequential_prefix_plan(sessions, size, groups, *, shared_prefix_tokens=None,
     return plan
 
 
+def tokenid_prefix_plan(recipe):
+    """Validate the prefix geometry before allocating or sampling any token IDs."""
+    size = _length(recipe.get("input"), "input")
+    count = _length(recipe.get("sessions"), "sessions")
+    shared = recipe.get("shared_prefix_tokens")
+    ratio = None
+    if "shared_prefix_ratio" in recipe:
+        if {"shared_prefix_tokens", "target_prefix_hit_rate"} & recipe.keys():
+            raise ValueError("configure only one prefix strategy")
+        shared, ratio = _ratio_prefix_tokens(size, recipe["shared_prefix_ratio"])
+    plan = sequential_prefix_plan(count, size, recipe.get("prefix_groups", 1), shared_prefix_tokens=shared,
+                                  target_hit_rate=recipe.get("target_prefix_hit_rate"), block_size=recipe.get("block_size"),
+                                  dp_size=recipe.get("dp_size"))
+    if ratio is not None:
+        plan["requested_shared_prefix_ratio"] = ratio
+    return plan
+
+
 def generate_synthetic(recipe, tokenizer, directory):
     mode = recipe["mode"]
     tokenize_prompt = recipe.get("tokenize_prompt", False)
@@ -253,19 +271,8 @@ def generate_synthetic(recipe, tokenizer, directory):
     rng = random.Random(seed)
     prefix_tokens, prefixes, prefix_ids, prefix_plan = 0, [""], None, None
     if mode == "tokenid":
-        size = _length(recipe.get("input"), "input")
-        shared_tokens, requested_ratio = recipe.get("shared_prefix_tokens"), None
-        if "shared_prefix_ratio" in recipe:
-            shared_tokens, requested_ratio = _ratio_prefix_tokens(size, recipe["shared_prefix_ratio"])
-        prefix_plan = sequential_prefix_plan(
-            count, size, recipe.get("prefix_groups", 1),
-            shared_prefix_tokens=shared_tokens,
-            target_hit_rate=recipe.get("target_prefix_hit_rate"),
-            block_size=recipe.get("block_size"),
-            dp_size=recipe.get("dp_size"),
-        )
-        if requested_ratio is not None:
-            prefix_plan["requested_shared_prefix_ratio"] = requested_ratio
+        prefix_plan = tokenid_prefix_plan(recipe)
+        size = recipe["input"]
         prefix_tokens = prefix_plan["shared_prefix_tokens"]
         # Group 0 stays on the request RNG so a single group matches the historical stream.
         sampled = [rng.choices(tokenizer.ordinary, k=prefix_tokens)]

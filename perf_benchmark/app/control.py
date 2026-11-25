@@ -653,7 +653,7 @@ async def endpoint(request):
                     template = workbench_presets.read_template(path)
                 except (OSError, UnicodeError):
                     raise ValueError("cannot read config summary") from None
-                if template:
+                if template and template.fields:
                     return {"config": name, "items": [], "fields": template.fields}
                 return {"config": name, **config_summary(path)}
             value = await asyncio.to_thread(preview)

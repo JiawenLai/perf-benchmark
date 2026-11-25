@@ -8,6 +8,8 @@ export type PresetFieldsSchema = Record<
     kind: "STR" | "STR[]" | "INT" | "FLOAT" | "INT[]" | "BOOL";
     hint: string;
     required: boolean;
+    concurrency?: string | number[];
+    minimumFrom?: string | number[] | number;
   }
 >;
 
@@ -24,7 +26,12 @@ const labels: Record<string, string> = {
   values: "并发档位",
   min: "最低并发",
   max: "最高并发",
-  session_count: "每档会话数",
+  session_count: "每个并发档位测试的数据条数",
+  "/generate_dataset/model/path": "Tokenizer 目录",
+  sessions: "生成对话条数",
+  input: "每条输入 token 数",
+  output_tokens: "每条输出 token 数",
+  shared_prefix_ratio: "共享输入比例",
   duration_s: "持续时间（秒）",
   gpu_count: "GPU 数量",
   stream: "流式响应",
@@ -52,6 +59,9 @@ const positiveFields = new Set([
     "sweep/search/max",
   ].map((path) => load + path),
   "/application/conditions/gpu_count",
+  "/generate_dataset/sessions",
+  "/generate_dataset/input",
+  "/generate_dataset/output_tokens",
 ]);
 
 function validServiceUrl(raw: string) {
@@ -147,6 +157,8 @@ export function readPreset(
             new Set(numbers).size !== numbers.length)
         )
           return reject(control, "档位必须为大于零且互不重复的整数。");
+        if (key === load + "stop/session_count" && numbers.some((n) => n <= 0))
+          return reject(control, "每个档位的数据条数必须是正整数。");
         values[key] = numbers;
         break;
       }
@@ -163,9 +175,42 @@ export function readPreset(
           );
         if (positiveFields.has(key) && number <= 0)
           return reject(control, "数值必须大于零。");
+        if (
+          key === "/generate_dataset/shared_prefix_ratio" &&
+          (number < 0 || number > 1)
+        )
+          return reject(control, "共享输入比例必须在 0 到 1 之间。");
         values[key] = number;
       }
     }
+  }
+  for (const [key, field] of Object.entries(fields)) {
+    const control = form.elements.namedItem(key) as HTMLInputElement;
+    if (field.minimumFrom !== undefined) {
+      const bound =
+        typeof field.minimumFrom === "string"
+          ? values[field.minimumFrom]
+          : field.minimumFrom;
+      const maximum = Array.isArray(bound)
+        ? bound.reduce<number>((max, n) => Math.max(max, Number(n)), 0)
+        : Number(bound);
+      if (Number(values[key]) < maximum)
+        return reject(control, `活跃会话上限至少应为 ${maximum}。`);
+    }
+    const points =
+      typeof field.concurrency === "string"
+        ? values[field.concurrency]
+        : field.concurrency;
+    const counts = values[key];
+    if (
+      Array.isArray(counts) &&
+      Array.isArray(points) &&
+      counts.length !== points.length
+    )
+      return reject(
+        control,
+        `有 ${points.length} 个并发档位，请按顺序填写 ${points.length} 个数据条数。`,
+      );
   }
   const min = values[load + "sweep/search/min"],
     max = values[load + "sweep/search/max"];
@@ -198,7 +243,8 @@ export default function PresetFields({
           if (key in monitorLabels) return title === "服务监控";
           return (
             title ===
-            (/^\/pipeline\/(loader|executor|normalization)\//.test(key)
+            (/^\/pipeline\/(loader|executor|normalization)\//.test(key) ||
+            key.startsWith("/generate_dataset/")
               ? "服务与数据"
               : "场景参数")
           );
@@ -212,6 +258,7 @@ export default function PresetFields({
               const field = leaf(key);
               const label =
                 monitorLabels[key] ??
+                labels[key] ??
                 (entries.filter(([k]) => leaf(k) === field).length > 1
                   ? key.slice(1)
                   : (labels[field] ?? field));

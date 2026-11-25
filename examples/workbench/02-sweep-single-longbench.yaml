@@ -72,7 +72,7 @@ pipeline:
             op: ge
             value: 0.99
       stop:
-        session_count: "<| INT |>"  # 例如 100
+        session_count: "<| INT[] |>"  # 并发填 1,2,4 时，这里填 100,200,400；每档对应一个正整数，多轮对话整段算一条。
       on_exhausted: cycle
       repetitions: 1
   metrics:

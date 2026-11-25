@@ -4,7 +4,7 @@
 
 ## 网页使用与占位符
 
-在[启动测试](/#/control)选择内置场景或上传自定义 YAML。填写参数并启动后，工作台创建任务，分配任务专属 SQLite 与日志。
+在「设置 → 场景管理」上传自定义 YAML。在[启动测试](/#/control)选择内置或自定义场景，填写参数后启动。工作台为每个任务分配独立的 SQLite 与日志。
 
 占位符必须占满一个 YAML 字段。`<| STR |>`、`<| INT |>`、`<| FLOAT |>`、`<| BOOL |>` 和 `<| INT[] |>` 分别生成对应类型的输入，尾部加 `?` 表示可选。字段行尾注释就是表单提示。
 
@@ -59,6 +59,12 @@
 ### 单轮 OpenQA · Pareto 对比
 
 [12-sweep-values-pareto.yaml](../../examples/workbench/12-sweep-values-pareto.yaml "预览 YAML")
+
+### 单轮合成 · 生成前缀数据并压测
+
+填写模型服务、tokenizer 目录、生成条数、输入和输出长度、并发。共享输入比例填 0 到 1，例如 0.5 表示一半。启动后工作台先生成数据，再向模型发送 token ID。
+
+[13-generated-prefix.yaml](../../examples/workbench/13-generated-prefix.yaml "预览 YAML")
 
 ## 单轮命令行样例
 

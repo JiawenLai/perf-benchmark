@@ -297,7 +297,11 @@ pipeline:
       max_concurrency: 8               # 单轮闭环必填；整数 >=1，无显式上限；同时 active 的请求上限。
       repetitions: 1                   # 普通默认 1，values/search sweep 默认 3；整数 >=1；每点重复 Trial 次数。
       stop:                            # 可选；省略整个 stop 时默认把选择后的数据集运行一遍。
-        session_count: 100             # 与 duration_s 二选一；整数 >=1；Session 数，不是 Turn/Attempt 数。
+        session_count: 100             # 与 duration_s 二选一。按会话计数，多轮整段算一条。
+        # 显式并发扫描（axis: max_concurrency，values: [1, 2, 4]）支持三选一：
+        # session_count: [100, 200, 400]  # 内置扫描模板逐档填写。列表长度须等于档位数，每项是正整数。
+        # session_count: 100              # 每档各跑 100 段。
+        # session_count: {per_concurrency: 100}  # 各档并发乘以 100，分别跑 100、200、400 段。
         # duration_s: 1200             # 有限数 >0，秒；20min=1200，7day=604800；不可写 "20min"/"7d"。
       on_exhausted: cycle              # 有 stop 或 load 时必填；只能 cycle | error；两者均无时省略。
       # cycle：耗尽后从头生成新 Session/Turn 身份；error：显式目标尚未满足就耗尽时失败。
@@ -353,6 +357,8 @@ pipeline:
     # plugin: turn-open-loop
     # settings:
     #   request_rate: 5.0                # 必填有限数 >0，requests/s；重试也经过 request admission。
+    #   # 逐档比较可用 sweep: {axis: request_rate, values: [5, 10, 20]} 替换 request_rate。
+    #   # 同时设 repetitions: 1，每个速率各运行一个 Trial。
     #   arrival_distribution: constant   # 默认 constant；constant | poisson | gamma。
     #   # gamma_shape: 2.0               # gamma 时必填有限数 >0，其他到达分布禁止配置。
     #   max_pending_requests: 256        # 必填整数 >=1；有界 pending 容量；排队溢出使 Run 失败。
@@ -959,6 +965,8 @@ pipeline:
 # 路径相对配方文件；生成与画像不向模型服务发送请求，不替代正式压测。
 #
 # 8.1 定长公共前缀：perf-benchmark dataset generate RECIPE --output DIRECTORY
+# 从网页生成并压测：完整工作台模板见 workbench/13-generated-prefix.yaml。
+# 内置模板使用 shared_prefix_ratio: "<| FLOAT |>"。其他配方可改用下列 shared_prefix_tokens 或 target_prefix_hit_rate。
 # model: {path: /models/target, context_tokens: 32768}
 # mode: tokenid                         # 必填；单轮合成采样 ID。其他模式见后续小节。
 # sessions: 160                         # 必填整数 [1,1048576]；正式请求总数，不是并发数。
@@ -986,7 +994,7 @@ pipeline:
 # cache_salt/first_turn_prefix 属于 Run Executor 的可选缓存身份机制，不是数据生成必填参数。
 # 当前主动 cache_warmup 仍有第 6 节列出的 vLLM/salt 限制，不能据此省略 Run 的必需前置条件。
 # 先生成数据，再把生成包 data.parquet 配到 Run.loader；预热和正式请求仍在同一个 Run YAML 中配置。
-# Run 当前不会自动执行此配方，也不会自动将 manifest 的前缀长度填入 cache_warmup.tokens。
+# CLI run 前需单独执行 dataset generate。网页前缀任务在发压前生成数据。cache_warmup.tokens 需独立配置。
 #
 # 8.2 string/embedding/rerank 与长度分布
 # string：model/mode/sessions/seed/input/output_tokens/output_policy；mode=string。

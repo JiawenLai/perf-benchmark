@@ -12,6 +12,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HashRouter } from "react-router-dom";
 import Control from "../src/pages/Control";
 import ControlPreview from "../src/ControlPreview";
+import PresetFields, { readPreset } from "../src/PresetFields";
 import type { Settings } from "../src/api";
 import { notify } from "../src/operation-feedback";
 
@@ -36,6 +37,48 @@ afterEach(() => {
   vi.unstubAllGlobals();
   window.location.hash = "";
   vi.clearAllMocks();
+});
+
+it("renders native array and ratio placeholders and checks the per-point count", () => {
+  const count = "/pipeline/scheduler/settings/stop/session_count";
+  const points = "/pipeline/scheduler/settings/sweep/values";
+  const ratio = "/generate_dataset/shared_prefix_ratio";
+  const fields = {
+    [points]: { kind: "INT[]", required: true, hint: "1,2,4" },
+    [count]: {
+      kind: "INT[]",
+      required: true,
+      hint: "100,200,400",
+      concurrency: points,
+    },
+    [ratio]: { kind: "FLOAT", required: true, hint: "0.5 表示一半" },
+  } as const;
+  render(
+    <form aria-label="参数">
+      <PresetFields fields={fields} />
+    </form>,
+  );
+  const form = screen.getByRole("form") as HTMLFormElement;
+  const fill = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(
+    screen.getByRole("spinbutton", { name: "共享输入比例" }),
+  ).toHaveAttribute("placeholder", fields[ratio].hint);
+  fill("并发档位", "1,2,4");
+  fill("共享输入比例", "0.5");
+  for (const invalid of ["100", "100,200", "0,200,400"]) {
+    fill("每个并发档位测试的数据条数", invalid);
+    expect(readPreset(form, fields)).toBeNull();
+  }
+  fill("每个并发档位测试的数据条数", "100，200，400");
+  expect(readPreset(form, fields)).toEqual({
+    [points]: [1, 2, 4],
+    [count]: [100, 200, 400],
+    [ratio]: 0.5,
+  });
+  fill("共享输入比例", "50");
+  expect(readPreset(form, fields)).toBeNull();
 });
 
 it("labels cache warmup settings in the launch preview", () => {

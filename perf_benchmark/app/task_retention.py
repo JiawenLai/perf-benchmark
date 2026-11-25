@@ -125,6 +125,9 @@ def _clean_task(root, task_id, now):
             if now < datetime.fromisoformat(expiry):
                 return "retained"
         log.unlink(missing_ok=True)
+        generated = directory / "generated-prefix"
+        if generated.is_dir() and not generated.is_symlink():
+            (generated / "data.parquet").unlink(missing_ok=True)
         return "detail_expired"
 
 

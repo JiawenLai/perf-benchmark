@@ -186,6 +186,12 @@ async def run_config(path: Path, output_database: Path | None = None, *, tui=Fal
             if task_id is not None and path == output_database.parent / ".launch.yaml":
                 path.unlink(missing_ok=True)
         apply_goodput_flag(config, goodput)
+        if "generate_dataset" in config:
+            if task_id is None:
+                raise ValueError("此场景通过网页生成数据集。命令行可使用 dataset generate 后再运行压测。")
+            from .workbench_prefix import prepare
+            from .workbench_presets import WORK
+            await asyncio.to_thread(prepare, config, output_database.resolve().parent, WORK / "tokenizer")
         if task_id is not None:
             config["name"] = task_name
         if output_database is not None:

@@ -27,6 +27,9 @@
 - 单轮 LongBench · 自适应 SLO 搜索
 - 多轮 ShareGPT · 自适应 SLO 搜索
 - 单轮 OpenQA · Pareto 对比
+- 单轮合成 · 生成前缀数据并压测
+
+开环内置模板填写固定 RPS 和持续秒数。并发扫描逐档填写数据条数，多轮对话整段算一条。
 
 [配置预览和下载](recipes.md)，[打开启动页](/#/control)。
 

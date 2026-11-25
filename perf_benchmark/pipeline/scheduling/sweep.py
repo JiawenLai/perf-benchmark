@@ -50,6 +50,26 @@ def _dimension(kind, value, name):
     return number
 
 
+def _point_session_counts(stop, sweep):
+    count = stop.get("session_count") if isinstance(stop, dict) else None
+    if not isinstance(count, (list, dict)):
+        return None
+    if sweep["axis"] != "max_concurrency" or "values" not in sweep:
+        raise ValueError("variable session counts require explicit max_concurrency sweep values")
+    points = sweep["values"]
+    if isinstance(count, list):
+        if len(count) != len(points):
+            raise ValueError("session_count list must match the number of concurrency values")
+        counts = [positive_int(n, "session_count") for n in count]
+    else:
+        _object(count, {"per_concurrency"}, {"per_concurrency"})
+        factor = positive_int(count["per_concurrency"], "per_concurrency")
+        counts = [factor * point for point in points]
+    if max(counts) >= 2**53:
+        raise ValueError("per-point session_count exceeds the safe integer range")
+    return counts
+
+
 def parse_sweep(settings, parser, axes):
     settings = dict(settings)
     sweep = settings.pop("sweep", None)
@@ -110,9 +130,18 @@ def parse_sweep(settings, parser, axes):
             if rule["op"] not in {"le", "ge"}:
                 raise ValueError("SLO op must be le or ge")
         sweep["slo"] = slo
-    for value in values:
-        parser(settings if axis in _DIMENSION_AXES else {**settings, axis: value})
-    return {**parser(settings if axis in _DIMENSION_AXES else {**settings, axis: values[0]}), "sweep": sweep}
+    stop = settings.get("stop")
+    counts = _point_session_counts(stop, sweep)
+    if counts is not None:
+        sweep["session_counts"] = counts
+    for index, value in enumerate(values):
+        point = settings if axis in _DIMENSION_AXES else {**settings, axis: value}
+        if counts is not None:
+            point = {**point, "stop": {**stop, "session_count": counts[index]}}
+        parsed = parser(point)
+        if index == 0:
+            first = parsed
+    return {**first, "sweep": sweep}
 
 
 def resolve_rules(sweep, capabilities):
@@ -178,16 +207,21 @@ class Sweep:
                                                  lower=self.lower, upper=self.upper, **kwargs))
         self.sequence += 1
 
-    async def probe(self, value, phase="probe"):
+    async def probe(self, value, phase="probe", *, session_count=None):
         if self.search and self.used + self.repetitions > self.search["max_trials"]:
             return "budget_exhausted"
         checks, validity = [], []
         group = f"{self.spec['axis']}-{value}-{self.sequence}"
         await self.record("started", "running", value=value, reason=group)
+        settings = self.scheduler.settings
+        if self.spec["axis"] not in _DIMENSION_AXES:
+            settings = {**settings, self.spec["axis"]: value}
+        if session_count is not None:
+            settings = {**settings, "stop": {"session_count": session_count}}
         for index in range(1, self.repetitions + 1):
             if self.ctx.cancellation.is_cancelled():
                 return "cancelled"
-            plan = self.scheduler.trial_plan(self.scheduler.settings if self.spec["axis"] in _DIMENSION_AXES else {**self.scheduler.settings, self.spec["axis"]: value})
+            plan = self.scheduler.trial_plan(settings)
             slo = self.spec.get("slo", {})
             dims = {key: value if key == self.spec["axis"] else self.spec[key] for key in _DIMENSION_AXES if key == self.spec["axis"] or key in self.spec}
             metadata = {**plan.metadata, "sweep_group": group, "sweep_phase": phase, **({"sweep_dimensions": dims} if dims else {})}
@@ -246,8 +280,9 @@ class Sweep:
 
     async def select(self):
         if not self.search:
-            for value in self.spec["values"]:
-                status = await self.probe(value)
+            counts = self.spec.get("session_counts")
+            for index, value in enumerate(self.spec["values"]):
+                status = await self.probe(value, session_count=counts[index] if counts is not None else None)
                 if status == "cancelled":
                     return status
                 if status == "pass" and self.rules:

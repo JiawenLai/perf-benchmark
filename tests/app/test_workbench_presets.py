@@ -14,7 +14,8 @@ TEMPLATES = sorted(DIRECTORY.glob("*.yaml"))
 ANSWERS = dict(base_url="http://inference:8000", model="chat", api_key="", data_files="requests.jsonl",
                engines="https://inference:9443/prom/metrics", gpu=["http://gpu-a:9400/metrics", "http://[::1]:8082/metrics"],
                values=[1, 2, 4], min=2, max=4, max_concurrency=4, max_active_sessions=4,
-               session_count=5, duration_s=8.5, request_rate=3.5, session_rate=2.5, gpu_count=1)
+               session_count=[100, 200, 400], duration_s=8.5, request_rate=3.5, session_rate=2.5, gpu_count=1,
+               path=".", input=20, sessions=10, output_tokens=2, shared_prefix_ratio=0.5)
 
 
 @pytest.fixture
@@ -53,7 +54,7 @@ async def test_clean_workbench_serves_archived_templates_after_restart(workspace
     assert (configs / "mine.yaml").read_text() == content
 
 
-@pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("path", [p for p in TEMPLATES if (Path("examples/scenarios") / p.name).is_file()], ids=lambda p: p.stem)
 def test_typed_templates_bind_and_preserve_load_policy(path, workspace):
     template = presets.read_template(path)
     assert all(f["hint"] for f in template.fields.values())
@@ -106,7 +107,7 @@ async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
         catalog = await (await client.get("/api/control/configs")).json()
-        assert len(catalog["configs"]) == 12
+        assert len(catalog["configs"]) == 13
         name = catalog["configs"][0]
         response = await client.get("/api/control/template", params={"name": name})
         assert await response.text() == TEMPLATES[0].read_text()
@@ -118,6 +119,11 @@ async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
         assert fields.pop(stream) == {"kind": "BOOL", "required": True, "hint": "是否流式输出"}
         params = {**inputs(fields), stream: False, presets.API_KEY: "example-credential"}
         values = "/pipeline/scheduler/settings/sweep/values"
+        count = "/pipeline/scheduler/settings/stop/session_count"
+        assert fields[count]["concurrency"] == values
+        for invalid in ([100, 200], [100, 200, 300, 400], [100, False, 400], [100, 0, 400], 100, {"per_concurrency": 2}):
+            rejected = await client.post("/api/control/start", json={"config": "custom.yaml", "parameters": params | {count: invalid}})
+            assert rejected.status == 400
         for change in ({stream: "false"}, {values: [True]}, {values: [1.2]}, {presets.DATASET: "/etc/passwd"},
                        {"/observation/targets/engines": "ftp://bad:8000/metrics"},
                        {"/observation/targets/gpu": "http://valid:9400/metrics"},
@@ -135,11 +141,12 @@ async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
             assert rejected.status == 400
         assert not snapshots
         assert not list(workspace.glob("runs/run-*"))
-        good = await client.post("/api/control/start", json={"config": "custom.yaml", "parameters": params})
+        good = await client.post("/api/control/start", json={"config": "custom.yaml", "parameters": params | {count: [100, 200, 400]}})
         assert good.status == 200, await good.text()
     [(text, env)] = snapshots
     assert "example-credential" not in text and env[presets.KEY_ENV] == "example-credential"
     settings = yaml.safe_load(text)["pipeline"]["executor"]["settings"]
+    assert yaml.safe_load(text)["pipeline"]["scheduler"]["settings"]["stop"] == {"session_count": [100, 200, 400]}
     assert settings["stream"] is False and settings["api_keys"] == [{"env": presets.KEY_ENV}]
     assert (workspace / "custom.yaml").read_text() == source
 
@@ -157,11 +164,78 @@ def test_optional_monitoring_groups(workspace, group, endpoint, expected):
     assert yaml.safe_load(rendered)["observation"]["targets"] == expected
 
 
+def test_session_counts_validate_against_fixed_template_points(workspace):
+    path = workspace / "fixed-points.yaml"
+    path.write_text(TEMPLATES[0].read_text().replace('values: "<| INT[] |>"', "values: [4, 2]"))
+    template = presets.read_template(path)
+    count = presets.SCHEDULER + "stop/session_count"
+    assert template.fields[count]["concurrency"] == [4, 2]
+    with pytest.raises(ValueError):
+        presets.launch_yaml(template, inputs(template.fields) | {count: [100]})
+    template = presets.read_template(path)
+    text, _ = presets.launch_yaml(template, inputs(template.fields) | {count: [40, 20]})
+    assert yaml.safe_load(text)["pipeline"]["scheduler"]["settings"]["stop"] == {"session_count": [40, 20]}
+
+
 def test_reject_undersampled_search(workspace):
     path = next(DIRECTORY.glob("09-*"))
     template = presets.read_template(path)
     with pytest.raises(ValueError, match="至少需要 132 个会话"):
         presets.launch_yaml(template, inputs(template.fields) | {"/pipeline/scheduler/settings/sweep/search/max": 32})
+
+
+def test_multi_turn_cap_rejected_before_launch(workspace):
+    template = presets.read_template(TEMPLATES[2])
+    cap = presets.SCHEDULER + "max_active_sessions"
+    assert template.fields[cap]["minimumFrom"] == presets.SCHEDULER + "sweep/values"
+    with pytest.raises(ValueError, match="至少应为 4"):
+        presets.launch_yaml(template, inputs(template.fields) | {cap: 2})
+
+
+@pytest.mark.parametrize("field,marker,value", [
+    ("shared_prefix_ratio", "FLOAT", 0.5),
+    ("shared_prefix_tokens", "INT", 10),
+    ("target_prefix_hit_rate", "FLOAT", 0.45),
+])
+def test_prefix_task_generates_exact_ids(workspace, field, marker, value):
+    import pyarrow.parquet as pq
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from transformers import PreTrainedTokenizerFast
+    from perf_benchmark.app.workbench_prefix import prepare
+
+    root = workspace / "tokenizer"
+    tokenizer = Tokenizer(WordLevel({"[UNK]": 0, "one": 1, "two": 2}, unk_token="[UNK]"))
+    PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="[UNK]").save_pretrained(root)
+    path = workspace / "prefix.yaml"
+    path.write_text(TEMPLATES[-1].read_text().replace(
+        'shared_prefix_ratio: "<| FLOAT |>"', f'{field}: "<| {marker} |>"'))
+    template = presets.read_template(path)
+    key = "/generate_dataset/" + field
+    assert template.fields[key]["kind"] == marker
+    params = inputs({k: v for k, v in template.fields.items() if k != key}) | {key: value}
+    text, _ = presets.launch_yaml(template, params)
+    config = yaml.safe_load(text)
+    fixed = workspace / "fixed-prefix.yaml"
+    fixed.write_text(text)
+    fixed_template = presets.read_template(fixed)
+    assert fixed_template.fields == {}
+    assert yaml.safe_load(presets.launch_yaml(fixed_template, {})[0]) == config
+    prepare(config, workspace, root)
+    result = Path(config["pipeline"]["loader"]["settings"]["data_files"])
+    rows = pq.read_table(result).to_pylist()
+    assert len(rows) == 10 and all(len(row["prompt"]) == 20 for row in rows)
+    assert all(row["prompt"][:10] == rows[0]["prompt"][:10] for row in rows)
+    assert yaml.safe_load(result.with_name("manifest.yaml").read_text())["shared_prefix_tokens"] == 10
+    assert "generate_dataset" not in config
+
+
+@pytest.mark.parametrize("ratio", [-0.5, 1.1, "50%", {"shared_prefix_tokens": 10}])
+def test_invalid_prefix_ratio_rejected_before_registration(workspace, ratio):
+    template = presets.read_template(TEMPLATES[-1])
+    with pytest.raises(ValueError):
+        presets.launch_yaml(template, inputs(template.fields) | {"/generate_dataset/shared_prefix_ratio": ratio})
+    assert not (workspace / "runs").exists()
 
 
 def test_aliases_lists_and_comments_bind_by_location(workspace):

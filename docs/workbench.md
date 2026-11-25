@@ -108,12 +108,33 @@ runs/<id>/
 
 ### Docker 网页起 Run
 
-执行 `bash deploy/benchmark/deploy.sh up` 后，打开 `http://127.0.0.1:8088/#/control`。镜像自带 12 个中文场景，部署时不用复制示例 YAML。列表也包含 `/work/config` 下已有的 YAML。
+执行 `bash deploy/benchmark/deploy.sh up` 后，打开 `http://127.0.0.1:8088/#/control`。镜像自带 13 个中文场景，部署时不用复制示例 YAML。列表也包含 `/work/config` 下已有的 YAML。
 
 1. 选择场景。并发扫描按档位比较，开环按到达速率发压，固定并发和稳定性测试按时长运行，自适应搜索寻找满足 SLO 的并发范围。两个稳定性场景的时长以秒填写，七天为 604800 秒；模板保留 10% 请求取消概率。
-2. 填写推理服务地址、模型 ID、数据目录内的文件或目录。API Key 可留空。已有数据集场景使用部署挂载的 `/work/tokenizer`。
+2. 填写推理服务地址与模型 ID，API Key 可留空。已有数据集场景填写数据目录内的文件或目录。生成前缀数据的场景填写 tokenizer 与生成参数。
 3. 需要服务端监控时，展开「服务监控（选填）」，按需填写推理引擎 Metrics URL（例如 `http://model-host:8000/metrics`）和 GPU/NPU Exporter URL（例如 `http://npu-host:8082/metrics`）。多个 Exporter 地址可每行一个或用英文逗号分隔。留空的类别不会注册抓取目标，两项都留空也能启动。
-4. 填写该场景显示的负载参数并启动。并发档位可填 `1,2,4`，同一 Run 依次执行三个 Trial。自适应搜索从所填最低并发开始，每档 128 个会话，最低有效样本数 100，TTFT P90 ≤ 10 秒、平均 TPOT ≤ 30 毫秒。
+4. 填写负载参数并启动。并发档位填 `1,2,4` 时，同一 Run 依次执行三个 Trial。「每个并发档位测试的数据条数」填 `100,200,400`，三个档位分别跑 100、200、400 段对话。条数的个数必须与档位数一致，多轮对话整段算一条。自适应搜索从所填最低并发开始，每档 128 个会话，最低有效样本数 100，TTFT P90 ≤ 10 秒、平均 TPOT ≤ 30 毫秒。
+
+开环模板填写固定 RPS 和持续秒数。其他负载写法见 [完整配置参考](../examples/config-reference.yaml)。
+
+**生成前缀数据并压测**。选「单轮合成 · 生成前缀数据并压测」，填写模型服务、tokenizer 挂载目录（根目录填 `.`）、生成条数、每条输入和输出长度以及并发。共享输入比例填 `0.5`，每条输入 2048 个 token 时有 1024 个共享 token。服务需支持 OpenAI Completions 的整数 token ID 输入和固定输出预算。
+
+```yaml
+# 场景 YAML 顶层，完整可启动模板见 examples/workbench/13-generated-prefix.yaml
+generate_dataset:
+  mode: tokenid
+  tokenize_prompt: true
+  model: {path: "<| STR |>", context_tokens: 32768}
+  sessions: "<| INT |>"       # 生成多少段单轮对话，例如 100
+  input: "<| INT |>"          # 每条输入 token 数，例如 2048
+  output_tokens: "<| INT |>"  # 每条输出 token 数，例如 256
+  shared_prefix_ratio: "<| FLOAT |>"  # 填 0 到 1，例如 0.5 表示一半
+  prefix_groups: 1
+  seed: 42
+  output_policy: fixed
+```
+
+点启动后，同一任务先在自己的 `generated-prefix/` 目录生成 `data.parquet` 与 `manifest.yaml`，再用 `tokenize-prompt` 读取精确 token ID 发压。任务可在准备或发压期间停止。生成的输入随七天明细清理，manifest 随整任务删除。
 
 **维护表单模板**。选中内置场景，点击「下载场景模板」。每个 YAML 定义一个场景，`name` 为场景名。将完整字段值写成 `"<| STR |>"`、`"<| INT |>"`、`"<| FLOAT |>"`、`"<| BOOL |>"`、`"<| INT[] |>"` 或 `"<| STR[] |>"`，页面会生成文本框、整数框、小数框、是/否选择、整数列表或字符串列表。类型名默认表示必填，加 `?` 表示可选，例如 `"<| STR? |>"`。可选项留空会省略该配置项，填写的 `0` 和 `false` 会保留。页面先检查输入，接口再绑定模板、校验插件及数据文件，通过后才登记任务。行尾 `#` 注释是输入提示，普通 YAML 值固定。用标量锚点和别名可复用一次填写的值，例如搜索起点引用最低并发。
 
@@ -123,16 +144,17 @@ sweep:
   axis: max_concurrency
   values: "<| INT[] |>"  # 输入并发档位，例如 1,2,4
 stop:
-  session_count: 100
+  session_count: "<| INT[] |>"  # 每个并发档位测试的数据条数，例如 100,200,400
+on_exhausted: cycle
 ```
 
 内置模板的 `observation.targets.gpu` 使用 `"<| STR[]? |>"`。在 GPU/NPU Exporter 输入框每行填一个 URL，或用英文逗号分隔，逗号后可以加空格。页面去掉每项两端的空白，以 JSON 字符串数组提交。推理引擎字段 `observation.targets.engines` 沿用 `"<| STR? |>"`，多个 URL 每行一个。启动时服务端逐个校验 URL，生成保留协议与路径的 Observation 目标。省略端口使用 HTTP/HTTPS 默认端口，省略路径使用 `/metrics`。直接运行 CLI 时仍使用目标对象列表。
 
 保存后在工作台「上传场景」选择 YAML 并点击「校验并上传」，即可用同一张表单启动。网页模板的 `pipeline.executor.settings.api_key` 用 `"<| STR? |>"` 标记；启动时密钥通过该任务的子进程环境传入。子进程在 `results` 容器内运行，每次写入独立的 `/work/results/runs/<任务ID>/results.sqlite`。关闭标签页后测试继续运行；停止服务时发送 SIGINT 并等待收尾。部署的 Nginx 默认仅在宿主机回环地址发布工作台。
 
-12 个内置场景从网页启动后均生成 HTML 报告。任务结束后，在「任务信息」中点击「下载 HTML 报告」。直接运行场景 YAML 的 CLI 任务遵循模板自己的 exporter 配置。
+13 个内置场景从网页启动后均生成 HTML 报告。任务结束后，在「任务信息」中点击「下载 HTML 报告」。直接运行场景 YAML 的 CLI 任务遵循模板自己的 exporter 配置。
 
-12 份场景源模板位于 `examples/workbench/`，发布副本逐份归档在 `perf_benchmark/app/scenario_templates/`。更新内置模板时同步两处 YAML。工作台从安装包自动读取归档，Docker 和本机启动脚本共用这些默认场景。本机脚本将上传的 YAML 放在仓库下的 `workbench-configs/`，Docker 使用 `/work/config/`。已有自定义 YAML 可以通过 `--config-root` 指定目录，例如 `scripts/start-workbench.sh --config-root examples`。显式设置 `PERF_WORKBENCH_PRESETS` 可替换内置模板来源。
+13 份场景源模板位于 `examples/workbench/`，发布副本逐份归档在 `perf_benchmark/app/scenario_templates/`。更新内置模板时同步两处 YAML。工作台从安装包自动读取归档，Docker 和本机启动脚本共用这些默认场景。本机脚本将上传的 YAML 放在仓库下的 `workbench-configs/`，Docker 使用 `/work/config/`。已有自定义 YAML 可以通过 `--config-root` 指定目录，例如 `scripts/start-workbench.sh --config-root examples`。显式设置 `PERF_WORKBENCH_PRESETS` 可替换内置模板来源。
 
 本机原生运行时，可将 `PERF_WORKBENCH_WORK_ROOT` 指向包含 `data/`、`tokenizer/`、`targets/` 的本地目录。`PERF_WORKBENCH_OBSERVER_HOST` 是采集端可访问的 Observer 主机名，`PERF_WORKBENCH_OTLP_ENDPOINT` 是压测进程访问的 Trace 接收地址。Docker 默认使用 `/work`、`results` 和 `http://observation:4318/v1/traces`。
 

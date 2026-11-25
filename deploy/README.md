@@ -139,7 +139,7 @@ Run YAML 不展开 `${VAR}`。需要 API Key 时设置
 
 ## Docker 网页起 Run
 
-运行 `bash deploy/benchmark/deploy.sh up`，打开 `http://127.0.0.1:8088/#/control`。选一个内置场景，填写服务地址、模型、数据集路径及场景显示的负载参数，API Key 可留空。点击「启动测试」即可发压。12 个模板由镜像提供。已有自定义配置也可以从列表选择。
+运行 `bash deploy/benchmark/deploy.sh up`，打开 `http://127.0.0.1:8088/#/control`。选一个内置场景，填写服务地址、模型、数据集路径及场景显示的负载参数，API Key 可留空。点击「启动测试」即可发压。13 个模板由镜像提供。已有自定义配置也可以从列表选择。
 
 将正式数据放入 `BENCHMARK_DATA`，将模型分词器放入 `BENCHMARK_TOKENIZER`。两者在容器内分别为 `/work/data` 和 `/work/tokenizer`。工作台通过独立子进程执行每次测试，结果写入 `/work/results/runs/<任务ID>/results.sqlite`。访问入口默认绑定回环地址。详见[网页操作步骤](../docs/workbench.md#docker-网页起-run)。
 
