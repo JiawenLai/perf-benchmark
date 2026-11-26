@@ -41,8 +41,7 @@ async def settings(request):
             return False
 
     grafana, tempo = await asyncio.gather(ready(health_url), ready(request.app[BACKENDS]["tempo"] + "/ready"))
-    return web.json_response({**configured, "grafana_url": configured["grafana_url"] if grafana else None,
-                              "grafana_available": grafana, "tempo_available": tempo})
+    return web.json_response({**configured, "grafana_available": grafana, "tempo_available": tempo})
 
 
 def workbench_index(filename="index.html"):

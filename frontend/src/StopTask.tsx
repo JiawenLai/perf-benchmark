@@ -19,10 +19,9 @@ export default function StopTask({ id, name }: { id: string; name: string }) {
       busy.current = false;
       void client.invalidateQueries({
         predicate: ({ queryKey: [group, path] }) =>
-          group === "run-picker" ||
-          (group === "api" &&
-            (String(path).startsWith("/api/runs") ||
-              String(path).startsWith("/api/control/jobs"))),
+          group === "api" &&
+          (String(path).startsWith("/api/runs") ||
+            String(path).startsWith("/api/control/jobs")),
       });
     },
   });

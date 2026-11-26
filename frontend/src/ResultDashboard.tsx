@@ -4,7 +4,6 @@ import { stateLabel, windowLabel } from "./labels";
 import D3Chart from "./D3Chart";
 import {
   availableAxes,
-  formatResultNumber,
   indexMetrics,
   latencyThroughputChart,
   LOAD_AXES,
@@ -19,6 +18,14 @@ import "./result-dashboard.css";
 import { DEFAULT_DISPLAY, useDisplayPreferences } from "./display-preferences";
 import ChartPages from "./ChartPages";
 import { statisticLabel } from "./labels";
+import { formatChartNumber } from "./chart-model";
+
+const CHART_GROUPS = {
+  "result-charts-latency": "请求延迟",
+  "result-charts-load": "负载与产出",
+  "result-charts-execution": "请求组成与执行结果",
+};
+
 function ResultFigure({
   chart,
   identity,
@@ -155,7 +162,7 @@ function ChartCard({
                       </span>
                     ) : (
                       <>
-                        {formatResultNumber(cell.value)}{" "}
+                        {formatChartNumber(cell.value)}{" "}
                         <small className="inline">{cell.unit}</small>
                       </>
                     )}
@@ -524,8 +531,53 @@ export default function ResultDashboard({
           </select>
         </label>
       </div>
+      <nav className="result-chart-index" aria-label="图表分组">
+        <span>图表分组</span>
+        {Object.entries(CHART_GROUPS).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => {
+              const heading = document.getElementById(id);
+              heading?.focus({ preventScroll: true });
+              heading?.scrollIntoView({ block: "start" });
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
       <div className="result-dashboard-section">
-        <h2>负载与产出</h2>
+        <h2 id="result-charts-latency" tabIndex={-1}>
+          {CHART_GROUPS["result-charts-latency"]}
+        </h2>
+        <p>各轮次的 Mean、P90、P99，单位为 ms。</p>
+      </div>
+      <div className="result-chart-grid result-latency-grid">
+        {charts.latency.map(({ metric, chart }) => (
+          <ChartCard
+            key={metric}
+            title={metric.toUpperCase()}
+            subtitle={
+              {
+                ttft: "首个有效输出",
+                tpot: "每个输出 Token",
+                itl: "相邻输出事件间隔",
+                e2e: "完整请求",
+              }[metric] ?? metric
+            }
+            chart={chart}
+            identity={identity}
+            onTrial={onTrial}
+            selectedTrial={selectedTrial}
+            span={3}
+          />
+        ))}
+      </div>
+      <div className="result-dashboard-section">
+        <h2 id="result-charts-load" tabIndex={-1}>
+          {CHART_GROUPS["result-charts-load"]}
+        </h2>
         <p>对照目标负载与实际完成能力；相同负载的重复轮次独立保留。</p>
       </div>
       <div className="result-chart-grid">
@@ -568,32 +620,9 @@ export default function ResultDashboard({
         </div>
       </div>
       <div className="result-dashboard-section">
-        <h2>请求延迟</h2>
-        <p>Mean、P90、P99 来自正式统计；统一显示为 ms。</p>
-      </div>
-      <div className="result-chart-grid result-latency-grid">
-        {charts.latency.map(({ metric, chart }) => (
-          <ChartCard
-            key={metric}
-            title={metric.toUpperCase()}
-            subtitle={
-              {
-                ttft: "首个有效输出",
-                tpot: "每个输出 Token",
-                itl: "相邻输出事件间隔",
-                e2e: "完整请求",
-              }[metric] ?? metric
-            }
-            chart={chart}
-            identity={identity}
-            onTrial={onTrial}
-            selectedTrial={selectedTrial}
-            span={3}
-          />
-        ))}
-      </div>
-      <div className="result-dashboard-section">
-        <h2>请求组成与执行结果</h2>
+        <h2 id="result-charts-execution" tabIndex={-1}>
+          {CHART_GROUPS["result-charts-execution"]}
+        </h2>
         <p>各轮次分别展示，保持 Token 用量、请求结果与观测覆盖的区别。</p>
       </div>
       <div className="result-chart-grid">

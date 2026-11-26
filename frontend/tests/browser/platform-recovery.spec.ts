@@ -4,7 +4,7 @@ test("Platform recovery keeps result charts within a resized parent", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/#/runs/edges-64/results");
+  await page.goto("/#/runs/edges-64/results?result_view=charts");
   await expect(
     page.locator(".result-dashboard .d3-canvas svg").first(),
   ).toBeVisible();

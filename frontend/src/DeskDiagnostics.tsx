@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { numeric, path, useRead, type Row, type Settings } from "./api";
 import { ErrorMessage } from "./components";
 import { reasonLabel, stateLabel } from "./labels";
@@ -7,6 +7,7 @@ import ResourceMonitor, {
   displayResourceValue as display,
 } from "./ResourceMonitor";
 import "./desk-diagnostics.css";
+import { taskHref } from "./task-routes";
 
 type Props = {
   id: string;
@@ -14,6 +15,13 @@ type Props = {
   settings?: Settings;
   activity?: ReactNode;
 };
+const countNumber = new Intl.NumberFormat("zh-CN");
+
+function tokenCount(value: unknown) {
+  const count = numeric(value);
+  return count === null ? "—" : countNumber.format(count);
+}
+
 function metricText(row: Row, name: string) {
   const metrics = Array.isArray(row.metrics) ? (row.metrics as Row[]) : [];
   const metric = metrics.find(
@@ -28,6 +36,8 @@ function metricText(row: Row, name: string) {
 }
 
 export default function DeskDiagnostics({ id, params, activity }: Props) {
+  const { pathname, search } = useLocation();
+  const returnState = { taskReturn: pathname + search };
   const host = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(
     typeof IntersectionObserver === "undefined",
@@ -56,14 +66,6 @@ export default function DeskDiagnostics({ id, params, activity }: Props) {
     attempted.current = topPath;
     if (top.dataUpdatedAt === 0 && !top.error) void top.refetch();
   }, [visible, topPath, top.dataUpdatedAt, top.error, top.refetch]);
-  const base = `/runs/${encodeURIComponent(id)}`;
-  const requestLink = (turnId: unknown) => {
-    const next = new URLSearchParams(params);
-    next.set("selected_turn", String(turnId));
-    next.delete("offset");
-    next.delete("attempt_offset");
-    return `${base}/requests?${next}`;
-  };
   return (
     <section
       className="desk-diagnostics"
@@ -77,7 +79,9 @@ export default function DeskDiagnostics({ id, params, activity }: Props) {
             <h2>
               请求 Top 5 <small>E2E ↓</small>
             </h2>
-            <Link to={`${base}/requests?${params}`}>完整请求 ↗</Link>
+            <Link to={taskHref(id, "requests", params)} state={returnState}>
+              完整请求 ↗
+            </Link>
           </header>
           <div
             className="desk-snapshot-toolbar"
@@ -111,12 +115,17 @@ export default function DeskDiagnostics({ id, params, activity }: Props) {
               <ol className="desk-top-list" aria-label="所选范围 E2E 最慢请求">
                 {top.data.items.map((row, i) => {
                   const fullName = String(row.request ?? row.turn_id);
-                  const evidence = `${fullName}\nTTFT: ${metricText(row, "ttft")} · TPOT: ${metricText(row, "tpot")} · ITL 均值: ${metricText(row, "itl")}\n输入/输出: ${display(row.input_tokens)} / ${display(row.output_tokens)} · 缓存 token: ${display(row.cached_tokens)}`;
+                  const evidence = `${fullName}\nTTFT: ${metricText(row, "ttft")} · TPOT: ${metricText(row, "tpot")} · ITL 均值: ${metricText(row, "itl")}\n输入/输出: ${tokenCount(row.input_tokens)} / ${tokenCount(row.output_tokens)} · 缓存 token: ${tokenCount(row.cached_tokens)}`;
                   return (
                     <li key={String(row.turn_id)}>
                       <Link
                         className="desk-top-row"
-                        to={requestLink(row.turn_id)}
+                        to={taskHref(id, "requests", params, {
+                          selected_turn: String(row.turn_id),
+                          offset: "",
+                          attempt_offset: "",
+                        })}
+                        state={returnState}
                         title={evidence}
                         aria-label={`${fullName}，E2E ${metricText(row, "e2e")}，${stateLabel(row.status)}，${row.trace_id ? "有 Trace 身份" : "未创建 Trace"}`}
                       >
@@ -148,7 +157,9 @@ export default function DeskDiagnostics({ id, params, activity }: Props) {
           </div>
           <footer className="desk-panel-footer">
             <span>所选范围 · 终态快照</span>
-            <Link to={`${base}/trace?${params}`}>完整 Trace ↗</Link>
+            <Link to={taskHref(id, "trace", params)} state={returnState}>
+              完整 Trace ↗
+            </Link>
           </footer>
         </article>
       </div>

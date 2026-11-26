@@ -17,7 +17,7 @@ services:
     - workspace:/work
     - result-coordination:/work/cache/perf-benchmark/result-sealing
     - ${BENCHMARK_CONFIG:?Set config directory}:/work/config
-    - ${BENCHMARK_DATA:?Set data directory}:/work/data:ro
+    - ${BENCHMARK_DATA:?Set data directory}:/work/datasets:ro
     - ${BENCHMARK_TOKENIZER:?Set tokenizer directory}:/work/tokenizer:ro
     - ../observation/targets:/work/targets
     - ../observation/logs:/work/logs
@@ -41,8 +41,8 @@ services:
     - workspace:/work
     - result-coordination:/work/cache/perf-benchmark/result-sealing
     - ${BENCHMARK_CONFIG:?Set config directory}:/work/config
-    - ${BENCHMARK_DATA:?Set data directory}:/work/data:ro
-    - ${BENCHMARK_TOKENIZER:?Set tokenizer directory}:/work/tokenizer:ro
+    - ${BENCHMARK_DATA:?Set data directory}:/work/datasets
+    - ${BENCHMARK_TOKENIZER:?Set tokenizer directory}:/work/tokenizer
     - ../observation/targets:/work/targets
     - ../observation/logs:/work/logs
     expose:

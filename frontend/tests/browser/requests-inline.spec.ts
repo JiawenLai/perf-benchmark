@@ -303,10 +303,18 @@ test("Requests inline pagination and filters retain scope and explain an off-pag
     new URLSearchParams(page.url().split("?")[1]).has("selected_turn"),
   ).toBe(false);
   await page.getByText("任务信息", { exact: true }).click();
-  const back = await page
-    .getByRole("link", { name: "← 返回工作台（保留筛选）", exact: true })
-    .getAttribute("href");
-  expect(new URLSearchParams(back!.split("?")[1]).get("status")).toBe("failed");
+  await expect(
+    page.getByRole("region", { name: "任务信息", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.locator("#main-content").getByRole("link", { name: /返回工作台/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "返回任务中心", exact: true }),
+  ).toHaveAttribute("href", "#/runs");
+  expect(new URLSearchParams(page.url().split("?")[1]).get("status")).toBe(
+    "failed",
+  );
 });
 
 test("Requests inline deep link shows an existing selected request outside the current page", async ({

@@ -11,6 +11,8 @@ import orjson
 import yaml
 from .redaction import contains_secret
 
+_DIAGNOSTIC_TAIL_BYTES = 4096
+
 
 def valid_task_id(identifier):
     return isinstance(identifier, str) and re.fullmatch(r"run-[0-9a-f]{32}", identifier) is not None
@@ -24,6 +26,18 @@ def open_artifact_readonly(path, flags):
     if Path(path).is_symlink():
         raise OSError("invalid task artifact")
     return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0))
+
+
+def read_diagnostic_tail(stream):
+    stream.seek(0, os.SEEK_END)
+    size = stream.tell()
+    start = max(0, size - _DIAGNOSTIC_TAIL_BYTES)
+    stream.seek(max(0, start - 1))
+    tail = stream.read(_DIAGNOSTIC_TAIL_BYTES + bool(start))
+    if start:
+        # Start at a complete line, even if the byte boundary splits a character.
+        tail = tail.partition(b"\n")[2]
+    return {"tail": tail.decode("utf-8", errors="ignore"), "tail_truncated": bool(start)}
 
 
 def write_record(directory, record):
@@ -60,7 +74,7 @@ def scenario_title(path):
     return scenario
 
 
-def register(root, config_name, path, open_log, active):
+def register(root, config_name, path, open_log, active, dataset=None):
     from .task_retention import task_lease
 
     runs = root / "runs"
@@ -86,6 +100,8 @@ def register(root, config_name, path, open_log, active):
         name = f"{scenario} · {now.astimezone():%Y-%m-%d %H:%M:%S} · {identifier[4:4 + short]}"
         record = dict(id=identifier, name=name, scenario_name=scenario, config=config_name,
                       submitted_at=now.isoformat(), status="starting")
+        if dataset is not None:
+            record["dataset"] = dataset
         lease = task_lease(root, identifier)
         try:
             lease.__enter__()

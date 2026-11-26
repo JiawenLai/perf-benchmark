@@ -47,6 +47,17 @@ def tokenizer_path(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def synthetic_tokenizer_path(tmp_path: Path) -> Path:
+    from transformers import PreTrainedTokenizerFast
+
+    vocab = {"[UNK]": 0} | {f"token{i}": i for i in range(1, 65)}
+    tokenizer = Tokenizer(WordLevel(vocab, unk_token="[UNK]"))
+    path = tmp_path / "synthetic-tokenizer"
+    PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="[UNK]").save_pretrained(path)
+    return path
+
+
+@pytest.fixture
 def run_context(tmp_path: Path):
     stores = []
 

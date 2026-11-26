@@ -1,68 +1,31 @@
-/* Hallmark · theme: Cobalt (by request) · scope: app · redesign: compact lifecycle summary */
-/* Critique: expanded lifetime records pushed the active Trial below the first screen. */
 .run-stages {
-  margin: 8px 0;
   padding: 12px 16px;
   border: 1px solid var(--wb-line-soft);
+  border-radius: var(--wb-radius);
   background: var(--wb-surface);
   color: var(--wb-ink);
-  border-radius: var(--wb-radius);
 }
-.run-stages[data-compact="true"] {
-  margin: 0;
-  padding: 12px 16px;
-}
-.run-stages[data-compact="true"] .run-stages-note {
-  margin: 4px 0 8px;
-}
-.run-stages-heading {
+.run-stages-heading,
+.run-stage-heading {
   display: flex;
-  justify-content: space-between;
   align-items: baseline;
-  gap: 16px;
+  justify-content: space-between;
+  gap: 8px;
 }
-.run-stages-help {
-  margin-left: auto;
-  position: relative;
-  font-size: 12px;
-  color: var(--wb-muted);
-}
-.run-stages-help summary {
-  cursor: pointer;
-  padding: 4px 0;
-}
-.run-stages-help summary:focus-visible {
-  outline: 2px solid var(--wb-accent);
-  outline-offset: 2px;
-}
-.run-stages-help[open] .run-stages-note {
-  position: absolute;
-  z-index: 2;
-  width: min(280px, 70vw);
-  right: 0;
-  padding: 12px;
-  margin: 4px 0 0;
-  border: 1px solid var(--wb-line);
-  border-radius: var(--wb-radius);
-  background: var(--wb-surface);
-}
-.run-stages-heading h2 {
+.run-stages-heading h2,
+.run-stage-heading h3 {
+  margin: 0;
   font-size: 14px;
   line-height: 20px;
-  margin: 0;
 }
 .run-stages-heading > span,
-.run-stages-note,
 .run-stages-notice {
+  color: var(--wb-muted);
   font-size: 12px;
   line-height: 16px;
-  color: var(--wb-muted);
-}
-.run-stages-note {
-  margin: 8px 0 12px;
 }
 .run-stages-notice {
-  margin: 8px 0;
+  margin: 8px 0 0;
 }
 .run-stages[data-stale="true"] .run-stages-notice {
   color: var(--wb-warning);
@@ -71,162 +34,74 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 0;
-  margin: 0;
+  margin: 8px 0 0;
+  border: 1px solid var(--wb-line-soft);
+  border-radius: var(--wb-control-radius);
   list-style: none;
+  overflow: hidden;
 }
 .run-stage-group {
   min-width: 0;
-  padding: 0 16px;
-  border-right: 1px solid var(--wb-line-soft);
+  padding: 8px 12px;
 }
-.run-stage-group:first-child {
-  padding-left: 0;
+.run-stage-group + .run-stage-group {
+  border-inline-start: 1px solid var(--wb-line-soft);
 }
-.run-stage-group:last-child {
-  padding-right: 0;
-  border-right: 0;
+.run-stage-group[data-current="true"] {
+  background: var(--wb-accent-soft);
+  box-shadow: inset 0 2px var(--wb-accent);
 }
-.run-stage-trigger {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 4px 0;
-  border: 0;
-  border-radius: var(--wb-control-radius);
-  background: transparent;
-  box-shadow: none;
-  text-align: left;
-  color: inherit;
-  cursor: pointer;
-}
-.run-stage-trigger:hover {
-  background: var(--wb-hover);
-}
-.run-stage-trigger:focus-visible {
-  outline: 2px solid var(--wb-accent);
-  outline-offset: 3px;
-}
-.run-stage-marker {
-  width: 16px;
-  flex: 0 0 16px;
-  font-size: 14px;
-  line-height: 20px;
-  text-align: center;
+.run-stage-status,
+.run-stage-record-status,
+.run-stage-duration,
+.run-stage-trial {
   color: var(--wb-muted);
-}
-.run-stage-label {
-  position: relative;
-  overflow: hidden;
   font-size: 12px;
   line-height: 16px;
-  white-space: nowrap;
 }
 .run-stage-status {
-  margin-left: auto;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--wb-muted);
+  font-weight: 500;
 }
-.run-stage-chevron {
-  color: var(--wb-muted);
-  transition: transform 300ms var(--wb-ease-out);
-}
-.run-stage-trigger[data-state="open"] .run-stage-chevron {
-  transform: rotate(180deg);
-}
-.run-stage-group[data-current="true"] .run-stage-marker {
+.run-stage-group[data-current="true"] .run-stage-status {
   color: var(--wb-accent);
 }
-.run-stage-group[data-current="true"] .run-stage-label::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: color-mix(in srgb, var(--wb-accent) 12%, transparent);
-  animation: run-stage-pulse 2.2s var(--wb-ease-out) infinite alternate;
-}
-.run-stage-group[data-status="completed"] .run-stage-marker {
+.run-stage-group[data-status="completed"] .run-stage-status {
   color: var(--wb-success);
 }
-.run-stage-group[data-status="failed"] .run-stage-marker,
 .run-stage-group[data-status="failed"] .run-stage-status,
 .run-stage-records li[data-status="failed"] .run-stage-record-status {
   color: var(--wb-danger);
 }
-.run-stage-group[data-status="cancelled"] .run-stage-marker,
 .run-stage-group[data-status="cancelled"] .run-stage-status,
 .run-stage-records li[data-status="cancelled"] .run-stage-record-status {
   color: var(--wb-warning);
 }
-.run-stage-content {
-  overflow: hidden;
-}
-.run-stage-content-inner {
-  padding: 8px 0 2px 24px;
-}
 .run-stage-records {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(7ch, max-content);
+  gap: 4px 8px;
   list-style: none;
   padding: 0;
-  margin: 0;
+  margin: 8px 0 0;
 }
 .run-stage-records li {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 4px 8px;
-  padding: 8px 0;
-  border-top: 1px solid var(--wb-line-soft);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
   font-size: 12px;
-  line-height: 16px;
-}
-.run-stage-record-label {
-  color: var(--wb-ink);
-}
-.run-stage-record-status {
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 16px;
+  line-height: 20px;
 }
 .run-stage-duration {
-  grid-column: 1 / -1;
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 16px;
+  color: var(--wb-ink);
   font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+.run-stage-duration[title] {
+  color: var(--wb-muted);
 }
 .run-stage-trial {
-  margin: 0 0 8px;
-  color: var(--wb-ink);
-  font-size: 12px;
-  line-height: 16px;
-}
-.run-stage-trial span {
-  display: block;
-  margin-top: 4px;
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 16px;
-}
-.run-stages[data-stale="true"] .run-stage-label::after,
-.run-stages[data-paused="true"] .run-stage-label::after,
-.run-stages[data-terminal="true"] .run-stage-label::after {
-  content: none;
-  animation: none;
-}
-@keyframes run-stage-pulse {
-  from {
-    opacity: 0.2;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .run-stage-label::after {
-    content: none !important;
-    animation: none !important;
-  }
-  .run-stage-chevron {
-    transition: none;
-  }
+  margin: 4px 0 0;
+  line-height: 20px;
 }

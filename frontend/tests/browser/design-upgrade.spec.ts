@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 for (const width of [1440]) {
-  test(`Design upgrade ${width}px puts lifecycle stages before scoped results and preserves keyboard access`, async ({
+  test(`Design upgrade ${width}px separates lifecycle stages from scoped results and preserves keyboard access`, async ({
     page,
     request,
   }, testInfo) => {
@@ -17,13 +17,14 @@ for (const width of [1440]) {
       exact: true,
     });
     await expect(summary).toBeVisible();
+    const highlights = page.getByRole("region", { name: "关键性能指标" });
     await expect(
-      summary.getByRole("combobox", { name: "统计范围" }),
+      highlights.getByRole("combobox", { name: "统计范围" }),
     ).toHaveValue("overall");
     await expect(
       summary.getByRole("table", { name: "Trial 正式结果" }),
     ).toBeVisible();
-    await expect(summary).toContainText("部分结果");
+    await expect(highlights).toContainText("部分结果");
     await expect(page.locator(".notice.error")).toContainText("测试失败");
     const fact = document.items.find(
       (r: Record<string, unknown>) =>
@@ -42,15 +43,9 @@ for (const width of [1440]) {
     const bounds = await summary.boundingBox();
     const stages = page.getByRole("region", { name: "运行阶段", exact: true });
     const tabs = page.getByRole("navigation", { name: "任务页面" });
-    const stageBounds = (await stages.boundingBox())!;
     const tabBounds = (await tabs.boundingBox())!;
-    expect(tabBounds.y + tabBounds.height).toBeLessThan(stageBounds.y);
-    expect(stageBounds.y + stageBounds.height).toBeLessThan(bounds!.y);
-    await expect(
-      page
-        .getByRole("region", { name: "轮次分析内容" })
-        .getByRole("region", { name: "自定义结果分析" }),
-    ).toBeVisible();
+    expect(tabBounds.x + tabBounds.width).toBeLessThan(bounds!.x);
+    await expect(stages).toHaveCount(0);
     const fontSizes = await summary
       .locator("dt, p, label")
       .evaluateAll((elements) =>
@@ -65,22 +60,15 @@ for (const width of [1440]) {
     await page.screenshot({
       path: testInfo.outputPath(`results-${width}.png`),
     });
-    const failed = stages.getByRole("button", {
-      name: "执行测试",
-      exact: true,
-    });
-    await expect(failed).toHaveAttribute("aria-expanded", "false");
-    await failed.focus();
-    await page.keyboard.press("Enter");
-    await expect(
-      stages.getByRole("region", { name: "执行测试阶段详情" }),
-    ).toBeVisible();
-    await page.keyboard.press("Enter");
-    await expect(failed).toHaveAttribute("aria-expanded", "false");
+    await tabs.getByRole("link", { name: "压测现场" }).click();
+    const execution = stages.getByRole("region", { name: "执行测试阶段详情" });
+    await expect(execution).toBeVisible();
+    await expect(execution).toContainText("失败");
+    await expect(stages.getByRole("button")).toHaveCount(0);
     await page.goto("/#/runs");
     await page.reload();
     await expect(
-      page.getByRole("heading", { name: "测试任务", exact: true }),
+      page.getByRole("heading", { name: "任务中心", exact: true }),
     ).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(
@@ -102,6 +90,7 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
       // A started Run opens its detail page once its ID is available. Establish
       // a fresh launch scope before each independent CLI Run.
       await page.goto("/control-test/#/control");
+      await expect(page.getByRole("list", { name: "启动步骤" })).toHaveCount(0);
       const start = page.getByRole("button", { name: "启动测试", exact: true });
       await expect(start).toBeDisabled();
       await page
@@ -125,6 +114,7 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
       expect(response.ok()).toBe(true);
       const { id } = await response.json();
       runs.push(id);
+      await expect(page).toHaveURL(new RegExp(`/runs/${id}\\?panel=scene`));
       // A cancelled comparison needs an executed Trial, so wait for results.
       await expect
         .poll(
@@ -137,6 +127,9 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
           { timeout: 30_000 },
         )
         .toBe(true);
+      await expect(
+        page.getByRole("region", { name: "运行阶段", exact: true }),
+      ).toBeVisible({ timeout: 10_000 });
       expect(
         (
           await request.post("/control-test/api/control/cancel", {

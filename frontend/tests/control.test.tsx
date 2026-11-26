@@ -39,6 +39,30 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it("prefills the scenario seed and submits an edited integer including zero", () => {
+  const fields = {
+    "/seed": {
+      kind: "INT",
+      hint: "相同种子可重现合成数据",
+      required: false,
+      default: 42,
+    },
+  } as const;
+  render(
+    <form aria-label="种子表单">
+      <PresetFields fields={fields} />
+    </form>,
+  );
+  const form = screen.getByRole("form") as HTMLFormElement;
+  const seed = screen.getByRole("spinbutton", { name: "随机种子" });
+  expect(seed).toHaveValue(42);
+  expect(readPreset(form, fields)).toEqual({ "/seed": 42 });
+  fireEvent.change(seed, { target: { value: "0" } });
+  expect(readPreset(form, fields)).toEqual({ "/seed": 0 });
+  fireEvent.change(seed, { target: { value: "" } });
+  expect(readPreset(form, fields)).toEqual({});
+});
+
 it("renders native array and ratio placeholders and checks the per-point count", () => {
   const count = "/pipeline/scheduler/settings/stop/session_count";
   const points = "/pipeline/scheduler/settings/sweep/values";
@@ -79,6 +103,72 @@ it("renders native array and ratio placeholders and checks the per-point count",
   });
   fill("共享输入比例", "50");
   expect(readPreset(form, fields)).toBeNull();
+});
+
+it("shows the backend dataset directory and submits the path behind a selected name", () => {
+  const key = "/pipeline/loader/settings/data_files";
+  const fields = {
+    [key]: {
+      kind: "STR",
+      required: true,
+      hint: "目录 /another/deployment/datasets",
+      picker: "dataset",
+      choices: [
+        { value: "openqa/openqa.jsonl", label: "openqa" },
+        { value: "multi/test", label: "multi / test" },
+      ],
+    },
+  } as const;
+  render(
+    <form aria-label="参数">
+      <PresetFields fields={fields} />
+    </form>,
+  );
+  const form = screen.getByRole("form") as HTMLFormElement;
+  const field = screen.getByRole("combobox", { name: "数据集路径" });
+  expect(field).toBeRequired();
+  expect(field).toHaveAccessibleDescription(/another\/deployment\/datasets/);
+  expect(readPreset(form, fields)).toBeNull();
+  fireEvent.change(field, { target: { value: "openqa.jsonl" } });
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field).toHaveValue("openqa");
+  expect(readPreset(form, fields)).toEqual({ [key]: "openqa/openqa.jsonl" });
+  fireEvent.change(field, { target: { value: "extra/my-file.jsonl" } });
+  expect(readPreset(form, fields)).toEqual({ [key]: "extra/my-file.jsonl" });
+});
+
+it("searches official model IDs and submits the selected tokenizer directory", () => {
+  const key = "/pipeline/normalization/settings/tokenizer_path";
+  const fields = {
+    [key]: {
+      kind: "STR",
+      required: true,
+      hint: "补充目录 /work/tokenizer",
+      choices: [
+        { value: "Qwen/Qwen3.6-27B", label: "Qwen/Qwen3.6-27B" },
+        { value: "Qwen/Qwen3.6-27B-FP8", label: "Qwen/Qwen3.6-27B-FP8" },
+        { value: "zai-org/GLM-5.3", label: "zai-org/GLM-5.3" },
+      ],
+    },
+  } as const;
+  render(
+    <form aria-label="参数">
+      <PresetFields fields={fields} />
+    </form>,
+  );
+  const form = screen.getByRole("form") as HTMLFormElement;
+  const choice = screen.getByRole("combobox", { name: "Tokenizer" });
+  expect(choice).toBeRequired();
+  expect(readPreset(form, fields)).toBeNull();
+  fireEvent.focus(choice);
+  fireEvent.change(choice, { target: { value: "fp8" } });
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  expect(readPreset(form, fields)).toBeNull();
+  fireEvent.keyDown(choice, { key: "ArrowDown" });
+  fireEvent.keyDown(choice, { key: "Enter" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(readPreset(form, fields)).toEqual({ [key]: "Qwen/Qwen3.6-27B-FP8" });
 });
 
 it("labels cache warmup settings in the launch preview", () => {
@@ -249,7 +339,168 @@ it("posts the selected YAML without loading or displaying task history", async (
   });
 });
 
-it("starts a preset with edited target and load fields", async () => {
+it("selects a registered dataset by name and submits its ID, version, and selected scope", async () => {
+  const dataset = {
+    id: "registered-openqa",
+    revision: "revision-1",
+    display_name: "离线问答",
+    normalization: "openqa",
+    default_source: "train",
+    sources: [
+      {
+        id: "train",
+        split: "train",
+        paths: ["/current/deployment/datasets/qa/train.jsonl"],
+        recursive: false,
+      },
+      {
+        id: "test",
+        split: "train",
+        paths: ["/current/deployment/datasets/qa/test"],
+        recursive: true,
+      },
+    ],
+  };
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) =>
+      url.pathname === "/api/control/config"
+        ? Response.json({
+            config: "nested/run.yaml",
+            items: [],
+            fields: {},
+            dataset: { fixed: false, items: [dataset] },
+          })
+        : undefined,
+  );
+  await screen.findByRole("option", { name: "nested/run.yaml" });
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+    target: { value: "nested/run.yaml" },
+  });
+  const picker = await screen.findByRole("combobox", { name: "数据集" });
+  expect(screen.queryByLabelText("数据集路径")).not.toBeInTheDocument();
+  fireEvent.change(picker, { target: { value: "离线" } });
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  expect(
+    fetch.mock.calls.some(([url]) => url.pathname === "/api/control/start"),
+  ).toBe(false);
+  fireEvent.click(screen.getByRole("option", { name: /离线问答/ }));
+  expect(picker).toHaveValue("离线问答");
+  const scope = screen.getByRole("combobox", { name: "读取范围" });
+  expect(scope).toHaveValue("train");
+  fireEvent.change(scope, { target: { value: "test" } });
+  expect(
+    screen.getByText("/current/deployment/datasets/qa/test"),
+  ).toBeVisible();
+  expect(screen.getByText(/递归读取/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await waitFor(() =>
+    expect(posted(fetch, "/api/control/start")).toEqual({
+      config: "nested/run.yaml",
+      parameters: {},
+      dataset: { id: dataset.id, revision: dataset.revision, source: "test" },
+    }),
+  );
+});
+
+it("matches the selected model to an offline tokenizer while allowing manual overrides", async () => {
+  const base = "/pipeline/executor/settings/base_url";
+  const key = "/pipeline/executor/settings/api_key";
+  const model = "/pipeline/executor/settings/model";
+  const tokenizer = "/pipeline/normalization/settings/tokenizer_path";
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url, request) => {
+      if (url.pathname === "/api/control/config") {
+        return Response.json({
+          config: "nested/run.yaml",
+          items: [],
+          fields: {
+            [base]: { required: true, kind: "STR", hint: "" },
+            [key]: { required: false, kind: "STR", hint: "" },
+            [model]: {
+              required: false,
+              kind: "STR",
+              hint: "",
+              modelDiscovery: { baseUrl: base, apiKey: key },
+            },
+            [tokenizer]: {
+              required: true,
+              kind: "STR",
+              hint: "",
+              choices: ["vendor/model-a", "vendor/model-b", "vendor/other"].map(
+                (id) => ({ value: id, label: id }),
+              ),
+            },
+          },
+        });
+      }
+      if (url.pathname === "/api/control/models") {
+        const { parameters } = JSON.parse(String(request?.body));
+        return Response.json({
+          models:
+            parameters[key] === "single"
+              ? ["vendor/model-a"]
+              : ["vendor/model-a", "vendor/model-b"],
+        });
+      }
+    },
+  );
+  await screen.findByRole("option", { name: "nested/run.yaml" });
+  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+    target: { value: "nested/run.yaml" },
+  });
+  fireEvent.change(await screen.findByLabelText("服务地址"), {
+    target: { value: "http://inference:8000" },
+  });
+  fireEvent.change(screen.getByLabelText("API Key"), {
+    target: { value: "single" },
+  });
+  const field = screen.getByLabelText("模型名称");
+  const tokenizerField = screen.getByLabelText("Tokenizer", { exact: true });
+  await waitFor(() => expect(field).toHaveValue("vendor/model-a"));
+  expect(tokenizerField).toHaveValue("vendor/model-a");
+  const selectOtherTokenizer = () => {
+    fireEvent.change(tokenizerField, { target: { value: "other" } });
+    fireEvent.keyDown(tokenizerField, { key: "ArrowDown" });
+    fireEvent.keyDown(tokenizerField, { key: "Enter" });
+    expect(tokenizerField).toHaveValue("vendor/other");
+  };
+  fireEvent.click(tokenizerField);
+  fireEvent.click(screen.getByRole("option", { name: "vendor/other" }));
+  expect(tokenizerField).toHaveValue("vendor/other");
+  fireEvent.change(screen.getByLabelText("API Key"), {
+    target: { value: "multi" },
+  });
+  await waitFor(() => expect(field).toHaveValue(""));
+  expect(tokenizerField).toHaveValue("");
+  await screen.findByText("找到 2 个模型");
+  fireEvent.change(field, { target: { value: "model-b" } });
+  expect(screen.queryByRole("option", { name: "vendor/model-a" })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: "vendor/model-b" }));
+  expect(field).toHaveValue("vendor/model-b");
+  expect(tokenizerField).toHaveValue("vendor/model-b");
+  fireEvent.change(field, { target: { value: "vendor/model-b-alias" } });
+  expect(tokenizerField).toHaveValue("");
+  selectOtherTokenizer();
+  fireEvent.change(screen.getByLabelText("API Key"), {
+    target: { value: "single" },
+  });
+  await screen.findByText("找到 1 个模型");
+  expect(field).toHaveValue("vendor/model-b-alias");
+  expect(tokenizerField).toHaveValue("vendor/other");
+  fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
+  await waitFor(() =>
+    expect(posted(fetch, "/api/control/start")).toMatchObject({
+      parameters: {
+        [model]: "vendor/model-b-alias",
+        [tokenizer]: "vendor/other",
+      },
+    }),
+  );
+});
+
+it("submits edited target and load fields with model discovery when the model is blank", async () => {
   const fields = {
     "/observation/targets/gpu": {
       required: false,
@@ -267,9 +518,9 @@ it("starts a preset with edited target and load fields", async () => {
       hint: "填写 URL",
     },
     "/pipeline/executor/settings/model": {
-      required: true,
+      required: false,
       kind: "STR",
-      hint: "模型 ID",
+      hint: "留空时从 /v1/models 获取",
     },
     "/pipeline/scheduler/settings/sweep/values": {
       required: true,
@@ -315,7 +566,7 @@ it("starts a preset with edited target and load fields", async () => {
     target: { value: "false" },
   });
   expect(screen.getByLabelText("API Key")).not.toBeRequired();
-  expect(screen.getByLabelText("模型名称")).toBeRequired();
+  expect(screen.getByLabelText("模型名称")).not.toBeRequired();
   const monitors = screen.getByText("服务监控（选填）");
   expect(monitors.closest("details")).not.toHaveAttribute("open");
   fireEvent.click(monitors);
@@ -334,7 +585,6 @@ it("starts a preset with edited target and load fields", async () => {
       "http://a/metrics，http://b/metrics",
       "http://a:9400/metrics,https://b:8082/metrics, http://c/metrics\nhttp://d/metrics",
     ],
-    ["模型名称", "  ", "my-model"],
     ["服务地址", "ftp://inference", "http://llm:8000"],
     ["并发档位", "1,1", "2,4,8"],
     ["并发档位", "1,0", "2,4,8"],
@@ -352,6 +602,9 @@ it("starts a preset with edited target and load fields", async () => {
     ).toBe(false);
     fireEvent.change(input, { target: { value: valid } });
   }
+  fireEvent.change(screen.getByLabelText("模型名称"), {
+    target: { value: " " },
+  });
   fireEvent.click(screen.getByRole("button", { name: "启动测试" }));
   await waitFor(() =>
     expect(posted(fetch, "/api/control/start")).toEqual({
@@ -364,7 +617,6 @@ it("starts a preset with edited target and load fields", async () => {
           "http://d/metrics",
         ],
         "/pipeline/executor/settings/base_url": "http://llm:8000",
-        "/pipeline/executor/settings/model": "my-model",
         "/pipeline/scheduler/settings/sweep/values": [2, 4, 8],
         "/pipeline/executor/settings/stream": false,
       },
@@ -442,10 +694,10 @@ it("shows the server reason and does not claim success when start is refused", a
   expect(screen.getByText("result root is not writable")).toBeInTheDocument();
   expect(screen.queryByText(/启动请求已受理/)).not.toBeInTheDocument();
   expect(notify.error).toHaveBeenCalledWith(
-    "未能确认启动请求",
+    "无法启动测试",
     expect.objectContaining({
       id: vi.mocked(notify.loading).mock.results[0]?.value,
-      description: expect.stringContaining("run.yaml"),
+      description: "run.yaml：结果目录不可写，测试没有启动。",
     }),
   );
 });
@@ -490,7 +742,9 @@ it("updates one start notification and blocks duplicate submissions while awaiti
     ),
   );
   expect(screen.queryByText("测试已成功完成")).not.toBeInTheDocument();
-  await waitFor(() => expect(window.location.hash).toBe("#/runs/run-new"));
+  await waitFor(() =>
+    expect(window.location.hash).toBe("#/runs/run-new?panel=scene"),
+  );
 });
 
 it("uses the newly selected config for an explicit retry after start failure", async () => {

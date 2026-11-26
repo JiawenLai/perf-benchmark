@@ -22,7 +22,7 @@ bash scripts/start-workbench.sh
 
 ```text
 BENCHMARK_CONFIG=/absolute/configs
-BENCHMARK_DATA=/absolute/data
+BENCHMARK_DATA=/absolute/datasets
 BENCHMARK_TOKENIZER=/absolute/tokenizer
 ```
 
@@ -30,7 +30,7 @@ BENCHMARK_TOKENIZER=/absolute/tokenizer
 bash deploy/benchmark/deploy.sh up
 ```
 
-标准部署包含工作台控制入口和内置场景。容器里的数据、tokenizer 和场景目录分别是 `/work/data`、`/work/tokenizer` 和 `/work/config`。从网页运行时，任务的数据库和报告在 `/work/results/runs/<任务ID>/`。
+标准部署包含工作台控制入口和内置场景。容器里的数据、tokenizer 和场景目录分别是 `/work/datasets`、`/work/tokenizer` 和 `/work/config`。从网页运行时，任务的数据库和报告在 `/work/results/runs/<任务ID>/`。
 
 ## 地址与选配诊断
 

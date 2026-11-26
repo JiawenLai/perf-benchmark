@@ -88,7 +88,8 @@
 }
 .d3-tooltip {
   position: absolute;
-  width: 240px;
+  width: min(240px, calc(100% - 16px));
+  box-sizing: border-box;
   padding: 12px;
   background: var(--chart-surface);
   border: 1px solid var(--chart-grid);
@@ -103,6 +104,9 @@
   justify-content: space-between;
   gap: 12px;
   margin-top: 6px;
+}
+.d3-tooltip b {
+  flex-shrink: 0;
 }
 .d3-tooltip small {
   display: block;

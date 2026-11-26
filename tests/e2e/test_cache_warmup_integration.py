@@ -3,6 +3,8 @@
 import asyncio
 from functools import partial
 import json
+from pathlib import Path
+import sys
 
 import aiohttp
 from aiohttp import web
@@ -10,6 +12,7 @@ from aiohttp.test_utils import TestServer
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import yaml
 
 from benchmarks.cache_warmup_mock import (
     FIRST_RANK,
@@ -49,6 +52,57 @@ async def test_prefix_warmup_multinode_formal_window(tmp_path, private_sealing_r
 
 async def test_open_loop_offering_starts_after_both_preparation_phases(tmp_path, private_sealing_root):
     await check_multinode(tmp_path, warm=True, open_loop=True)
+
+
+async def test_aisbench_prefix_sweep_generates_new_data_and_warms_each_round(
+    tmp_path, synthetic_tokenizer_path, monkeypatch,
+):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.delenv("PERF_BENCHMARK_API_KEY", raising=False)
+    output = tmp_path / "sweep"
+    script = Path(__file__).resolve().parents[2] / "examples/corpus/aisbench-prefix-sweep.py"
+    mock = StatefulCacheMock()
+    async with mock.listen() as (url, _):
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, str(script), "1", "2", "--base-url", url, "--model", "mock",
+            "--tokenizer", str(synthetic_tokenizer_path), "--context-tokens", "32", "--input-tokens", "20",
+            "--output-tokens", "2", "--seed", "2048", "--output", str(output),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            log, _ = await asyncio.wait_for(process.communicate(), timeout=90)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+    assert process.returncode == 0, log.decode()
+
+    position = 0
+    seen_prefixes, seen_salts = set(), set()
+    for index, concurrency in enumerate((1, 2), 1):
+        point = output / f"round-{index:02d}-c{concurrency}"
+        manifest = yaml.safe_load((point / "data/manifest.yaml").read_text())
+        settings = yaml.safe_load((point / "run.yaml").read_text())
+        assert manifest["seed"] == settings["seed"] == 2047 + index
+        assert manifest["shared_prefix_tokens"] == 18
+        warmup = mock.requests[position:position + 2 * concurrency]
+        position += 2 * concurrency
+        formal = mock.requests[position:position + 4 * concurrency]
+        position += 4 * concurrency
+        assert {item.body["max_tokens"] for item in warmup} == {1}
+        assert {item.body["max_tokens"] for item in formal} == {2}
+        assert all(item.body["temperature"] == 0 and item.body["ignore_eos"] for item in warmup + formal)
+        prefixes = {tuple(item.body["prompt"]) for item in warmup}
+        assert len(prefixes) == concurrency
+        assert prefixes == {tuple(item.body["prompt"][:18]) for item in formal}
+        assert not prefixes & seen_prefixes
+        seen_prefixes.update(prefixes)
+        salts = {item.body["cache_salt"] for item in warmup + formal}
+        assert len(salts) == 1 and not salts & seen_salts
+        seen_salts.update(salts)
+        result = SQLiteResultReader(point / "results.sqlite")
+        assert len(tuple(result.iter_turn_records(result.run_ids()[0]))) == 4 * concurrency
+    assert position == len(mock.requests)
 
 
 @pytest.mark.parametrize("live", [True, False], ids=["live", "recorded"])

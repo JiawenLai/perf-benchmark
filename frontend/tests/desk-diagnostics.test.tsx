@@ -251,16 +251,18 @@ describe("Desk diagnostics", () => {
     expect(fetch).not.toHaveBeenCalled();
     act(() => visibility(true));
     await screen.findByRole("list", { name: "所选范围 E2E 最慢请求" });
-    expect(screen.getByText("2,000 ms")).toBeTruthy();
-    expect(screen.getByText("1 MiB")).toBeTruthy();
-    expect(screen.getByText(/上次观测 4 ms/)).toBeTruthy();
-    expect(screen.getByText("监控后端不可达")).toBeTruthy();
+    expect(screen.getByText("2,000.00 ms")).toBeTruthy();
+    expect(screen.getByText("1.00 MiB")).toBeTruthy();
+    expect(screen.getByText(/上次观测 4.00 ms/)).toBeTruthy();
+    expect(
+      screen.getByText("无法连接 Prometheus，暂时无法读取监控样本"),
+    ).toBeTruthy();
     expect(screen.getByText("超出七天诊断保留期")).toBeTruthy();
     expect(screen.queryByRole("group", { name: "监控采集未配置" })).toBeNull();
     const link = screen.getByRole("link", {
       name: /Trial 2 \/ Session 20 \/ Turn 1/,
     });
-    expect(link.getAttribute("title")).toContain("TTFT: 125 ms");
+    expect(link.getAttribute("title")).toContain("TTFT: 125.00 ms");
     expect(link.getAttribute("title")).toContain("缓存 token: —");
     expect(screen.queryByRole("table")).toBeNull();
     const target = new URL(link.getAttribute("href")!, "http://test");
@@ -421,8 +423,8 @@ describe("Desk diagnostics", () => {
     const panel = await screen.findByRole("region", { name: "GPU / NPU监控" });
     await within(panel).findByText("node-a:9400 · GPU 0");
     expect(within(panel).getByText("node-b:9400 · GPU 0")).toBeTruthy();
-    expect(within(panel).getByText("0 %")).toBeTruthy();
-    expect(within(panel).getByText("80 %")).toBeTruthy();
+    expect(within(panel).getByText("0.00 %")).toBeTruthy();
+    expect(within(panel).getByText("80.00 %")).toBeTruthy();
     expect(within(panel).getAllByRole("img")).toHaveLength(2);
     expect(panel.textContent).not.toContain("部分系列");
   });
@@ -548,7 +550,7 @@ describe("Desk diagnostics", () => {
       "22,30 41,30 41,4",
     );
     expect(plot.querySelectorAll("circle")[1].getAttribute("cx")).toBe("79");
-    expect(screen.getByText(/上次观测 0 MiB/)).toBeTruthy();
+    expect(screen.getByText(/上次观测 0.00 MiB/)).toBeTruthy();
     const row = plot.closest(".desk-resource-row")!;
     expect(row.querySelector("strong")?.textContent).toBe("—");
     expect(row.getAttribute("title")).toContain("不是原始采样覆盖率");
@@ -618,11 +620,11 @@ describe("Desk diagnostics", () => {
     });
     const view = setup(fetch);
     act(() => visibility(true));
-    await screen.findByText("1 MiB");
+    await screen.findByText("1.00 MiB");
     failed = true;
     await act(() => view.client.refetchQueries({ type: "active" }));
     await screen.findByRole("alert");
-    expect(screen.queryByText("1 MiB")).toBeNull();
+    expect(screen.queryByText("1.00 MiB")).toBeNull();
     expect(screen.queryByRole("img")).toBeNull();
     expect(screen.getByText(/最后成功查询/)).toBeTruthy();
   });
@@ -636,10 +638,10 @@ describe("Desk diagnostics", () => {
     });
     const view = setup(fetch);
     act(() => visibility(true));
-    await screen.findByText("1 MiB");
+    await screen.findByText("1.00 MiB");
     view.scope("trial=other&from=300&to=400");
     await screen.findAllByText("正在读取资源样本…");
-    expect(screen.queryByText("1 MiB")).toBeNull();
+    expect(screen.queryByText("1.00 MiB")).toBeNull();
     expect(screen.queryByRole("img")).toBeNull();
   });
 });

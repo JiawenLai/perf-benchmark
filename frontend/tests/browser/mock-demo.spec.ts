@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-for (const width of [1440, 768, 390]) {
+for (const width of [1440, 1024]) {
   test(`Mock demo: compact workbench controls and data stay usable at ${width}px`, async ({
     page,
   }, testInfo) => {
-    const height = width === 390 ? 844 : width === 768 ? 1024 : 900;
+    const height = width === 1024 ? 768 : 900;
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: "reduce" });
     const errors: string[] = [];
@@ -24,16 +24,15 @@ for (const width of [1440, 768, 390]) {
       ["diagnostics", "/runs/demo-baseline/diagnostics"],
     ]) {
       await page.goto("/#" + route);
-      await expect(page.locator("main h1")).toHaveCount(1);
+      const heading = page.getByRole("heading", { level: 1 });
+      await expect(heading).toHaveCount(1);
       await page.evaluate(() => document.fonts.ready);
       await expect(page.locator(".workbench-masthead nav")).toHaveCount(0);
       expect(
         Number.parseFloat(
-          await page
-            .locator("main h1")
-            .evaluate((el) => getComputedStyle(el).fontSize),
+          await heading.evaluate((el) => getComputedStyle(el).fontSize),
         ),
-      ).toBeLessThanOrEqual(width === 390 ? 24 : 28);
+      ).toBeLessThanOrEqual(30);
       const controls = await page
         .locator("main select")
         .evaluateAll((elements) =>
@@ -49,7 +48,7 @@ for (const width of [1440, 768, 390]) {
         controls.every(
           (control) =>
             control.appearance === "none" &&
-            control.height >= (width === 390 ? 44 : 40) &&
+            control.height >= 40 &&
             control.height <= 48 &&
             control.chevron !== "none",
         ),
@@ -75,18 +74,11 @@ for (const width of [1440, 768, 390]) {
           ).toBeLessThanOrEqual(height);
         }
       }
-      if (name === "requests" && width === 390) {
-        const row = page.getByTestId("request-summary-row").first();
-        await expect(row).toBeVisible();
-        expect((await row.boundingBox())!.y).toBeLessThan(height * 0.6);
-      }
       if (name === "scene") {
-        const lifecycle = page
-          .locator("details")
-          .filter({ has: page.getByText("测试流程", { exact: true }) });
-        await expect(lifecycle).toHaveJSProperty("open", false);
-        await lifecycle.locator(":scope > summary").click();
         await expect(page.locator(".run-stages")).toBeVisible();
+        await expect(
+          page.getByRole("region", { name: "准备数据阶段详情" }),
+        ).toBeVisible();
       }
       await page.screenshot({
         path: testInfo.outputPath(`compact-${name}-${width}.png`),
@@ -183,10 +175,9 @@ for (const width of [1440]) {
     const initial = await nav.boundingBox();
     expect(initial).not.toBeNull();
     for (const name of ["压测现场", "测试结果", "压测现场", "测试结果"]) {
-      await nav.getByRole("link", { name, exact: true }).click();
-      await expect(
-        nav.getByRole("link", { name, exact: true }),
-      ).toHaveAttribute("aria-current", "page");
+      const link = nav.getByRole("link", { name, exact: true });
+      await link.click();
+      await expect(link).toHaveAttribute("aria-current", "page");
       await expect(page).toHaveURL(
         name === "测试结果" ? /\/results\?/ : /\/demo-baseline\?/,
       );
@@ -216,7 +207,15 @@ test("Mock demo: task center stays focused and comparison selects its own tasks"
   const tasks = page.getByRole("table", { name: "测试任务列表", exact: true });
   await expect(tasks).toBeVisible();
   await expect(tasks.getByRole("checkbox")).toHaveCount(0);
-  await expect(tasks.getByRole("columnheader")).toHaveCount(6);
+  await expect(tasks.getByRole("columnheader")).toHaveText([
+    "任务名称",
+    "状态",
+    "开始时间",
+    "成功请求",
+    "失败请求",
+    "取消请求",
+    "操作",
+  ]);
   await expect(
     page.locator("main").getByRole("link", { name: "开始测试", exact: true }),
   ).toHaveCount(0);
@@ -395,17 +394,15 @@ for (const width of [1440]) {
         await expect(
           page.getByRole("region", { name: "推理服务监控", exact: true }),
         ).toBeVisible();
-        await page
-          .getByText("高级诊断：完整 Grafana 看板", { exact: true })
-          .click();
+        const [grafana] = await Promise.all([
+          page.waitForEvent("popup"),
+          page.getByRole("link", { name: "打开完整 Grafana 看板 ↗" }).click(),
+        ]);
         await expect(
-          page.getByRole("button", { name: "重新加载监控页面" }),
+          grafana.getByRole("heading", { name: "模拟监控" }),
         ).toBeVisible();
-        await expect(
-          page
-            .frameLocator("iframe")
-            .getByRole("heading", { name: "模拟监控" }),
-        ).toBeVisible();
+        await grafana.close();
+        await expect(page.locator("iframe")).toHaveCount(0);
       }
       await page.screenshot({
         path: testInfo.outputPath(
@@ -417,6 +414,223 @@ for (const width of [1440]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("Task detail walkthrough uses result controls, chart tools and test records", async ({
+  page,
+}) => {
+  await page.goto("/#/runs/demo-baseline/results?trial=demo-baseline%3Ac8");
+  const highlights = page.getByRole("region", { name: "关键性能指标" });
+  await expect(highlights.locator('[data-metric="ttft"] dd')).toHaveText(
+    "169.00ms",
+  );
+  await expect(highlights.locator('[data-metric="tpot"] dd')).toHaveText(
+    "8.08ms",
+  );
+  const trial = highlights.getByRole("combobox", { name: "关键指标轮次" });
+  await trial.selectOption("demo-baseline:c16");
+  await expect(page).toHaveURL(/trial=demo-baseline%3Ac16/);
+  const window = highlights.getByRole("combobox", { name: "统计范围" });
+  await window.selectOption("last30s");
+  await expect(page).toHaveURL(/window=last30s/);
+  await window.selectOption("overall");
+
+  const analysis = page.getByRole("region", { name: "自定义结果分析" });
+  const chart = analysis.locator(".d3-chart").first();
+  const series = chart.getByRole("button", { name: /^显示系列/ }).first();
+  await series.click();
+  await expect(series).toHaveAttribute("aria-pressed", "false");
+  await series.click();
+  await expect(series).toHaveAttribute("aria-pressed", "true");
+  await chart.getByRole("button", { name: "放大" }).click();
+  await chart.getByRole("button", { name: "缩小" }).click();
+  await chart.getByRole("button", { name: "重置视图" }).click();
+  const svg = page.waitForEvent("download");
+  await chart.getByRole("button", { name: "导出 SVG" }).click();
+  expect((await svg).suggestedFilename()).toMatch(/\.svg$/);
+
+  const columns = analysis.getByText(/^配置列（/);
+  await columns.click();
+  await analysis.getByRole("textbox", { name: "搜索结果列" }).fill("TTFT");
+  const selectedColumn = analysis.getByRole("checkbox", { name: /TTFT.*P90/ });
+  await selectedColumn.click();
+  await expect(selectedColumn).not.toBeChecked();
+  await selectedColumn.click();
+  await expect(selectedColumn).toBeChecked();
+  await columns.click();
+  const csv = page.waitForEvent("download");
+  await analysis.getByRole("button", { name: "导出表格" }).click();
+  expect((await csv).suggestedFilename()).toMatch(/\.csv$/);
+  const table = analysis.getByRole("table", { name: "Trial 正式结果" });
+  const sort = table.getByRole("button", { name: /目标并发/ });
+  await sort.click();
+  await expect(table.locator('[aria-sort="descending"]')).toBeVisible();
+  await sort.click();
+  await analysis.getByRole("searchbox", { name: "搜索轮次" }).fill("并发 8");
+  await table.getByRole("button", { name: "并发 8", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "选中轮次" });
+  await expect(
+    drawer.getByRole("link", { name: "查看本轮全部请求" }),
+  ).toBeVisible();
+  await drawer.getByRole("button", { name: "关闭详情" }).click();
+  await expect(drawer).toBeHidden();
+
+  const tabs = page.getByRole("tablist", { name: "结果分析视图" });
+  await tabs.getByRole("tab", { name: "图表总览" }).click();
+  const groups = page.getByRole("navigation", { name: "图表分组" });
+  for (const name of ["请求延迟", "负载与产出", "请求组成与执行结果"]) {
+    await groups.getByRole("button", { name, exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name, exact: true }),
+    ).toBeFocused();
+  }
+  const dashboard = page.locator(".result-dashboard");
+  await dashboard
+    .getByRole("combobox", { name: "负载横轴" })
+    .selectOption("trial");
+  await dashboard
+    .getByRole("combobox", { name: "延迟统计" })
+    .selectOption("p90");
+  await dashboard
+    .getByText(/^查看数值与来源/)
+    .first()
+    .click();
+  await expect(
+    dashboard.getByRole("region", { name: "TTFT数值，可横向滚动" }),
+  ).toBeVisible();
+
+  await tabs.getByRole("tab", { name: "指标统计" }).click();
+  const group = page.getByRole("combobox", { name: "指标分组" });
+  for (const option of await group.locator("option").all()) {
+    const value = (await option.getAttribute("value"))!;
+    await group.selectOption(value);
+    await expect(group).toHaveValue(value);
+  }
+  const summary = page.getByRole("region", { name: "关键结果" });
+  await summary.getByText(/^显示指标（/).click();
+  await summary.getByRole("searchbox", { name: "搜索指标" }).fill("TPOT");
+  await expect(
+    summary.getByRole("checkbox", { name: /TPOT/ }).first(),
+  ).toBeVisible();
+  await summary.getByRole("button", { name: "恢复默认指标" }).click();
+
+  await tabs.getByRole("tab", { name: "测试记录" }).click();
+  for (const title of [
+    "查看完整统计数据（高级）",
+    "查看测试条件与结果可信度",
+    "查看各执行阶段的状态与耗时",
+    "按请求特征查看分组结果",
+  ]) {
+    const disclosure = page.getByText(title, { exact: true });
+    await disclosure.click();
+    await expect(disclosure.locator("..")).toHaveJSProperty("open", true);
+    if (title === "查看完整统计数据（高级）")
+      await page
+        .getByRole("combobox", { name: "统计内容" })
+        .selectOption("means");
+    await disclosure.click();
+    await expect(disclosure.locator("..")).toHaveJSProperty("open", false);
+  }
+});
+
+test("Task detail walkthrough follows live charts, requests, Trace and diagnostics", async ({
+  page,
+}) => {
+  await page.goto("/#/runs/demo-baseline?panel=scene&trial=demo-baseline%3Ac8");
+  const sidebar = page.getByRole("navigation", { name: "任务页面" });
+  const trials = page.getByRole("navigation", { name: "现场轮次" });
+  for (const name of ["并发 4", "并发 16", "并发 8"]) {
+    const button = trials.getByRole("button", { name: new RegExp(name) });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+  }
+  const monitoring = page.getByRole("region", { name: "测试过程监控" });
+  const distribution = monitoring.getByRole("combobox", {
+    name: "监控分布曲线",
+  });
+  await distribution.selectOption("p90");
+  await expect(page).toHaveURL(/scene_statistics=p90/);
+  const firstMetric = monitoring.getByRole("combobox", { name: "监控指标 1" });
+  await firstMetric.selectOption("itl");
+  await expect(firstMetric).toHaveValue("itl");
+  await monitoring.getByRole("button", { name: "恢复已保存配置" }).click();
+  await expect(firstMetric).toHaveValue("ttft");
+  await monitoring
+    .locator(".scene-monitor-card .d3-interaction")
+    .first()
+    .hover();
+  await expect(monitoring.getByRole("tooltip")).toHaveCount(1);
+  await monitoring
+    .getByLabel("首个输出耗时（TTFT）口径", { exact: true })
+    .click();
+  await expect(
+    monitoring.getByText("请求开始时间 · 10 秒桶").first(),
+  ).toBeVisible();
+  await monitoring.getByText("设置精确时段", { exact: true }).click();
+  const start = monitoring.getByRole("textbox", { name: "开始时间" });
+  await start.fill("0");
+  await monitoring.getByRole("textbox", { name: "结束时间" }).fill("now");
+  await monitoring.getByRole("button", { name: "应用时段" }).click();
+  await expect(page).toHaveURL(/from=0.*to=now/);
+  await monitoring
+    .getByRole("group", { name: "当前曲线时段" })
+    .getByRole("button", { name: "查看整个测试过程" })
+    .click();
+  await expect(page).not.toHaveURL(/from=0/);
+
+  await sidebar.getByRole("link", { name: "请求", exact: true }).click();
+  const requests = page.getByRole("table", { name: "请求", exact: true });
+  await requests
+    .getByRole("button", { name: /^展开请求详情/ })
+    .first()
+    .click();
+  await page.getByRole("link", { name: "在 Trace 中查看" }).click();
+  await expect(page).toHaveURL(/\/trace\?.*selected_turn=/);
+  const trace = page.locator(".trace-pane");
+  await expect(
+    trace.getByText("客户端终态区间", { exact: true }),
+  ).toBeVisible();
+  await trace.locator(".trace-request-card").nth(1).click();
+  await expect(trace.locator(".trace-request-card").nth(1)).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByRole("link", { name: "请求明细", exact: true }).click();
+  await expect(requests).toBeVisible();
+
+  await sidebar.getByRole("link", { name: "资源诊断", exact: true }).click();
+  const categories = page.getByRole("navigation", { name: "诊断分类" });
+  for (const name of [
+    "推理服务",
+    "GPU / NPU",
+    "工具自身",
+    "日志",
+    "CPU 分析",
+  ]) {
+    const category = categories.getByRole("link", { name, exact: true });
+    await category.click();
+    await expect(category).toHaveAttribute("aria-current", "page");
+  }
+  await categories.getByRole("link", { name: "推理服务", exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "打开完整 Grafana 看板 ↗" }),
+  ).toHaveAttribute("target", "_blank");
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await expect(
+    page.locator("#main-content").getByRole("link", { name: /返回工作台/ }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "返回任务中心" })).toBeVisible();
+  await expect(
+    categories.locator("..").getByRole("button", { name: "刷新", exact: true }),
+  ).toBeVisible();
+  await page.getByText("任务信息", { exact: true }).click();
+  const information = page.getByRole("region", { name: "任务信息" });
+  await expect(
+    information.getByText("demo-baseline", { exact: true }),
+  ).toBeVisible();
+  await information.getByRole("button", { name: "复制任务编号" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(information).toBeHidden();
+});
 
 test("Mock demo: actual local start, completion, cancellation and failure", async ({
   page,
@@ -473,6 +687,14 @@ test("Mock demo: actual local start, completion, cancellation and failure", asyn
         })
         .toBe("exited");
       await taskLink.first().click();
+      await expect(
+        page.getByRole("region", { name: "关键性能指标" }),
+      ).toBeVisible();
+      await expect(
+        page.getByText("正在刷新…", {
+          exact: true,
+        }),
+      ).toHaveCount(0);
       await page.getByText("任务信息", { exact: true }).click();
       const downloading = page.waitForEvent("download");
       await page.getByRole("link", { name: "下载诊断日志" }).click();

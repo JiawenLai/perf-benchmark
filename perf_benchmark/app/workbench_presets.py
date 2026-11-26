@@ -1,4 +1,5 @@
 """Discover editable scalar nodes in workbench YAMLs and bind typed form values."""
+import asyncio
 from dataclasses import dataclass
 import math
 import os
@@ -7,23 +8,36 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from yaml.tokens import ScalarToken
 
+import aiohttp
+import orjson
 import yaml
 
 from .redaction import contains_secret
+from . import workbench_assets, workbench_datasets
+from .workbench_dataset_catalog import LOADER, LOADER_OPTIONS, valid_id
 from perf_benchmark.core.errors import PluginNotFound
 from perf_benchmark.plugins import create_registry
 from perf_benchmark.core.observation import ObservationSettings
-from perf_benchmark.core.validation import random_seed
-from perf_benchmark.plugins.loader.hf_datasets import validate_local_inputs
+from perf_benchmark.core.tokenization import ModelTokenizer
+from perf_benchmark.core.validation import random_seed, validate_extra_headers
+from perf_benchmark.plugins.loader.hf_datasets import local_file_suffixes, validate_local_inputs
+from perf_benchmark.runtime.http.request import validate_api_keys
 
 WORK = Path(os.environ.get("PERF_WORKBENCH_WORK_ROOT", "/work")).resolve()
 MARKERS = {f"<| {kind}{suffix} |>": (kind, suffix == "")
            for kind in ("STR", "INT", "FLOAT", "BOOL", "INT[]", "STR[]") for suffix in ("", "?")}
 RESERVED = re.compile(r"<\|(?:\s*(?:PAD|(?:STR|INT)(?:\[\])?|FLOAT|BOOL)\??\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>")
 EXECUTOR = "/pipeline/executor/settings/"
+BASE_URL = EXECUTOR + "base_url"
 API_KEY = EXECUTOR + "api_key"
+MODEL = EXECUTOR + "model"
+_MODEL_CATALOG_PLUGINS = ("openai-chat", "openai-completions", "openai-embeddings", "openai-responses", "rerank")
 DATASET = "/pipeline/loader/settings/data_files"
+SAVED_DATASET = "/pipeline/loader/settings/dataset"
 TOKENIZER = "/pipeline/normalization/settings/tokenizer_path"
+TOKENIZER_FIELDS = {TOKENIZER, "/generate_dataset/model/path"}
+SEED_FIELDS = {"/seed", "/generate_dataset/seed"}
+DEFAULT_SEED = 42
 KEY_ENV = "PERF_WORKBENCH_RUN_API_KEY"
 SCHEDULER = "/pipeline/scheduler/settings/"
 MONITOR_SERVICES = {"/observation/targets/engines": "inference", "/observation/targets/gpu": "gpu-exporter"}
@@ -36,6 +50,9 @@ class Template:
     fields: dict
     # Each scalar alias writes the same value to another location in this fresh config.
     bindings: dict
+    model_field: str | None = None
+    dataset_policy: dict | None = None
+    dataset_binding: dict | None = None
 
 
 BUNDLED_TEMPLATES = Path(__file__).resolve().with_name("scenario_templates")
@@ -62,10 +79,42 @@ def _concurrency_bound(settings):
     return "sweep/search/max", search.get("max")
 
 
+def _dataset_policy(config):
+    if "workbench" not in config:
+        return None
+    metadata = config.pop("workbench")
+    if not isinstance(metadata, dict) or set(metadata) != {"dataset"}:
+        raise ValueError("workbench 只接受 dataset 声明。")
+    policy = metadata["dataset"]
+    if not isinstance(policy, dict) or "generate_dataset" in config:
+        raise ValueError("从目录选择数据集的场景不能同时生成数据。")
+    if "fixed" in policy:
+        source = policy.get("source")
+        if (set(policy) - {"fixed", "source"} or not valid_id(policy["fixed"])
+                or ("source" in policy and (not isinstance(source, str) or not source))):
+            raise ValueError("请提供固定数据集 ID 和可选的读取范围。")
+    else:
+        accepts = policy.get("accepts")
+        installed = create_registry().names("normalization")
+        if (set(policy) != {"accepts"} or not isinstance(accepts, list) or not accepts
+                or not all(name in installed for name in accepts)):
+            raise ValueError("workbench.dataset.accepts 需要列出兼容的 Normalization 插件。")
+    pipeline = config.get("pipeline", {})
+    loader, normalization = (pipeline.get(stage) for stage in ("loader", "normalization"))
+    if (not isinstance(loader, dict) or set(loader) - {"plugin", "settings"} or loader.get("plugin") != LOADER
+            or not isinstance(loader.get("settings", {}), dict)
+            or loader.get("settings", {}).keys() - LOADER_OPTIONS):
+        raise ValueError("使用登记数据集的模板中，Loader 只配置 hf-datasets 的 batch_rows 和 cache_dir。")
+    if (not isinstance(normalization, dict) or set(normalization) - {"settings"}
+            or not isinstance(normalization.get("settings", {}), dict)):
+        raise ValueError("登记数据集提供 Normalization 插件，模板可以补充 settings。")
+    return policy
+
+
 def read_template(path):
     """The composer gives source marks for comments and identity for scalar aliases."""
     source = path.read_text(encoding="utf-8")
-    if "<|" not in source and "\\" not in source and "generate_dataset" not in source:
+    if not any(marker in source for marker in ("<|", "\\", "generate_dataset", "workbench")):
         return None
     fields, nodes, containers = {}, {}, set()
     lines = source.splitlines()
@@ -107,7 +156,7 @@ def read_template(path):
     try:
         # A comment or an unrelated escaped string does not make an ordinary YAML a form.
         has_marker = any(isinstance(token, ScalarToken) and RESERVED.search(token.value) for token in yaml.scan(source))
-        if not has_marker and "generate_dataset" not in source:
+        if not has_marker and "generate_dataset" not in source and "workbench" not in source:
             return None
         root = loader.get_single_node()
         if root is None:
@@ -115,21 +164,28 @@ def read_template(path):
         config = loader.construct_document(root)
         if not isinstance(config, dict):
             raise ValueError("场景 YAML 顶层必须是对象。")
-        if not has_marker and "generate_dataset" not in config:
+        if not has_marker and not {"generate_dataset", "workbench"} & config.keys():
             return None
         visit(root, config, "", None, None)
     except (yaml.YAMLError, RecursionError, KeyError, IndexError, TypeError):
         raise ValueError("无法读取场景模板。") from None
     finally:
         loader.dispose()
-    if not fields and "generate_dataset" not in config:
+    if not fields and not {"generate_dataset", "workbench"} & config.keys():
         return None
     bindings = dict(nodes.values())
+    for key, places in bindings.items():
+        field = fields[key]
+        if (field["kind"] == "INT" and not field["required"]
+                and any(pointer in SEED_FIELDS for pointer, _, _ in places)):
+            field["default"] = DEFAULT_SEED
     if isinstance(config.get("name"), str) and config["name"] in MARKERS:
         raise ValueError("模板的场景名称必须固定。")
     if not isinstance(config.get("pipeline"), dict) or not isinstance(config["pipeline"].get("executor"), dict):
         raise ValueError("模板缺少有效的 pipeline.executor。")
-    executor = config["pipeline"]["executor"].get("settings", {})
+    dataset_policy = _dataset_policy(config)
+    executor_config = config["pipeline"]["executor"]
+    executor = executor_config.get("settings", {})
     if not isinstance(executor, dict):
         raise ValueError("executor.settings 必须是对象。")
     if "api_key" in executor and (fields.get(API_KEY, {}).get("kind") != "STR"
@@ -155,14 +211,71 @@ def read_template(path):
         endpoint, bound = _concurrency_bound(settings)
         cap["minimumFrom"] = next((key for key, places in bindings.items()
                                    if any(p == SCHEDULER + endpoint for p, _, _ in places)), bound)
-    return Template(path.resolve().parent, config, fields, bindings)
+    model_field = None
+    if executor_config.get("plugin") in _MODEL_CATALOG_PLUGINS:
+        model_field = next((key for key, places in bindings.items() if fields[key]["kind"] == "STR"
+                            and any(pointer == MODEL for pointer, _, _ in places)), None)
+        if model_field is not None:
+            connection_fields = {}
+            for name, places in bindings.items():
+                for pointer, _, _ in places:
+                    if pointer == BASE_URL:
+                        connection_fields["baseUrl"] = name
+                    elif pointer == API_KEY:
+                        connection_fields["apiKey"] = name
+            fields[model_field].update(hint="搜索或手动填写模型名称", modelDiscovery=connection_fields)
+    return Template(path.resolve().parent, config, fields, bindings, model_field, dataset_policy)
+
+
+def preview_fields(template):
+    fields = dict(template.fields)
+    loader = template.config["pipeline"].get("loader", {})
+    settings = loader.get("settings", {}) if isinstance(loader, dict) else {}
+    if not isinstance(settings, dict):
+        settings = {}
+    root = WORK / "datasets"
+    for key, places in template.bindings.items():
+        if fields[key]["kind"] != "STR":
+            continue
+        pointers = {pointer for pointer, _, _ in places}
+        if DATASET in pointers:
+            builder = settings.get("dataset")
+            suffixes = local_file_suffixes(builder) if isinstance(builder, str) else frozenset()
+            recursive = settings.get("recursive") is True
+            directory_mode = "递归读取目录及下级目录" if recursive else "仅读取所选目录的当前层"
+            fields[key] = {**fields[key], "picker": "dataset",
+                           "choices": workbench_datasets.file_choices(root, suffixes, recursive=recursive) if suffixes else [],
+                           "hint": f"目录 {root}。可以填写文件或目录。此场景{directory_mode}。可在设置中上传。"}
+        elif SAVED_DATASET in pointers and settings.get("data_files") is None and loader.get("plugin") == "hf-datasets":
+            split = settings.get("split")
+            split = split if isinstance(split, str) and split not in MARKERS else None
+            fields[key] = {**fields[key], "picker": "dataset",
+                           "choices": workbench_datasets.saved_choices(root, split),
+                           "hint": f"目录 {root}。支持 Hugging Face 保存的数据集目录，按场景的 split 读取。也可手动填写本地路径或 Hub ID。"}
+    selectable = {
+        key for key, places in template.bindings.items()
+        if template.fields[key]["kind"] == "STR" and any(pointer in TOKENIZER_FIELDS for pointer, _, _ in places)
+    }
+    if not selectable:
+        return fields
+    root = WORK / "tokenizer"
+    choices = [{"value": name, "label": name} for name in workbench_assets.tokenizer_names(root)]
+    hint = f"目录 {root}。可在设置中上传 Tokenizer。"
+    return fields | {
+        key: {**template.fields[key], "choices": choices,
+              "hint": hint if template.fields[key]["required"] else "数据已含所需 token 数时可留空。" + hint}
+        for key in selectable
+    }
 
 
 def _mounted_path(value, root, *, directory=False):
     label = "Tokenizer" if directory else "数据集"
     try:
         path = (root / value).resolve()
-        usable = path.is_relative_to(root.resolve()) and (path.is_dir() or (not directory and path.is_file()))
+        root_path = root.resolve()
+        usable = path.is_relative_to(root_path) and (path.is_dir() or (not directory and path.is_file()))
+        if usable and not directory and path.is_dir():
+            usable = all(not child.is_symlink() or child.resolve().is_relative_to(root_path) for child in path.iterdir())
     except (OSError, RuntimeError, ValueError):
         usable = False
     if not usable:
@@ -212,7 +325,7 @@ def _validate(name, kind, value):
             raise ValueError("监控地址列表的每一项只能填写一个 URL。")
         endpoints = value.splitlines() if kind == "STR" else value
         return _monitor_targets(endpoints, MONITOR_SERVICES[name])
-    if name in (DATASET, TOKENIZER, EXECUTOR + "base_url", EXECUTOR + "model") and kind != "STR":
+    if (name in TOKENIZER_FIELDS or name in (DATASET, EXECUTOR + "base_url", MODEL)) and kind != "STR":
         raise ValueError(f"字段 {name} 需要 STR 占位符。")
     if name == EXECUTOR + "base_url":
         try:
@@ -224,17 +337,19 @@ def _validate(name, kind, value):
             valid_url = False
         if not valid_url or contains_secret(value):
             raise ValueError("请填写有效的 HTTP 或 HTTPS 服务地址。")
-    if name == EXECUTOR + "model" and contains_secret(value):
+    if name == MODEL and contains_secret(value):
         raise ValueError("请在 API Key 字段中填写凭据。")
-    if name in (DATASET, TOKENIZER):
-        return _mounted_path(value, WORK / ("tokenizer" if name == TOKENIZER else "data"), directory=name == TOKENIZER)
+    if name in TOKENIZER_FIELDS:
+        return _mounted_path(value, WORK / "tokenizer", directory=True)
+    if name == DATASET:
+        return _mounted_path(value, WORK / "datasets")
     if name == "/application/conditions/gpu_count" and (type(value) is not int or value < 1):
         raise ValueError("GPU 数量必须是正整数。")
     return float(value) if kind == "FLOAT" else value
 
 
-def launch_yaml(template, inputs):
-    config, fields, bindings = template.config, template.fields, template.bindings
+def _bind_parameters(template, inputs, *, partial=False):
+    fields, bindings = template.fields, template.bindings
     if inputs is None:
         inputs = {}
     if not isinstance(inputs, dict) or inputs.keys() - fields.keys():
@@ -242,21 +357,28 @@ def launch_yaml(template, inputs):
     environment = {}
     omitted_items = {}
     for name, targets in bindings.items():
-        raw = inputs.get(name)
-        if raw is None or (isinstance(raw, str) and not raw.strip()) or (fields[name]["kind"] == "STR[]" and raw == []):
-            if fields[name]["required"]:
-                raise ValueError(f"请填写必填参数 {name}。")
-            for _, parent, key in targets:
-                if isinstance(parent, list):
-                    omitted_items.setdefault(id(parent), (parent, []))[1].append(key)
-                else:
-                    del parent[key]
+        if partial and name not in inputs:
             continue
+        field = fields[name]
+        raw = inputs.get(name)
+        if raw is None or (isinstance(raw, str) and not raw.strip()) or (field["kind"] == "STR[]" and raw == []):
+            if field["required"]:
+                if any(pointer in TOKENIZER_FIELDS for pointer, _, _ in targets):
+                    raise ValueError(f"请选择 Tokenizer。可将与模型匹配的文件放入 {WORK / 'tokenizer'} 后刷新页面。")
+                raise ValueError(f"请填写必填参数 {name}。")
+            raw = field.get("default")
+            if raw is None:
+                for _, parent, key in targets:
+                    if isinstance(parent, list):
+                        omitted_items.setdefault(id(parent), (parent, []))[1].append(key)
+                    else:
+                        del parent[key]
+                continue
         if isinstance(raw, str) and RESERVED.search(raw):
             raise ValueError(f"请将 {name} 中的占位符替换为实际值。")
         for pointer, parent, key in targets:
             try:
-                value = _validate(pointer, fields[name]["kind"], raw)
+                value = _validate(pointer, field["kind"], raw)
             except OverflowError:
                 raise ValueError(f"数值超出范围：{name}。") from None
             if pointer == API_KEY:
@@ -269,6 +391,89 @@ def launch_yaml(template, inputs):
     for items, indices in omitted_items.values():
         for index in sorted(indices, reverse=True):
             del items[index]
+    return environment
+
+
+async def _model_ids(settings, environment):
+    base = _validate(BASE_URL, "STR", settings.get("base_url")).rstrip("/")
+    verify_ssl = settings.get("verify_ssl", False)
+    if type(verify_ssl) is not bool:
+        raise ValueError("请检查服务的 TLS 验证设置。")
+    headers = dict(validate_extra_headers(settings.get("extra_headers", {})))
+    auth = {**settings}
+    if KEY_ENV in environment:
+        auth["api_keys"] = [{"env": KEY_ENV}]
+    validate_api_keys(auth)
+    entry = next((key for key in auth["api_keys"] if key.get("weight", 1) > 0), None)
+    if entry is not None:
+        key = environment.get(entry["env"], os.environ.get(entry["env"]))
+        if not key or not key.strip() or "\r" in key or "\n" in key:
+            raise ValueError("无法获取模型，请检查场景配置的 API Key。")
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as client:
+            async with client.get(base + "/v1/models", headers=headers, allow_redirects=False,
+                                  ssl=verify_ssl) as response:
+                if response.status != 200:
+                    raise ValueError(f"无法从 /v1/models 获取模型（HTTP {response.status}）。请检查服务地址和 API Key，或手动填写模型名称。")
+                try:
+                    await response.content.readexactly(1024 * 1024 + 1)
+                except asyncio.IncompleteReadError as exc:
+                    body = exc.partial
+                else:
+                    raise ValueError("/v1/models 响应超过大小限制，请手动填写模型名称。")
+    except (aiohttp.ClientError, TimeoutError, UnicodeError):
+        raise ValueError("无法连接 /v1/models，请检查服务地址，或手动填写模型名称。") from None
+    try:
+        payload = orjson.loads(body)
+    except orjson.JSONDecodeError:
+        payload = None
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("/v1/models 响应格式无效，请手动填写模型名称。")
+    models = set()
+    for row in rows:
+        model = row.get("id") if isinstance(row, dict) else None
+        if (isinstance(model, str) and model.isprintable() and model == model.strip()
+                and not contains_secret(model) and not RESERVED.search(model)):
+            models.add(model)
+    return sorted(models)
+
+
+async def preview_models(template, inputs):
+    if template is None or template.model_field is None:
+        raise ValueError("该场景不支持模型发现。")
+    allowed = set(template.fields[template.model_field]["modelDiscovery"].values())
+    if not isinstance(inputs, dict) or inputs.keys() - allowed:
+        raise ValueError("模型发现仅接收当前场景的连接参数。")
+    environment = await asyncio.to_thread(_bind_parameters, template, inputs, partial=True)
+    settings = template.config["pipeline"]["executor"]["settings"]
+    return await _model_ids(settings, environment)
+
+
+async def launch_yaml(template, inputs, *, catalog=None, selection=None):
+    environment = await asyncio.to_thread(_bind_parameters, template, inputs)
+    if template.dataset_policy is not None:
+        if catalog is None:
+            raise ValueError("该模板需要工作台的数据集登记目录。")
+        template.dataset_binding = await asyncio.to_thread(catalog.bind, template, selection)
+    elif selection is not None:
+        raise ValueError("该场景已自行配置数据来源。")
+    if template.model_field is not None:
+        settings = template.config["pipeline"]["executor"]["settings"]
+        if "model" not in settings:
+            models = await _model_ids(settings, environment)
+            if not models:
+                raise ValueError("/v1/models 没有返回可用模型，请检查模型服务或手动填写模型名称。")
+            if len(models) > 1:
+                raise ValueError("/v1/models 返回了多个模型，请选择或手动填写本次压测要使用的模型名称。")
+            for pointer, parent, key in template.bindings[template.model_field]:
+                parent[key] = _validate(pointer, "STR", models[0])
+    return await asyncio.to_thread(_render_launch_yaml, template, environment), environment
+
+
+def _render_launch_yaml(template, environment):
+    config = template.config
     scheduler = config["pipeline"].get("scheduler", {})
     settings = scheduler.get("settings", {})
     if scheduler.get("plugin") == "session-closed-loop" and type(settings.get("max_active_sessions")) is int:
@@ -287,10 +492,16 @@ def launch_yaml(template, inputs):
         obs = config.get("observation", {})
         if obs.get("discovery_dir") == "/work/targets":
             obs["discovery_dir"] = str(WORK / "targets")
-            for key, env in (("advertise_host", "PERF_WORKBENCH_OBSERVER_HOST"),
+            for key, env in (("host", "PERF_WORKBENCH_OBSERVER_BIND"),
+                             ("advertise_host", "PERF_WORKBENCH_OBSERVER_HOST"),
                              ("otlp_endpoint", "PERF_WORKBENCH_OTLP_ENDPOINT")):
                 if env in os.environ:
                     obs[key] = os.environ[env]
+            if obs.get("enabled") is True:
+                if trace_mode := os.environ.get("PERF_WORKBENCH_TRACE_MODE"):
+                    obs.setdefault("trace_mode", trace_mode)
+                if sample_rate := os.environ.get("PERF_WORKBENCH_TRACE_SAMPLE_RATE"):
+                    obs["sample_rate"] = float(sample_rate)
         scheduler = pipeline["scheduler"].get("settings", {})
         sweep = scheduler.get("sweep", {})
         registry = create_registry()
@@ -321,10 +532,21 @@ def launch_yaml(template, inputs):
             validate_local_inputs(loader.settings, template.base_dir)
         except (OSError, ValueError):
             raise ValueError("请检查数据集路径、文件格式和内容；需要至少一个有效的非空数据文件。") from None
-    tokenizer = pipeline["normalization"].get("settings", {}).get("tokenizer_path")
-    if tokenizer and not (template.base_dir / Path(tokenizer).expanduser()).is_dir():
-        raise ValueError("请检查 tokenizer 目录及挂载。")
+    tokenizer = stages["normalization"].plugin.tokenizer_path
+    if tokenizer:
+        try:
+            ModelTokenizer(tokenizer, base_dir=template.base_dir)
+        except Exception:
+            default_dir = WORK / "tokenizer"
+            directory = str(default_dir) if tokenizer == str(default_dir) else "场景配置的 tokenizer_path 目录"
+            raise ValueError(
+                f"缺少可用的 Tokenizer。请将与模型匹配的完整 tokenizer 文件放入 {directory} 后重试。"
+            ) from None
     rendered = yaml.safe_dump(config, allow_unicode=True)
     if RESERVED.search(rendered):
         raise ValueError("启动配置仍包含未填写的占位符。")
-    return rendered, environment
+    if template.dataset_binding is not None:
+        template.dataset_binding["loader"] = {"plugin": LOADER, "settings": {
+            key: value for key, value in pipeline["loader"]["settings"].items() if not contains_secret(value)
+        }}
+    return rendered

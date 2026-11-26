@@ -1,0 +1,113 @@
+/* The document scrolls task detail pages, including their sticky navigation. */
+body:has(.task-workspace) {
+  overflow: visible;
+}
+.task-workspace {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  margin-top: 12px;
+  min-width: 0;
+}
+.task-sidebar {
+  position: sticky;
+  top: var(--workbench-sticky-top);
+  display: grid;
+  gap: 4px;
+  padding-inline-end: 12px;
+  border-inline-end: 1px solid var(--cobalt-rule);
+}
+.task-sidebar a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: var(--wb-control-height);
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: var(--cobalt-ink-2);
+  font-weight: 500;
+  text-decoration: none;
+}
+.task-sidebar a:hover {
+  background: var(--cobalt-paper-2);
+  color: var(--cobalt-ink);
+}
+.task-sidebar a[aria-current="page"] {
+  background: var(--cobalt-accent-wash);
+  color: var(--cobalt-accent-deep);
+  font-weight: 600;
+}
+.task-sidebar a[aria-current="page"]::before {
+  position: absolute;
+  inset-block: 10px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--cobalt-accent);
+  content: "";
+}
+.task-workspace-content {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.task-section-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 12px;
+  width: 100%;
+  border-bottom: 1px solid var(--cobalt-rule);
+}
+.task-content-heading {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+}
+.workbench-page .task-section-tabs > :is(a, button).task-section-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 8px 10px;
+  min-height: var(--wb-control-height);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  color: var(--cobalt-muted);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: none;
+}
+.workbench-page .task-section-tabs > .task-section-tab:hover {
+  color: var(--cobalt-ink);
+}
+.workbench-page
+  .task-section-tabs
+  > .task-section-tab:is([aria-current="page"], [aria-selected="true"]) {
+  color: var(--cobalt-accent-deep);
+  font-weight: 600;
+}
+.task-section-tab:is([aria-current="page"], [aria-selected="true"])::after {
+  position: absolute;
+  inset-inline: 10px;
+  inset-block-end: -1px;
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: var(--cobalt-accent);
+  content: "";
+}
+.task-workspace-content > .results-workspace {
+  margin-top: 0;
+}
+.task-workspace-content .desk-run-totals {
+  justify-self: start;
+  margin-block: 4px;
+}

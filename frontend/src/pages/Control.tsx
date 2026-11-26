@@ -11,14 +11,19 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { api, text, type Settings } from "../api";
-import { Json, Panel } from "../components";
+import { api, ApiError, text, type Settings } from "../api";
+import { Panel } from "../components";
 import ControlPreview, { type ConfigSummary } from "../ControlPreview";
+import DatasetField, {
+  readDataset,
+  type DatasetSelection,
+} from "../DatasetField";
 import PresetFields, {
   readPreset,
   type PresetParameters,
 } from "../PresetFields";
 import { notify } from "../operation-feedback";
+import { taskHref } from "../task-routes";
 import "../control.css";
 import "../platform/setup-pages.css";
 
@@ -39,7 +44,11 @@ const CONTROL_REASONS: Record<string, string> = {
 };
 
 type ControlAction = {
-  body: { config: string; parameters?: PresetParameters };
+  body: {
+    config: string;
+    parameters?: PresetParameters;
+    dataset?: DatasetSelection;
+  };
   target: string;
 };
 
@@ -131,7 +140,7 @@ export default function Control({ settings }: { settings?: Settings }) {
         typeof data.id === "string" &&
         data.id
       ) {
-        navigate(`/runs/${encodeURIComponent(data.id)}`);
+        navigate(taskHref(data.id, "scene", new URLSearchParams()));
       }
       notify.success("启动请求已受理", {
         id: context?.toastId,
@@ -139,14 +148,16 @@ export default function Control({ settings }: { settings?: Settings }) {
       });
       void client.invalidateQueries({
         predicate: ({ queryKey: [group, path] }) =>
-          group === "run-picker" ||
-          (group === "api" && String(path).startsWith("/api/runs")),
+          group === "api" && String(path).startsWith("/api/runs"),
       });
     },
     onError: (error, request, context) => {
-      notify.error("未能确认启动请求", {
+      const rejected =
+        error instanceof ApiError && [400, 409].includes(error.status);
+      const reason = CONTROL_REASONS[error.message.trim()] ?? error.message;
+      notify.error(rejected ? "无法启动测试" : "未能确认启动请求", {
         id: context?.toastId,
-        description: `${request.target}：${CONTROL_REASONS[error.message.trim()] ?? error.message} 请到任务列表核对后重试。`,
+        description: `${request.target}：${reason}${rejected ? "" : " 请到任务列表核对后重试。"}`,
       });
     },
     onSettled: () => {
@@ -171,50 +182,12 @@ export default function Control({ settings }: { settings?: Settings }) {
     action.mutate(request);
   }
   const summaryReady = !!preview.data && !preview.error && !preview.isFetching;
-  const currentStep = !enabled ? -1 : actionPending ? 2 : summaryReady ? 1 : 0;
-  const steps = [
-    {
-      label: "选择配置",
-      detail: config ? "已选择场景，读取配置摘要" : "从已有场景开始",
-    },
-    {
-      label: "核对参数",
-      detail: summaryReady
-        ? "核对模型、协议和负载后启动"
-        : "选择配置后查看显式设置",
-    },
-    {
-      label: "启动并查看结果",
-      detail: "创建任务后进入详情",
-    },
-  ];
+  const acceptedId =
+    action.isSuccess && typeof action.data.id === "string"
+      ? action.data.id
+      : null;
   return (
     <div className="control-workspace setup-page">
-      <header className="page-head setup-page-head">
-        <h1>启动测试</h1>
-        <p className="muted">选择测试场景，确认模型服务、数据和负载后启动。</p>
-      </header>
-      <ol className="control-steps" aria-label="启动步骤">
-        {steps.map((step, index) => (
-          <li
-            key={step.label}
-            data-state={
-              index < currentStep
-                ? "done"
-                : index === currentStep
-                  ? "current"
-                  : "waiting"
-            }
-            aria-current={index === currentStep ? "step" : undefined}
-          >
-            <span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-            <div>
-              <strong>{step.label}</strong>
-              <p>{step.detail}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
       {!enabled ? (
         <Panel title="当前为只读查看">
           <p>
@@ -245,14 +218,12 @@ export default function Control({ settings }: { settings?: Settings }) {
                 <ControlError error={action.error} />
               </>
             )}
-            {action.isSuccess && action.data && (
+            {acceptedId && (
               <div className="notice">
-                <p>返回首页，进入“任务中心”查看已有测试结果。</p>
-                <details>
-                  <summary>查看操作详情</summary>
-                  <p>{action.variables?.target}</p>
-                  <Json value={action.data} />
-                </details>
+                已受理 {action.variables?.target} 的启动请求。
+                <Link to={taskHref(acceptedId, "scene", new URLSearchParams())}>
+                  查看任务详情
+                </Link>
               </div>
             )}
           </div>
@@ -301,8 +272,12 @@ export default function Control({ settings }: { settings?: Settings }) {
                     ? readPreset(e.currentTarget, fields)
                     : undefined;
                   if (parameters === null) return;
+                  const dataset = preview.data.dataset
+                    ? readDataset(e.currentTarget, preview.data.dataset)
+                    : undefined;
+                  if (dataset === null) return;
                   submitAction({
-                    body: { config, parameters },
+                    body: { config, parameters, dataset },
                     target: configs.data?.titles?.[config] ?? config,
                   });
                 }}
@@ -332,7 +307,16 @@ export default function Control({ settings }: { settings?: Settings }) {
                   </p>
                 )}
                 {config && preview.data?.fields && !preview.error && (
-                  <PresetFields key={config} fields={preview.data.fields} />
+                  <PresetFields
+                    key={config}
+                    config={config}
+                    fields={preview.data.fields}
+                    dataset={
+                      preview.data.dataset && (
+                        <DatasetField preview={preview.data.dataset} />
+                      )
+                    }
+                  />
                 )}
                 {config &&
                   preview.data &&
@@ -342,22 +326,9 @@ export default function Control({ settings }: { settings?: Settings }) {
                       <ControlPreview summary={preview.data} />
                     </div>
                   )}
-                {config.startsWith("preset:") && preview.data?.fields && (
-                  <a
-                    href={
-                      "api/control/template?" +
-                      new URLSearchParams({ name: config })
-                    }
-                    download
-                  >
-                    下载场景模板
-                  </a>
-                )}
                 <div className="control-start-action">
                   <p className="muted">
-                    {summaryReady
-                      ? "确认以上参数后启动测试。"
-                      : "选择配置并读取摘要后即可启动。"}
+                    启动成功后自动进入任务详情的「压测现场」。
                   </p>
                   <button
                     className="primary"
@@ -365,6 +336,7 @@ export default function Control({ settings }: { settings?: Settings }) {
                       actionPending ||
                       !config ||
                       !preview.data ||
+                      preview.data.dataset?.items.length === 0 ||
                       !!preview.error ||
                       preview.isFetching
                     }

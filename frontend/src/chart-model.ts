@@ -1,5 +1,12 @@
 import { extent } from "d3";
 
+const chartNumber = new Intl.NumberFormat("zh-CN", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export const formatChartNumber = (value: number) => chartNumber.format(value);
+
 export interface ChartPoint {
   x: number | string | null;
   y: number | null;

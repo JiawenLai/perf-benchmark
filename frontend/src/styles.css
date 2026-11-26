@@ -330,48 +330,6 @@ summary:focus-visible {
   line-height: 1.5;
   letter-spacing: -0.025em;
 }
-.diagnostic-toolbar {
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px;
-  background: var(--wb-surface-muted);
-  border: 1px solid var(--wb-line);
-  border-radius: var(--wb-control-radius);
-}
-.diagnostic-toolbar button {
-  font-size: 12px;
-  line-height: 16px;
-  white-space: normal;
-}
-.diagnostic-login-note {
-  flex: 1 1 260px;
-}
-.diagnostic-empty,
-.diagnostic-status {
-  background: var(--wb-surface-muted);
-  border: 1px solid var(--wb-line);
-  border-radius: var(--wb-control-radius);
-}
-.diagnostic-status {
-  padding: 12px;
-}
-.diagnostic-empty {
-  display: grid;
-  place-items: center;
-  min-height: 245px;
-  line-height: 1.8;
-}
-.diagnostic-frame {
-  display: block;
-  width: 100%;
-  height: max(680px, 75vh);
-  border: 1px solid var(--wb-line);
-  border-radius: var(--wb-control-radius);
-  background: var(--wb-surface);
-}
-.diagnostic-view[data-demo="true"] .diagnostic-frame {
-  height: 460px;
-}
 .table-scroll {
   overflow: auto;
   max-height: 600px;
@@ -529,41 +487,6 @@ tr:hover td {
   min-width: 0;
   flex-wrap: wrap;
   gap: 8px 12px;
-}
-.run-task-actions {
-  position: relative;
-  flex-shrink: 0;
-  border: 0;
-  padding: 0;
-}
-.run-task-actions > summary {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--wb-muted);
-  padding: 8px 0 8px 12px;
-}
-.run-task-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 8px);
-  z-index: 10;
-  width: 260px;
-  max-width: calc(100vw - 44px);
-  display: grid;
-  gap: 12px;
-  padding: 16px;
-  background: var(--wb-surface);
-  border: 1px solid var(--wb-line);
-  border-radius: var(--wb-radius);
-  box-shadow: 0 8px 24px var(--wb-shadow);
-}
-.run-task-menu .identity {
-  color: var(--wb-ink);
-}
-.run-task-menu > a {
-  font-size: 12px;
-  line-height: 16px;
-  padding-block: 4px;
 }
 .run-view-bar {
   flex-wrap: wrap;

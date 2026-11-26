@@ -8,27 +8,6 @@
   color: var(--cobalt-ink);
   font: 400 14px/1.5 var(--cobalt-font-body);
 }
-.workbench-page .setup-page .setup-page-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-  margin: 0 0 16px;
-  padding: 0;
-}
-.workbench-page .setup-page .setup-page-head h1 {
-  margin: 0;
-  color: var(--cobalt-ink);
-  font: 600 24px/1.25 var(--cobalt-font-display);
-  letter-spacing: -0.02em;
-}
-.workbench-page .setup-page .setup-page-head p {
-  max-width: 65ch;
-  margin: 4px 0 0;
-  color: var(--cobalt-muted);
-  font: 400 14px/1.5 var(--cobalt-font-body);
-}
 .setup-page .setup-tabs {
   display: inline-flex;
   max-width: 100%;
@@ -171,9 +150,6 @@
 .settings-live-preview > header > strong {
   font: 600 16px/1.4 var(--cobalt-font-display);
 }
-.settings-preview-toggle {
-  display: none;
-}
 .settings-preview-body > p {
   margin: 8px 0 12px;
   color: var(--cobalt-muted);
@@ -276,43 +252,6 @@
   gap: 8px;
 }
 
-.setup-page.control-workspace .control-steps {
-  gap: 16px;
-  padding-block: 12px;
-  margin-bottom: 16px;
-  border-color: var(--cobalt-rule);
-}
-.setup-page .control-steps li {
-  align-items: flex-start;
-  gap: 12px;
-  min-width: 0;
-}
-.setup-page .control-steps li > span {
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--cobalt-rule-2);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--cobalt-muted);
-  font: 500 12px/1 var(--cobalt-font-display);
-}
-.setup-page .control-steps li[data-state="current"] > span {
-  border-color: var(--cobalt-accent);
-  color: var(--cobalt-accent);
-}
-.setup-page .control-steps li[data-state="done"] > span {
-  color: var(--cobalt-ink);
-}
-.control-steps strong {
-  color: var(--cobalt-ink);
-  font: 500 14px/1.4 var(--cobalt-font-display);
-}
-.control-steps p {
-  margin: 4px 0 0;
-  color: var(--cobalt-muted);
-  font: 400 12px/1.5 var(--cobalt-font-body);
-}
 .workbench-page .setup-page .control-layout > .panel {
   padding: 16px;
   border: 1px solid var(--cobalt-rule);
@@ -435,70 +374,9 @@
   .settings-live-preview {
     width: 100%;
   }
-  .settings-live-preview > header {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
-  .settings-live-preview > header > span,
-  .settings-live-preview > header > strong {
-    grid-column: 1;
-  }
-  .settings-live-preview .settings-preview-toggle {
-    display: inline-flex;
-    grid-column: 2;
-    grid-row: 1 / 3;
-    align-items: center;
-    padding-inline: 12px;
-  }
-  .settings-live-preview:not(.is-expanded) .settings-preview-body {
-    display: none;
-  }
   .settings-page.setup-page .settings-statistic-options,
   .settings-page .settings-save {
     width: 100%;
-  }
-}
-@media (max-width: 640px) {
-  .workbench-page .setup-page .setup-page-head {
-    margin-bottom: 12px;
-  }
-  .workbench-page .setup-page .setup-page-head h1 {
-    font-size: 24px;
-  }
-  .workbench-page .setup-page .setup-page-head p {
-    font-size: 13px;
-  }
-  .settings-page .settings-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
-  .settings-fields > label:first-child {
-    grid-column: 1 / -1;
-  }
-  .settings-page .settings-checks {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 8px;
-  }
-  .settings-page .settings-checks label {
-    min-height: 44px;
-    padding-block: 4px;
-    font-size: 13px;
-  }
-  .settings-save-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-  }
-  .settings-save-actions button {
-    padding-inline: 8px;
-  }
-  .setup-page.control-workspace .control-steps {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-  .setup-page .control-start-form {
-    flex-direction: column;
-    align-items: stretch;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -550,7 +428,7 @@ body:has(.settings-page) {
 .settings-scope-bar > label {
   display: grid;
   gap: 8px;
-  min-width: 180px;
+  min-width: var(--wb-select-width);
   color: var(--cobalt-ink);
   font: 500 13px/1.5 var(--cobalt-font-body);
 }
@@ -656,15 +534,4 @@ body:has(.settings-page) {
 .settings-preview-empty {
   color: var(--cobalt-muted);
   font: 400 13px/1.5 var(--cobalt-font-body);
-}
-@media (max-width: 640px) {
-  .settings-page .settings-common-metrics {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .settings-page .settings-fields > label:first-child {
-    grid-column: auto;
-  }
-  .settings-scope-bar > label {
-    width: 100%;
-  }
 }

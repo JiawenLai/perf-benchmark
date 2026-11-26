@@ -9,19 +9,20 @@ import re
 import signal
 import sys
 import tempfile
+from urllib.parse import quote
 from uuid import uuid4
 
 import orjson
 from aiohttp import web
-from filelock import FileLock
+from filelock import AsyncFileLock, FileLock, Timeout
 
-from . import task_records, task_stop, workbench_presets
-from .redaction import DIAGNOSTIC_EXCEPTION_TYPES, diagnostic_cause
+from . import task_records, task_stop, workbench_assets, workbench_presets
+from .redaction import DIAGNOSTIC_CAUSES, DIAGNOSTIC_EXCEPTION_TYPES, diagnostic_cause
+from .workbench_dataset_catalog import DatasetCatalog
 
 
 CONTROL = web.AppKey("control", object)
 _DIAGNOSTIC_LINE_BYTES = 8192
-_DIAGNOSTIC_TAIL_BYTES = 4096
 _DIAGNOSTIC_FILE_BYTES = 1024 * 1024
 _DIAGNOSTIC_DIRECTORY_BYTES = 64 * 1024 * 1024
 _DIAGNOSTIC_DIRECTORY_FILES = 512
@@ -57,9 +58,10 @@ def _diagnostic_exception(text, job):
     kind, _, message = text.partition(":")
     exception = kind.rsplit(".", 1)[-1]
     if exception in DIAGNOSTIC_EXCEPTION_TYPES:
+        cause = diagnostic_cause(exception, message.strip())
         if job is not None:
-            job.update(diagnostic_exception=exception, diagnostic_cause=diagnostic_cause(exception, message.strip()))
-        return exception
+            job.update(diagnostic_exception=exception, diagnostic_cause=cause)
+        return exception, cause
     return None
 
 
@@ -85,8 +87,10 @@ def _safe_diagnostic_line(raw, job=None):
             known = False
         name = name if known else "[logger omitted]"
         return f"{record[1]} {record[2]} {name} [message omitted]\n".encode(), True
-    if exception := _diagnostic_exception(text, job):
-        return f"{exception}: [message omitted]\n".encode(), True
+    if diagnostic := _diagnostic_exception(text, job):
+        exception, cause = diagnostic
+        message = DIAGNOSTIC_CAUSES.get(cause, "[message omitted]")
+        return f"{exception}: {message}\n".encode(), True
     # No source values, arbitrary stdout, exception messages or continuation
     # lines are persisted. New formats require an explicit safe projection.
     return b"[unstructured diagnostic omitted]\n", bool(text)
@@ -250,7 +254,11 @@ class RunControl:
         self.limit, self.jobs = limit, {}
         self.on_finished = on_finished
         self.presets = workbench_presets.catalog(os.environ.get("PERF_WORKBENCH_PRESETS"))
+        self.datasets = DatasetCatalog(self.config_root, workbench_presets.WORK / "datasets")
         self.lock = asyncio.Lock()
+
+    def asset_lock(self):
+        return AsyncFileLock(self.result_root / ".workbench-assets.lock")
 
     def preset_override(self, name):
         path = self.config_root / ".scenario-state" / self.presets[name][1].name
@@ -374,6 +382,8 @@ class RunControl:
                     if set(pipeline) != set(registry.STAGES):
                         raise ValueError("invalid template stages")
                     for stage in registry.STAGES[:-1]:
+                        if template.dataset_policy is not None and stage in {"loader", "normalization"}:
+                            continue  # These settings are completed and validated against the selected dataset at launch.
                         binding = pipeline[stage]
                         spec = registry.resolve(stage, binding["plugin"])
                         settings = binding.get("settings", {})
@@ -409,16 +419,18 @@ class RunControl:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
-    async def start(self, name, parameters=None):
+    async def start(self, name, parameters=None, dataset=None):
         path = self.config_path(name)
         base = self.presets[name][1].parent if name in self.presets else path.parent
         template = await asyncio.to_thread(workbench_presets.read_template, path)
         effective_yaml = environment = None
         if template:
             template.base_dir = base
-            effective_yaml, extra = await asyncio.to_thread(workbench_presets.launch_yaml, template, parameters)
+            effective_yaml, extra = await workbench_presets.launch_yaml(
+                template, parameters, catalog=self.datasets, selection=dataset,
+            )
             environment = {**os.environ, **extra, "PERF_WORKBENCH_TEMPLATE_DIR": str(base)}
-        elif parameters is not None:
+        elif parameters is not None or dataset is not None:
             raise ValueError("该配置不支持场景表单参数。")
         elif path.parent != base:
             effective_yaml = await asyncio.to_thread(path.read_text, encoding="utf-8")
@@ -434,7 +446,7 @@ class RunControl:
             active = tuple(value["log"] for value in self.jobs.values() if value["diagnostic_state"] == "capturing")
             loop = asyncio.get_running_loop()
             opening = loop.run_in_executor(None, task_records.register, self.result_root, name, path,
-                                           _open_job_log, active)
+                                           _open_job_log, active, template.dataset_binding if template else None)
             log = stream = snapshot = None
             lease = None
             transferred = cancelled = keep_log = False
@@ -559,11 +571,7 @@ class RunControl:
         try:
             path = Path(job["log"])
             with task_lease(self.result_root, path.parent.name, timeout=0.5), open(path, "rb", opener=task_records.open_artifact_readonly) as stream:
-                stream.seek(0, os.SEEK_END)
-                size = stream.tell()
-                stream.seek(max(0, size - _DIAGNOSTIC_TAIL_BYTES))
-                result["tail"] = stream.read(_DIAGNOSTIC_TAIL_BYTES).decode("utf-8", errors="ignore")
-                result["tail_truncated"] = size > _DIAGNOSTIC_TAIL_BYTES
+                result.update(task_records.read_diagnostic_tail(stream))
         except (OSError, ValueError, TaskBusyError) as exc:
             if isinstance(exc, FileNotFoundError):
                 result.update(state="unavailable", error=None)
@@ -629,12 +637,63 @@ class RunControl:
         self.jobs.clear()
 
 
-def same_origin(request):
+def same_origin(request, *, content_type="application/json"):
     origin = request.headers.get("Origin")
     if origin is not None and origin != f"{request.scheme}://{request.host}":
         raise web.HTTPForbidden(text="cross-origin control is not permitted")
-    if request.content_type != "application/json":
+    if request.content_type != content_type:
         raise web.HTTPUnsupportedMediaType()
+
+
+async def asset_endpoint(request):
+    kind = request.match_info["kind"]
+    directory = workbench_presets.WORK / ("tokenizer" if kind == "tokenizers" else "datasets")
+    control = request.app[CONTROL]
+    try:
+        if request.method == "GET":
+            value = await asyncio.to_thread(workbench_assets.catalog, directory, kind)
+        elif request.match_info["operation"] == "upload":
+            same_origin(request, content_type="multipart/form-data")
+            value = await workbench_assets.upload(request, directory, kind)
+        else:
+            from .results.service import SERVICE
+            from .task_retention import has_active_tasks
+
+            same_origin(request)
+            body = await request.clone(client_max_size=4096).json()
+            if not isinstance(body, dict) or set(body) != {"name"}:
+                raise ValueError("请选择要删除的资源。")
+            async with control.asset_lock():
+                service = request.app[SERVICE]
+                if (any(job["process"].returncode is None for job in control.jobs.values())
+                        or await asyncio.to_thread(has_active_tasks, control.result_root)
+                        or (await service.read(lambda: service.catalog.runs({"status": "running"})))["total"]):
+                    raise web.HTTPConflict(text="有测试正在运行，请结束后再删除资源。")
+                binding = control.datasets.remove_asset if kind == "datasets" else None
+                value = await workbench_assets.finish_io(
+                    workbench_assets.remove, directory, kind, body["name"], binding)
+    except Timeout:
+        raise web.HTTPConflict(text="资源目录正在更新，请稍后重试。") from None
+    except OSError:
+        raise ValueError("无法读写资源目录，请检查目录权限、磁盘空间和文件路径。") from None
+    return web.json_response(value)
+
+
+async def dataset_endpoint(request):
+    control = request.app[CONTROL]
+    catalog = control.datasets
+    try:
+        if request.method == "GET":
+            value = await asyncio.to_thread(catalog.listing)
+        else:
+            same_origin(request)
+            body = await request.clone(client_max_size=64 * 1024).json()
+            operation = catalog.save if request.match_info["operation"] == "save" else catalog.delete
+            async with control.asset_lock():
+                value = await workbench_assets.finish_io(operation, body)
+    except OSError:
+        raise ValueError("无法读写数据集登记，请检查目录权限和磁盘空间。") from None
+    return web.json_response(value)
 
 
 async def endpoint(request):
@@ -653,17 +712,20 @@ async def endpoint(request):
                     template = workbench_presets.read_template(path)
                 except (OSError, UnicodeError):
                     raise ValueError("cannot read config summary") from None
-                if template and template.fields:
-                    return {"config": name, "items": [], "fields": template.fields}
+                if template and (template.fields or template.dataset_policy is not None):
+                    preview = {"config": name, "items": [], "fields": workbench_presets.preview_fields(template)}
+                    if template.dataset_policy is not None:
+                        preview["dataset"] = control.datasets.preview(template.dataset_policy)
+                    return preview
                 return {"config": name, **config_summary(path)}
             value = await asyncio.to_thread(preview)
         elif action == "template":
             name = request.query.get("name", "")
-            if name not in control.presets:
+            if name.startswith("preset:") and name not in control.presets:
                 raise web.HTTPNotFound()
             path = control.config_path(name)
             return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="application/yaml",
-                                headers={"Content-Disposition": f'attachment; filename="{path.name}"'})
+                                headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(path.name, safe='')}"})
         elif action == "configs":
             value = await asyncio.to_thread(control.configs)
         else:
@@ -674,7 +736,7 @@ async def endpoint(request):
         same_origin(request)
         if action in {"upload", "update-scenario"}:
             request = request.clone(client_max_size=2 * 1024 * 1024)
-        elif action == "start":
+        elif action in {"start", "models"}:
             request = request.clone(client_max_size=32 * 1024)
         value = await request.json()
         if action == "scenario-source":
@@ -693,11 +755,19 @@ async def endpoint(request):
                 raise ValueError("请选择要删除的场景。")
             await asyncio.to_thread(control.remove_scenario, value["name"], value.get("revision"))
             value = {"removed": True}
+        elif action == "models":
+            if (not isinstance(value, dict) or set(value) != {"config", "parameters"}
+                    or not isinstance(value["config"], str)):
+                raise ValueError("模型发现需要场景和连接参数。")
+            path = control.config_path(value["config"])
+            template = await asyncio.to_thread(workbench_presets.read_template, path)
+            value = {"models": await workbench_presets.preview_models(template, value["parameters"])}
         elif action == "start":
-            if (not isinstance(value, dict) or set(value) - {"config", "parameters"}
+            if (not isinstance(value, dict) or set(value) - {"config", "parameters", "dataset"}
                     or not isinstance(value.get("config"), str)):
                 raise ValueError("start requires config filename")
-            value = {"id": await control.start(value["config"], value.get("parameters"))}
+            async with control.asset_lock():
+                value = {"id": await control.start(value["config"], value.get("parameters"), value.get("dataset"))}
             await asyncio.to_thread(request.app[SERVICE].catalog.invalidate)
         elif action == "delete":
             from .task_retention import delete_task, TaskBusyError
@@ -731,7 +801,11 @@ def add_routes(app, config_root, result_root):
     from .results.service import SERVICE
     app[CONTROL] = RunControl(config_root, result_root, on_finished=app[SERVICE].catalog.invalidate)
     app.router.add_get("/api/control/{action:configs|config|template|jobs}", endpoint)
-    app.router.add_post("/api/control/{action:start|cancel|upload|delete|update-scenario|remove-scenario|scenario-source}", endpoint)
+    app.router.add_post("/api/control/{action:start|models|cancel|upload|delete|update-scenario|remove-scenario|scenario-source}", endpoint)
+    app.router.add_get("/api/control/assets/{kind:tokenizers|datasets}", asset_endpoint)
+    app.router.add_post("/api/control/assets/{kind:tokenizers|datasets}/{operation:upload|delete}", asset_endpoint)
+    app.router.add_get("/api/control/datasets", dataset_endpoint)
+    app.router.add_post("/api/control/datasets/{operation:save|delete}", dataset_endpoint)
     async def cleanup(app):
         await app[CONTROL].close()
     app.on_cleanup.append(cleanup)

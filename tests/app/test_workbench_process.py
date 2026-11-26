@@ -25,6 +25,19 @@ def test_diagnostics_preserve_traceback_structure_with_windows_crlf():
     assert safe == b'  File "perf_benchmark/app/control.py", line 1\n' and omitted is False
 
 
+def test_diagnostics_show_recognized_tokenizer_error_without_raw_output():
+    from perf_benchmark.app.control import _safe_diagnostic_line
+    from perf_benchmark.app.redaction import DIAGNOSTIC_CAUSES
+
+    cause = "Couldn't instantiate the backend tokenizer from one of:"
+    job = {}
+    safe, _ = _safe_diagnostic_line(f"ValueError: {cause}".encode(), job)
+    assert job["diagnostic_cause"] == cause
+    assert safe.decode() == f"ValueError: {DIAGNOSTIC_CAUSES[cause]}\n"
+    safe, _ = _safe_diagnostic_line(b"ValueError: PRIVATE_SOURCE")
+    assert safe == b"ValueError: [message omitted]\n"
+
+
 @pytest.mark.parametrize('action', ['jobs', 'evict', 'close'])
 async def test_exited_cli_with_inherited_stdout_does_not_block_control(tmp_path, monkeypatch, action):
     import os
@@ -133,6 +146,19 @@ async def test_control_keeps_diagnostics_when_cli_fails_before_saver(tmp_path):
         assert "'list' object" not in diagnostic['tail']
         log = result_root / 'runs' / handle / 'task.log'
         assert 'AttributeError' in log.read_text()
+        retained = log.read_text()
+        log.write_text('[unstructured diagnostic omitted]\n' * 150 + retained)
+        url = f'/api/runs/{handle}/task.log'
+        preview = await client.get(url + '?preview=tail')
+        assert preview.headers['Cache-Control'] == 'no-store'
+        data = await preview.json()
+        assert data['tail_truncated'] is True
+        assert len(data['tail'].encode()) <= 4096
+        assert data['tail'].endswith(retained)
+        assert data['tail'].splitlines()[0] == '[unstructured diagnostic omitted]'
+        download = await client.get(url)
+        assert download.headers['Content-Disposition'] == 'attachment; filename="task.log"'
+        assert await download.text() == log.read_text()
         if os.name == 'posix':
             assert log.stat().st_mode & 0o777 == 0o600
 

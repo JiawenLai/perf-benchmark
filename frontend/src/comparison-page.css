@@ -8,24 +8,6 @@
   gap: 16px;
   color: var(--wb-ink);
 }
-.compare-workspace .compare-page-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  margin: 0;
-}
-.compare-page-head h1 {
-  margin: 0 0 4px;
-  font: 600 24px/1.25 var(--cobalt-font-display);
-  letter-spacing: -0.02em;
-  text-wrap: balance;
-}
-.compare-page-head p {
-  margin: 0;
-  color: var(--wb-muted);
-  font: 400 14px/1.4 var(--cobalt-font-body);
-}
 .compare-workspace button {
   display: inline-flex;
   align-items: center;
@@ -201,11 +183,7 @@
   flex: 1;
   min-width: 0;
 }
-.compare-task-search input {
-  width: 100%;
-  margin: 0;
-}
-.compare-workspace input:not([type="checkbox"]) {
+.compare-workspace :not(.cobalt-search) > input:not([type="checkbox"]) {
   min-height: 40px;
   padding: 8px 12px;
   border: 1px solid var(--cobalt-rule-2);
@@ -230,21 +208,10 @@
 .compare-task-options li + li {
   border-top: 1px solid var(--wb-line-soft);
 }
-.compare-workspace .compare-task-options button {
+.compare-workspace .compare-task-options .cobalt-list-row {
   width: 100%;
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 12px;
   margin: 0;
-  padding: 8px;
-  border: 0;
-  border-radius: 0;
-  text-align: left;
-  background: transparent;
-}
-.compare-workspace .compare-task-options button:hover:not(:disabled) {
-  background: var(--wb-surface-muted);
 }
 .compare-task-options button > span:first-child {
   min-width: 0;
@@ -262,13 +229,6 @@
 .compare-task-option-state {
   text-align: right;
   flex-shrink: 0;
-}
-.compare-workspace .compare-task-options button,
-.compare-workspace .compare-task-options button:hover:not(:disabled),
-.compare-workspace .compare-task-options button:active:not(:disabled),
-.compare-workspace .compare-task-options button:disabled {
-  box-shadow: none;
-  transform: none;
 }
 .compare-workspace .compare-task-options button:disabled {
   opacity: 1;
@@ -483,17 +443,6 @@
 .compare-explore > .multi-run-charts {
   margin-top: 0;
 }
-.compare-visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
 .workbench-page .compare-workflow {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -578,69 +527,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 700px) {
-  .workbench-page .compare-form-section .toolbar > .compare-readiness {
-    flex-basis: 100%;
-  }
-  .workbench-page .compare-workflow {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 8px;
-  }
-  .compare-workspace .compare-page-head {
-    align-items: start;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-  .compare-workspace .compare-roster {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .compare-workspace .compare-run + .compare-run {
-    border-left: 0;
-    border-top: 1px solid var(--wb-line);
-  }
-  .compare-workspace .compare-run {
-    padding: 12px;
-  }
-  .compare-run-trial {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-  .compare-chooser-toolbar {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .compare-chooser-toolbar h2 {
-    flex: 1;
-  }
-  .compare-task-search {
-    order: 1;
-    flex-basis: 100%;
-  }
-  .compare-section-heading {
-    flex-wrap: wrap;
-  }
-  .compare-workspace .comparison-rule .toolbar.rule > label {
-    flex-basis: 100%;
-    min-width: 0;
-  }
-  .compare-workspace .comparison-rule .metric-picker {
-    min-width: 0;
-    width: 100%;
-  }
-  .compare-form-section form > details > .panel > .toolbar {
-    justify-content: stretch;
-  }
-  .compare-form-section form > details > .panel > .toolbar button {
-    flex: 1;
-  }
-  .compare-workspace button {
-    min-height: 44px;
-  }
-  .compare-workspace input:not([type="checkbox"]) {
-    min-height: 44px;
-    font-size: 16px;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .compare-workspace button {
     animation: none;
@@ -679,17 +565,4 @@
 }
 .compare-workspace .compare-metric-group small {
   color: var(--wb-muted);
-}
-@media (max-width: 600px) {
-  .compare-submit > .compare-readiness {
-    flex-basis: 100%;
-  }
-  .compare-submit > button {
-    width: 100%;
-  }
-  .compare-result-actions a {
-    min-height: 44px;
-    display: inline-flex;
-    align-items: center;
-  }
 }

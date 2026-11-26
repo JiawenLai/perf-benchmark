@@ -24,7 +24,7 @@ async function leave(page: Page, kind: "tab" | "route") {
       window.location.hash = "/runs";
     });
     await expect(
-      page.getByRole("heading", { name: "测试任务", exact: true }),
+      page.getByRole("heading", { name: "任务中心", exact: true }),
     ).toBeVisible();
   }
 }

@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, useLocation } from "react-router-dom";
 import WorkbenchShell from "../src/platform/WorkbenchShell";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+});
 
 function Workspace() {
   const location = useLocation();
@@ -13,6 +16,7 @@ function Workspace() {
       <output aria-label="当前地址">
         {location.pathname + location.search}
       </output>
+      <Link to="/runs/task/results?trial=t">打开测试任务</Link>
     </WorkbenchShell>
   );
 }
@@ -34,12 +38,14 @@ describe("workspace navigation", () => {
         <Workspace />
       </MemoryRouter>,
     );
-    const back = screen.getByRole("link", { name: "返回首页" });
-    expect(back).toHaveTextContent(/^返回$/);
-    expect(back).toHaveAttribute("href", "/dashboard");
+    const task = path.startsWith("/runs/");
+    const back = screen.getByRole("link", {
+      name: task ? "返回任务中心" : "返回首页",
+    });
+    expect(back).toHaveAttribute("href", task ? "/runs" : "/dashboard");
     fireEvent.click(back);
     expect(screen.getByLabelText("当前地址")).toHaveTextContent(
-      /^\/dashboard$/,
+      task ? /^\/runs$/ : /^\/dashboard$/,
     );
   });
 
@@ -60,10 +66,9 @@ describe("workspace navigation", () => {
           <Workspace />
         </MemoryRouter>,
       );
-      expect(screen.getByRole("link", { name: "返回首页" })).toHaveAttribute(
-        "href",
-        "/dashboard",
-      );
+      expect(
+        screen.getByRole("link", { name: "返回任务中心" }),
+      ).toHaveAttribute("href", "/runs");
     },
   );
 
@@ -77,20 +82,48 @@ describe("workspace navigation", () => {
         <Workspace />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole("link", { name: "返回首页" }));
-    expect(screen.getByLabelText("当前地址")).toHaveTextContent(
-      /^\/dashboard$/,
-    );
+    fireEvent.click(screen.getByRole("link", { name: "返回任务中心" }));
+    expect(screen.getByLabelText("当前地址")).toHaveTextContent(/^\/runs$/);
   });
 
-  it("keeps page identity and return without a global navigation area", () => {
+  it("restores the previously visited task list filters and page", () => {
+    const list = "/runs?search=openqa&status=failed&page=3";
     render(
-      <MemoryRouter initialEntries={["/runs"]}>
+      <MemoryRouter initialEntries={[list]}>
         <Workspace />
       </MemoryRouter>,
     );
-    expect(screen.getByText("任务中心", { exact: true })).toBeVisible();
-    expect(screen.getByRole("link", { name: "返回首页" })).toBeVisible();
+    fireEvent.click(screen.getByRole("link", { name: "打开测试任务" }));
+    const back = screen.getByRole("link", { name: "返回任务中心" });
+    expect(back).toHaveAttribute("href", list);
+    fireEvent.click(back);
+    expect(screen.getByLabelText("当前地址")).toHaveTextContent(list);
+  });
+
+  it.each([
+    ["/runs", "任务中心"],
+    ["/compare", "结果对比"],
+    ["/control", "开始测试"],
+    ["/settings", "设置"],
+    ["/runs/task", "测试详情"],
+    ["/runs/task/results", "测试结果"],
+    ["/runs/task/requests", "请求明细"],
+    ["/runs/task/trace", "请求 Trace"],
+    ["/runs/task/diagnostics", "监控与诊断"],
+  ])("uses the page header as the main heading on %s", (path, title) => {
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <Workspace />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByRole("heading", { level: 1, name: title }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("link", {
+        name: path.startsWith("/runs/") ? "返回任务中心" : "返回首页",
+      }),
+    ).toBeVisible();
     expect(
       screen.queryByRole("navigation", { name: "工作区" }),
     ).not.toBeInTheDocument();

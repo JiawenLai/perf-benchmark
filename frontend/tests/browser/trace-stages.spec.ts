@@ -69,7 +69,7 @@ async function showLoadChart(page: Page) {
   await page.locator(".scene-traffic").scrollIntoViewIfNeeded();
 }
 
-test("Trace stages committed lifecycle and waterfall keep keyboard expansion and selection on refresh", async ({
+test("Trace stages show committed lifecycle timings and preserve waterfall selection on refresh", async ({
   page,
   request,
 }, testInfo) => {
@@ -87,34 +87,19 @@ test("Trace stages committed lifecycle and waterfall keep keyboard expansion and
   const stages = page.getByRole("region", { name: "运行阶段", exact: true });
   await expect(stages).toBeVisible();
   await expect(stages).toHaveAttribute("data-terminal", "true");
-  const preparation = stages.getByRole("button", {
-    name: "准备数据",
-    exact: true,
-  });
-  await expect(preparation).toHaveAttribute("aria-expanded", "false");
-  await preparation.focus();
-  await page.keyboard.press("Enter");
-  await expect(preparation).toHaveAttribute("aria-expanded", "true");
-  await expect(preparation).toBeFocused();
   const preparationDetails = stages.getByRole("region", {
     name: "准备数据阶段详情",
   });
   await expect(preparationDetails).toBeVisible();
   await expect(preparationDetails).toContainText("加载数据");
   await expect(preparationDetails).toContainText("已完成");
-  await expect(
-    stages.getByRole("button", { name: "执行测试", exact: true }),
-  ).toHaveAttribute("aria-expanded", "false");
-  await stages.getByRole("button", { name: "执行测试", exact: true }).click();
+  await expect(preparationDetails).toContainText(/\d+(?:\.\d+)? s/);
+  await expect(stages.getByRole("button")).toHaveCount(0);
   await expect(
     stages.getByRole("region", { name: "执行测试阶段详情" }),
   ).toContainText("失败");
   await page.getByRole("button", { name: "刷新", exact: true }).click();
-  await expect(preparation).toHaveAttribute("aria-expanded", "true");
-  await preparation.focus();
-  await page.keyboard.press("Space");
-  await expect(preparation).toHaveAttribute("aria-expanded", "false");
-  await expect(preparation).toBeFocused();
+  await expect(preparationDetails).toBeVisible();
   await showLoadChart(page);
   await expect(page.locator(".scene-traffic")).toHaveAttribute(
     "data-state",
@@ -162,7 +147,7 @@ test("Trace stages committed lifecycle and waterfall keep keyboard expansion and
   expect(errors).toEqual([]);
 });
 
-test("Trace stages live lifecycle stays realtime and stops animation when paused, stale or terminal", async ({
+test("Trace stages live timings refresh and stay stable when paused, stale or terminal", async ({
   page,
   request,
 }) => {
@@ -193,6 +178,7 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
   });
   // api.path() keeps a trailing '?' even when this endpoint has no filters.
   // Match the pathname so every initial read and periodic refresh is mocked.
+  let observedAt = 4500;
   await page.route(
     (url) => url.pathname === `${runPath}/stages`,
     async (route) => {
@@ -212,6 +198,7 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
           return {
             ...row,
             status: terminal ? "cancelled" : "started",
+            start_ms: terminal ? row.start_ms : 1000,
             duration_s: terminal ? row.duration_s : null,
             end_ms: terminal ? row.end_ms : null,
             completed_ns: terminal ? row.completed_ns : null,
@@ -221,44 +208,25 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
           ? { ...row, status: "not_started", duration_s: null }
           : row;
       });
-      await route.fulfill({ json: { ...initialStages, items } });
+      await route.fulfill({
+        json: { ...initialStages, items, observed_at_ms: observedAt },
+      });
     },
   );
   await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
   const stages = page.getByRole("region", { name: "运行阶段", exact: true });
   const current = stages.locator('[data-current="true"]');
   await expect(current).toHaveCount(1);
-  const execution = stages.getByRole("button", {
-    name: "执行测试",
+  const execution = stages.getByRole("region", {
+    name: "执行测试阶段详情",
     exact: true,
   });
   await expect(execution).toBeVisible();
-  await expect(execution).toHaveAttribute("aria-expanded", "false");
-  await expect(
-    stages.getByRole("region", { name: "执行测试阶段详情", exact: true }),
-  ).toBeHidden();
-  await execution.focus();
-  await execution.press("Enter");
-  await expect(execution).toHaveAttribute("aria-expanded", "true");
-  await expect(execution).toBeFocused();
-  // Running Run metadata may arrive before stage facts. Wait for the intended
-  // stage snapshot rather than measuring that transient initial placeholder.
-  await expect(
-    stages
-      .getByRole("region", { name: "执行测试阶段详情", exact: true })
-      .locator('.run-stage-record-status[title="started"]'),
-  ).toHaveCount(2);
-  const animationName = () =>
-    current
-      .locator(".run-stage-label")
-      .evaluate(
-        (element) => getComputedStyle(element, "::after").animationName,
-      );
-  expect(await animationName()).toBe("run-stage-pulse");
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  expect(await animationName()).toBe("none");
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  expect(await animationName()).toBe("run-stage-pulse");
+  await expect(execution.getByText("已用 3.5 s")).toHaveCount(2);
+  observedAt = 9500;
+  await expect(execution.getByText("已用 8.5 s")).toHaveCount(2, {
+    timeout: 8_000,
+  });
   await showLoadChart(page);
   await expect(page.locator(".scene-traffic")).toHaveAttribute(
     "data-state",
@@ -268,14 +236,13 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
   await noPlayback(page);
   await page.getByRole("button", { name: "暂停更新", exact: true }).click();
   await expect(stages).toHaveAttribute("data-paused", "true");
-  expect(await animationName()).toBe("none");
+  await expect(execution.getByText("已用 8.5 s")).toHaveCount(2);
   await page.getByRole("button", { name: "继续更新", exact: true }).click();
   await expect(stages).toHaveAttribute("data-paused", "false");
   stageError = true;
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect(stages).toHaveAttribute("data-stale", "true");
-  await expect(execution).toHaveAttribute("aria-expanded", "true");
-  expect(await animationName()).toBe("none");
+  await expect(execution.getByText("已用 8.5 s")).toHaveCount(2);
   await expect(stages).toContainText("上次成功读取");
   stageError = false;
   terminal = true;
@@ -283,7 +250,8 @@ test("Trace stages live lifecycle stays realtime and stops animation when paused
   await expect(stages).toHaveAttribute("data-terminal", "true");
   await expect(stages).toHaveAttribute("data-stale", "false");
   await expect(current).toHaveCount(0);
-  await expect(execution).toHaveAttribute("aria-expanded", "true");
+  await expect(execution).toBeVisible();
+  await expect(execution.getByText(/已用/)).toHaveCount(0);
   await expect(stages).toContainText("已取消");
   await expect(page.locator(".scene-traffic")).toHaveAttribute(
     "data-state",
@@ -303,7 +271,7 @@ test("Trace stages desktop reduced motion preserves failed, cancelled and missin
   const stages = page.getByRole("region", { name: "运行阶段", exact: true });
   await expect(stages).toBeVisible();
   const stageAnimation = await stages
-    .locator(".run-stage-label")
+    .locator(".run-stage-heading h3")
     .evaluateAll((elements) =>
       elements.map(
         (element) => getComputedStyle(element, "::after").animationName,

@@ -70,7 +70,8 @@ async def test_workbench_tracks_grafana_and_tempo_readiness_without_a_restart(tm
             tempo_url=str(server.make_url("/")),
         ))) as client:
             assert await (await client.get("/api/workbench")).json() == {
-                "control_enabled": False, "grafana_url": None, "grafana_available": False, "tempo_available": False,
+                "control_enabled": False, "grafana_url": "https://workbench.example/grafana",
+                "grafana_available": False, "tempo_available": False,
             }
             readiness["grafana"] = 200
             assert await (await client.get("/api/workbench")).json() == {
@@ -81,7 +82,8 @@ async def test_workbench_tracks_grafana_and_tempo_readiness_without_a_restart(tm
             assert (await (await client.get("/api/workbench")).json())["tempo_available"] is True
             await server.close()
             assert await (await client.get("/api/workbench")).json() == {
-                "control_enabled": False, "grafana_url": None, "grafana_available": False, "tempo_available": False,
+                "control_enabled": False, "grafana_url": "https://workbench.example/grafana",
+                "grafana_available": False, "tempo_available": False,
             }
             assert (await client.get("/api/runs")).status == 200
 

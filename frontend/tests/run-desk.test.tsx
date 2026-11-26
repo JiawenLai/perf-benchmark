@@ -197,30 +197,34 @@ function desk({
   const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[route]}>
-        <Routes>
-          <Route
-            path="/runs/:runId"
-            element={<Run key="desk" settings={settings} />}
-          />
-          <Route
-            path="/runs/:runId/results"
-            element={<Run key="results" fullResults settings={settings} />}
-          />
-          <Route
-            path="/runs/:runId/trace"
-            element={<RunDetail key="trace" kind="trace" settings={settings} />}
-          />
-          <Route
-            path="/runs/:runId/diagnostics"
-            element={
-              <RunDetail
-                key="diagnostics"
-                kind="diagnostics"
-                settings={settings}
-              />
-            }
-          />
-        </Routes>
+        <WorkbenchShell focused>
+          <Routes>
+            <Route
+              path="/runs/:runId"
+              element={<Run key="desk" settings={settings} />}
+            />
+            <Route
+              path="/runs/:runId/results"
+              element={<Run key="results" fullResults settings={settings} />}
+            />
+            <Route
+              path="/runs/:runId/trace"
+              element={
+                <RunDetail key="trace" kind="trace" settings={settings} />
+              }
+            />
+            <Route
+              path="/runs/:runId/diagnostics"
+              element={
+                <RunDetail
+                  key="diagnostics"
+                  kind="diagnostics"
+                  settings={settings}
+                />
+              }
+            />
+          </Routes>
+        </WorkbenchShell>
         <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -250,29 +254,26 @@ describe("workbench top Back navigation", () => {
   it.each([
     [
       "/runs/run/results?panel=scene&trial=trial-1&window=last30s&from=100&to=200",
-      "/dashboard",
+      "/runs",
     ],
     [
       "/runs/run/trace?panel=scene&trial=trial-1&from=100&to=200&selected_turn=turn&timeline_page=2&source=%2Fexplore",
-      "/dashboard",
+      "/runs",
     ],
     [
       "/runs/run/diagnostics?trial=trial-2&from=100&to=now&section=gpu&source=%2Fd%2Ffoo&selected_turn=turn",
-      "/dashboard",
+      "/runs",
     ],
     [
       "/runs/run/requests?panel=scene&trial=trial-1&from=100&to=200&selected_turn=turn&offset=50&page_size=25&attempt_offset=10",
-      "/dashboard",
+      "/runs",
     ],
-    [
-      "/runs/run/trace?section=gpu&source=%2Fexplore&timeline_page=2",
-      "/dashboard",
-    ],
-    ["/runs/run?panel=scene&trial=trial-1&from=100&to=200", "/dashboard"],
+    ["/runs/run/trace?section=gpu&source=%2Fexplore&timeline_page=2", "/runs"],
+    ["/runs/run?panel=scene&trial=trial-1&from=100&to=200", "/runs"],
     ["/runs?sort=created_at&status=failed", "/dashboard"],
     ["/settings?view=results", "/dashboard"],
     ["/compare?baseline=run&candidate=other", "/dashboard"],
-  ])("returns from %s directly to the home page", (route, expected) => {
+  ])("returns from %s to its parent workspace", (route, expected) => {
     render(
       <MemoryRouter initialEntries={[route]}>
         <WorkbenchShell focused>
@@ -281,7 +282,9 @@ describe("workbench top Back navigation", () => {
         <LocationProbe />
       </MemoryRouter>,
     );
-    const back = screen.getByRole("link", { name: "返回首页" });
+    const back = screen.getByRole("link", {
+      name: expected === "/runs" ? "返回任务中心" : "返回首页",
+    });
     expect(back).toHaveAttribute("href", expected);
     fireEvent.click(back);
     expect(screen.getByLabelText("页面地址").textContent).toBe(expected);
@@ -289,7 +292,7 @@ describe("workbench top Back navigation", () => {
 });
 
 describe("benchmark task page navigation", () => {
-  it("folds a succeeded Scene lifecycle without hiding its recorded facts or changing scope", async () => {
+  it("shows a succeeded Scene's recorded stage timings directly and preserves its scope", async () => {
     const route =
       "/runs/run?panel=scene&trial=trial-1&window=last30s&from=100&to=200";
     desk({
@@ -297,20 +300,13 @@ describe("benchmark task page navigation", () => {
       stages: [{ stage: "exporter", status: "completed", duration_s: 0.75 }],
     });
     await screen.findByRole("region", { name: "测试过程监控" });
-    const summary = screen.getByText("测试流程", { exact: true });
-    const lifecycle = summary.closest("details")!;
-    expect(lifecycle).not.toHaveAttribute("open");
-    expect(screen.getByRole("region", { name: "运行阶段" })).not.toBeVisible();
-    fireEvent.click(summary);
-    expect(lifecycle).toHaveAttribute("open");
     const stages = screen.getByRole("region", { name: "运行阶段" });
     expect(
-      within(stages).getByRole("button", { name: "准备数据" }),
+      within(stages).getByRole("heading", { name: "准备数据" }),
     ).toBeVisible();
     expect(
-      within(stages).getByRole("button", { name: "执行测试" }),
+      within(stages).getByRole("heading", { name: "执行测试" }),
     ).toBeVisible();
-    fireEvent.click(within(stages).getByRole("button", { name: "收尾结果" }));
     const facts = screen.getByRole("region", { name: "收尾结果阶段详情" });
     expect(within(facts).getByText("导出报告")).toBeVisible();
     expect(await within(facts).findByText("0.75 s")).toBeVisible();
@@ -326,21 +322,18 @@ describe("benchmark task page navigation", () => {
       });
       const stages = await screen.findByRole("region", { name: "运行阶段" });
       expect(stages).toBeVisible();
-      expect(
-        screen.queryByText("测试流程", { exact: true }),
-      ).not.toBeInTheDocument();
-      fireEvent.click(within(stages).getByRole("button", { name: "收尾结果" }));
+      expect(within(stages).queryByRole("button")).not.toBeInTheDocument();
       const facts = screen.getByRole("region", { name: "收尾结果阶段详情" });
-      expect(await within(facts).findByText("失败")).toBeVisible();
       expect(await within(facts).findByText("0.75 s")).toBeVisible();
+      expect(facts).toHaveTextContent("失败");
     },
   );
   it("shows lifecycle records when a succeeded Scene becomes failed without changing its URL scope", async () => {
     const route = "/runs/run?panel=scene&trial=trial-1&from=100&to=200";
     const view = desk({ route });
     await screen.findByRole("region", { name: "测试过程监控" });
-    const summary = screen.getByText("测试流程", { exact: true });
-    expect(summary.closest("details")).not.toHaveAttribute("open");
+    const stages = screen.getByRole("region", { name: "运行阶段" });
+    expect(stages).toBeVisible();
     await act(async () => {
       const previous = view.client.getQueryData<{
         items: Record<string, unknown>[];
@@ -350,12 +343,8 @@ describe("benchmark task page navigation", () => {
         items: [{ ...previous.items[0], status: "failed" }],
       });
     });
-    await waitFor(() =>
-      expect(
-        screen.queryByText("测试流程", { exact: true }),
-      ).not.toBeInTheDocument(),
-    );
-    expect(screen.getByRole("region", { name: "运行阶段" })).toBeVisible();
+    expect(await screen.findByText(/仅保留已保存的结果/)).toBeVisible();
+    expect(screen.getByRole("region", { name: "运行阶段" })).toBe(stages);
     expect(screen.getByLabelText("页面地址")).toHaveTextContent(route);
   });
   it("uses page links for scene and results instead of a nested stage tab bar", async () => {
@@ -483,7 +472,7 @@ describe("benchmark task page navigation", () => {
         { name: "测试结果" },
       ),
     );
-    await screen.findByTestId("result-full");
+    await screen.findByTestId("result-overview");
     fireEvent.click(
       within(screen.getByRole("navigation", { name: "任务页面" })).getByRole(
         "link",
@@ -523,10 +512,11 @@ describe("benchmark task page navigation", () => {
     fireEvent.click(screen.getByText("请求与资源诊断", { exact: true }));
     await screen.findByRole("region", { name: "请求与资源诊断摘要" });
     const navigation = screen.getByRole("navigation", { name: "任务页面" });
-    expect(within(navigation).getAllByRole("link")).toHaveLength(5);
-    expect(
-      within(navigation).getByRole("link", { name: "请求 Trace" }),
-    ).toHaveAttribute("href", "/runs/run/trace?trial=trial-1&from=100&to=200");
+    expect(within(navigation).getAllByRole("link")).toHaveLength(4);
+    expect(screen.getByRole("link", { name: "完整 Trace ↗" })).toHaveAttribute(
+      "href",
+      "/runs/run/trace?trial=trial-1&from=100&to=200",
+    );
     expect(
       screen.queryByRole("tablist", { name: "主舞台视图" }),
     ).not.toBeInTheDocument();
@@ -534,7 +524,7 @@ describe("benchmark task page navigation", () => {
     expect(view.urls("monitor")).toHaveLength(0);
     view.intersect(true);
     const slowRequest = await screen.findByRole("link", {
-      name: /^Slow request，E2E 80 ms/,
+      name: /^Slow request，E2E 80\.00 ms/,
     });
     expect(slowRequest).toHaveAttribute(
       "title",
@@ -547,7 +537,7 @@ describe("benchmark task page navigation", () => {
       ).toMatchObject({ trial: "trial-1", from: "100", to: "200" });
     }
     expect(view.urls("monitor")[0].searchParams.has("group")).toBe(false);
-    fireEvent.click(within(navigation).getByRole("link", { name: "测试结果" }));
+    fireEvent.click(screen.getByRole("tab", { name: "图表总览" }));
     await screen.findByTestId("result-full");
     expect(
       screen.queryByRole("region", { name: "请求与资源诊断摘要" }),
@@ -587,23 +577,21 @@ describe("benchmark task page navigation", () => {
       "panel=results&trial=trial-1&from=100&to=200&window=last30s&statistics=am%2Cp99&selected_turn=turn&timeline_page=2";
     const view = desk({ route: "/runs/run?" + query, observer: true });
     await screen.findByTestId("result-overview");
-    fireEvent.click(screen.getByRole("link", { name: "全部图表与统计 ↗" }));
+    fireEvent.click(screen.getByRole("tab", { name: "图表总览" }));
     await screen.findByTestId("result-full");
     expect(screen.getByLabelText("页面地址").textContent).toBe(
-      "/runs/run/results?" + query,
+      "/runs/run?" + query + "&result_view=charts",
     );
     expect(
       screen.queryByRole("region", { name: "请求与资源诊断摘要" }),
     ).not.toBeInTheDocument();
     expect(view.urls("series")).toHaveLength(0);
-    fireEvent.click(screen.getByRole("tab", { name: "轮次明细" }));
+    fireEvent.click(screen.getByRole("tab", { name: "轮次分析" }));
     await screen.findByTestId("result-overview");
     expect(screen.queryByTestId("result-full")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "压测现场" }));
     await screen.findByRole("region", { name: "测试过程监控" });
-    const traceQuery = new URLSearchParams(query);
-    traceQuery.set("panel", "scene");
-    traceQuery.set("result_view", "analysis");
+    const traceQuery = "trial=trial-1&from=100&to=200";
     fireEvent.click(screen.getByText("请求与资源诊断", { exact: true }));
     const trace = await screen.findByRole("link", { name: "完整 Trace ↗" });
     // Settle the scene's visibility-gated reads before measuring navigation.
@@ -618,9 +606,8 @@ describe("benchmark task page navigation", () => {
     expect(screen.getByLabelText("页面地址").textContent).toBe(
       "/runs/run/trace?" + traceQuery,
     );
-    await waitFor(() =>
-      expect(view.urls("timeline").length).toBeGreaterThan(0),
-    );
+    await screen.findByRole("heading", { name: "请求与 Trace" });
+    expect(view.urls("timeline")).toHaveLength(0);
     expect(
       view.fetch.mock.calls
         .slice(before)
@@ -674,9 +661,6 @@ describe("benchmark task page navigation", () => {
       "/runs/run/diagnostics?trial=trial-2&from=100&to=200&section=service",
     );
     await screen.findByRole("region", { name: "推理服务监控" });
-    fireEvent.click(
-      screen.getByText("高级诊断：完整 Grafana 看板", { exact: true }),
-    );
     await screen.findByText(
       "未配置 Grafana 地址。已保存的结果与请求证据仍可在工作台查看。",
     );
@@ -699,10 +683,10 @@ describe("benchmark task page navigation", () => {
         )
         .map((url) => url.pathname + url.search),
     ).toEqual([]);
-    fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
+    fireEvent.click(screen.getByRole("link", { name: "返回工作台" }));
     await screen.findByTestId("result-overview");
     expect(screen.getByLabelText("页面地址").textContent).toBe(
-      "/runs/run?trial=trial-2&from=100&to=200",
+      "/runs/run?trial=trial-2&from=100&to=200&panel=results",
     );
     expect(view.container.querySelector("iframe")).toBeNull();
   });

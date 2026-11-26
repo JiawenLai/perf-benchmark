@@ -1,16 +1,6 @@
-import {
-  Children,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { Children, useState, type CSSProperties, type ReactNode } from "react";
 import type { DisplayPreference } from "./display-preferences";
 import "./menu-workspace.css";
-function subscribeWidth(callback: () => void) {
-  window.addEventListener("resize", callback);
-  return () => window.removeEventListener("resize", callback);
-}
 export default function ChartPages({
   children,
   preference,
@@ -22,15 +12,7 @@ export default function ChartPages({
 }) {
   const items = Children.toArray(children);
   const [requested, setPage] = useState(0);
-  const width = useSyncExternalStore(
-    subscribeWidth,
-    () => window.innerWidth,
-    () => 1440,
-  );
-  const columns = Math.min(
-    preference.columns,
-    width <= 700 ? 1 : width <= 1000 ? 2 : 3,
-  );
+  const columns = preference.columns;
   const capacity = preference.rows * columns;
   const pages = Math.max(1, Math.ceil(items.length / capacity));
   const page = Math.min(requested, pages - 1);

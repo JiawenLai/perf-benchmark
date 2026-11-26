@@ -8,6 +8,7 @@ export interface Document {
   page?: number;
   counts?: { active: number; history: number; total: number };
   state?: string;
+  observed_at_ms?: number;
   phase?: string;
   enabled?: boolean;
   quality_state?: Row;
@@ -97,6 +98,48 @@ function pause(ms: number, signal?: AbortSignal) {
   });
 }
 
+function apiUrl(path: string) {
+  return new URL(path.replace(/^\//, ""), new URL("./", window.location.href));
+}
+
+function apiError(status: number, raw: string) {
+  let reason: string | undefined;
+  try {
+    reason = JSON.parse(raw).reason;
+  } catch {
+    /* HTTP text errors retain their original message. */
+  }
+  return new ApiError(status, reason || raw || `HTTP ${status}`, reason);
+}
+
+export function uploadForm<T>(
+  path: string,
+  body: FormData,
+  onProgress: (event: ProgressEvent) => void,
+  onSent: () => void,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.upload.addEventListener("progress", onProgress);
+    request.upload.addEventListener("load", onSent);
+    request.addEventListener("error", () =>
+      reject(new Error("连接中断，上传失败。")),
+    );
+    request.addEventListener("abort", () => reject(new Error("上传已中断。")));
+    request.addEventListener("load", () => {
+      try {
+        if (request.status < 200 || request.status >= 300)
+          throw apiError(request.status, request.responseText);
+        resolve(JSON.parse(request.responseText) as T);
+      } catch (error) {
+        reject(error);
+      }
+    });
+    request.open("POST", apiUrl(path).href);
+    request.send(body);
+  });
+}
+
 export async function api<T>(
   path: string,
   signal?: AbortSignal,
@@ -105,11 +148,7 @@ export async function api<T>(
   for (let attempt = 0; ; attempt++) {
     try {
       const request = async () => {
-        const url = new URL(
-          path.replace(/^\//, ""),
-          new URL("./", window.location.href),
-        );
-        const response = await fetch(url, {
+        const response = await fetch(apiUrl(path), {
           signal,
           cache: "no-store",
           ...(body === undefined
@@ -121,18 +160,7 @@ export async function api<T>(
               }),
         });
         if (!response.ok) {
-          const raw = await response.text();
-          let reason: string | undefined;
-          try {
-            reason = JSON.parse(raw).reason;
-          } catch {
-            /* HTTP text errors retain their original message. */
-          }
-          const error = new ApiError(
-            response.status,
-            reason || raw || `HTTP ${response.status}`,
-            reason,
-          );
+          const error = apiError(response.status, await response.text());
           if (response.status === 503 && body === undefined && attempt === 0) {
             const after = response.headers.get("Retry-After");
             const seconds =

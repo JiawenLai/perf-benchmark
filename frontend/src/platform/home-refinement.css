@@ -201,26 +201,6 @@ html:has(.cobalt-platform) {
     padding-block: 40px;
   }
 }
-@media (max-width: 640px) {
-  .cobalt-platform {
-    --gutter: 16px;
-  }
-  .restored-home .launch-home {
-    display: block;
-    padding-block: 32px 40px;
-  }
-  .restored-home .launch-intro h1 {
-    font-size: 37.6px;
-  }
-  .restored-home .launch-intro p {
-    max-width: 34ch;
-    margin-block: 24px;
-    font-size: 16px;
-  }
-  .restored-home .launch-actions {
-    width: 288px;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .restored-home .launch-actions a,
   .restored-home .launch-actions a:hover,

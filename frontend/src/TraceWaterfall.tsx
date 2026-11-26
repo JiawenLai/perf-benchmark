@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { stateLabel } from "./labels";
+import { formatChartNumber } from "./chart-model";
 import "./trace-waterfall.css";
 
 export type TraceInterval = {
@@ -37,8 +38,7 @@ type TimelineRow =
 
 const ROW_HEIGHT = 38;
 const MAX_HEIGHT = 360;
-const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 });
-const milliseconds = (value: number) => `${number.format(value)} ms`;
+const milliseconds = (value: number) => `${formatChartNumber(value)} ms`;
 const sourceLabel = (source: TraceInterval["source"]) =>
   source === "diagnostic_trace" ? "诊断 Trace 事件" : "客户端接收观测";
 const hasTime = (item: TraceInterval) =>

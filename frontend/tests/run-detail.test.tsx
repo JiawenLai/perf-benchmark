@@ -5,7 +5,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -68,6 +67,12 @@ function app(extra = "", range = "&from=100&to=300") {
   );
 }
 
+function dashboardUrl(name = "打开完整 Grafana 看板 ↗") {
+  const link = screen.getByRole("link", { name });
+  expect(link).toHaveAttribute("target", "_blank");
+  return new URL(link.getAttribute("href")!);
+}
+
 describe("diagnostic workflow", () => {
   it("shows the effective Explore source range instead of the complete Run range when filters have no explicit bounds", async () => {
     const source =
@@ -81,15 +86,17 @@ describe("diagnostic workflow", () => {
           },
         }),
       });
-    const view = app(`&source=${encodeURIComponent(source)}`, "");
-    await screen.findByRole("link", { name: "打开完整 Grafana 看板 ↗" });
-    const frame = new URL(view.container.querySelector("iframe")!.src);
+    app(`&source=${encodeURIComponent(source)}`, "");
+    await screen.findByRole("link", { name: "在 Grafana 中查看 ↗" });
+    const trace = dashboardUrl("在 Grafana 中查看 ↗");
     expect(
-      JSON.parse(frame.searchParams.get("panes")!).workbench.range,
+      JSON.parse(trace.searchParams.get("panes")!).workbench.range,
     ).toEqual({ from: "150", to: "175" });
     const scope = screen.getByRole("region", { name: "当前排查范围" });
-    expect(scope).toHaveTextContent("150 → 175");
-    expect(scope).not.toHaveTextContent("100 → 400");
+    expect(scope).toHaveTextContent(
+      "00:00:00.150 → 1970-01-01 00:00:00.175 · UTC",
+    );
+    expect(scope).not.toHaveTextContent("00:00:00.400");
   });
 
   it("shows explicit dashboard bounds and uses the Run range for default native resources", async () => {
@@ -97,12 +104,14 @@ describe("diagnostic workflow", () => {
     await screen.findByRole("link", { name: "打开完整 Grafana 看板 ↗" });
     expect(
       screen.getByRole("region", { name: "当前排查范围" }),
-    ).toHaveTextContent("160 → 180");
+    ).toHaveTextContent("00:00:00.160 → 1970-01-01 00:00:00.180 · UTC");
     view.unmount();
     app("", "");
     await screen.findByRole("link", { name: "打开完整 Grafana 看板 ↗" });
     const scope = screen.getByRole("region", { name: "当前排查范围" });
-    expect(scope).toHaveTextContent("100 → 400");
+    expect(scope).toHaveTextContent(
+      "00:00:00.100 → 1970-01-01 00:00:00.400 · UTC",
+    );
     expect(scope).not.toHaveTextContent("看板默认开始 → 看板默认结束");
     expect(
       screen.getByRole("region", { name: "资源监控说明" }),
@@ -110,14 +119,10 @@ describe("diagnostic workflow", () => {
   });
 
   it("preserves a supplied diagnostic source without presenting it as the complete dashboard", async () => {
-    const view = app("&source=%2Fd%2Fperf-run%3FviewPanel%3D95");
-    await waitFor(() =>
-      expect(view.container.querySelector("iframe")).not.toBeNull(),
-    );
+    app("&source=%2Fd%2Fperf-run%3FviewPanel%3D95");
+    await screen.findByRole("link", { name: "在 Grafana 中查看 ↗" });
     expect(
-      new URL(view.container.querySelector("iframe")!.src).searchParams.get(
-        "viewPanel",
-      ),
+      dashboardUrl("在 Grafana 中查看 ↗").searchParams.get("viewPanel"),
     ).toBe("95");
     const direction = screen.getByRole("region", { name: "排查方向说明" });
     expect(
@@ -137,29 +142,25 @@ describe("diagnostic workflow", () => {
     await screen.findByRole("link", { name: "打开完整 Grafana 看板 ↗" });
     expect(view.container.querySelector("iframe")).toBeNull();
     const scope = screen.getByRole("region", { name: "当前排查范围" });
-    expect(scope).toHaveTextContent("测试一");
-    expect(scope).toHaveTextContent("轮次一");
-    expect(scope).toHaveTextContent("100 → 300");
-    expect(scope).toHaveTextContent("Run：run");
-    expect(scope).toHaveTextContent("Trial：trial-a");
+    expect(screen.getByRole("heading", { name: "测试一" })).toBeVisible();
+    await within(scope).findByText("轮次一");
+    expect(scope).toHaveTextContent(
+      "00:00:00.100 → 1970-01-01 00:00:00.300 · UTC",
+    );
+    expect(within(scope).getByText("轮次一")).toHaveAttribute(
+      "title",
+      "Run：run · Trial：trial-a",
+    );
     const direction = screen.getByRole("region", { name: "资源监控说明" });
     expect(direction).toHaveTextContent("推理服务");
-    fireEvent.click(screen.getByText("高级诊断：完整 Grafana 看板"));
-    await waitFor(() =>
-      expect(view.container.querySelector("iframe")).not.toBeNull(),
-    );
-    const initial = new URL(view.container.querySelector("iframe")!.src);
+    const initial = dashboardUrl();
     const categories = screen.getByRole("navigation", { name: "诊断分类" });
     fireEvent.click(
       within(categories).getByRole("link", { name: "GPU / NPU" }),
     );
     expect(direction).toHaveTextContent("GPU / NPU资源趋势");
     expect(view.container.querySelector("iframe")).toBeNull();
-    fireEvent.click(screen.getByText("高级诊断：完整 Grafana 看板"));
-    await waitFor(() =>
-      expect(view.container.querySelector("iframe")).not.toBeNull(),
-    );
-    const gpu = new URL(view.container.querySelector("iframe")!.src);
+    const gpu = dashboardUrl();
     expect(gpu.href).toBe(initial.href);
     expect(gpu.searchParams.has("viewPanel")).toBe(false);
     const full = new URL(
@@ -181,9 +182,7 @@ describe("diagnostic workflow", () => {
     ).toEqual(["推理服务", "GPU / NPU", "工具自身", "日志", "CPU 分析"]);
     fireEvent.click(within(categories).getByRole("link", { name: "日志" }));
     expect(
-      new URL(view.container.querySelector("iframe")!.src).searchParams.get(
-        "viewPanel",
-      ),
+      dashboardUrl("在 Grafana 中查看 ↗").searchParams.get("viewPanel"),
     ).toBe("95");
     expect(
       screen.queryByRole("link", { name: "返回测试列表" }),

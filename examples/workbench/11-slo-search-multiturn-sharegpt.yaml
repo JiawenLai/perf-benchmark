@@ -1,5 +1,5 @@
 name: 多轮 ShareGPT · 自适应 SLO 搜索
-seed: 42
+seed: "<| INT? |>"  # 默认 42，填相同的整数可复现该场景的随机决策。
 logging:
   level: INFO
   stream: stderr
@@ -23,14 +23,14 @@ pipeline:
     plugin: hf-datasets
     settings:
       dataset: json
-      data_files: "<| STR |>"  # 数据目录下的文件或目录，例如 sharegpt.jsonl
+      data_files: "<| STR |>"  # 数据集根目录下的文件或目录，例如 sharegpt/sharegpt.jsonl
       split: train
       batch_rows: 128
       cache_dir: /work/cache/datasets
   normalization:
     plugin: sharegpt
     settings:
-      tokenizer_path: /work/tokenizer
+      tokenizer_path: "<| STR? |>"  # 数据已含所需 token 数时可留空
       multi_turn: true
       live_continuation: false
   selector:
@@ -39,7 +39,7 @@ pipeline:
     plugin: openai-chat
     settings:
       base_url: "<| STR |>"  # 例如 http://gpu-server:8000
-      model: "<| STR |>"  # 服务返回的模型 ID
+      model: "<| STR? |>"  # 留空时从 /v1/models 获取
       stream: true
       timeout_seconds: 120
       connection_scope: session

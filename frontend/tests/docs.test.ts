@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { parse } from "yaml";
 import {
   loadArticle,
   renderMarkdown,
@@ -54,10 +55,17 @@ test("every workbench example keeps the dataset adapter and declares its launch 
     const scenarios = await loadDatasetScenarios(id, dataset);
     expect(scenarios.length, id).toBeGreaterThan(0);
     for (const example of scenarios) {
-      expect(example.yaml).toContain(`  normalization:\n    plugin: ${id}\n`);
-      expect(example.yaml).toMatch(/data_files: "<\| STR \|>"\s+#/);
+      const config = parse(example.yaml);
+      expect(config.pipeline.normalization.plugin).toBe(id);
+      if (config.generate_dataset) {
+        expect(config.pipeline.loader.settings.data_files).toBe(
+          "generated-prefix/data.parquet",
+        );
+      } else {
+        expect(example.yaml).toMatch(/data_files: "<\| STR \|>"\s+#/);
+      }
       expect(example.yaml).toMatch(/base_url: "<\| STR \|>"\s+#/);
-      expect(example.yaml).toMatch(/model: "<\| STR \|>"\s+#/);
+      expect(example.yaml).toMatch(/model: "<\| STR\? \|>"\s+#/);
       expect(example.yaml).toMatch(/api_key: "<\| STR\? \|>"\s+#/);
       if (!example.preset) {
         expect(example.filename).toBe(`dataset-${id}.yaml`);
@@ -75,10 +83,16 @@ test("dataset pages reuse every installed scenario that targets their adapter", 
     "../../perf_benchmark/app/scenario_templates/*.yaml",
     { eager: true, import: "default", query: "?raw" },
   );
-  expect(Object.keys(presets)).toHaveLength(12);
+  expect(Object.keys(presets).length).toBeGreaterThan(0);
   for (const [path, yaml] of Object.entries(presets)) {
     const filename = path.split("/").at(-1)!;
-    const id = yaml.match(/  normalization:\n    plugin: ([\w-]+)/)![1];
+    const config = parse(yaml);
+    const id = config.pipeline.normalization.plugin;
+    if (id === undefined) {
+      expect(config.workbench?.dataset).toBeDefined();
+      continue;
+    }
+    expect(datasets).toHaveProperty(id);
     expect(await loadDatasetScenarios(id, datasets[id])).toContainEqual(
       expect.objectContaining({
         preset: `preset:${filename.slice(0, -5)}`,

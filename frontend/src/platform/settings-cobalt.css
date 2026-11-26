@@ -9,6 +9,9 @@
 .settings-page .preferences-pane {
   min-width: 0;
 }
+.settings-page .settings-fields.trial-chart-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
 .workbench-page .settings-page .preferences-shell > .settings-tabs {
   display: flex;
   flex-direction: column;
@@ -52,25 +55,8 @@
   overflow-wrap: break-word;
   text-wrap: balance;
 }
-.settings-page .scenario-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--cobalt-muted);
-  border-radius: 5px;
-  background: var(--cobalt-paper);
-  padding-inline: 12px;
-  color: var(--cobalt-muted);
+.scenario-search {
   margin-bottom: 16px;
-}
-.workbench-page .settings-page .scenario-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  padding-inline: 0;
-  height: 38px;
 }
 .scenario-split {
   display: grid;
@@ -82,12 +68,15 @@
 .yaml-pane {
   min-width: 0;
 }
+.scenario-ledger {
+  --scenario-download-width: 64px;
+}
 .ledger-head {
   display: flex;
   justify-content: space-between;
   color: var(--cobalt-muted);
   font: 500 12px/1.5 var(--cobalt-font-body);
-  padding: 8px 12px;
+  padding: 8px calc(12px + var(--scenario-download-width)) 8px 12px;
   border-bottom: 1px solid var(--cobalt-rule-2);
 }
 .workbench-page .settings-page .scenario-ledger .scenario-list {
@@ -96,36 +85,31 @@
   padding: 0;
 }
 .workbench-page .settings-page .scenario-ledger .scenario-list li {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--scenario-download-width);
+  align-items: center;
   padding: 0;
   border: 0;
   border-bottom: 1px solid var(--cobalt-rule);
 }
-.workbench-page .settings-page .scenario-ledger li button {
+.settings-page .scenario-download {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: var(--wb-control-height);
+  color: var(--cobalt-accent-deep);
+  border-radius: var(--radius-input);
+  font: 500 13px/1.4 var(--cobalt-font-body);
+  text-decoration: none;
+}
+.settings-page .scenario-download:hover {
+  background: var(--cobalt-accent-wash);
+}
+.settings-page .scenario-ledger .cobalt-list-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
   width: 100%;
-  min-height: 43px;
-  padding: 8px 12px;
-  border: 1px solid transparent;
-  border-radius: 3px;
-  box-shadow: none;
-  background: transparent;
-  color: var(--cobalt-ink);
-  text-align: left;
-  font: 500 14px/1.45 var(--cobalt-font-body);
-  overflow-wrap: anywhere;
-}
-.workbench-page .settings-page .scenario-ledger li button:hover {
-  background: var(--cobalt-paper-2);
-}
-.workbench-page .settings-page .scenario-ledger li button[aria-pressed="true"] {
-  background: var(--cobalt-accent-wash);
-  border-color: var(--cobalt-rule-2);
-  color: var(--cobalt-accent-deep);
-  box-shadow: inset 3px 0 var(--cobalt-accent);
 }
 .scenario-ledger small {
   color: var(--cobalt-muted);
@@ -288,28 +272,5 @@
   }
   .scenario-split {
     gap: 12px;
-  }
-}
-@media (max-width: 760px) {
-  .workbench-page .settings-page .yaml-pane button {
-    min-height: 44px;
-    min-width: 44px;
-  }
-  .scenario-bar {
-    flex-wrap: wrap;
-  }
-  .workbench-page .settings-page .preferences-shell {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .workbench-page .settings-page .preferences-shell > .settings-tabs {
-    width: 100%;
-    box-sizing: border-box;
-  }
-  .scenario-split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .scenario-ledger .scenario-list {
-    max-height: 208px;
-    overflow: auto;
   }
 }

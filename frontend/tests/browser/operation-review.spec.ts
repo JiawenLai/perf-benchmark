@@ -85,7 +85,7 @@ test("Operation review comparison updates statistics when the chosen metric chan
     .getByRole("link", { name: "任务中心", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "测试任务", exact: true }),
+    page.getByRole("heading", { name: "任务中心", exact: true }),
   ).toBeVisible();
 });
 
@@ -204,14 +204,16 @@ test("Operation review result groups and detail filters remain usable with brows
     "其他指标",
     "时间与延迟",
   ]) {
-    await page.getByRole("button", { name, exact: true }).click();
+    await page
+      .getByRole("combobox", { name: "指标分组" })
+      .selectOption({ label: name });
     await expect(
       page.getByRole("heading", { name, exact: true }).first(),
     ).toBeVisible();
   }
-  await page.getByRole("tab", { name: "测试信息", exact: true }).click();
+  await page.getByRole("tab", { name: "测试记录", exact: true }).click();
   await expect(
-    page.getByRole("tab", { name: "测试信息", exact: true }),
+    page.getByRole("tab", { name: "测试记录", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
   await page.goBack();
   await expect(

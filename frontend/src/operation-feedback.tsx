@@ -119,7 +119,6 @@ export function OperationToaster() {
       visibleToasts={3}
       gap={12}
       offset={24}
-      mobileOffset={16}
       customAriaLabel="操作反馈"
       containerAriaLabel="操作反馈"
     />

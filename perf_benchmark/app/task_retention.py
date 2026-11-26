@@ -199,6 +199,22 @@ def recover_inactive_tasks(root):
     return _visit(Path(root) / "runs", lambda path: recover_task(root, path.name))
 
 
+def has_active_tasks(root):
+    """Read managed admissions and workers without the result-list cache."""
+    runs = Path(root) / "runs"
+    if runs.is_symlink():
+        raise ValueError("invalid task storage root")
+    for record in runs.glob("run-*/task.json"):
+        if not valid_task_id(record.parent.name):
+            continue
+        try:
+            if read_record(record.parent)["status"] not in _TERMINAL:
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 def cleanup_tasks(root, *, now=None):
     """Reclaim trash and expire seven-day details for registered tasks."""
     now = now or archive.utc_now()

@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import asdict, fields, replace
+from time import time_ns
 from typing import cast
 
 from aiohttp import web
@@ -79,7 +80,7 @@ def query_run(reader, run_id, operation, query):
                           "duration_s": timing["duration_s"] if timing else None,
                           "started_ns": str(timing["started_ns"]) if timing else None,
                           "completed_ns": str(timing["completed_ns"]) if timing and timing["completed_ns"] is not None else None})
-        return {"items": items, "scope": "run_lifecycle", "overlapping": True,
+        return {"items": items, "scope": "run_lifecycle", "overlapping": True, "observed_at_ms": time_ns() // 1_000_000,
                 "state": "recorded" if timings is not None else "not_recorded"}
     if operation == "run":
         return {"items": [{**run_view(run), "trace_mode": observation.get("settings", {}).get("trace_mode", "benchmark"),

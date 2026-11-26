@@ -1,3 +1,7 @@
+import "@fontsource-variable/familjen-grotesk";
+import "@fontsource-variable/ibm-plex-sans";
+import "@fontsource-variable/jetbrains-mono";
+
 import {
   datasets,
   datasetCatalogUrl,
@@ -12,6 +16,16 @@ const overviewUrl = "./docs";
 const guide = (name) => articleUrl(`docs/site/${name}.md`);
 const parameters = new URLSearchParams(location.search);
 const articlePage = parameters.has("page") || parameters.has("dataset");
+if (articlePage) {
+  const title = document.querySelector(".function-name");
+  const label = document.createElement("p");
+  const home = document.createElement("a");
+  home.href = overviewUrl;
+  home.textContent = title.textContent;
+  label.className = title.className;
+  label.append(home);
+  title.replaceWith(label);
+}
 
 const main = document.querySelector("#main");
 const sidebar = document.querySelector("#sidebar");
@@ -19,7 +33,6 @@ const dialog = document.querySelector(".search-dialog");
 const searchInput = document.querySelector("#search-input");
 const searchResults = document.querySelector("#search-results");
 const screenshotDialog = document.querySelector(".screenshot-dialog");
-const mobileNavigation = window.matchMedia("(max-width:760px)");
 let searchSelection = 0;
 let toastTimer;
 
@@ -33,8 +46,6 @@ const escapeHTML = (value) =>
   );
 const footer = () =>
   `<footer class="page-footer"><span>perf-benchmark · 工具高性能，结果准确，扩展性好。</span><a href="${guide("sources")}">内容来源</a></footer>`;
-const breadcrumb = (title) =>
-  `<div class="breadcrumb"><a href="${overviewUrl}">文档</a><span class="slash">/</span><span>${escapeHTML(title)}</span></div>`;
 
 function overviewHTML() {
   const cards = [
@@ -51,9 +62,9 @@ function overviewHTML() {
         : "";
     })
     .join("");
-  return `<div class="overview-container">${breadcrumb("概览")}
+  return `<div class="overview-container">
     <section class="hero" aria-labelledby="overview-title">
-      <div><p class="eyebrow">PERF-BENCHMARK / DOCUMENTATION</p><h1 id="overview-title">工具高性能，<br><span>测试结果准确。</span></h1><p class="intro">面向 LLM 服务的性能测试工具。<br>以工具性能、结果准确性和 Stage Plugin + Hook 扩展能力为核心目标。</p><div class="hero-actions"><a class="button primary" href="${guide("quickstart")}">开始第一次测试 <span aria-hidden="true">→</span></a><a class="text-link" href="${guide("product")}">了解项目目标 <span aria-hidden="true">↗</span></a></div></div>
+      <div><h2 id="overview-title">工具高性能，<br><span>测试结果准确。</span></h2><p class="intro">面向 LLM 服务的性能测试工具。<br>以工具性能、结果准确性和 Stage Plugin + Hook 扩展能力为核心目标。</p><div class="hero-actions"><a class="button primary" href="${guide("quickstart")}">开始第一次测试 <span aria-hidden="true">→</span></a><a class="text-link" href="${guide("product")}">了解项目目标 <span aria-hidden="true">↗</span></a></div></div>
       <div class="truth-visual" role="img" aria-label="正式结果链路：请求事实由 Metrics 聚合，写入 SQLite 并封存 Parquet，供 ResultReader 读取"><div class="visual-top"><span>正式结果链路</span><span>FACTS → RESULTS</span></div><div class="flow-node"><span class="node-index">01</span><span class="node-title">请求事实</span><span class="node-caption">Attempt / Turn</span></div><div class="flow-connector"></div><div class="flow-node"><span class="node-index">02</span><span class="node-title">Metrics</span><span class="node-caption">统计与聚合</span></div><div class="flow-connector"></div><div class="flow-node highlight"><span class="node-index">03</span><span class="node-title">SQLite / Parquet</span><span class="node-caption">提交与封存</span></div><div class="visual-foot">ResultReader → 报告 / Web / TUI</div></div>
     </section>
     <div class="principles"><span><b aria-hidden="true">↗</b> 工具本身高性能</span><span><b aria-hidden="true">✓</b> 测试结果准确</span><span><b aria-hidden="true">⊞</b> Stage Plugin + Hook</span></div>
@@ -68,14 +79,6 @@ function overviewHTML() {
     ${footer()}</div>`;
 }
 
-function closeMenu() {
-  sidebar.classList.remove("open");
-  sidebar.inert = mobileNavigation.matches;
-  main.inert = false;
-  document.querySelector(".sidebar-backdrop").hidden = true;
-  document.querySelector(".menu-toggle").setAttribute("aria-expanded", "false");
-}
-
 function renderNavigation(items) {
   return items
     .map(({ title, href, children }) => {
@@ -84,8 +87,8 @@ function renderNavigation(items) {
         ? `<div class="nav-children">${renderNavigation(children)}</div>`
         : "";
       if (href)
-        return `<a href="${escapeHTML(href)}" data-page>${label}</a>${descendants}`;
-      return `<details class="nav-branch"><summary>${label}</summary>${descendants}</details>`;
+        return `<a class="cobalt-list-row" href="${escapeHTML(href)}" data-page>${label}</a>${descendants}`;
+      return `<details class="nav-branch"><summary class="cobalt-list-row">${label}</summary>${descendants}</details>`;
     })
     .join("");
 }
@@ -101,7 +104,6 @@ function selectNavigation(href) {
   let active;
   sidebar.querySelectorAll("[data-page]").forEach((link) => {
     const selected = link.getAttribute("href") === href;
-    link.classList.toggle("active", selected);
     if (selected) {
       link.setAttribute("aria-current", "page");
       active = link;
@@ -115,7 +117,7 @@ function selectNavigation(href) {
     branch.open = true;
   }
   if (active) {
-    const scroller = sidebar.querySelector(".sidebar-content");
+    const scroller = sidebar;
     const box = active.getBoundingClientRect();
     const viewport = scroller.getBoundingClientRect();
     if (box.top < viewport.top) scroller.scrollTop += box.top - viewport.top;
@@ -168,7 +170,7 @@ function updateSearch() {
     ? results
         .map(
           (item, index) =>
-            `<a class="search-result${index === 0 ? " selected" : ""}" href="${escapeHTML(item.href)}"><strong>${escapeHTML(item.title)}</strong><small>${escapeHTML(item.description)}</small></a>`,
+            `<a class="search-result cobalt-list-row${index === 0 ? " selected" : ""}" href="${escapeHTML(item.href)}"><strong>${escapeHTML(item.title)}</strong><small>${escapeHTML(item.description)}</small></a>`,
         )
         .join("")
     : '<p class="search-empty">没有找到相关内容。试试“TTFT”“配置”或“负载”。</p>';
@@ -217,7 +219,6 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     openSearch();
   }
-  if (event.key === "Escape") closeMenu();
   if (!dialog.open) return;
   const links = [...searchResults.querySelectorAll("a")];
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -238,22 +239,6 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     links[searchSelection].click();
   }
-});
-
-document.querySelector(".menu-toggle").addEventListener("click", () => {
-  const open = sidebar.classList.toggle("open");
-  sidebar.inert = mobileNavigation.matches && !open;
-  main.inert = mobileNavigation.matches && open;
-  document.querySelector(".sidebar-backdrop").hidden = !open;
-  document.querySelector(".menu-toggle").setAttribute("aria-expanded", open);
-  if (open) sidebar.querySelector("a").focus();
-});
-mobileNavigation.addEventListener("change", closeMenu);
-document
-  .querySelector(".sidebar-backdrop")
-  .addEventListener("click", closeMenu);
-sidebar.addEventListener("click", (event) => {
-  if (event.target.closest("a")) closeMenu();
 });
 
 const themeButton = document.querySelector(".theme-toggle");
@@ -302,7 +287,6 @@ main.addEventListener("click", async (event) => {
     }
   }
 });
-closeMenu();
 if (articlePage) {
   const id = parameters.get("dataset");
   const path = parameters.get("page");
@@ -324,6 +308,6 @@ if (articlePage) {
     });
 } else {
   main.innerHTML = overviewHTML();
-  document.title = "概览 · perf-benchmark";
+  document.title = "Docs · perf-benchmark";
   selectNavigation(overviewUrl);
 }

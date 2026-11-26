@@ -364,7 +364,7 @@ test("task center shows the failed Run reason at the badge and on its results pa
   const badge = page.getByRole("button", { name: "失败，查看失败原因" });
   await badge.hover();
   await expect(page.getByRole("tooltip")).toHaveText(reason);
-  await page.getByRole("heading", { name: "测试任务", exact: true }).hover();
+  await page.getByRole("heading", { name: "任务中心", exact: true }).hover();
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await page.getByRole("link", { name: "失败记录", exact: true }).click();
   await expect(page.getByText(reason)).toBeVisible();

@@ -17,8 +17,14 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import DiagnosticFrame from "../src/DiagnosticFrame";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+import WorkbenchShell from "../src/platform/WorkbenchShell";
 import Run from "../src/pages/Run";
 import RunDetail from "../src/pages/RunDetail";
 import Requests from "../src/pages/Requests";
@@ -88,8 +94,14 @@ afterEach(() => {
 
 function LocationProbe() {
   const location = useLocation();
+  const navigate = useNavigate();
   return (
-    <output aria-label="页面地址">{location.pathname + location.search}</output>
+    <>
+      <output aria-label="页面地址">
+        {location.pathname + location.search}
+      </output>
+      <button onClick={() => navigate(-1)}>历史后退</button>
+    </>
   );
 }
 
@@ -276,34 +288,38 @@ function app(
   const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[route]}>
-        <Routes>
-          <Route
-            path="/runs/:runId"
-            element={<Run key="desk" settings={settings} />}
-          />
-          <Route
-            path="/runs/:runId/results"
-            element={<Run key="results" fullResults settings={settings} />}
-          />
-          <Route
-            path="/runs/:runId/trace"
-            element={<RunDetail key="trace" kind="trace" settings={settings} />}
-          />
-          <Route
-            path="/runs/:runId/diagnostics"
-            element={
-              <RunDetail
-                key="diagnostics"
-                kind="diagnostics"
-                settings={settings}
-              />
-            }
-          />
-          <Route
-            path="/runs/:runId/requests"
-            element={<Requests settings={settings} />}
-          />
-        </Routes>
+        <WorkbenchShell focused>
+          <Routes>
+            <Route
+              path="/runs/:runId"
+              element={<Run key="desk" settings={settings} />}
+            />
+            <Route
+              path="/runs/:runId/results"
+              element={<Run key="results" fullResults settings={settings} />}
+            />
+            <Route
+              path="/runs/:runId/trace"
+              element={
+                <RunDetail key="trace" kind="trace" settings={settings} />
+              }
+            />
+            <Route
+              path="/runs/:runId/diagnostics"
+              element={
+                <RunDetail
+                  key="diagnostics"
+                  kind="diagnostics"
+                  settings={settings}
+                />
+              }
+            />
+            <Route
+              path="/runs/:runId/requests"
+              element={<Requests settings={settings} />}
+            />
+          </Routes>
+        </WorkbenchShell>
         <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -319,7 +335,7 @@ async function openTrace() {
   await screen.findByRole("heading", { name: "请求与 Trace" });
 }
 
-async function openMonitor(container: HTMLElement) {
+async function openMonitor() {
   const disclosure = screen.queryByText("请求与资源诊断", { exact: true });
   if (disclosure && !disclosure.parentElement?.hasAttribute("open")) {
     fireEvent.click(disclosure);
@@ -330,10 +346,13 @@ async function openMonitor(container: HTMLElement) {
     fireEvent.click(within(summary).getByRole("link", { name: "展开 ↗" }));
   else fireEvent.click(screen.getByRole("button", { name: "监控与排查" }));
   await screen.findByRole("region", { name: "推理服务监控" });
-  fireEvent.click(
-    screen.getByText("高级诊断：完整 Grafana 看板", { exact: true }),
-  );
-  await waitFor(() => expect(container.querySelector("iframe")).not.toBeNull());
+  await screen.findByRole("link", { name: "打开完整 Grafana 看板 ↗" });
+}
+
+function dashboardUrl(name = "打开完整 Grafana 看板 ↗") {
+  const link = screen.getByRole("link", { name });
+  expect(link).toHaveAttribute("target", "_blank");
+  return new URL(link.getAttribute("href")!);
 }
 
 function openRange() {
@@ -378,9 +397,9 @@ describe("desk diagnostics and detail routes", () => {
     fireEvent.change(await screen.findByRole("combobox", { name: "设备" }), {
       target: { value: "card-1" },
     });
-    expect(await screen.findByText("0 W")).toBeTruthy();
-    expect(screen.getByText("0 MB")).toBeTruthy();
-    expect(screen.getByText("0 %")).toBeTruthy();
+    expect(await screen.findByText("0.00 W")).toBeTruthy();
+    expect(screen.getByText("0.00 MB")).toBeTruthy();
+    expect(screen.getByText("0.00 %")).toBeTruthy();
     expect(
       screen.getByRole("img", {
         name: /AI Core 利用率 · ascend-node:8082 · NPU 1/,
@@ -409,10 +428,9 @@ describe("desk diagnostics and detail routes", () => {
     ).toBeNull();
     expect(view.container.querySelector("iframe")).toBeNull();
     const range = screen.getByLabelText("资源实际查询范围");
-    expect(range.textContent).toContain("600000 → 900000");
+    expect(range.textContent).toContain("00:10:00 → 1970-01-01 00:15:00");
     expect(range.textContent).toContain("末 5 分钟");
-    expect(range.textContent).toContain("run_resource");
-    expect(range.textContent).toContain("不代表所选轮次独占");
+    expect(range.textContent).toContain("Run 关联资源");
     fireEvent.click(
       within(screen.getByRole("navigation", { name: "诊断分类" })).getByRole(
         "link",
@@ -429,7 +447,7 @@ describe("desk diagnostics and detail routes", () => {
     expect(
       within(
         screen.getByRole("region", { name: "GPU / NPU监控" }),
-      ).getAllByText("0 %"),
+      ).getAllByText("0.00 %"),
     ).toHaveLength(2);
     expect(
       view.fetch.mock.calls.some(([url]) =>
@@ -590,7 +608,7 @@ describe("desk diagnostics and detail routes", () => {
       await act(() => vi.advanceTimersByTimeAsync(10));
       expect(screen.getByText("所选时段无样本")).toBeTruthy();
       expect(screen.getByLabelText("资源实际查询范围").textContent).toContain(
-        "901000",
+        "00:15:01",
       );
       expect(gpuReads()).toBe(2);
     } finally {
@@ -637,8 +655,7 @@ describe("desk diagnostics and detail routes", () => {
     );
     try {
       const range = await screen.findByLabelText("资源实际查询范围");
-      expect(range.textContent).toContain("700000 → 700000");
-      expect(range.textContent).toContain("1 个查询点");
+      expect(range.textContent).toContain("00:11:40 → 1970-01-01 00:11:40");
       expect(range.textContent).toContain("共享设备活动");
       const chart = screen.getByRole("img", {
         name: /gpu核心指标 · exporter-a/,
@@ -672,26 +689,21 @@ describe("desk diagnostics and detail routes", () => {
     view.client.clear();
   });
 
-  it("unloads advanced Grafana when returning from a dedicated diagnostic panel", async () => {
+  it("keeps full and panel Grafana links independent when switching diagnostic tabs", async () => {
     const view = app("/runs/run/diagnostics?trial=trial&from=100&to=200");
     await screen.findByRole("img", { name: /service核心指标/ });
-    fireEvent.click(
-      screen.getByText("高级诊断：完整 Grafana 看板", { exact: true }),
-    );
-    await waitFor(() =>
-      expect(view.container.querySelector("iframe")).not.toBeNull(),
-    );
+    const full = dashboardUrl().href;
     const nav = screen.getByRole("navigation", { name: "诊断分类" });
     fireEvent.click(within(nav).getByRole("link", { name: "日志" }));
-    await waitFor(() =>
-      expect(
-        new URL(view.container.querySelector("iframe")!.src).searchParams.get(
-          "viewPanel",
-        ),
-      ).toBe("95"),
-    );
+    expect(
+      dashboardUrl("在 Grafana 中查看 ↗").searchParams.get("viewPanel"),
+    ).toBe("95");
+    expect(dashboardUrl().href).toBe(full);
     fireEvent.click(within(nav).getByRole("link", { name: "推理服务" }));
     await screen.findByRole("img", { name: /service核心指标/ });
+    expect(
+      screen.queryByRole("link", { name: "在 Grafana 中查看 ↗" }),
+    ).toBeNull();
     expect(view.container.querySelector("iframe")).toBeNull();
     view.unmount();
     view.client.clear();
@@ -760,14 +772,12 @@ describe("desk diagnostics and detail routes", () => {
   it.each([
     ["logs", "95"],
     ["profiling", "96"],
-  ])("keeps %s on its dedicated iframe path", async (section, panel) => {
+  ])("opens %s using its dedicated Grafana panel", async (section, panel) => {
     const view = app(
       `/runs/run/diagnostics?section=${section}&trial=trial&from=100&to=200`,
     );
-    await waitFor(() =>
-      expect(view.container.querySelector("iframe")).not.toBeNull(),
-    );
-    const url = new URL(view.container.querySelector("iframe")!.src);
+    await screen.findByRole("link", { name: "在 Grafana 中查看 ↗" });
+    const url = dashboardUrl("在 Grafana 中查看 ↗");
     expect(url.searchParams.get("viewPanel")).toBe(panel);
     expect(url.searchParams.get("var-trial")).toBe("trial");
     expect(url.searchParams.get("from")).toBe("100");
@@ -781,32 +791,46 @@ describe("desk diagnostics and detail routes", () => {
     view.client.clear();
   });
 
-  it("groups the five exact task destinations and marks only the active route", async () => {
-    const view = app("/runs/run/requests?trial=trial&from=100&to=200");
+  it("separates the four workspace destinations from Request tabs and limits cross-feature scope", async () => {
+    const view = app(
+      "/runs/run/requests?trial=trial&from=100&to=200&status=failed&offset=50&selected_turn=turn",
+    );
     const nav = screen.getByRole("navigation", { name: "任务页面" });
-    for (const name of ["概览", "请求", "诊断"])
-      expect(within(nav).getByRole("group", { name })).toBeTruthy();
-    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
-    for (const label of [
-      "压测现场",
-      "测试结果",
-      "请求明细",
-      "请求 Trace",
-      "资源诊断",
-    ]) {
-      const href = within(nav)
-        .getByRole("link", { name: label })
-        .getAttribute("href")!;
-      const params = new URL(href, "http://workbench").searchParams;
-      expect(params.get("trial")).toBe("trial");
-      expect(params.get("from")).toBe("100");
-      expect(params.get("to")).toBe("200");
-    }
+    const tabs = screen.getByRole("navigation", { name: "请求视图" });
+    expect(
+      within(nav)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["压测现场", "测试结果", "请求", "资源诊断"]);
+    expect(within(nav).getByRole("link", { name: "请求" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(
+      within(tabs).getByRole("link", { name: "请求明细" }),
+    ).toHaveAttribute("aria-current", "page");
+    const trace = within(tabs).getByRole("link", { name: "请求 Trace" });
+    expect(trace).toHaveAttribute(
+      "href",
+      "/runs/run/trace?trial=trial&from=100&to=200&status=failed&offset=50&selected_turn=turn",
+    );
+    const diagnostics = within(nav).getByRole("link", { name: "资源诊断" });
+    expect(diagnostics).toHaveAttribute(
+      "href",
+      "/runs/run/diagnostics?trial=trial&from=100&to=200",
+    );
+    fireEvent.click(trace);
+    expect(screen.getByRole("link", { name: "请求明细" })).toHaveAttribute(
+      "href",
+      "/runs/run/requests?trial=trial&from=100&to=200&status=failed&offset=50&selected_turn=turn",
+    );
     view.unmount();
     view.client.clear();
   });
   it("opens grouped full results without timeline reads and preserves the statistics query across diagnostics", async () => {
-    const view = app("/runs/run/results?trial=trial&window=last30s&view=means");
+    const view = app(
+      "/runs/run/results?trial=trial&window=last30s&view=means&result_view=charts",
+    );
     await screen.findByTestId("result-dashboard");
     expect(
       screen
@@ -822,7 +846,7 @@ describe("desk diagnostics and detail routes", () => {
     expect(screen.getByLabelText("页面地址").textContent).toContain(
       "trial=trial",
     );
-    expect(screen.queryByRole("combobox", { name: "统计范围" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "统计范围" })).toBeVisible();
     expect(screen.queryByTestId("load-trend")).toBeNull();
     expect(
       view.fetch.mock.calls
@@ -851,7 +875,7 @@ describe("desk diagnostics and detail routes", () => {
         ),
       ).toBe(true),
     );
-    fireEvent.click(screen.getByRole("tab", { name: "测试信息" }));
+    fireEvent.click(screen.getByRole("tab", { name: "测试记录" }));
     fireEvent.click(
       screen.getByText("查看完整统计数据（高级）", { exact: true }),
     );
@@ -863,16 +887,11 @@ describe("desk diagnostics and detail routes", () => {
       ).value,
     ).toBe("means");
     fireEvent.click(screen.getByRole("link", { name: "压测现场" }));
-    await openMonitor(view.container);
-    expect(
-      new URL(view.container.querySelector("iframe")!.src).searchParams.get(
-        "var-trial",
-      ),
-    ).toBe("trial");
-    fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
+    await openMonitor();
+    expect(dashboardUrl().searchParams.get("var-trial")).toBe("trial");
+    fireEvent.click(screen.getByRole("button", { name: "历史后退" }));
     expect(view.container.querySelector("iframe")).toBeNull();
-    fireEvent.click(screen.getByRole("link", { name: "全部图表与统计 ↗" }));
-    fireEvent.click(screen.getByRole("tab", { name: "测试信息" }));
+    fireEvent.click(screen.getByRole("button", { name: "历史后退" }));
     fireEvent.click(
       screen.getByText("查看完整统计数据（高级）", { exact: true }),
     );
@@ -891,7 +910,7 @@ describe("desk diagnostics and detail routes", () => {
     const view = app("/runs/run");
     fireEvent.click(screen.getByRole("link", { name: "测试结果" }));
     await screen.findByTestId("result-dashboard");
-    expect(screen.queryByRole("combobox", { name: "统计范围" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "统计范围" })).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "指标统计" }));
     const option = await screen.findByRole("option", { name: "最后 30 秒" });
     expect(option.getAttribute("value")).toBe("last30s");
@@ -938,7 +957,7 @@ describe("desk diagnostics and detail routes", () => {
     view.unmount();
     view.client.clear();
   });
-  it("loads only the selected view, keeps scope, pauses result polling and releases the frame", async () => {
+  it("loads only the selected view, keeps scope, pauses result polling and opens the full dashboard externally", async () => {
     const view = app("/runs/run?trial=trial&from=100&to=200");
     fireEvent.click(screen.getByRole("link", { name: "测试结果" }));
     await screen.findByTestId("result-dashboard");
@@ -947,18 +966,16 @@ describe("desk diagnostics and detail routes", () => {
     fireEvent.click(screen.getByRole("link", { name: "压测现场" }));
     await waitFor(() => expect(screen.getAllByTestId("plot")).toHaveLength(6));
     expect(view.container.querySelector("iframe")).toBeNull();
-    await openMonitor(view.container);
+    await openMonitor();
     await waitFor(() => expect(screen.queryByTestId("plot")).toBeNull());
-    const frame = view.container.querySelector("iframe")!;
-    const url = new URL(frame.src);
+    const url = dashboardUrl();
+    expect(view.container.querySelector("iframe")).toBeNull();
     expect(url.pathname).toBe("/grafana/d/perf-run");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       "var-run": "run",
       "var-trial": "trial",
       from: "100",
       to: "200",
-      kiosk: "1",
-      theme: "light",
     });
     expect(url.searchParams.get("timezone")).toBe(
       Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -971,7 +988,7 @@ describe("desk diagnostics and detail routes", () => {
     vi.useFakeTimers();
     await act(() => vi.advanceTimersByTimeAsync(6000));
     expect(heavyReads()).toBe(before);
-    fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
+    fireEvent.click(screen.getByRole("link", { name: "返回工作台" }));
     expect(view.container.querySelector("iframe")).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(6000));
     expect(heavyReads()).toBeGreaterThan(before);
@@ -989,7 +1006,6 @@ describe("desk diagnostics and detail routes", () => {
       await screen.findByText("已超出七天诊断保留期，正式汇总仍可查看。"),
     ).toBeTruthy();
     expect(view.container.querySelector("iframe")).toBeNull();
-    fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
     fireEvent.click(screen.getByRole("link", { name: "测试结果" }));
     expect(await screen.findByTestId("result-dashboard")).toBeTruthy();
     expect(screen.queryByTestId("load-trend")).toBeNull();
@@ -1071,7 +1087,7 @@ describe("desk diagnostics and detail routes", () => {
           ),
         ).toBe(true),
       );
-      await openMonitor(view.container);
+      await openMonitor();
       openRange();
       const before = view.fetch.mock.calls.length;
       if (action === "edit") {
@@ -1089,8 +1105,8 @@ describe("desk diagnostics and detail routes", () => {
       expect(screen.getByLabelText("页面地址").textContent).not.toContain(
         "timeline_page",
       );
-      fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
-      await openTrace();
+      fireEvent.click(screen.getByRole("link", { name: "返回工作台" }));
+      await screen.findByRole("heading", { name: "请求与 Trace" });
       await waitFor(() =>
         expect(
           view.fetch.mock.calls
@@ -1128,7 +1144,7 @@ describe("desk diagnostics and detail routes", () => {
         ),
       ).toBe(true),
     );
-    await openMonitor(view.container);
+    await openMonitor();
     openRange();
     const before = view.fetch.mock.calls.length;
     const start = screen.getByRole("textbox", { name: "开始时间" });
@@ -1138,15 +1154,15 @@ describe("desk diagnostics and detail routes", () => {
       target: { value: "180" },
     });
     expect(view.fetch.mock.calls.length).toBe(before);
-    let url = new URL(view.container.querySelector("iframe")!.src);
+    let url = dashboardUrl();
     expect(url.searchParams.get("from")).toBe("100");
     expect(url.searchParams.get("to")).toBe("200");
     fireEvent.click(screen.getByRole("button", { name: "应用时段" }));
-    url = new URL(view.container.querySelector("iframe")!.src);
+    url = dashboardUrl();
     expect(url.searchParams.get("from")).toBe("150");
     expect(url.searchParams.get("to")).toBe("180");
-    fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
-    await openTrace();
+    fireEvent.click(screen.getByRole("link", { name: "返回工作台" }));
+    await screen.findByRole("heading", { name: "请求与 Trace" });
     await waitFor(() =>
       expect(
         view.fetch.mock.calls
@@ -1194,7 +1210,7 @@ describe("desk diagnostics and detail routes", () => {
           ),
         ).toBe(true),
       );
-      await openMonitor(view.container);
+      await openMonitor();
       openRange();
       const before = view.fetch.mock.calls.length;
       fireEvent.change(screen.getByRole("textbox", { name: "开始时间" }), {
@@ -1206,11 +1222,11 @@ describe("desk diagnostics and detail routes", () => {
       fireEvent.click(screen.getByRole("button", { name: "应用时段" }));
       expect(screen.getByRole("alert").textContent).toContain(message);
       expect(view.fetch.mock.calls.length).toBe(before);
-      const url = new URL(view.container.querySelector("iframe")!.src);
+      const url = dashboardUrl();
       expect(url.searchParams.get("from")).toBe("100");
       expect(url.searchParams.get("to")).toBe("200");
-      fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
-      await openTrace();
+      fireEvent.click(screen.getByRole("link", { name: "返回工作台" }));
+      await screen.findByRole("heading", { name: "请求与 Trace" });
       const href = screen
         .getByRole("link", { name: "完整请求列表" })
         .getAttribute("href")!;
@@ -1232,9 +1248,7 @@ describe("desk diagnostics and detail routes", () => {
     ["default bounds", "", ""],
   ])("accepts %s in a single application", async (_name, from, to) => {
     const view = app("/runs/run/diagnostics?section=logs&from=100&to=200");
-    await waitFor(() =>
-      expect(view.container.querySelector("iframe")).not.toBeNull(),
-    );
+    await screen.findByRole("link", { name: "在 Grafana 中查看 ↗" });
     openRange();
     fireEvent.change(screen.getByRole("textbox", { name: "开始时间" }), {
       target: { value: from },
@@ -1244,7 +1258,7 @@ describe("desk diagnostics and detail routes", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "应用时段" }));
     expect(screen.queryByRole("alert")).toBeNull();
-    const url = new URL(view.container.querySelector("iframe")!.src);
+    const url = dashboardUrl();
     expect(url.searchParams.get("from")).toBe(from || "1");
     expect(url.searchParams.get("to")).toBe(to || "now");
     view.unmount();
@@ -1305,103 +1319,75 @@ describe("desk diagnostics and detail routes", () => {
   });
 
   it.each([
-    { backend: "Tempo", grafanaUrl: "https://host/grafana", message: "请求 Trace 后端当前不可用" },
+    {
+      backend: "Tempo",
+      grafanaUrl: "https://host/grafana",
+      message: "请求 Trace 后端当前不可用",
+    },
     { backend: "Grafana", grafanaUrl: null, message: "Grafana 当前不可用" },
-  ])("keeps request facts available without Trace when $backend is unavailable", async ({
-    backend,
-    grafanaUrl,
-    message,
-  }) => {
-    const view = app(
-      "/runs/run/requests?selected_turn=turn&from=100&to=200",
-      true,
-      false,
-      undefined,
-      grafanaUrl,
-      undefined,
-      backend !== "Tempo",
-      backend !== "Grafana",
-    );
-    await screen.findByLabelText("请求来源与用量");
-    await screen.findByRole("table", { name: "执行记录" });
-    expect(screen.getAllByText(message).length).toBeGreaterThan(0);
-    expect(screen.queryByRole("button", { name: "查看请求链路" })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "查看本次执行链路" }),
-    ).toBeNull();
-    expect(view.container.querySelector("iframe")).toBeNull();
-  });
+  ])(
+    "keeps request facts available without Trace when $backend is unavailable",
+    async ({ backend, grafanaUrl, message }) => {
+      const view = app(
+        "/runs/run/requests?selected_turn=turn&from=100&to=200",
+        true,
+        false,
+        undefined,
+        grafanaUrl,
+        undefined,
+        backend !== "Tempo",
+        backend !== "Grafana",
+      );
+      await screen.findByLabelText("请求来源与用量");
+      await screen.findByRole("table", { name: "执行记录" });
+      expect(screen.getAllByText(message).length).toBeGreaterThan(0);
+      expect(screen.queryByRole("link", { name: "查看请求链路 ↗" })).toBeNull();
+      expect(
+        screen.queryByRole("link", { name: "查看本次执行链路 ↗" }),
+      ).toBeNull();
+      expect(view.container.querySelector("iframe")).toBeNull();
+    },
+  );
 
-  it("opens Turn and Attempt Trace in the page and returns to the same detail", async () => {
+  it("opens Turn and Attempt Trace in Grafana and keeps the current request detail", async () => {
     const view = app(
       "/runs/run/requests?selected_turn=turn&from=100&to=200",
       true,
     );
-    await screen.findByRole("button", { name: "查看请求链路" });
-    fireEvent.click(screen.getByRole("button", { name: "查看请求链路" }));
-    let url = new URL(view.container.querySelector("iframe")!.src);
-    expect(
-      JSON.parse(url.searchParams.get("panes")!).workbench.queries[0].query,
-    ).toBe("trace");
-    expect(JSON.parse(url.searchParams.get("panes")!).workbench.range).toEqual({
-      from: "100",
-      to: "200",
+    const request = await screen.findByRole("link", { name: "查看请求链路 ↗" });
+    const attempt = await screen.findByRole("link", {
+      name: "查看本次执行链路 ↗",
     });
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({
-      "var-run": "run",
-      "var-trial": "trial",
-      from: "100",
-      to: "200",
-    });
-    expect(url.searchParams.has("var-session")).toBe(false);
-    expect(url.searchParams.get("timezone")).toBe(
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
-    );
-    expect(
-      JSON.parse(url.searchParams.get("panes")!).workbench.queries[0],
-    ).toMatchObject({ query: "trace" });
-    expect(screen.getByText(/Session 不是 Grafana 变量/)).toBeTruthy();
-    expect(screen.getByText(/当前会话：session-1/)).toBeTruthy();
-    expect(screen.queryByRole("table", { name: "执行记录" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "返回请求详情" }));
-    expect(view.container.querySelector("iframe")).toBeNull();
+    for (const [link, id] of [
+      [request, "trace"],
+      [attempt, "attempt-trace"],
+    ] as const) {
+      expect(link).toHaveAttribute("target", "_blank");
+      const url = new URL(link.getAttribute("href")!);
+      const pane = JSON.parse(url.searchParams.get("panes")!).workbench;
+      expect(pane.queries[0].query).toBe(id);
+      expect(pane.range).toEqual({ from: "100", to: "200" });
+      expect(Object.fromEntries(url.searchParams)).toMatchObject({
+        "var-run": "run",
+        "var-trial": "trial",
+        from: "100",
+        to: "200",
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
+      expect(url.searchParams.has("var-session")).toBe(false);
+    }
+    expect(screen.getByRole("table", { name: "执行记录" })).toBeTruthy();
     expect(screen.getByLabelText("页面地址").textContent).toContain(
       "selected_turn=turn",
     );
-    fireEvent.click(
-      await screen.findByRole("button", { name: "查看本次执行链路" }),
-    );
-    url = new URL(view.container.querySelector("iframe")!.src);
-    expect(
-      JSON.parse(url.searchParams.get("panes")!).workbench.queries[0].query,
-    ).toBe("attempt-trace");
-    expect(JSON.parse(url.searchParams.get("panes")!).workbench.range).toEqual({
-      from: "100",
-      to: "200",
-    });
-    expect(url.searchParams.has("var-session")).toBe(false);
-    expect(view.container.querySelector("iframe")!.title).toContain(
-      "第 2 条执行记录",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "返回请求详情" }));
     expect(view.container.querySelector("iframe")).toBeNull();
-    expect(screen.getByRole("heading", { name: "请求详情" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "查看请求链路" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "测试轮次" }), {
-      target: { value: "trial" },
-    });
-    expect(view.container.querySelector("iframe")).toBeNull();
-    await screen.findByRole("table", { name: "执行记录" });
     view.unmount();
     view.client.clear();
   });
 
-  it("revokes an open Trace when the underlying request details expire", async () => {
+  it("removes the Trace link when the underlying request details expire", async () => {
     const view = app("/runs/run/requests?selected_turn=turn", true);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "查看请求链路" }),
-    );
-    expect(view.container.querySelector("iframe")).not.toBeNull();
+    await screen.findByRole("link", { name: "查看请求链路 ↗" });
     view.fetch.mockImplementationOnce(
       async () => new Response('{"reason":"detail_expired"}', { status: 410 }),
     );
@@ -1409,19 +1395,17 @@ describe("desk diagnostics and detail routes", () => {
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toContain("detail_expired"),
     );
-    expect(view.container.querySelector("iframe")).toBeNull();
+    expect(screen.queryByRole("link", { name: "查看请求链路 ↗" })).toBeNull();
     view.unmount();
     view.client.clear();
   });
 
-  it("opens all-trial monitoring on the selected range and does not invent a session variable", async () => {
+  it("opens all-trial monitoring on the selected range", async () => {
     const view = app(
       "/runs/run/diagnostics?section=logs&from=100&to=200&session_id=session-9",
     );
-    await waitFor(() =>
-      expect(view.container.querySelector("iframe")).not.toBeNull(),
-    );
-    const url = new URL(view.container.querySelector("iframe")!.src);
+    await screen.findByRole("link", { name: "在 Grafana 中查看 ↗" });
+    const url = dashboardUrl();
     expect(url.pathname).toBe("/grafana/d/perf-run");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       "var-run": "run",
@@ -1429,94 +1413,44 @@ describe("desk diagnostics and detail routes", () => {
       from: "100",
       to: "200",
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      kiosk: "1",
-      theme: "light",
     });
     expect(url.searchParams.has("var-session")).toBe(false);
-    expect(screen.getByText(/Session 不是 Grafana 变量/)).toBeTruthy();
-    expect(screen.getByText(/当前会话：session-9/)).toBeTruthy();
-    view.unmount();
-    view.client.clear();
-  });
-
-  it("keeps official results readable and does not mount Grafana when it is not configured", async () => {
-    const view = app(
-      "/runs/run/diagnostics?trial=trial&from=100&to=200",
-      false,
-      false,
-      { start_ms: 100, end_ms: null },
-      null,
-    );
-    expect(
-      await screen.findByRole("img", { name: /service核心指标/ }),
-    ).toBeTruthy();
-    expect(screen.queryByText(/Session 不是 Grafana 变量/)).toBeNull();
-    fireEvent.click(
-      screen.getByText("高级诊断：完整 Grafana 看板", { exact: true }),
-    );
-    expect(
-      await screen.findByText(
-        "未配置 Grafana 地址。已保存的结果与请求证据仍可在工作台查看。",
-      ),
-    ).toBeTruthy();
-    expect(screen.getByText(/Session 不是 Grafana 变量/)).toBeTruthy();
-    expect(view.container.querySelector("iframe")).toBeNull();
-    fireEvent.click(screen.getByRole("link", { name: "← 返回工作台" }));
-    expect(await screen.findByRole("link", { name: "压测现场" })).toBeTruthy();
+    expect(url.searchParams.has("kiosk")).toBe(false);
     expect(view.container.querySelector("iframe")).toBeNull();
     view.unmount();
     view.client.clear();
   });
 
-  it("does not mount a missing backend and unloads diagnostic work while the tab is hidden", () => {
-    const view = render(
-      <DiagnosticFrame title="诊断" unavailable="未配置 Grafana 地址。" />,
-    );
-    expect(view.container.querySelector("iframe")).toBeNull();
-    view.rerender(
-      <DiagnosticFrame
-        title="诊断"
-        url="https://host/grafana/d/perf-run?var-run=run&theme=dark"
-        unavailable="不可用"
-      />,
-    );
-    const frame = view.container.querySelector("iframe")!;
-    expect(frame).not.toBeNull();
-    expect(Object.fromEntries(new URL(frame.src).searchParams)).toMatchObject({
-      "var-run": "run",
-      theme: "light",
-      kiosk: "1",
-    });
-    expect(
-      screen.getByText("首次打开请使用管理员提供的 Grafana 账号在下方登录。"),
-    ).toBeTruthy();
-    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-    fireEvent(document, new Event("visibilitychange"));
-    expect(view.container.querySelector("iframe")).toBeNull();
-    expect(screen.getByText("页面暂未显示，已暂停加载监控。")).toBeTruthy();
-    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-    fireEvent(document, new Event("visibilitychange"));
-    expect(view.container.querySelector("iframe")).not.toBeNull();
-  });
-
-  it("reports a slow frame, treats load as document completion and allows a deliberate reload", async () => {
-    vi.useFakeTimers();
-    const view = render(
-      <DiagnosticFrame
-        title="诊断"
-        url="https://host/grafana/d/perf-run"
-        unavailable="不可用"
-      />,
-    );
-    const frame = view.container.querySelector("iframe")!;
-    await act(() => vi.advanceTimersByTimeAsync(15_000));
-    expect(
-      screen.getByText("监控页面仍在加载，可稍候或重新加载。"),
-    ).toBeTruthy();
-    fireEvent.load(frame);
-    expect(screen.queryByRole("status")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "重新加载监控页面" }));
-    expect(view.container.querySelector("iframe")).not.toBe(frame);
-    expect(screen.getByText("正在加载运行监控…")).toBeTruthy();
-  });
+  it.each([
+    [null, "未配置 Grafana 地址。", false],
+    ["https://host/grafana", "Grafana 当前不可用。", true],
+  ])(
+    "keeps native telemetry readable with Grafana at %s",
+    async (base, message, link) => {
+      const view = app(
+        "/runs/run/diagnostics?trial=trial&from=100&to=200",
+        false,
+        false,
+        { start_ms: 100, end_ms: null },
+        base,
+        nativeMonitor,
+        true,
+        false,
+      );
+      await screen.findByRole("img", { name: /service核心指标/ });
+      expect(
+        screen.getByText(message + "已保存的结果与请求证据仍可在工作台查看。"),
+      ).toBeTruthy();
+      if (link) expect(dashboardUrl().origin).toBe("https://host");
+      else expect(screen.queryByRole("link", { name: /Grafana/ })).toBeNull();
+      expect(
+        screen.getByRole("link", { name: "返回任务中心" }),
+      ).toHaveAttribute("href", "/runs");
+      expect(view.container.querySelector("iframe")).toBeNull();
+      view.unmount();
+      view.client.clear();
+    },
+  );
 });
+
+import "@testing-library/jest-dom/vitest";

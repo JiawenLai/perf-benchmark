@@ -71,8 +71,12 @@ def test_toolbox_observer_is_reachable_from_the_single_platform_container():
     observation = yaml.safe_load((DEPLOY / "observation/compose.yaml").read_text())
     assert set(benchmark["services"]) == {"benchmark", "results", "workbench"}
     assert "ports" not in benchmark["services"]["benchmark"]
-    assert benchmark["services"]["results"]["volumes"] == benchmark["services"]["benchmark"]["volumes"]
-    assert "result-coordination:/work/cache/perf-benchmark/result-sealing" in benchmark["services"]["benchmark"]["volumes"]
+    toolbox_volumes = benchmark["services"]["benchmark"]["volumes"]
+    assert benchmark["services"]["results"]["volumes"] == [
+        mount.removesuffix(":ro") if mount.endswith((":/work/datasets:ro", ":/work/tokenizer:ro")) else mount
+        for mount in toolbox_volumes
+    ]
+    assert "result-coordination:/work/cache/perf-benchmark/result-sealing" in toolbox_volumes
     assert "ports" not in benchmark["services"]["results"]
     gateway = benchmark["services"]["workbench"]
     assert gateway["ports"] == ["127.0.0.1:${WORKBENCH_PORT:-8088}:8088"]
@@ -108,7 +112,7 @@ def test_same_origin_gateway_preserves_grafana_login_and_live_websocket():
     assert "proxy_http_version 1.1;" in config
     assert "X-Frame-Options SAMEORIGIN" in config
     assert "frame-ancestors 'self'" in config
-    assert 'export GF_SERVER_ROOT_URL="${WORKBENCH_PUBLIC_URL%/}/grafana/"' in (
+    assert 'export GF_SERVER_ROOT_URL="${GF_SERVER_ROOT_URL:-${WORKBENCH_PUBLIC_URL%/}/grafana/}"' in (
         DEPLOY / "observation/start.sh").read_text()
     assert '(3000, "/grafana/api/health")' in (DEPLOY / "observation/health.py").read_text()
 
@@ -545,8 +549,11 @@ def test_default_compose_serves_presets_and_can_launch_runs():
     assert "workspace:/work" in enabled["volumes"]
     assert "result-coordination:/work/cache/perf-benchmark/result-sealing" in enabled["volumes"]
     assert any(item.endswith(":/work/config") for item in enabled["volumes"])
-    assert any(item.endswith(":/work/data:ro") for item in enabled["volumes"])
-    assert any(item.endswith(":/work/tokenizer:ro") for item in enabled["volumes"])
+    assert any(item.endswith(":/work/datasets") for item in enabled["volumes"])
+    assert any(item.endswith(":/work/tokenizer") for item in enabled["volumes"])
+    benchmark = compose["services"]["benchmark"]["volumes"]
+    assert any(item.endswith(":/work/datasets:ro") for item in benchmark)
+    assert any(item.endswith(":/work/tokenizer:ro") for item in benchmark)
     assert any(item.endswith(":/work/targets") for item in enabled["volumes"])
     assert any(item.endswith(":/work/logs") for item in enabled["volumes"])
     assert enabled["environment"]["PERF_TARGET_API_KEY"] == "${PERF_TARGET_API_KEY:-}"

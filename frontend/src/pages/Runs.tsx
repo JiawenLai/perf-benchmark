@@ -63,22 +63,6 @@ export default function Runs({
 
   return (
     <div className="task-list">
-      <header className="task-list-heading">
-        <div>
-          <h1>测试任务</h1>
-          <p>查看任务运行状态与测试结果。</p>
-        </div>
-        <div className="task-list-heading-actions">
-          <button
-            className="task-refresh"
-            aria-busy={result.isFetching}
-            disabled={result.isFetching}
-            onClick={() => void result.refetch()}
-          >
-            <ArrowClockwiseIcon size={16} aria-hidden="true" /> 刷新
-          </button>
-        </div>
-      </header>
       {!!result.data?.errors?.length && (
         <div className="notice">
           部分结果未读取：
@@ -95,10 +79,10 @@ export default function Runs({
       )}
       <section className="task-list-body" aria-label="任务列表">
         <div className="task-list-toolbar">
-          <label className="task-search">
-            <MagnifyingGlassIcon size={17} aria-hidden="true" />
-            <span className="task-visually-hidden">搜索任务</span>
+          <label className="task-search cobalt-search">
+            <MagnifyingGlassIcon size={16} aria-hidden="true" />
             <input
+              aria-label="搜索任务"
               value={params.get("search") ?? ""}
               placeholder="任务名称或 ID"
               onChange={(event) => update("search", event.target.value, true)}
@@ -109,6 +93,16 @@ export default function Runs({
             onChange={(status) => update("status", status, true)}
           />
           {filtered && <button onClick={clearFilters}>清除筛选</button>}
+          <button
+            className="task-refresh"
+            aria-busy={result.isFetching}
+            disabled={result.isFetching}
+            onClick={() => void result.refetch()}
+          >
+            <ArrowClockwiseIcon size={16} aria-hidden="true" /> 刷新
+          </button>
+        </div>
+        <div className="task-list-meta">
           <div className="task-list-summary" aria-label="测试数量">
             <span>
               <strong>{count(counts?.total)}</strong> 全部任务
@@ -121,9 +115,7 @@ export default function Runs({
             </span>
             <Updated time={result.dataUpdatedAt} stale={!!result.error} />
           </div>
-          <span className="task-filter-total">
-            {count(result.data?.total)} 个任务
-          </span>
+          <span>{count(result.data?.total)} 个任务</span>
         </div>
         <ErrorMessage error={result.error} />
         <div className="table-scroll">

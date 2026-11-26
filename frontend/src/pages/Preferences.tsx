@@ -5,12 +5,14 @@ import { notify } from "../operation-feedback";
 import { metricHelp, metricLabel, statisticLabel } from "../labels";
 import ChartPages from "../ChartPages";
 import ScenarioManager from "../ScenarioManager";
+import WorkbenchAssets from "../WorkbenchAssets";
 import {
   CHARTS,
   DEFAULT_DISPLAY,
   RESULT_METRICS,
   SCENE_METRICS,
   STATISTICS,
+  TRIAL_CHART_OPTIONS,
   saveDisplay,
   parseDisplay,
   useDisplayPreferences,
@@ -21,9 +23,21 @@ import "../menu-workspace.css";
 import DemoStatus, { isDemo } from "../platform/DemoStatus";
 import "../platform/setup-pages.css";
 import "../platform/settings-cobalt.css";
-import { ChartBarIcon, FilesIcon, PlayCircleIcon } from "@phosphor-icons/react";
+import {
+  ChartBarIcon,
+  DatabaseIcon,
+  FilesIcon,
+  PlayCircleIcon,
+  TextAaIcon,
+} from "@phosphor-icons/react";
 
 const DRAFT_KEY = "perf-benchmark.display.draft.v1";
+const SETTINGS_TABS = [
+  ["charts", "图表", ChartBarIcon],
+  ["scenarios", "场景管理", FilesIcon],
+  ["tokenizers", "Tokenizer 管理", TextAaIcon],
+  ["datasets", "数据集管理", DatabaseIcon],
+] as const;
 
 const COMMON_METRICS = [
   "ttft",
@@ -50,7 +64,6 @@ function DisplayPreview({
   view: DisplayView;
   preference: DisplayPreference;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const charts = (
     view === "scene"
       ? [
@@ -82,28 +95,13 @@ function DisplayPreview({
     )
     .join(" + ");
   return (
-    <aside
-      className={`settings-live-preview${expanded ? " is-expanded" : ""}`}
-      aria-label="图表布局预览"
-    >
+    <aside className="settings-live-preview" aria-label="图表布局预览">
       <header>
         <span>布局预览</span>
         <strong>{VIEW_LABELS[view]}</strong>
-        <button
-          type="button"
-          className="settings-preview-toggle"
-          aria-expanded={expanded}
-          aria-controls="settings-layout-preview-content"
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? "收起布局预览" : "展开布局预览"}
-        </button>
       </header>
-      <div
-        className="settings-preview-body"
-        id="settings-layout-preview-content"
-      >
-        <p>仅展示所选内容与布局，不包含测试数据。窄屏会自动减少列数。</p>
+      <div className="settings-preview-body">
+        <p>仅展示所选内容与布局，不包含测试数据。</p>
         <div
           className="layout-preview"
           aria-label={`${preference.rows} 行 ${preference.columns} 列布局预览`}
@@ -182,10 +180,10 @@ export default function Preferences({ settings }: { settings?: Settings }) {
   });
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("tab");
-  const tab =
-    requestedTab === "scenarios" || (requestedTab === "demo" && isDemo())
-      ? requestedTab
-      : "charts";
+  const tabs = isDemo()
+    ? [...SETTINGS_TABS, ["demo", "演示", PlayCircleIcon] as const]
+    : SETTINGS_TABS;
+  const tab = tabs.find(([id]) => id === requestedTab)?.[0] ?? "charts";
   const view: DisplayView =
     params.get("view") === "results" ? "results" : "scene";
   const [yamlDirty, setYamlDirty] = useState(false);
@@ -211,7 +209,6 @@ export default function Preferences({ settings }: { settings?: Settings }) {
   const [saveError, setSaveError] = useState<Error | null>(null);
   const [draftStorageFailed, setDraftStorageFailed] = useState(false);
   const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
-  const tabs = ["charts", "scenarios", ...(isDemo() ? ["demo"] : [])] as const;
   function moveTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next =
       event.key === "ArrowDown" || event.key === "ArrowRight"
@@ -225,7 +222,7 @@ export default function Preferences({ settings }: { settings?: Settings }) {
               : null;
     if (next === null) return;
     event.preventDefault();
-    if (setTab(tabs[next])) tabButtons.current[next]?.focus();
+    if (setTab(tabs[next][0])) tabButtons.current[next]?.focus();
   }
   const dirty = JSON.stringify(draft) !== JSON.stringify(preferences);
   useEffect(() => {
@@ -254,7 +251,12 @@ export default function Preferences({ settings }: { settings?: Settings }) {
     update({ [key]: values });
   };
   const recommend = () => {
-    setDraft((previous) => ({ ...previous, [view]: DEFAULT_DISPLAY[view] }));
+    setDraft((previous) => ({
+      ...previous,
+      [view]: DEFAULT_DISPLAY[view],
+      trialCharts:
+        view === "results" ? DEFAULT_DISPLAY.trialCharts : previous.trialCharts,
+    }));
     setSaveError(null);
     notify.info("推荐配置已填入草稿", {
       id: notificationId,
@@ -270,56 +272,25 @@ export default function Preferences({ settings }: { settings?: Settings }) {
           role="tablist"
           aria-label="设置分类"
         >
-          <button
-            role="tab"
-            type="button"
-            id="settings-tab-charts"
-            aria-controls="settings-panel-charts"
-            tabIndex={tab === "charts" ? 0 : -1}
-            ref={(element) => {
-              tabButtons.current[0] = element;
-            }}
-            onKeyDown={(event) => moveTab(event, 0)}
-            aria-selected={tab === "charts"}
-            onClick={() => setTab("charts")}
-          >
-            <ChartBarIcon size={17} />
-            图表
-          </button>
-          <button
-            role="tab"
-            type="button"
-            id="settings-tab-scenarios"
-            aria-controls="settings-panel-scenarios"
-            tabIndex={tab === "scenarios" ? 0 : -1}
-            ref={(element) => {
-              tabButtons.current[1] = element;
-            }}
-            onKeyDown={(event) => moveTab(event, 1)}
-            aria-selected={tab === "scenarios"}
-            onClick={() => setTab("scenarios")}
-          >
-            <FilesIcon size={17} />
-            场景管理
-          </button>
-          {isDemo() && (
+          {tabs.map(([id, label, Icon], index) => (
             <button
+              key={id}
               role="tab"
               type="button"
-              id="settings-tab-demo"
-              aria-controls="settings-panel-demo"
-              tabIndex={tab === "demo" ? 0 : -1}
+              id={`settings-tab-${id}`}
+              aria-controls={`settings-panel-${id}`}
+              tabIndex={tab === id ? 0 : -1}
               ref={(element) => {
-                tabButtons.current[2] = element;
+                tabButtons.current[index] = element;
               }}
-              onKeyDown={(event) => moveTab(event, 2)}
-              aria-selected={tab === "demo"}
-              onClick={() => setTab("demo")}
+              onKeyDown={(event) => moveTab(event, index)}
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
             >
-              <PlayCircleIcon size={17} />
-              演示
+              <Icon size={17} aria-hidden="true" />
+              {label}
             </button>
-          )}
+          ))}
         </div>
         <div className="preferences-pane">
           {tab === "demo" ? (
@@ -336,6 +307,18 @@ export default function Preferences({ settings }: { settings?: Settings }) {
                 enabled={!!settings?.control_enabled}
                 dirty={yamlDirty}
                 setDirty={setYamlDirty}
+              />
+            </div>
+          ) : tab === "tokenizers" || tab === "datasets" ? (
+            <div
+              role="tabpanel"
+              id={`settings-panel-${tab}`}
+              aria-labelledby={`settings-tab-${tab}`}
+            >
+              <WorkbenchAssets
+                key={tab}
+                kind={tab}
+                enabled={!!settings?.control_enabled}
               />
             </div>
           ) : (
@@ -390,6 +373,67 @@ export default function Preferences({ settings }: { settings?: Settings }) {
                   使用推荐配置
                 </button>
               </section>
+              {view === "results" && (
+                <section
+                  className="settings-row settings-layout-panel"
+                  aria-labelledby="trial-chart-settings"
+                >
+                  <div className="settings-section-heading">
+                    <h2 id="trial-chart-settings">轮次汇总图表</h2>
+                  </div>
+                  <div className="settings-fields trial-chart-fields">
+                    {draft.trialCharts.map((choice, index) => (
+                      <label key={index}>
+                        图表 {index + 1}
+                        <select
+                          value={choice}
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            setDraft((previous) => ({
+                              ...previous,
+                              trialCharts: previous.trialCharts.map(
+                                (value, i) => (i === index ? next : value),
+                              ),
+                            }));
+                            setSaveError(null);
+                          }}
+                        >
+                          <option
+                            value=""
+                            disabled={
+                              !!choice &&
+                              draft.trialCharts.filter(Boolean).length === 1
+                            }
+                          >
+                            不显示
+                          </option>
+                          {TRIAL_CHART_OPTIONS.map(({ metric, statistics }) => (
+                            <optgroup key={metric} label={metricLabel(metric)}>
+                              {statistics.map((statistic) => {
+                                const key = `${metric}:${statistic}`;
+                                return (
+                                  <option
+                                    key={key}
+                                    value={key}
+                                    disabled={
+                                      key !== choice &&
+                                      draft.trialCharts.includes(key)
+                                    }
+                                  >
+                                    {metricLabel(metric)}
+                                    {statistic !== "value" &&
+                                      ` · ${statisticLabel(statistic)}`}
+                                  </option>
+                                );
+                              })}
+                            </optgroup>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                </section>
+              )}
               <div className="settings-editor">
                 <div className="settings-editor-controls">
                   <section className="settings-row settings-metric-options">
@@ -522,7 +566,7 @@ export default function Preferences({ settings }: { settings?: Settings }) {
                   <section className="settings-row settings-layout-panel">
                     <div className="settings-section-heading">
                       <h2>图表布局</h2>
-                      <p>超出每页容量后分页，窄屏自动减少列数。</p>
+                      <p>超出每页容量后分页。</p>
                     </div>
                     <div className="settings-fields">
                       <label>

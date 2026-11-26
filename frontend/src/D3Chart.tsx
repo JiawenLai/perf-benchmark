@@ -1,6 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  format,
   line,
   pointer,
   scaleLinear,
@@ -13,6 +12,7 @@ import {
 import type { ZoomBehavior } from "d3";
 import { notify } from "./operation-feedback";
 import {
+  formatChartNumber,
   nearestPoints,
   numericDomain,
   pointAvailable,
@@ -131,19 +131,20 @@ function ChartCanvas({
     xType === "category"
       ? categories
       : linear.ticks(Math.max(2, Math.floor(w / 110)));
-  const num = format(".4~g");
   const formatX = (value: number | string) =>
     xType === "time"
       ? utcFormat(
           bounds[1] - bounds[0] < 86400000 ? "%H:%M:%S" : "%m-%d %H:%M",
         )(new Date(Number(value)))
       : typeof value === "number"
-        ? num(value)
+        ? formatChartNumber(value)
         : value;
   const hovered = hover ?? cursor ?? null;
   const nearest = hovered === null ? [] : nearestPoints(visible, hovered);
   const activeX = nearest[0]?.point.x;
   const hoverX = hovered == null ? null : x({ x: hovered, y: 0 });
+  const tooltipTitle =
+    nearest[0]?.point.label || (activeX == null ? "" : formatX(activeX));
   useEffect(() => {
     setView(null);
   }, [range?.[0], range?.[1]]);
@@ -443,7 +444,7 @@ function ChartCanvas({
               <g key={t} transform={`translate(0,${y(t)})`}>
                 <line className="d3-grid" x2={w} />
                 <text className="d3-tick" x={-10} dy="0.32em" textAnchor="end">
-                  {num(t)}
+                  {formatChartNumber(t)}
                 </text>
               </g>
             ))}
@@ -647,24 +648,27 @@ function ChartCanvas({
             />
           </g>
         </svg>
-        {hoverX !== null && nearest.length > 0 && (
+        {hover !== null && hoverX !== null && nearest.length > 0 && (
           <div
             role="tooltip"
             className="d3-tooltip"
             style={{
-              left: Math.min(width - 260, Math.max(8, left + hoverX + 12)),
+              left: Math.min(
+                Math.max(8, width - 248),
+                Math.max(8, left + hoverX + 12),
+              ),
               top: 28,
             }}
           >
-            <strong>{nearest[0].point.label || formatX(activeX!)}</strong>
+            <strong>{tooltipTitle}</strong>
             {nearest.map(({ series: s, point: p }, i) => (
               <div key={`${s.id}:${p.id ?? i}`}>
                 <span>
                   {s.label}
-                  {p.label && ` · ${p.label}`}
+                  {p.label && p.label !== tooltipTitle && ` · ${p.label}`}
                 </span>
-                <b>
-                  {p.y === null ? "不可用" : (p.valueText ?? num(p.y))}{" "}
+                <b title={p.valueText}>
+                  {p.y === null ? "不可用" : formatChartNumber(p.y)}{" "}
                   {p.y === null ? "" : yLabel}
                 </b>
                 {onSelect && p.id && (

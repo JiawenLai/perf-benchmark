@@ -56,6 +56,7 @@ async def test_upload_keeps_same_origin_and_readonly_boundary(tmp_path, scenario
         assert not list(tmp_path.glob('*'))
     async with TestClient(TestServer(create_app(tmp_path))) as client:
         assert (await client.post('/api/control/upload', json={})).status == 404
+        assert (await client.get('/api/control/template?name=my-scenario.yaml')).status == 404
 
 
 async def test_manage_custom_scenario_without_changing_builtin_or_other_files(tmp_path, scenario, monkeypatch):
@@ -75,6 +76,7 @@ async def test_manage_custom_scenario_without_changing_builtin_or_other_files(tm
         update = '/api/control/update-scenario'
         remove = '/api/control/remove-scenario'
         for name in ('preset:unknown', '../outside.yaml', str(original), 'link.yaml', 'missing.yaml'):
+            assert (await client.get('/api/control/template', params={'name': name})).status in (400, 404)
             assert (await client.post(update, json={'name': name, 'content': scenario})).status == 400
             assert (await client.post(remove, json={'name': name})).status == 400
         assert (await client.post(update, json={'name': 'team/mine.yaml', 'content': 'broken: ['})).status == 400
@@ -82,6 +84,11 @@ async def test_manage_custom_scenario_without_changing_builtin_or_other_files(tm
         edited = '# revised\n' + scenario
         assert (await client.post(update, json={'name': 'team/mine.yaml', 'content': edited})).status == 200
         assert original.read_text() == edited
+        download = await client.get('/api/control/template', params={'name': 'team/mine.yaml'})
+        assert download.status == 200
+        assert download.headers['Content-Disposition'].startswith('attachment;')
+        assert download.headers['Cache-Control'] == 'no-store'
+        assert await download.read() == edited.encode()
         assert (await client.get('/api/control/config', params={'name': 'team/mine.yaml'})).status == 200
         assert (await client.post(remove, json={'name': 'team/mine.yaml'})).status == 200
         assert not original.exists()

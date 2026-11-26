@@ -876,11 +876,13 @@ async def test_live_and_sealed_series_preserve_full_day_and_reject_selected_over
     assert sealed == live
 
 
-async def test_stage_timings_are_committed_whole_run_facts_without_trace(store):
+async def test_stage_timings_are_committed_whole_run_facts_without_trace(store, monkeypatch):
     from perf_benchmark.core.models import StageMeasurements
     from perf_benchmark.pipeline.registry import StageRegistry
 
     root, path, sink, run, _ = store
+    observed_at_ms = BASE + 2000
+    monkeypatch.setattr("perf_benchmark.app.results.queries.time_ns", lambda: observed_at_ms * 1_000_000)
     service = ResultsService(root)
     missing = service.query(run.id, "stages", {})
     assert missing["state"] == "not_recorded"
@@ -895,6 +897,7 @@ async def test_stage_timings_are_committed_whole_run_facts_without_trace(store):
     timings["loader"].duration_s = 1.0
     await sink.flush()
     running = service.query(run.id, "stages", {})
+    assert running["observed_at_ms"] == observed_at_ms
     assert running["items"][0]["status"] == "started"
     assert running["items"][0]["duration_s"] is None
     assert all(row["status"] == "not_started" for row in running["items"][1:])

@@ -156,7 +156,13 @@ function pane(
         JSON.stringify({
           items: [
             {
-              trace_url: "/explore?trace=turn",
+              trace_url:
+                "/explore?" +
+                new URLSearchParams({
+                  panes: JSON.stringify({
+                    workbench: { queries: [{ query: "turn" }] },
+                  }),
+                }),
               cached_tokens: requestFacts.cached_tokens,
             },
           ],
@@ -219,6 +225,7 @@ function pane(
           onRequest={onRequest}
           onStatus={onStatus}
           onDiagnostic={onDiagnostic}
+          grafanaUrl="https://host/grafana"
         />
       </QueryClientProvider>
     </MemoryRouter>
@@ -239,49 +246,7 @@ function pane(
 }
 
 describe("Trace evidence pane", () => {
-  it("reveals and focuses a newly selected mobile request once while refresh and timeline paging keep the reading position", async () => {
-    vi.stubGlobal("innerWidth", 390);
-    const view = pane("trial=t&from=10&to=20");
-    await screen.findByRole("button", {
-      name: /Trial 1 \/ Session 2 \/ Turn 1/,
-    });
-    expect(scrollIntoView).not.toHaveBeenCalled();
-    view.rerenderQuery("trial=t&from=10&to=20&selected_turn=turn");
-    const heading = screen.getByRole("heading", { name: "客户端终态区间" });
-    await waitFor(() => expect(heading).toHaveFocus());
-    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({
-      block: "start",
-      behavior: "instant",
-    });
-    expect(scrollIntoView.mock.instances[0]).toBe(heading);
-    await act(async () => {
-      await view.client.invalidateQueries({ queryKey: ["api"] });
-    });
-    view.rerenderQuery(
-      "trial=t&from=10&to=20&selected_turn=turn&timeline_page=1",
-    );
-    await waitFor(() =>
-      expect(
-        view.fetch.mock.calls.some(
-          ([url]) => url.searchParams.get("timeline_page") === "1",
-        ),
-      ).toBe(true),
-    );
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
-    view.rerenderQuery("trial=t&from=10&to=20&selected_turn=turn-2");
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
-    expect(heading).toHaveFocus();
-  });
-  it("reveals an initial mobile request deep link after its request list is ready", async () => {
-    vi.stubGlobal("innerWidth", 390);
-    pane("selected_turn=turn");
-    const heading = screen.getByRole("heading", { name: "客户端终态区间" });
-    await waitFor(() => expect(heading).toHaveFocus());
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
-    expect(scrollIntoView.mock.instances[0]).toBe(heading);
-  });
   it("keeps desktop focus and scroll position when a request is selected", async () => {
-    vi.stubGlobal("innerWidth", 1440);
     const view = pane();
     await screen.findByRole("button", {
       name: /Trial 1 \/ Session 2 \/ Turn 1/,
@@ -553,13 +518,16 @@ describe("Trace evidence pane", () => {
     expect(screen.getByText("12 / 20")).toBeTruthy();
     expect(screen.getByText("输出细节已截断，事件覆盖不完整。")).toBeTruthy();
     expect(screen.getByText("Trace 导出已关闭")).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole("button", { name: "查看完整执行记录与分页" }),
-    );
-    expect(view.onDiagnostic).toHaveBeenLastCalledWith(
-      "/d/perf-run?var-selected_turn=turn&var-timeline_page=1",
-    );
-    expect(screen.queryByRole("button", { name: /查看请求 Trace/ })).toBeNull();
+    const details = screen.getByRole("link", {
+      name: "查看完整执行记录与分页",
+    });
+    expect(details).toHaveAttribute("target", "_blank");
+    expect(
+      new URL(details.getAttribute("href")!).searchParams.get(
+        "var-selected_turn",
+      ),
+    ).toBe("turn");
+    expect(screen.queryByRole("link", { name: /查看请求 Trace/ })).toBeNull();
     expect(view.container.querySelector("iframe")).toBeNull();
     expect(view.fetch.mock.calls).toHaveLength(3);
   });
@@ -571,10 +539,13 @@ describe("Trace evidence pane", () => {
       undefined,
       true,
     );
-    fireEvent.click(
-      await screen.findByRole("button", { name: /查看请求 Trace/ }),
-    );
-    expect(view.onDiagnostic).toHaveBeenLastCalledWith("/explore?trace=turn");
+    const trace = await screen.findByRole("link", { name: /查看请求 Trace/ });
+    expect(trace).toHaveAttribute("target", "_blank");
+    const url = new URL(trace.getAttribute("href")!);
+    expect(url.pathname).toBe("/grafana/explore");
+    expect(
+      JSON.parse(url.searchParams.get("panes")!).workbench.queries[0].query,
+    ).toBe("turn");
   });
 
   it.each([
@@ -603,7 +574,7 @@ describe("Trace evidence pane", () => {
         name: `查看 Attempt 2 · ${intervalLabel}`,
       }),
     ).toBeNull();
-    expect(screen.queryByRole("button", { name: /查看请求 Trace/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /查看请求 Trace/ })).toBeNull();
     expect(screen.queryByLabelText("执行采集覆盖")).toBeNull();
   });
 });

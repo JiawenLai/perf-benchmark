@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-test("Secondary workflow: sole trials enter the URL, invalid choices survive history and comparisons stay explicit on mobile", async ({
+test("Secondary workflow: sole trials enter the URL, invalid choices survive history and comparisons stay explicit on desktop", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1024, height: 768 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route(
     /\/api\/runs\/demo-(baseline|candidate)\/trials(?:\?|$)/,
@@ -79,7 +79,7 @@ test("Secondary workflow: sole trials enter the URL, invalid choices survive his
   ).toBe(true);
 });
 
-test("Secondary workflow: a task returns through home after request navigation", async ({
+test("Secondary workflow: a task restores list filters after request navigation", async ({
   page,
 }) => {
   const list = "/runs?search=基准&status=succeeded&page=1";
@@ -90,16 +90,14 @@ test("Secondary workflow: a task returns through home after request navigation",
     .click();
   await page
     .getByRole("navigation", { name: "任务页面" })
-    .getByRole("link", { name: "请求明细", exact: true })
+    .getByRole("link", { name: "请求", exact: true })
     .click();
   await expect(page.getByTestId("request-summary-row").first()).toBeVisible();
-  await page.getByRole("link", { name: "返回首页", exact: true }).click();
-  await page
-    .getByRole("region", { name: "功能入口", exact: true })
-    .getByRole("link", { name: "任务中心", exact: true })
-    .click();
-  await expect(page).toHaveURL(/#\/runs$/);
-  await expect(page.getByRole("textbox", { name: "搜索任务" })).toHaveValue("");
+  await page.getByRole("link", { name: "返回任务中心", exact: true }).click();
+  expect(new URL(page.url()).hash.split("?")[0]).toBe("#/runs");
+  await expect(page.getByRole("textbox", { name: "搜索任务" })).toHaveValue(
+    "基准",
+  );
 });
 
 test("Secondary workflow: configuration survives reload, upload stays in settings and scene management stays reachable", async ({

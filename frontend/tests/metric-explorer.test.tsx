@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import MetricExplorer from "../src/MetricExplorer";
+import { DEFAULT_DISPLAY, saveDisplay } from "../src/display-preferences";
 import {
   metricOptions,
   axisValue,
@@ -15,8 +16,11 @@ vi.mock("../src/D3Chart", () => ({
     <div data-testid="plot" data-values={JSON.stringify(series)} />
   ),
 }));
-afterEach(cleanup);
-it("retains selected statistics when the current window lacks them", () => {
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+it("shows four default charts above the table even when the window lacks some statistics", () => {
   render(
     <MetricExplorer
       rows={[
@@ -31,19 +35,18 @@ it("retains selected statistics when the current window lacks them", () => {
         },
       ]}
       trials={[{ trial_id: "a", load_profile: { target_concurrency: 4 } }]}
-      params={
-        new URLSearchParams(
-          "result_metric=ttft&result_stats=p95&plot_view=table",
-        )
-      }
+      params={new URLSearchParams()}
       onChange={vi.fn()}
     />,
   );
-  expect(screen.getByRole("checkbox", { name: "P95 分位值" })).toBeChecked();
+  expect(screen.queryByRole("group", { name: "分析展示方式" })).toBeNull();
   expect(
-    screen.getByRole("checkbox", { name: "算术平均值" }),
-  ).not.toBeChecked();
-  expect(screen.getByText(/当前窗口未记录/)).toBeInTheDocument();
+    screen
+      .getAllByTestId("plot")
+      .map((plot) =>
+        JSON.parse(plot.dataset.values!).map((s: { id: string }) => s.id),
+      ),
+  ).toEqual([["ttft:p90"], ["tpot:am"], ["itl:am"], ["e2e:am"]]);
   expect(screen.getByRole("table")).toHaveTextContent("不可用");
   expect(screen.getByRole("table")).not.toHaveTextContent("200");
 });
@@ -104,9 +107,9 @@ it("derives only recorded pairs and keeps zero, missing facts and display units 
     axisValue(rows, { trial_id: "b" }, "workload_rps:value").value,
   ).toBeNull();
 });
-it("uses actual statistic options, switches chart/table and preserves missing rows", () => {
+it("keeps configured table columns, unavailable values and zero alongside the charts", () => {
   const change = vi.fn();
-  const view = render(
+  render(
     <MetricExplorer
       rows={rows}
       trials={[
@@ -122,38 +125,14 @@ it("uses actual statistic options, switches chart/table and preserves missing ro
         },
       ]}
       params={
-        new URLSearchParams("result_metric=ttft&result_stats=p95&trial=a")
+        new URLSearchParams("columns=workload_rps:value,ttft:p95&trial=a")
       }
       onChange={change}
     />,
   );
   expect(screen.getByLabelText("横轴负载")).toHaveValue("concurrency");
   expect(screen.getByText(/不可用值不补零/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "表格" }));
-  expect(change).toHaveBeenCalledWith({ plot_view: "table" });
-  view.rerender(
-    <MetricExplorer
-      rows={rows}
-      trials={[
-        {
-          trial_id: "a",
-          name: "并发 4",
-          load_profile: { target_concurrency: 4 },
-        },
-        {
-          trial_id: "b",
-          name: "并发 8",
-          load_profile: { target_concurrency: 8 },
-        },
-      ]}
-      params={
-        new URLSearchParams(
-          "result_metric=ttft&result_stats=p95&plot_view=table&trial=a",
-        )
-      }
-      onChange={change}
-    />,
-  );
+  expect(screen.getAllByTestId("plot")).toHaveLength(4);
   expect(screen.getByRole("table")).toHaveTextContent("200");
   expect(screen.getByRole("table")).toHaveTextContent("非流式响应");
   expect(screen.getByRole("table")).toHaveTextContent("并发 8");
@@ -173,7 +152,11 @@ it("uses target request rate for open-loop even with a concurrency cap and keeps
   expect(trialLoadAxis({ load_profile: { max_concurrency: 32 } })).toBeNull();
 });
 
-it("plots one series per statistic across all Trials, keeping missing points null", () => {
+it("uses saved metric-statistic pairs across all Trials, keeping missing points null", () => {
+  saveDisplay({
+    ...DEFAULT_DISPLAY,
+    trialCharts: ["ttft:p95", "ttft:p99", "", ""],
+  });
   const extra = [
     ...rows,
     {
@@ -199,15 +182,13 @@ it("plots one series per statistic across all Trials, keeping missing points nul
           load_profile: { target_request_rate: 10, max_concurrency: 64 },
         },
       ]}
-      params={
-        new URLSearchParams("trial=a&result_metric=ttft&result_stats=p95,p99")
-      }
+      params={new URLSearchParams("trial=a")}
       onChange={vi.fn()}
     />,
   );
-  const data = JSON.parse(
-    screen.getAllByTestId("plot")[1].getAttribute("data-values")!,
-  );
+  const data = screen
+    .getAllByTestId("plot")
+    .flatMap((plot) => JSON.parse(plot.dataset.values!));
   expect(data).toHaveLength(2);
   expect(data[0].points.map((p: { x: number }) => p.x)).toEqual([10, 20]);
   expect(data[0].points.map((p: { y: number | null }) => p.y)).toEqual([

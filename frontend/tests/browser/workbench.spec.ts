@@ -1,10 +1,5 @@
-import {
-  expect,
-  test,
-  type FrameLocator,
-  type Locator,
-  type Page,
-} from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 async function openDiagnostics(page: Page) {
   const disclosure = page.locator(".analysis-diagnostics");
@@ -139,6 +134,7 @@ async function assertResultCharts(page: Page) {
   const fullResults = new URL(page.url()).hash
     .split("?")[0]
     .endsWith("/results");
+  if (fullResults) await page.getByRole("tab", { name: "图表总览" }).click();
   const dashboard = page.locator(
     fullResults ? ".result-dashboard" : ".metric-explorer",
   );
@@ -154,7 +150,7 @@ async function assertResultCharts(page: Page) {
   if (fullResults) {
     await expect(dashboard.locator(".result-chart-card")).toHaveCount(12);
   } else {
-    await expect(dashboard.locator(".d3-chart")).toHaveCount(2);
+    await expect(dashboard.locator(".d3-chart")).toHaveCount(4);
     await expect(
       page.locator(".result-dashboard-support .result-chart-card"),
     ).toHaveCount(0);
@@ -189,16 +185,15 @@ async function assertResultCharts(page: Page) {
 }
 
 async function returnToScene(page: Page) {
-  const results = new URL(page.url()).hash.split("?")[0].endsWith("/results");
-  await page
-    .getByRole("link", {
-      name: results ? "压测现场" : "← 返回工作台",
-      exact: true,
-    })
-    .click();
+  const back = page.getByRole("link", { name: "返回工作台", exact: true });
+  const href = (await back.isVisible())
+    ? await back.getAttribute("href")
+    : null;
+  if (href && /^#\/runs\/[^/?]+(?:\?|$)/.test(href)) await back.click();
+  else await page.getByRole("link", { name: "压测现场", exact: true }).click();
 }
 
-async function diagnosticLogin(diagnostic: FrameLocator, ready: Locator) {
+async function diagnosticLogin(diagnostic: Page, ready: Locator) {
   const login = diagnostic.locator('input[name="user"]');
   await expect
     .poll(async () => (await login.count()) + (await ready.count()), {
@@ -310,7 +305,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
     page
       .getByRole("navigation", { name: "任务页面", exact: true })
       .getByRole("link"),
-  ).toHaveCount(5);
+  ).toHaveCount(4);
   await expect(
     page.getByRole("link", { name: "测试结果", exact: true }),
   ).toHaveAttribute("aria-current", "page");
@@ -353,7 +348,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   await sceneTab.click();
   await expect(sceneTab).toHaveAttribute("aria-current", "page");
   await expect(
-    scene.getByRole("region", { name: "当前范围性能指标", exact: true }),
+    scene.getByRole("region", { name: "关键性能指标", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".results-workspace")).toHaveCount(0);
   await expect(page.locator("iframe")).toHaveCount(0);
@@ -489,7 +484,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
     .getByRole("button", { name: "查看服务与 GPU / NPU 监控 →", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "监控与排查", exact: true }),
+    page.getByRole("heading", { name: "监控与诊断", exact: true }),
   ).toBeVisible();
   await expect(page).toHaveURL(/\/diagnostics\?/);
   if (diagnosticExpired) {
@@ -498,17 +493,20 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
       "已超出七天诊断保留期，正式汇总仍可查看。",
     );
   } else {
-    await expect(page.locator("iframe")).toHaveAttribute(
-      "src",
-      /\/d\/perf-run\?.*var-run=edges-64/,
-    );
+    await expect(
+      page.getByRole("link", { name: "打开完整 Grafana 看板 ↗" }),
+    ).toHaveAttribute("href", /\/d\/perf-run\?.*var-run=edges-64/);
+    await expect(page.locator("iframe")).toHaveCount(0);
   }
   const diagnosticScope = new URLSearchParams(page.url().split("?")[1]);
   expect(diagnosticScope.get("source")).toBe(runRecord.run_url || null);
   diagnosticScope.delete("source");
-  expect(Object.fromEntries(diagnosticScope)).toEqual(
-    Object.fromEntries(new URLSearchParams(original.split("?")[1])),
-  );
+  const originalScope = new URLSearchParams(original.split("?")[1]);
+  expect(Object.fromEntries(diagnosticScope)).toEqual({
+    from: originalScope.get("from"),
+    to: originalScope.get("to"),
+    trial: originalScope.get("trial"),
+  });
   expect(page.context().pages()).toHaveLength(pages);
   await returnToScene(page);
   expect(page.url()).toBe(original);
@@ -516,7 +514,7 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   await expect(sceneTab).toHaveAttribute("aria-current", "page");
   expect(
     new URLSearchParams(page.url().split("?")[1]).get("selected_turn"),
-  ).toBe(requests[0].turn_id);
+  ).toBeNull();
 
   await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await assertResultCharts(page);
@@ -533,7 +531,11 @@ test("terminal Desk defaults to results and keeps real Trial and request selecti
   ).toHaveAttribute("aria-pressed", "true");
   await openDiagnostics(page);
   await page.getByRole("link", { name: "完整 Trace ↗", exact: true }).click();
-  await expect(cards.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/\/trace\?/);
+  expect(new URLSearchParams(page.url().split("?")[1]).get("trial")).toBe(
+    trial.trial_id,
+  );
+  await expect(cards.first()).toHaveAttribute("aria-pressed", "false");
   expect(errors).toEqual([]);
 });
 
@@ -547,7 +549,7 @@ test("scene controls stay with their data across desktop layouts", async ({
     name: "性能测试工作区",
     exact: true,
   });
-  const overview = scene.locator(".scene-overview");
+  const overview = scene.getByRole("region", { name: "关键性能指标" });
   const monitoring = scene.getByRole("region", {
     name: "测试过程监控",
     exact: true,
@@ -560,12 +562,10 @@ test("scene controls stay with their data across desktop layouts", async ({
 
   await expect(page.locator(".run-filters, .run-jumps")).toHaveCount(0);
   await expect(
-    overview
-      .getByRole("group", { name: "指标统计口径", exact: true })
-      .getByRole("combobox", { name: "统计范围", exact: true }),
+    overview.getByRole("combobox", { name: "统计范围", exact: true }),
   ).toBeVisible();
   await expect(
-    overview
+    monitoring
       .getByRole("group", { name: "趋势时间范围", exact: true })
       .getByLabel("当前曲线时段"),
   ).toBeVisible();
@@ -889,7 +889,7 @@ test("results workspace compares typed load points without timeline reads and pr
   await expect(page).toHaveURL(/trial=edges-64%3Atrial/);
   await expect(
     page.getByRole("combobox", { name: "统计范围", exact: true }),
-  ).toHaveCount(0);
+  ).toBeVisible();
   await page.getByRole("tab", { name: "指标统计", exact: true }).click();
   await page
     .getByRole("combobox", { name: "统计范围", exact: true })
@@ -938,12 +938,12 @@ test("results workspace compares typed load points without timeline reads and pr
   await expect(page.getByRole("button", { name: /^查看.*趋势/ })).toHaveCount(
     0,
   );
-  const groups = page.getByRole("group", { name: "指标分组", exact: true });
-  await groups.getByRole("button", { name: "吞吐与速率", exact: true }).click();
+  const groups = page.getByRole("combobox", { name: "指标分组", exact: true });
+  await groups.selectOption({ label: "吞吐与速率" });
   await expect(
     page.getByRole("table", { name: "整体吞吐 · 汇总", exact: true }),
   ).toBeVisible();
-  await groups.getByRole("button", { name: "Token 缓存", exact: true }).click();
+  await groups.selectOption({ label: "Token 缓存" });
   await expect(
     page.getByRole("table", { name: "缓存用量 · 汇总", exact: true }),
   ).toBeVisible();
@@ -956,7 +956,7 @@ test("results workspace compares typed load points without timeline reads and pr
   await expect(
     page.getByRole("region", { name: "输出事件估算", exact: true }),
   ).toHaveCount(0);
-  await groups.getByRole("button", { name: "时间与延迟", exact: true }).click();
+  await groups.selectOption({ label: "时间与延迟" });
   const cell = matrix.getByRole("button", { name: /^TTFT · P99：/ });
   const value = await cell.innerText();
   await cell.click();
@@ -1020,10 +1020,8 @@ test("results workspace compares typed load points without timeline reads and pr
       ].map((key) => [key, params.get(key)]),
     );
   };
-  await groups.getByRole("button", { name: "Token 数量", exact: true }).click();
-  await expect(
-    groups.getByRole("button", { name: "Token 数量", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+  await groups.selectOption({ label: "Token 数量" });
+  await expect(groups).toHaveValue("tokens");
   await expect(
     page.getByRole("table", { name: "每请求 Token · 分布", exact: true }),
   ).toBeVisible();
@@ -1040,34 +1038,50 @@ test("results workspace compares typed load points without timeline reads and pr
   await expect(
     page.getByRole("tab", { name: "指标统计", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
-  await expect(
-    groups.getByRole("button", { name: "Token 数量", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(groups).toHaveValue("tokens");
   await expect(page.getByRole("table")).toHaveText(matrixValues);
   await expect(page.locator(".result-dashboard")).toHaveCount(0);
   expect(currentScope()).toEqual(scope);
   expect(
     reads.slice(beforeReload).some((url) => url.pathname.endsWith("/series")),
   ).toBe(false);
+  const metricsUrl = page.url();
   await returnToScene(page);
+  const sceneScope = currentScope();
+  expect(sceneScope).toMatchObject({
+    trial: scope.trial,
+    from: scope.from,
+    to: scope.to,
+  });
   await openDiagnostics(page);
   await serviceMonitorLink(page).click();
   await expect(page).toHaveURL(/\/diagnostics\?/);
-  expect(currentScope()).toEqual(scope);
+  expect(currentScope()).toEqual({
+    trial: scope.trial,
+    from: scope.from,
+    to: scope.to,
+    window: null,
+    view: null,
+    result_view: null,
+    metric_group: null,
+  });
   await page.goBack();
-  await expect(page).toHaveURL(/\/runs\/edges-64\?/);
   await expect(page.locator(".run-scene")).toBeVisible();
-  expect(currentScope()).toEqual(scope);
+  expect(currentScope()).toEqual(sceneScope);
   await expect(page.locator("iframe")).toHaveCount(0);
   await openDiagnostics(page);
   await serviceMonitorLink(page).click();
   await expect(page).toHaveURL(/\/diagnostics\?/);
-  await returnToScene(page);
+  const back = page.getByRole("link", { name: "返回工作台", exact: true });
+  await expect(back).toHaveAttribute("href", /[?&]window=last30s(?:&|$)/);
+  await back.click();
   await expect(page.locator(".run-scene")).toBeVisible();
-  await page.getByRole("link", { name: "压测现场", exact: true }).click();
-  await expect(page.locator(".run-scene")).toBeVisible();
-  expect(currentScope()).toEqual(scope);
+  expect(currentScope()).toEqual(sceneScope);
   await page.getByRole("link", { name: "测试结果", exact: true }).click();
+  await expect(
+    page.getByRole("tab", { name: "轮次分析", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await page.goto(metricsUrl);
   await expect(
     page.getByRole("tab", { name: "指标统计", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
@@ -1148,7 +1162,7 @@ test("real series charts, fixed range URL, read-only mode and formal comparison"
   await page.getByRole("link", { name: "测试结果", exact: true }).click();
   await assertResultCharts(page);
   await page.getByRole("link", { name: "测试结果", exact: true }).click();
-  await page.getByRole("tab", { name: "测试信息", exact: true }).click();
+  await page.getByRole("tab", { name: "测试记录", exact: true }).click();
   await page.getByText("查看完整统计数据（高级）", { exact: true }).click();
   await expect(
     page.locator("pre").filter({ hasText: "distribution" }).first(),
@@ -1379,7 +1393,7 @@ test("terminal manual refresh covers visible queries and comparison starts throu
 }) => {
   await page.goto("/#/runs/edges-64?from=0&to=now");
   await page.getByRole("link", { name: "测试结果", exact: true }).click();
-  await page.getByRole("tab", { name: /^测试信息/ }).click();
+  await page.getByRole("tab", { name: /^测试记录/ }).click();
   await page.getByText("查看完整统计数据（高级）", { exact: true }).click();
   await expect(
     page.locator("pre").filter({ hasText: "distribution" }).first(),
@@ -1417,7 +1431,9 @@ test("terminal manual refresh covers visible queries and comparison starts throu
   await page
     .getByRole("combobox", { name: "测试轮次", exact: true })
     .selectOption(trial);
-  await page.getByRole("link", { name: "返回首页", exact: true }).click();
+  await page
+    .getByRole("link", { name: "perf-benchmark 主页", exact: true })
+    .click();
   await page
     .getByRole("region", { name: "功能入口", exact: true })
     .getByRole("link", { name: "结果对比", exact: true })
@@ -1447,14 +1463,13 @@ test("subpath deployment, actual D3 values and stable repeated navigation", asyn
     "/api/runs/edges-64/metrics?window=overall",
   );
   const data = await response.json();
-  const throughput = page.getByRole("region", {
-    name: "请求吞吐趋势",
-    exact: true,
+  const ttft = page.getByRole("region", {
+    name: /TTFT.*P90/,
   });
-  await throughput.scrollIntoViewIfNeeded();
-  await expect(throughput.locator(".d3-chart")).toBeVisible();
+  await ttft.scrollIntoViewIfNeeded();
+  await expect(ttft.locator(".d3-chart")).toBeVisible();
   const actual = () =>
-    throughput.locator(".d3-chart").evaluate((element) => {
+    ttft.locator(".d3-chart").evaluate((element) => {
       return [...element.querySelectorAll("[data-point-y]")]
         .map((p) => Number(p.getAttribute("data-point-y")))
         .sort((a, b) => a - b);
@@ -1469,11 +1484,13 @@ test("subpath deployment, actual D3 values and stable repeated navigation", asyn
           availability: string;
         }) =>
           r.scope === "trial" &&
-          r.metric === "workload_rps" &&
-          r.statistic === "value" &&
+          r.metric === "ttft" &&
+          r.statistic === "p90" &&
           r.availability === "available",
       )
-      .map((r: { value: number }) => r.value)
+      .map((r: { value: number; unit: string }) =>
+        r.unit === "s" ? r.value * 1000 : r.value,
+      )
       .sort((a: number, b: number) => a - b),
   );
   await page.screenshot({
@@ -1514,7 +1531,7 @@ test("subpath deployment, actual D3 values and stable repeated navigation", asyn
   expect(errors).toEqual([]);
 });
 
-test("fixed Grafana opens in the same page and is unloaded when returning to results", async ({
+test("fixed Grafana opens in a separate tab and preserves the workbench scope", async ({
   page,
 }) => {
   test.skip(
@@ -1528,20 +1545,25 @@ test("fixed Grafana opens in the same page and is unloaded when returning to res
   await openDiagnostics(page);
   await serviceMonitorLink(page).click();
   await expect(page).toHaveURL(/\/diagnostics\?/);
-  await expect(page.locator("iframe")).toHaveAttribute(
-    "src",
-    /\/d\/perf-run\?.*var-run=edges-64/,
-  );
-  const diagnostic = page.frameLocator("iframe");
+  const [diagnostic] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("link", { name: "打开完整 Grafana 看板 ↗" }).click(),
+  ]);
+  await expect(diagnostic).toHaveURL(/\/d\/perf-run\?.*var-run=edges-64/);
+  await expect(page.locator("iframe")).toHaveCount(0);
   const runPanel = diagnostic.getByText("Run · 时间与状态", { exact: true });
   await diagnosticLogin(diagnostic, runPanel);
+  await diagnostic.close();
   expect(page.context().pages()).toHaveLength(pages);
   const diagnosticScope = new URLSearchParams(page.url().split("?")[1]);
   expect(diagnosticScope.get("section")).toBe("service");
   diagnosticScope.delete("section");
-  expect(Object.fromEntries(diagnosticScope)).toEqual(
-    Object.fromEntries(new URLSearchParams(original.split("?")[1])),
-  );
+  const originalScope = new URLSearchParams(original.split("?")[1]);
+  expect(Object.fromEntries(diagnosticScope)).toEqual({
+    from: originalScope.get("from"),
+    to: originalScope.get("to"),
+    trial: originalScope.get("trial"),
+  });
   await returnToScene(page);
   expect(page.url()).toBe(original);
   await expect(page.locator("iframe")).toHaveCount(0);
@@ -1556,7 +1578,7 @@ test("fixed Grafana opens in the same page and is unloaded when returning to res
   ).toHaveCount(0);
 });
 
-test("real committed Trace opens its actual Attempt and output spans in the same page", async ({
+test("real committed Trace opens its actual Attempt and output spans in Grafana", async ({
   page,
 }) => {
   const runId = process.env.WORKBENCH_TRACE_TEST_RUN_ID;
@@ -1579,34 +1601,26 @@ test("real committed Trace opens its actual Attempt and output spans in the same
   const tabs = page.context().pages().length;
   expect(tabs).toBe(1);
   await expect(page.locator("iframe")).toHaveCount(0);
-  await page.getByRole("button", { name: "查看请求链路", exact: true }).click();
-  const diagnostic = page.frameLocator("iframe");
-  await diagnosticLogin(
-    diagnostic,
-    diagnostic.getByText("benchmark.attempt", { exact: true }).first(),
-  );
-  await expect(
-    diagnostic.getByText("benchmark.output_events", { exact: true }).first(),
-  ).toBeVisible();
-  expect(page.context().pages()).toHaveLength(tabs);
-  expect(page.url()).toBe(original);
-  await page.getByRole("button", { name: "返回请求详情" }).click();
-  await expect(page.locator("iframe")).toHaveCount(0);
-  await expect(
-    page.getByRole("table", { name: "执行记录", exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "查看本次执行链路" }).first().click();
-  await diagnosticLogin(
-    diagnostic,
-    diagnostic.getByText("benchmark.attempt", { exact: true }).first(),
-  );
-  await expect(
-    diagnostic.getByText("benchmark.output_events", { exact: true }).first(),
-  ).toBeVisible();
-  expect(page.context().pages()).toHaveLength(tabs);
-  expect(page.url()).toBe(original);
-  await page.getByRole("button", { name: "返回请求详情" }).click();
-  await expect(page.locator("iframe")).toHaveCount(0);
+  for (const name of ["查看请求链路 ↗", "查看本次执行链路 ↗"]) {
+    const [diagnostic] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.getByRole("link", { name, exact: true }).first().click(),
+    ]);
+    await diagnosticLogin(
+      diagnostic,
+      diagnostic.getByText("benchmark.attempt", { exact: true }).first(),
+    );
+    await expect(
+      diagnostic.getByText("benchmark.output_events", { exact: true }).first(),
+    ).toBeVisible();
+    await diagnostic.close();
+    expect(page.context().pages()).toHaveLength(tabs);
+    expect(page.url()).toBe(original);
+    await expect(
+      page.getByRole("table", { name: "执行记录", exact: true }),
+    ).toBeVisible();
+    await expect(page.locator("iframe")).toHaveCount(0);
+  }
 });
 
 test("subpath deployment starts an actual CLI child, opens its stable task ID and cancels it", async ({
@@ -1809,20 +1823,38 @@ test("subpath deployment manages custom scenarios only in settings", async ({
   page,
 }, testInfo) => {
   const base = "/control-test/#";
-  await page.goto(base + "/control");
-  await expect(page.getByRole("combobox", { name: "测试配置" })).toBeVisible();
+  await page.goto(base + "/control?config=preset%3A01-sweep-single-openqa");
+  const configs = page.getByRole("combobox", { name: "测试配置" });
+  await expect(configs).toBeVisible();
+  await expect(page.getByLabel("并发档位", { exact: true })).toBeVisible();
+  const initialPresetCount = await configs
+    .locator('option[value^="preset:"]')
+    .count();
+  expect(initialPresetCount).toBeGreaterThan(0);
+  await expect(page.getByRole("link", { name: "下载场景模板" })).toHaveCount(0);
   await expect(page.locator("input[type=file]")).toHaveCount(0);
   await page.screenshot({
     path: testInfo.outputPath("create.png"),
     fullPage: true,
   });
   await page.goto(base + "/settings?tab=scenarios");
-  const name = "qa-settings-managed.yaml";
+  const name = "qa-场景模板.yaml";
   const preset = await page.request.get(
     "/control-test/api/control/template?name=preset%3A01-sweep-single-openqa",
   );
   expect(preset.ok()).toBeTruthy();
   const content = await preset.text();
+  const builtin = page
+    .locator(".scenario-list li")
+    .filter({ hasText: "单轮 OpenQA · 并发扫描" });
+  const [builtinDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    builtin.getByRole("link", { name: /下载.*场景模板/ }).click(),
+  ]);
+  expect(builtinDownload.suggestedFilename()).toBe(
+    "01-sweep-single-openqa.yaml",
+  );
+  expect(await readFile(await builtinDownload.path(), "utf8")).toBe(content);
   const file = (data: string) => ({
     name,
     mimeType: "application/yaml",
@@ -1840,13 +1872,19 @@ test("subpath deployment manages custom scenarios only in settings", async ({
   const yaml = pane.getByRole("textbox", { name: "编辑 YAML" });
   await expect(yaml).toHaveValue(content);
   const revised = content.replace(
-    'model: "<| STR |>"',
+    'model: "<| STR? |>"',
     'model: "managed-model"',
   );
   expect(revised).not.toBe(content);
   await yaml.fill(revised);
   await pane.getByRole("button", { name: "校验并保存" }).click();
   await expect(pane.getByRole("button", { name: "编辑" })).toBeVisible();
+  const [customDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    scene.getByRole("link", { name: /下载.*场景模板/ }).click(),
+  ]);
+  expect(customDownload.suggestedFilename()).toBe(name);
+  expect(await readFile(await customDownload.path(), "utf8")).toBe(revised);
   await page.screenshot({
     path: testInfo.outputPath("settings.png"),
     fullPage: true,
@@ -1865,6 +1903,8 @@ test("subpath deployment manages custom scenarios only in settings", async ({
   await pane.getByRole("button", { name: "确认删除" }).click();
   await expect(scene).toHaveCount(0);
   await page.goto(base + "/control");
-  await expect(picker.locator('option[value^="preset:"]')).toHaveCount(13);
+  await expect(picker.locator('option[value^="preset:"]')).toHaveCount(
+    initialPresetCount,
+  );
   await expect(picker.locator('option[value="' + name + '"]')).toHaveCount(0);
 });

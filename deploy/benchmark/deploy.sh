@@ -20,7 +20,7 @@ export OBSERVATION_NETWORK=${OBSERVATION_NETWORK:-perf-observation}
 export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:${WORKBENCH_PORT:-8088}}
 export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL%/}
 export BENCHMARK_CONFIG=${BENCHMARK_CONFIG:-$base/config}
-export BENCHMARK_DATA=${BENCHMARK_DATA:-$base/../data}
+export BENCHMARK_DATA=${BENCHMARK_DATA:-$base/../datasets}
 export BENCHMARK_TOKENIZER=${BENCHMARK_TOKENIZER:-$base/../tokenizer}
 export BENCHMARK_UID=${BENCHMARK_UID:-$(id -u)} BENCHMARK_GID=${BENCHMARK_GID:-$(id -g)}
 if ! docker compose version >/dev/null 2>&1; then
@@ -64,12 +64,12 @@ case "${1:-up}" in
     "${compose[@]}" exec -T benchmark perf-benchmark --help >/dev/null
     echo "Workbench ready: $WORKBENCH_PUBLIC_URL/ opens #/dashboard (Cobalt overview; no synthetic performance charts)."
     echo "Official results: $WORKBENCH_PUBLIC_URL/#/runs"
-    echo 'Grafana stays inside the workbench diagnostics page when Observation is up.'
+    echo "Grafana: ${WORKBENCH_PUBLIC_URL%/}/grafana/ (when Observation is up)."
     echo 'The runs list stays empty until a database is written under /work/results.'
     echo 'A local mock in examples/scenarios/debug is not scanned. Next: bash deploy/benchmark/deploy.sh smoke'
     echo 'Benchmark toolbox: docker exec -it perf-benchmark bash'
     echo "Start a benchmark: $WORKBENCH_PUBLIC_URL/#/control"
-    echo 'Choose one of the 12 built-in scenarios, enter your model service and review the load.'
+    echo 'Choose a built-in scenario, enter your model service and review the load.'
     ;;
   smoke)
     "${compose[@]}" exec -T benchmark python /opt/perf-benchmark/examples/scenarios/run.py \

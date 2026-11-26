@@ -26,7 +26,6 @@ export default function DeleteTask({
       const base = `/api/runs/${encodeURIComponent(id)}`;
       client.removeQueries({
         predicate: ({ queryKey: [group, key] }) =>
-          group === "run-picker" ||
           group === "comparison-task-catalog" ||
           (group === "detail-unavailable" && key === base) ||
           (group === "api" &&

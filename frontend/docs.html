@@ -2,81 +2,87 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#f7f9f7" />
+    <meta name="theme-color" content="#f4f7f9" />
     <meta
       name="description"
       content="perf-benchmark 以工具高性能、测试结果准确和 Stage Plugin + Hook 扩展能力为目标。查阅测试场景、完整配置、启动命令和可观测性指南。"
     />
     <title>perf-benchmark · 文档</title>
-    <link rel="icon" href="./src/docs-site/favicon.svg" type="image/svg+xml" />
+    <link
+      rel="icon"
+      href="./src/platform/brand-mark.svg"
+      type="image/svg+xml"
+    />
     <link rel="stylesheet" href="./src/docs-site/styles.css" />
     <script type="module" src="./src/docs-site/app.js"></script>
   </head>
-  <body>
+  <body class="workbench-page docs-page">
     <a class="skip-link" href="#main">跳到正文</a>
-    <header class="topbar">
-      <a class="brand" href="./docs" aria-label="perf-benchmark 首页"
-        ><span class="brand-mark" aria-hidden="true"
-          ><i></i><i></i><i></i><i></i></span
-        ><span>perf<span class="brand-hyphen">-</span>benchmark</span></a
-      >
-      <span class="brand-divider" aria-hidden="true"></span
-      ><span class="brand-caption">文档中心</span>
-      <nav class="top-nav" aria-label="主导航">
-        <a class="active" href="./docs">Docs</a>
-        <a href="./#/dashboard">返回工作台</a>
-      </nav>
-      <button class="search-trigger" type="button" aria-label="搜索文档">
-        <span class="search-glyph" aria-hidden="true"></span
-        ><span>搜索文档…</span><kbd>⌘ K</kbd>
-      </button>
-      <button
-        class="theme-toggle icon-button"
-        aria-label="切换深色模式"
-        title="切换主题"
-        type="button"
-      >
-        ◐
-      </button>
-      <button
-        class="menu-toggle icon-button"
-        aria-label="打开导航菜单"
-        aria-controls="sidebar"
-        aria-expanded="false"
-        type="button"
-      >
-        ☰
-      </button>
+    <header class="workbench-masthead">
+      <div class="workbench-masthead-inner">
+        <a
+          class="workbench-brand"
+          href="./#/dashboard"
+          aria-label="perf-benchmark 主页"
+        >
+          <span class="workbench-brand-mark" aria-hidden="true"
+            >p<span>/</span></span
+          >
+          <strong>perf-benchmark</strong>
+        </a>
+        <span class="function-brand">AI 推理性能测试</span>
+      </div>
     </header>
+    <div class="function-heading">
+      <a class="page-back" href="./#/dashboard" aria-label="返回工作台">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 256 256"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path
+            d="M224 128a8 8 0 0 1-8 8H59.31l58.35 58.34a8 8 0 0 1-11.32 11.32l-72-72a8 8 0 0 1 0-11.32l72-72a8 8 0 0 1 11.32 11.32L59.31 120H216a8 8 0 0 1 8 8Z"
+          />
+        </svg>
+        <span>返回</span>
+      </a>
+      <h1 class="function-name">Docs</h1>
+      <div class="docs-actions">
+        <button class="search-trigger" type="button" aria-label="搜索文档">
+          <span class="search-glyph" aria-hidden="true"></span>
+          <span>搜索文档</span><kbd>⌘ K</kbd>
+        </button>
+        <button
+          class="theme-toggle"
+          aria-label="切换深色模式"
+          title="切换主题"
+          type="button"
+        >
+          ◐
+        </button>
+      </div>
+    </div>
     <div class="layout">
       <aside class="sidebar" id="sidebar" aria-label="文档导航">
         <nav class="sidebar-content" aria-label="总目录"></nav>
-        <div class="sidebar-footer">
-          <span class="snapshot-dot" aria-hidden="true"></span
-          ><span>随 perf-benchmark 构建分发</span>
-          <p>工具高性能 · 结果准确 · 扩展性好</p>
-        </div>
       </aside>
-      <button
-        class="sidebar-backdrop"
-        aria-label="关闭导航菜单"
-        type="button"
-        hidden
-      ></button>
       <main id="main" tabindex="-1"></main>
     </div>
     <dialog class="search-dialog" aria-labelledby="search-title">
       <div class="search-head">
-        <span class="search-glyph" aria-hidden="true"></span
-        ><label class="sr-only" id="search-title" for="search-input"
-          >搜索文档</label
-        ><input
-          id="search-input"
-          type="search"
-          placeholder="搜索主题、配置、指标…"
-          autocomplete="off"
-        /><button type="button" class="search-close" aria-label="关闭搜索">
+        <label class="cobalt-search">
+          <span class="search-glyph" aria-hidden="true"></span>
+          <span class="sr-only" id="search-title">搜索文档</span>
+          <input
+            id="search-input"
+            type="search"
+            placeholder="搜索主题、配置、指标…"
+            autocomplete="off"
+          />
+        </label>
+        <button type="button" class="search-close" aria-label="关闭搜索">
           Esc
         </button>
       </div>

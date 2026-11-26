@@ -407,3 +407,18 @@ it("keeps at least one statistic and lets hidden metric curves be restored in pl
   expect(screen.getByRole("checkbox", { name: "指标曲线" })).toBeChecked();
   expect(screen.queryByText(/指标曲线已隐藏/)).not.toBeInTheDocument();
 });
+
+it("saves Trial chart metric-statistic pairs and restores the recommended set", () => {
+  setup("/settings?view=results");
+  const section = within(screen.getByRole("region", { name: "轮次汇总图表" }));
+  const first = section.getByRole("combobox", { name: "图表 1" });
+  expect(first).toHaveValue("ttft:p90");
+  fireEvent.change(first, { target: { value: "workload_rps:value" } });
+  expect(localStorage.getItem("perf-benchmark.display.v1")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+  expect(
+    JSON.parse(localStorage.getItem("perf-benchmark.display.v1")!).trialCharts,
+  ).toEqual(["workload_rps:value", "tpot:am", "itl:am", "e2e:am"]);
+  fireEvent.click(screen.getByRole("button", { name: "使用推荐配置" }));
+  expect(first).toHaveValue("ttft:p90");
+});

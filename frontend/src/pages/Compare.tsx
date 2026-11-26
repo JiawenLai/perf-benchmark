@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import { api, path, text, terminal, type Row, type Document } from "../api";
 import { ErrorMessage, Pager, State } from "../components";
@@ -75,11 +76,12 @@ function ComparisonTaskChooser({
             setFilter({ search: draft.trim(), page: 1 });
           }}
         >
-          <label>
-            <span className="compare-visually-hidden">查找任务</span>
+          <label className="cobalt-search">
+            <MagnifyingGlassIcon size={16} aria-hidden="true" />
             <input
               autoFocus
               type="search"
+              aria-label="查找任务"
               value={draft}
               placeholder="任务名称或 ID"
               onChange={(event) => setDraft(event.target.value)}
@@ -132,6 +134,7 @@ function ComparisonTaskChooser({
               <li key={`${id}-${index}`}>
                 <button
                   type="button"
+                  className="cobalt-list-row"
                   aria-label={`选用 ${text(row.name)} (${id})`}
                   disabled={!!reason || catalog.isFetching}
                   onClick={() => onSelect(row)}
@@ -496,12 +499,6 @@ export default function Compare() {
   );
   return (
     <div className="compare-workspace">
-      <header className="page-head compare-page-head">
-        <div>
-          <h1>任务对比</h1>
-          <p className="muted">对齐测试条件，查看候选任务相对基准的变化。</p>
-        </div>
-      </header>
       <ol className="compare-workflow" aria-label="比较流程">
         {["选择任务", "确认轮次", "设置规则", "查看结论"].map(
           (label, index) => {

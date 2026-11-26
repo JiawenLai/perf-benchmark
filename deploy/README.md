@@ -121,7 +121,7 @@ docker run --platform linux/arm64 --rm -it -v perf-benchmark-work:/work perf-ben
 
 x86_64 宿主机把上面的 `linux/arm64` 换成 `linux/amd64`。更直接的做法是 `bash deploy/benchmark/deploy.sh build`，由脚本选择平台。
 
-示例读取 `/work/data/requests.jsonl` 和 `/work/tokenizer/`，结果写到 `/work/results/run-001.db`。
+示例读取 `/work/datasets/requests.jsonl` 和 `/work/tokenizer/`，结果写到 `/work/results/run-001.db`。
 `openai-messages` 数据行须包含 `id`、`token_name`、`created`、`messages`；tokenizer 目录须完整且可由 AutoTokenizer 加载。
 每次测试使用新的 SQLite 路径和日志名。可在宿主机编辑 `deploy/benchmark/config/` 中的 YAML，容器立即可见。
 从另一个终端 `docker exec -it perf-benchmark bash` 可再次进入同一工具容器；并发 Run 仍须独立结果路径。
@@ -141,7 +141,7 @@ Run YAML 不展开 `${VAR}`。需要 API Key 时设置
 
 运行 `bash deploy/benchmark/deploy.sh up`，打开 `http://127.0.0.1:8088/#/control`。选一个内置场景，填写服务地址、模型、数据集路径及场景显示的负载参数，API Key 可留空。点击「启动测试」即可发压。13 个模板由镜像提供。已有自定义配置也可以从列表选择。
 
-将正式数据放入 `BENCHMARK_DATA`，将模型分词器放入 `BENCHMARK_TOKENIZER`。两者在容器内分别为 `/work/data` 和 `/work/tokenizer`。工作台通过独立子进程执行每次测试，结果写入 `/work/results/runs/<任务ID>/results.sqlite`。访问入口默认绑定回环地址。详见[网页操作步骤](../docs/workbench.md#docker-网页起-run)。
+将正式数据放入 `BENCHMARK_DATA`，将模型分词器放入 `BENCHMARK_TOKENIZER`。两者在容器内分别为 `/work/datasets` 和 `/work/tokenizer`。工作台通过独立子进程执行每次测试，结果写入 `/work/results/runs/<任务ID>/results.sqlite`。访问入口默认绑定回环地址。详见[网页操作步骤](../docs/workbench.md#docker-网页起-run)。
 
 ## 持久化与文件位置
 
@@ -150,10 +150,12 @@ Run YAML 不展开 `${VAR}`。需要 API Key 时设置
 | Observation 后端数据 | `/data/<服务名>/` | 一个 Docker named volume。minimal 与 full 共用；未启动的 Loki/Pyroscope 目录仍保留，进程不跑 |
 | Benchmark 结果、缓存 | `/work/results/`、`/work/cache/` | Benchmark 的独立 named volume |
 | 测试配置 | `/work/config/` | `BENCHMARK_CONFIG`；默认 `deploy/benchmark/config/` |
-| 数据集 | `/work/data/`，只读 | `BENCHMARK_DATA`；默认 `deploy/data/` |
-| tokenizer | `/work/tokenizer/`，只读 | `BENCHMARK_TOKENIZER`；默认 `deploy/tokenizer/` |
+| 数据集 | `/work/datasets/`，工作台可管理 | `BENCHMARK_DATA`，默认 `deploy/datasets/` |
+| tokenizer | `/work/tokenizer/`，工作台可管理 | `BENCHMARK_TOKENIZER`，默认 `deploy/tokenizer/` |
 | Benchmark 文件日志 | `/work/logs/` | `deploy/observation/logs/`，Observation 只读挂载 |
 | Observer 发现文件 | `/work/targets/` | `deploy/observation/targets/`，Observation 只读挂载 |
+
+工作台服务可写入数据集和 tokenizer 的宿主机目录。命令行工具容器保持这两个挂载只读。
 
 正式 SQLite 放在 Docker 引擎的本地数据卷中，避免 Colima 的宿主目录共享或 NFS/SMB 成为 SQLite/WAL 写入介质。
 默认 Benchmark 使用部署用户的 UID/GID，便于写入宿主配置与日志目录。数据卷内只存该组件自己的数据。
@@ -176,12 +178,12 @@ docker cp perf-benchmark:/work/results/. deploy/results/run-001/
 Observer 监听容器内 `0.0.0.0` 的动态端口，并公布 `perf-benchmark:<port>`；不将这些动态端口发布给宿主机。
 每个 Observer 使用独立发现文件，退出时撤销自己的注册，平台 Alloy 可以同时发现多个 Run。
 
-统一工作台根地址是 `http://127.0.0.1:8088/`，默认 `#/dashboard`。官方结果入口是 `http://127.0.0.1:8088/#/runs`。Nginx 将 `/` 转给 `results:8088`，将 `/grafana/` 原样转给 `observation:3000`。Grafana 11.6.11 与 Infinity 4.0.0 固定在镜像中。Grafana 使用公开 origin 下的 `/grafana/`，通过登录认证访问。网关只允许同源 iframe，并支持 Grafana Live WebSocket。固定看板中的 Run、请求和 Trace 链接在 iframe 内打开。公开列表是 `/grafana/d/perf-runs`，单 Run 看板是 `/grafana/d/perf-run`。
+统一工作台根地址是 `http://127.0.0.1:8088/`，默认 `#/dashboard`。官方结果入口是 `http://127.0.0.1:8088/#/runs`。Nginx 将 `/` 转给 `results:8088`，将 `/grafana/` 原样转给 `observation:3000`。Grafana 11.6.11 与 Infinity 4.0.0 固定在镜像中。Grafana 使用公开 origin 下的 `/grafana/`，通过登录认证访问。工作台在新标签页打开 Grafana。网关支持 Grafana Live WebSocket。固定看板中的 Run、请求和 Trace 链接在 iframe 内打开。公开列表是 `/grafana/d/perf-runs`，单 Run 看板是 `/grafana/d/perf-run`。
 结果查询服务只对 Docker 网络暴露。网页启动的 Run 由 `results` 写入共享结果卷。Benchmark 与 results 共享 `result-coordination` 卷管理租约及清理互斥；协调文件不是正式结果。Grafana 3000 仅为 Docker 网络内部端口，未发布到宿主机；管理员也从工作台公开 `/grafana/` 入口登录。其他 Observation 端口默认 `OBSERVATION_BIND_IP=0.0.0.0`，可指定宿主机内网地址。
 
 | 入口 | 宿主机端口 | 档位 |
 | --- | --- | --- |
-| 工作台与内嵌 Grafana | `127.0.0.1:8088`，可由 `WORKBENCH_PORT` 修改 | 工作台始终；`/grafana/` 需 Observation 已启动 |
+| 工作台与 Grafana | `127.0.0.1:8088`，可由 `WORKBENCH_PORT` 修改 | 工作台始终；`/grafana/` 需 Observation 已启动 |
 | Alloy 状态 | 12345 | minimal 与 full |
 | OTLP gRPC / HTTP | 4317 / 4318 | minimal 与 full |
 | Prometheus / Tempo | 9090 / 3200 | minimal 与 full |

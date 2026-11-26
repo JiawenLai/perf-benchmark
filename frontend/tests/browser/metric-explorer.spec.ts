@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("Trial scene isolates requests and diagnostics request the light theme", async ({
+test("Trial scene isolates requests and opens the scoped Grafana dashboard", async ({
   page,
   request,
 }) => {
@@ -31,17 +31,13 @@ test("Trial scene isolates requests and diagnostics request the light theme", as
     "true",
   );
   await page.goto(`/#/runs/${id}/diagnostics?section=service&trial=${id}:c8`);
-  const frame = page.locator("iframe.diagnostic-frame");
-  await expect(frame).toHaveAttribute("src", /theme=light/);
-  const embedded = page.frameLocator("iframe.diagnostic-frame");
-  await expect(
-    embedded.getByRole("heading", { name: "模拟监控" }),
-  ).toBeVisible();
-  expect(
-    await embedded
-      .locator("html")
-      .evaluate((el) => getComputedStyle(el).backgroundColor),
-  ).toBe("rgb(255, 255, 255)");
+  const dashboard = page.getByRole("link", { name: "打开完整 Grafana 看板 ↗" });
+  await expect(dashboard).toHaveAttribute("target", "_blank");
+  await expect(dashboard).toHaveAttribute(
+    "href",
+    /var-trial=demo-baseline%3Ac8/,
+  );
+  await expect(page.locator("iframe")).toHaveCount(0);
 });
 
 test("D3 workbench links charts, precise Trial facts, columns, zoom and export", async ({
@@ -56,18 +52,21 @@ test("D3 workbench links charts, precise Trial facts, columns, zoom and export",
   const explorer = page.getByRole("region", { name: "自定义结果分析" });
   const table = explorer.getByRole("table", { name: "Trial 正式结果" });
   await expect(table).toBeVisible();
-  await expect(explorer.locator(".d3-chart")).toHaveCount(2);
+  await expect(explorer.locator(".d3-chart")).toHaveCount(4);
+  await expect(
+    explorer.getByRole("group", { name: "分析展示方式" }),
+  ).toHaveCount(0);
   const fact = rows.find(
     (r: Record<string, unknown>) =>
       r.scope === "trial" &&
       r.metric === "ttft" &&
-      r.statistic === "p95" &&
+      r.statistic === "p90" &&
       r.availability === "available",
   );
   expect(fact).toBeTruthy();
   const value = (
     Number(fact.value) * (fact.unit === "s" ? 1000 : 1)
-  ).toLocaleString("zh-CN", { maximumSignificantDigits: 6 });
+  ).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
   await expect(table).toContainText(value);
   const charts = explorer.locator(".d3-canvas");
   const original = await charts.first().getAttribute("data-domain");
@@ -95,19 +94,15 @@ test("D3 workbench links charts, precise Trial facts, columns, zoom and export",
   ).toHaveAttribute("href", /panel=scene&trial=/);
   await page.keyboard.press("Escape");
   await expect(drawer).not.toBeVisible();
-  await explorer
-    .getByText(/统计值（/)
-    .first()
-    .click();
-  await explorer
-    .getByRole("checkbox", { name: "P99 分位值", exact: true })
-    .click();
+  await page.goto("/#/settings?view=results");
+  await page
+    .getByRole("combobox", { name: "图表 1", exact: true })
+    .selectOption("workload_rps:value");
+  await page.getByRole("button", { name: "保存设置" }).click();
+  await page.goto("/#/runs/demo-baseline?panel=results");
   await expect(
-    explorer.getByRole("checkbox", { name: "P99 分位值", exact: true }),
-  ).toBeChecked();
-  await expect(page).toHaveURL(/result_stats=.*p99/);
-  await explorer.getByRole("button", { name: "表格", exact: true }).click();
-  await expect(explorer.locator(".d3-chart")).toHaveCount(0);
+    explorer.getByRole("region", { name: "请求处理速率", exact: true }),
+  ).toBeVisible();
   await page.reload();
   await expect(table).toBeVisible();
   await explorer.getByLabel("搜索轮次").fill("no-such-trial-xyz");
@@ -120,15 +115,12 @@ test("D3 workbench links charts, precise Trial facts, columns, zoom and export",
     explorer.getByRole("checkbox").filter({ visible: true }).last(),
   ).toBeChecked();
   await expect(page).toHaveURL(/columns=/);
-  await explorer
-    .getByRole("button", { name: "图表与表格", exact: true })
-    .click();
   const download = page.waitForEvent("download");
   await explorer
     .getByRole("button", { name: "导出 SVG", exact: true })
     .first()
     .click();
-  expect((await download).suggestedFilename()).toBe("请求吞吐.svg");
+  expect((await download).suggestedFilename()).toBe("请求处理速率.svg");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth > innerWidth,

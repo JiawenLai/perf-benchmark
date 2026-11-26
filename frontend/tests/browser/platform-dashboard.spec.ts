@@ -5,8 +5,7 @@ import { readFile } from "node:fs/promises";
 for (const [width, height] of [
   [1440, 900],
   [1920, 1080],
-  [768, 1024],
-  [390, 844],
+  [1024, 768],
 ] as const) {
   test(`Platform dashboard sections follow their content at ${width}x${height}`, async ({
     page,
@@ -68,7 +67,7 @@ test("Platform dashboard preserves the original animated field and supporting ho
   await expect(page.locator(".cobalt-preview-section")).toHaveCount(0);
 });
 
-for (const width of [1440, 900, 390]) {
+for (const width of [1440, 1024]) {
   test(`Platform dashboard menu at ${width}px opens every feature and returns home`, async ({
     page,
   }, testInfo) => {
@@ -86,8 +85,14 @@ for (const width of [1440, 900, 390]) {
     await expect(docs).toHaveAttribute("href", "./docs");
     await docs.click();
     await expect(page).toHaveURL(/\/docs$/);
-    const navigation = page.getByRole("button", { name: "打开导航菜单" });
-    if (await navigation.isVisible()) await navigation.click();
+    await expect(page.locator(".function-heading h1")).toHaveText("Docs");
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(
+      page.getByRole("navigation", { name: "总目录" }),
+    ).toBeVisible();
+    await expect(page.locator(".menu-toggle, .sidebar-backdrop")).toHaveCount(
+      0,
+    );
     await page.getByRole("link", { name: "兼容数据集", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "兼容数据集" }),
@@ -135,10 +140,7 @@ for (const width of [1440, 900, 390]) {
       await expect(page.locator(".function-name")).toHaveText(title);
       await expect(page.locator(".workbench-masthead nav")).toHaveCount(0);
       await expect(page.locator("h1")).toHaveCount(1);
-      if (path === "settings") {
-        await expect(page.locator(".function-heading h1")).toHaveText(title);
-        await expect(page.locator(".setup-page-head")).toHaveCount(0);
-      }
+      await expect(page.locator(".function-heading h1")).toHaveText(title);
       await page.getByRole("link", { name: "返回首页", exact: true }).click();
       await expect(page).toHaveURL(/#\/dashboard$/);
     }
@@ -151,15 +153,86 @@ for (const width of [1440, 900, 390]) {
   });
 }
 
+for (const width of [1440, 1024]) {
+  test(`Platform workspace shares its Cobalt page header at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const heading = page.locator(".function-heading");
+    const back = heading.getByRole("link", { name: /返回/ });
+    const title = heading.getByRole("heading", { level: 1 });
+    const appearance = async () => {
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      return Promise.all([
+        back.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return {
+            height: el.getBoundingClientRect().height,
+            border: style.border,
+            radius: style.borderRadius,
+            shadow: style.boxShadow,
+            background: style.backgroundColor,
+            color: style.color,
+            font: style.font,
+          };
+        }),
+        title.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { font: style.font, color: style.color };
+        }),
+      ]);
+    };
+    await page.goto("/#/settings");
+    const reference = await appearance();
+    expect(reference[0]).toMatchObject({ height: width > 700 ? 40 : 44 });
+    expect(reference[0]).not.toHaveProperty("shadow", "none");
+    for (const [path, name] of [
+      ["/#/control", "开始测试"],
+      ["/#/runs", "任务中心"],
+      ["/#/compare", "结果对比"],
+      ["/#/settings?tab=scenarios", "设置"],
+      ["/#/runs/edges-64?panel=scene", "测试详情"],
+      ["/#/runs/edges-64?panel=results", "测试详情"],
+      ["/#/runs/edges-64/results", "测试结果"],
+      ["/#/runs/edges-64/requests", "请求明细"],
+      ["/#/runs/edges-64/trace", "请求 Trace"],
+      ["/#/runs/edges-64/diagnostics", "监控与诊断"],
+      ["/docs", "Docs"],
+    ]) {
+      await test.step(path, async () => {
+        await page.goto(path);
+        await expect(title).toHaveText(name);
+        await expect(back).toBeVisible();
+        await expect(
+          page.getByText("正在加载页面…", { exact: true }),
+        ).toHaveCount(0);
+        await expect(page.locator("h1")).toHaveCount(1);
+        expect(await appearance()).toEqual(reference);
+        await page.keyboard.press("Tab");
+        await back.focus();
+        await expect(back).toBeFocused();
+        expect(
+          await back.evaluate((el) => getComputedStyle(el).outlineStyle),
+        ).toBe("solid");
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(
+          path.startsWith("/#/runs/") ? /#\/runs$/ : /#\/dashboard$/,
+        );
+      });
+    }
+  });
+}
+
 test("Platform dashboard docs preserve the workbench subpath", async ({
   page,
 }) => {
   await page.goto("/tools/#/dashboard");
   await page.getByRole("link", { name: "Docs", exact: true }).click();
   await expect(page).toHaveURL(/\/tools\/docs$/);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(
-    "工具高性能",
-  );
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Docs");
+  await expect(
+    page.getByRole("heading", { level: 2, name: /工具高性能/ }),
+  ).toContainText("工具高性能");
   await page.getByRole("link", { name: "兼容数据集", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "兼容数据集", exact: true }),
@@ -248,9 +321,10 @@ test("the local docs site keeps its navigation and search on the workbench origi
       : route.abort(),
   );
   await page.goto("/tools/docs");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(
-    "测试结果准确",
-  );
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Docs");
+  await expect(
+    page.getByRole("heading", { level: 2, name: /测试结果准确/ }),
+  ).toBeVisible();
   await expect(page.locator('a[href*="#/roadmap"]')).toHaveCount(0);
   await page.getByRole("button", { name: "搜索文档" }).click();
   const search = page.getByRole("dialog");
@@ -349,7 +423,7 @@ test("local docs render the master navigation and keep Markdown headings linkabl
   await expect(anchor).toHaveAttribute("aria-current", "location");
 });
 
-test("local dataset docs expand the selected category and offer a narrow-screen table of contents", async ({
+test("Platform dashboard dataset docs keep a single desktop table of contents", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -366,13 +440,12 @@ test("local dataset docs expand the selected category and offer a narrow-screen 
       .getByRole("navigation", { name: "本页目录" })
       .getByRole("link", { name: "可运行场景 YAML", exact: true }),
   ).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1024, height: 768 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const inline = page.locator(".doc-toc-inline");
-  await expect(inline).toBeVisible();
-  await expect(inline.getByRole("navigation")).toHaveCount(0);
-  await inline.locator("summary").click();
-  await inline.getByRole("link", { name: "输入与适配", exact: true }).click();
+  await expect(page.locator(".doc-toc-inline")).toHaveCount(0);
+  const toc = page.getByRole("navigation", { name: "本页目录" });
+  await expect(toc).toHaveCount(1);
+  await toc.getByRole("link", { name: "输入与适配", exact: true }).click();
   expect(decodeURIComponent(new URL(page.url()).hash)).toBe("#输入与适配");
   await expect(
     page.getByRole("heading", { name: "输入与适配" }),
@@ -521,8 +594,6 @@ for (const [width, height] of [
   [1440, 900],
   [1280, 800],
   [1024, 768],
-  [390, 844],
-  [375, 667],
 ] as const) {
   test(`Cobalt workflow fits all eight Stages within ${width}x${height}`, async ({
     page,

@@ -1,6 +1,7 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  grafanaLink,
   numeric,
   path,
   usePageCache,
@@ -12,6 +13,7 @@ import { ErrorMessage, Pager } from "./components";
 import { metricHelp, reasonLabel, stateLabel } from "./labels";
 import type { TraceInterval } from "./TraceWaterfall";
 import "./trace-pane.css";
+import { taskHref } from "./task-routes";
 
 const TraceWaterfall = lazy(() => import("./TraceWaterfall"));
 
@@ -20,8 +22,8 @@ type Props = {
   params: URLSearchParams;
   onRequest: (turnId: string) => void;
   onStatus: (status: string) => void;
-  onDiagnostic: (relative?: string) => void;
-  grafanaAvailable?: boolean;
+  onDiagnostic: () => void;
+  grafanaUrl?: string | null;
   tempoAvailable?: boolean;
 };
 
@@ -116,7 +118,7 @@ export default function TracePane({
   onRequest,
   onStatus,
   onDiagnostic,
-  grafanaAvailable = true,
+  grafanaUrl,
   tempoAvailable = true,
 }: Props) {
   const selected = params.get("selected_turn") || "";
@@ -145,22 +147,6 @@ export default function TracePane({
   const requests = useRead(requestPath);
   usePageCache(`/api/runs/${encodeURIComponent(id)}`, "requests", requestPath);
   const committedTotal = numeric(requests.data?.total);
-  const evidenceHeading = useRef<HTMLHeadingElement>(null);
-  const revealedSelection = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    if (!selected) {
-      revealedSelection.current = null;
-      return;
-    }
-    const selection = JSON.stringify([id, selected]);
-    if (requests.isPending || revealedSelection.current === selection) return;
-    revealedSelection.current = selection;
-    // On phones the evidence follows the request list; a selection should reveal it once.
-    if (window.innerWidth > 700) return;
-    const heading = evidenceHeading.current;
-    heading?.focus({ preventScroll: true });
-    heading?.scrollIntoView({ block: "start", behavior: "instant" });
-  }, [id, selected, requests.isPending]);
   const timeline = useRead(
     selected
       ? path(id, "timeline", {
@@ -192,6 +178,20 @@ export default function TracePane({
   const detailUrl = coverage.find(
     (row) => typeof row.detail_url === "string",
   )?.detail_url;
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const traceScope = new URLSearchParams(params);
+  if (typeof detail?.trial_id === "string")
+    traceScope.set("trial", detail.trial_id);
+  const traceHref = tempoAvailable
+    ? grafanaLink(grafanaUrl, traceUrl, timeZone, traceScope, id)
+    : undefined;
+  const detailHref = grafanaLink(
+    grafanaUrl,
+    detailUrl,
+    timeZone,
+    traceScope,
+    id,
+  );
   const pages = numeric(summary?.pages) ?? 1;
   const overflow = summary?.remaining_attempts === true || pages > 1;
   const traceMode = summary?.trace_mode;
@@ -246,7 +246,7 @@ export default function TracePane({
                 <option value="cancelled">已取消</option>
               </select>
             </label>
-            <Link to={`/runs/${encodeURIComponent(id)}/requests?${params}`}>
+            <Link to={taskHref(id, "requests", params)}>
               完整请求列表 <span aria-hidden="true">↗</span>
             </Link>
           </div>
@@ -311,13 +311,7 @@ export default function TracePane({
         </div>
         <div className="trace-evidence-column">
           <div className="trace-column-heading">
-            <h3
-              ref={evidenceHeading}
-              className="trace-evidence-heading"
-              tabIndex={-1}
-            >
-              客户端终态区间
-            </h3>
+            <h3 className="trace-evidence-heading">客户端终态区间 </h3>
             <span className="trace-evidence-stamp">已提交事实</span>
           </div>
           {!error && selected && (
@@ -347,7 +341,7 @@ export default function TracePane({
               <RequestMeasurements
                 row={{ ...detail, metrics: turn.data?.metrics }}
               />
-              <Link to={`/runs/${encodeURIComponent(id)}/requests?${params}`}>
+              <Link to={taskHref(id, "requests", params)}>
                 查看完整请求详情 <span aria-hidden="true">↗</span>
               </Link>
             </div>
@@ -429,36 +423,27 @@ export default function TracePane({
               {overflow && (
                 <div className="trace-overflow">
                   <p>该请求的执行记录超过一页，当前切片不能代表全部执行。</p>
-                  {grafanaAvailable ? (
-                    <button
-                      onClick={() =>
-                        onDiagnostic(
-                          typeof detailUrl === "string" ? detailUrl : undefined,
-                        )
-                      }
-                    >
+                  {detailHref ? (
+                    <a href={detailHref} target="_blank" rel="noreferrer">
                       查看完整执行记录与分页
-                    </button>
+                    </a>
                   ) : (
-                    <Link
-                      to={`/runs/${encodeURIComponent(id)}/requests?${params}`}
-                    >
+                    <Link to={taskHref(id, "requests", params)}>
                       查看完整执行记录与分页
                     </Link>
                   )}
                 </div>
               )}
-              {grafanaAvailable &&
-                tempoAvailable &&
-                traceUrl &&
-                summary?.trace_export !== false && (
-                  <button
-                    className="trace-open-link"
-                    onClick={() => onDiagnostic(traceUrl)}
-                  >
-                    查看请求 Trace <span aria-hidden="true">↗</span>
-                  </button>
-                )}
+              {traceHref && summary?.trace_export !== false && (
+                <a
+                  className="trace-open-link"
+                  href={traceHref}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  查看请求 Trace <span aria-hidden="true">↗</span>
+                </a>
+              )}
               {(items.length > 0 || coverage.length > 0) && (
                 <p className="trace-footnote">
                   区间来自客户端接收观测。输出事件不等同于 token；服务端与 GPU

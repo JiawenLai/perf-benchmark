@@ -95,8 +95,9 @@ async def task_access(request, handler):
 
 
 async def artifact(request):
-    from ..task_records import managed_directory, open_artifact_readonly
-    directory = managed_directory(request.app[SERVICE].catalog.root, request.match_info["run_id"])
+    from ..task_records import managed_directory, open_artifact_readonly, read_diagnostic_tail
+    service = request.app[SERVICE]
+    directory = managed_directory(service.catalog.root, request.match_info["run_id"])
     filename = request.match_info["filename"]
     if not directory or (directory / filename).is_symlink():
         raise web.HTTPNotFound()
@@ -105,6 +106,8 @@ async def artifact(request):
     except FileNotFoundError:
         raise web.HTTPNotFound() from None
     with stream:
+        if filename == "task.log" and request.query.get("preview") == "tail":
+            return web.json_response(await service.read(lambda: read_diagnostic_tail(stream)))
         content_type = "text/html" if filename == "report.html" else "text/plain"
         response = web.StreamResponse(headers={"Content-Type": content_type + "; charset=utf-8",
             "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})

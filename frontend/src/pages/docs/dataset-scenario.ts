@@ -66,8 +66,8 @@ export async function loadDatasetScenarios(
     field(
       normalization,
       "tokenizer_path",
-      "Tokenizer 挂载目录内的路径，例如 . 或 qwen3-5",
-      document.hasIn([...normalization, "tokenizer_path"]) ? "STR" : "STR?",
+      "数据已含所需 token 数时可留空；在离线目录选择与模型匹配的 Tokenizer",
+      "STR?",
     );
   }
   if (document.hasIn([...normalization, "max_rows"])) {
@@ -84,7 +84,7 @@ export async function loadDatasetScenarios(
   }
   document.deleteIn([...executor, "api_keys"]);
   field(executor, "base_url", "推理服务地址，例如 http://model-server:8000");
-  field(executor, "model", "推理服务返回的模型 ID");
+  field(executor, "model", "留空时从 /v1/models 获取", "STR?");
   field(executor, "api_key", "服务无需鉴权时留空", "STR?");
   const name = `${id} · ${dataset.prepareTrace ? "轨迹回放" : "数据集压测"}`;
   document.set("name", name);

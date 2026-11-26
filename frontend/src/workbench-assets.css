@@ -1,0 +1,132 @@
+.asset-workspace {
+  min-width: 0;
+}
+.asset-workspace > header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--cobalt-rule);
+}
+.asset-workspace h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.asset-workspace > header p {
+  margin: 8px 0 0;
+  color: var(--cobalt-muted);
+}
+.asset-workspace :is(code, td:first-child) {
+  overflow-wrap: anywhere;
+}
+.asset-upload {
+  display: grid;
+  grid-template-columns: minmax(180px, 320px) auto;
+  align-items: end;
+  gap: 8px 16px;
+  padding-block: 16px;
+  border-bottom: 1px solid var(--cobalt-rule);
+}
+.asset-upload label {
+  display: grid;
+  gap: 4px;
+}
+.asset-upload .toolbar {
+  margin: 0;
+}
+.workbench-page .asset-upload input[hidden] {
+  display: none;
+}
+.asset-upload > :is(small, [role="alert"], .asset-upload-progress) {
+  grid-column: 1 / -1;
+}
+.asset-upload-progress progress {
+  width: min(100%, 540px);
+  accent-color: var(--cobalt-accent);
+}
+.asset-upload-progress p {
+  margin: 2px 0 0;
+  color: var(--cobalt-muted);
+  font-variant-numeric: tabular-nums;
+}
+.asset-workspace table {
+  width: 100%;
+  margin-top: 12px;
+}
+.asset-workspace :is(th, td):last-child {
+  width: 1%;
+  text-align: right;
+}
+.asset-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  white-space: nowrap;
+}
+.asset-row-detail {
+  display: block;
+}
+.asset-workspace .dataset-catalog-toolbar {
+  margin: 12px 0 0;
+  justify-content: flex-end;
+}
+.task-action-dialog.dataset-registration-dialog {
+  width: 720px;
+  max-height: 85vh;
+  overflow: auto;
+}
+.dataset-registration-form,
+.dataset-scope,
+.dataset-registration-form label:not(.dataset-check) {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.dataset-registration-form {
+  gap: 14px;
+}
+.dataset-registration-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: end;
+}
+.dataset-registration-form
+  :is(input:not([type="radio"], [type="checkbox"]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+.dataset-registration-form textarea {
+  resize: vertical;
+}
+.dataset-scope {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--cobalt-rule);
+  border-radius: 6px;
+}
+.dataset-registration-heading,
+.dataset-scope-actions {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+.dataset-registration-heading h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.dataset-scope-actions {
+  justify-content: flex-start;
+}
+.dataset-check {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.dataset-registration-form details > label {
+  margin-top: 8px;
+}
+.dataset-registration-footer {
+  justify-content: flex-end;
+}
+.dataset-registration-footer .task-delete-trigger {
+  margin-right: auto;
+}

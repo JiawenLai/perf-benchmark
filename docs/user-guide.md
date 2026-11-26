@@ -589,7 +589,7 @@ Observation 没启动，或只启动了 minimal，都不使已经写入的官方
 
 官方结果仍是 `http://127.0.0.1:8088/#/runs`。`#/dashboard` 不代替这份列表。下面的链接只在可选诊断已配置时出现，不把 Grafana 变成验收入口，也不改变 `observation.enabled` 的默认值。
 
-「监控与排查」的分类是推理服务、GPU、工具自身、日志和 CPU 分析，没有 Nsight。前三类先显示该组原生趋势，实时 GPU 数值来自 DCGM，不依赖 iframe。日志、CPU 分析，以及展开「高级诊断：完整 Grafana 看板」之后，才在配置了浏览器可达的 `grafana_url` 且该 Run 仍在七天诊断保留期内挂载 iframe。完整看板默认收起。地址是 `{grafana_url}/d/perf-run`，并与工作台当前选择一致：
+「资源诊断」分为推理服务、GPU / NPU、工具自身、日志和 CPU 分析。前三类显示工作台原生趋势，GPU 的实时数据来自 DCGM，NPU 的数据来自配置的 exporter。配置浏览器可达的 `grafana_url` 后，「打开完整 Grafana 看板」在新标签页打开 `{grafana_url}/d/perf-run`，按下表保留当前选择。
 
 | 参数 | 含义 |
 | --- | --- |
@@ -598,13 +598,13 @@ Observation 没启动，或只启动了 minimal，都不使已经写入的官方
 | `from` / `to` | 当前时段的毫秒时间戳；未手选时使用该 Run 的起止，进行中的结束为 `now` |
 | `timezone` | 浏览器 IANA 时区 |
 
-内嵌页另外固定 `kiosk=1` 与 `theme=dark`。
+日志、CPU 分析和请求链路也在 Grafana 中打开。
 
 请求详情里的「查看请求链路」或「查看本次执行链路」打开 `{grafana_url}/explore`。链接带当前 Run 的 `var-run`、该请求所属 Trial 的 `var-trial`（页面和请求都没有 Trial 时为 `$__all`）、工作台已选的 `from`/`to`，以及 `timezone`。`panes.workbench.queries[0].query` 是该 Turn 或该 Attempt 已记录的 Trace ID，同一对象上的 `turn_id` 与 Attempt 的 `attempt` 标明这条链路属于哪一次执行；`panes.workbench.range` 使用工作台已选时段，未选时保留该请求自己的起止。返回请求详情保留 `selected_turn`。Grafana 仍按 Trace ID 打开这条 Trace，其中包含 `benchmark.turn` 与 `benchmark.attempt` Span。
 
 Session 不是 Grafana 变量。请求页的会话 ID 只筛选工作台里的请求记录，深链不写 `var-session`。看板按 Run、Trial 和时段查看。
 
-没有 `grafana_url`，或诊断已超出七天保留期时，不挂载 iframe，并写明不可用原因。`:8088` 上的正式 Run、请求和汇总仍然可读。Grafana 面板上的 Prometheus `histogram_quantile` 分位数是估算，不是验收数字。
+工作台会提示缺少 Grafana 地址或诊断数据超出七天保留期。`:8088` 上的正式 Run、请求和汇总仍然可读。Grafana 面板上的 Prometheus `histogram_quantile` 分位数是估算，不是验收数字。
 
 交互式终端可直接运行 `uv run --extra observation perf-benchmark run /tmp/my-benchmark.yaml --tui`。
 这会自动开启基础 Observer，在独立 Rich 进程显示 SQLite 已提交请求计数、正式指标点和低频资源诊断；
@@ -688,7 +688,7 @@ GRAFANA_ADMIN_PASSWORD='replace-with-a-long-random-password'
 
 ```text
 BENCHMARK_CONFIG=/absolute/configs
-BENCHMARK_DATA=/absolute/data
+BENCHMARK_DATA=/absolute/datasets
 BENCHMARK_TOKENIZER=/absolute/tokenizer
 ```
 
@@ -734,7 +734,7 @@ docker exec perf-observation supervisorctl status
 bash deploy/observation/deploy.sh up full
 ```
 
-诊断栈没起来、只启动了 minimal、端口被占用，或浏览器打不开 `/grafana/`，都不使 smoke 写入的 SQLite 失效。minimal 下 `/grafana/` 可以打开；缺 Loki 或 Pyroscope 的面板显示缺失，不填零。Grafana 登录留在同页 iframe 里。`WORKBENCH_PUBLIC_URL` 指定浏览器公开 origin，默认 `http://127.0.0.1:8088`，标准部署只支持根路径；从另一台电脑访问需使用 SSH 隧道或把该 loopback 端口放在保留 `/`、`/grafana/` 和 WebSocket 的反向代理后。详细设置见[Docker 运维](../deploy/README.md)及[工作台说明](workbench.md)。
+诊断栈没起来、只启动了 minimal、端口被占用，或浏览器打不开 `/grafana/`，都不使 smoke 写入的 SQLite 失效。minimal 下 `/grafana/` 可以打开；缺 Loki 或 Pyroscope 的面板显示缺失，不填零。Grafana 使用自己的页面登录。`WORKBENCH_PUBLIC_URL` 指定浏览器公开 origin，默认 `http://127.0.0.1:8088`，标准部署只支持根路径；从另一台电脑访问需使用 SSH 隧道或把该 loopback 端口放在保留 `/`、`/grafana/` 和 WebSocket 的反向代理后。详细设置见[Docker 运维](../deploy/README.md)及[工作台说明](workbench.md)。
 
 ### 7.4 准备容器内的运行文件
 
@@ -743,12 +743,12 @@ bash deploy/observation/deploy.sh up full
 | 宿主机 | 容器 | 用途 |
 | --- | --- | --- |
 | `deploy/benchmark/config/` | `/work/config/` | Run YAML |
-| `deploy/data/` | `/work/data/` | 数据，只读 |
-| `deploy/tokenizer/` | `/work/tokenizer/` | tokenizer，只读 |
+| `deploy/datasets/` | `/work/datasets/` | 工作台可管理，命令行容器只读 |
+| `deploy/tokenizer/` | `/work/tokenizer/` | 工作台可管理，命令行容器只读 |
 | Docker named volume | `/work/results/` | SQLite 和 cache |
 | `deploy/observation/logs/` | `/work/logs/` | Benchmark 文件日志 |
 
-开源数据集也应先在宿主机下载和校验，再放入 `BENCHMARK_DATA` 指定的目录。容器内的正式 Run 只读 `/work/data/`，不应在发压启动阶段临时下载数据。
+开源数据集也应先在宿主机下载和校验，再放入 `BENCHMARK_DATA` 指定的目录。容器内的正式 Run 只读 `/work/datasets/`，不应在发压启动阶段临时下载数据。
 
 第一次启动会在宿主机配置目录创建 `run.yaml`。编辑它，至少确认：
 
@@ -756,7 +756,7 @@ bash deploy/observation/deploy.sh up full
 pipeline:
   loader:
     settings:
-      data_files: [/work/data/requests.jsonl]
+      data_files: [/work/datasets/requests.jsonl]
   normalization:
     settings:
       tokenizer_path: /work/tokenizer
@@ -883,7 +883,7 @@ CUDA kernel 分析使用 `nsys` 在独立诊断窗口采集，随后用 Nsight S
 
 官方 P50 / P90 / P95 / P99 在 SQLite，任务中心 `http://127.0.0.1:8088/#/runs` 经 ResultReader 显示。默认首页 `#/dashboard` 不展示这些分位数；Stage 示意图是流程说明，不是实测结果。Grafana 面板分位数是 Prometheus `histogram_quantile` 估算，可以和 SQLite 不一致。禁止用面板分位数或首页示意图做验收或门禁。
 
-没有 Docker、诊断端口冲突、没装 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。`/grafana/` 空白只说明可选诊断没起来。minimal 已启动时 `/grafana/` 应能打开；日志和 Profile 面板显示缺失时，需要 `bash deploy/observation/deploy.sh up full`，不是把缺失记成零。未配置 `grafana_url` 时工作台不挂载诊断 iframe。身份跳转参数见 [6.1](#61-工作台到-grafana-的身份跳转)。详见 [5. 查看结果](#5-查看结果)。
+没有 Docker、诊断端口冲突、没装 `observation` extra，或采集器 / OTLP 不可达，都不否定已经写入 SQLite 的官方结果。缺诊断不是压测失败。`/grafana/` 空白只说明可选诊断没起来。minimal 已启动时 `/grafana/` 应能打开；日志和 Profile 面板显示缺失时，需要 `bash deploy/observation/deploy.sh up full`，不是把缺失记成零。配置 `grafana_url` 后可从工作台跳转到 Grafana。身份跳转参数见 [6.1](#61-工作台到-grafana-的身份跳转)。详见 [5. 查看结果](#5-查看结果)。
 
 ### 为什么 Trace 为空
 

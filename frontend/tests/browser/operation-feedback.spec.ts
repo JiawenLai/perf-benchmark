@@ -87,10 +87,10 @@ test("Sonner feedback: save failure keeps the draft and local error after closin
   );
 });
 
-test("Sonner feedback: mobile clipboard loading, denial and retry stay within the screen", async ({
+test("Sonner feedback: clipboard loading, denial and retry stay in the desktop window", async ({
   page,
 }, testInfo) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1024, height: 768 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -120,9 +120,9 @@ test("Sonner feedback: mobile clipboard loading, denial and retry stay within th
   );
   const box = (await notice.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  expect(box.x + box.width).toBeLessThanOrEqual(1024);
   await page.screenshot({
-    path: testInfo.outputPath("clipboard-loading-390.png"),
+    path: testInfo.outputPath("clipboard-loading.png"),
   });
   await page.evaluate(() => Reflect.get(window, "failClipboard")());
   await expect(notice).toHaveAttribute("data-kind", "error");
@@ -135,10 +135,10 @@ test("Sonner feedback: mobile clipboard loading, denial and retry stay within th
   await expect(notice).toHaveAttribute("data-kind", "success");
   const close = notice.getByRole("button", { name: "关闭通知", exact: true });
   const closeBox = (await close.boundingBox())!;
-  expect(closeBox.width).toBeGreaterThanOrEqual(44);
-  expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(390);
+  expect(closeBox.width).toBeGreaterThanOrEqual(40);
+  expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(1024);
   await page.screenshot({
-    path: testInfo.outputPath("clipboard-success-390.png"),
+    path: testInfo.outputPath("clipboard-success.png"),
   });
   await close.click();
   await expect(notice).toHaveCount(0);

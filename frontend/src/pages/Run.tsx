@@ -7,17 +7,20 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { taskFailureReason } from "../TaskStatus";
 import StopTask from "../StopTask";
 import DeleteTask from "../DeleteTask";
-import CopyButton from "../CopyButton";
+import TaskInfo, { TaskRefresh } from "../TaskInfo";
 import {
   Link,
+  useLocation,
   useNavigate,
   useParams,
   useSearchParams,
 } from "react-router-dom";
 import {
+  api,
   numeric,
   path,
   text,
@@ -38,11 +41,12 @@ import {
 import TimeRangeForm from "../TimeRangeForm";
 import DeskDiagnostics from "../DeskDiagnostics";
 import TaskNavigation from "../TaskNavigation";
+import { taskHref } from "../task-routes";
 import "../run-desk.css";
 import "../workbench-analysis.css";
 import RunScene from "../RunScene";
-import RunSwitcher from "../RunSwitcher";
 import RunStages from "../RunStages";
+import PerformanceOverview, { hasRunOverview } from "../PerformanceOverview";
 import ResultSummary from "../ResultSummary";
 import PrefixCacheEvidence, {
   CacheWarmupEvidence,
@@ -51,16 +55,44 @@ import MetricExplorer from "../MetricExplorer";
 import ResultMetrics, { RESULT_METRIC_GROUPS } from "../ResultMetrics";
 import "../results.css";
 import "../task-detail.css";
-import { taskLabel, windowLabel, trialLabel } from "../labels";
+import { taskLabel, timeBound, windowLabel, trialLabel } from "../labels";
 const ResultDashboard = lazy(() => import("../ResultDashboard"));
 
-function timeBound(value: string | undefined, empty: string) {
-  if (!value) return empty;
-  if (value === "now") return "当前时间";
-  const date = new Date(Number(value));
-  return Number.isFinite(date.getTime())
-    ? date.toISOString().replace("T", " ").replace(".000Z", "").replace("Z", "")
-    : value;
+function TaskFailureLog({ id }: { id: string }) {
+  const href = `api/runs/${encodeURIComponent(id)}/task.log`;
+  const url = `${href}?preview=tail`;
+  const log = useQuery({
+    queryKey: ["api", url],
+    queryFn: ({ signal }) =>
+      api<{ tail: string; tail_truncated: boolean }>(url, signal),
+    retry: false,
+  });
+  const tail = (log.data?.tail ?? "")
+    .split("\n")
+    .filter((line) => line !== "[unstructured diagnostic omitted]")
+    .join("\n")
+    .trimEnd();
+
+  return (
+    <details className="task-failure-log" open>
+      <summary>诊断日志</summary>
+      {log.isPending ? (
+        <p role="status">正在读取诊断日志…</p>
+      ) : log.isError ? (
+        <p role="status">暂时无法读取诊断日志。</p>
+      ) : tail ? (
+        <pre tabIndex={0} aria-label="诊断日志内容">
+          {tail}
+        </pre>
+      ) : (
+        <p>日志片段中没有可展示的异常详情。</p>
+      )}
+      <a href={href} download>
+        下载完整诊断日志
+      </a>
+      {log.data?.tail_truncated && <small> 页面显示日志末尾</small>}
+    </details>
+  );
 }
 
 function moveTabFocus(event: KeyboardEvent<HTMLElement>) {
@@ -156,6 +188,7 @@ export default function Run({
   fullResults?: boolean;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const id = useParams().runId!;
   const [params, setParams] = useSearchParams();
   const summaryScope = useRef<HTMLSelectElement>(null);
@@ -187,44 +220,39 @@ export default function Run({
     [id, trials.data?.items],
   );
   const query = Object.fromEntries(params);
-  const detailScope = new URLSearchParams(
-    Object.entries(query).filter(([key]) =>
-      ["trial", "from", "to"].includes(key),
-    ),
-  );
   useEffect(() => {
-    if (view !== "scene" || params.get("trial") || !trials.data?.items?.length)
-      return;
-    const items = trials.data.items;
-    const current =
-      items.find((item) =>
-        ["preparing", "starting", "started", "running"].includes(
-          text(item.status),
-        ),
-      ) ??
-      items.find((item) => item.status !== "pending") ??
-      items[0];
     const next = new URLSearchParams(params);
-    next.set("trial", text(current.trial_id));
-    next.delete("selected_turn");
-    next.delete("timeline_page");
-    setParams(next, { replace: true });
-  }, [view, params, trials.data, setParams]);
+    if (!fullResults && !panel && row) next.set("panel", view);
+    const items = trials.data?.items;
+    if (view === "scene" && !params.get("trial") && items?.length) {
+      const current =
+        items.find((item) =>
+          ["preparing", "starting", "started", "running"].includes(
+            text(item.status),
+          ),
+        ) ??
+        items.find((item) => item.status !== "pending") ??
+        items[0];
+      next.set("trial", text(current.trial_id));
+      next.delete("selected_turn");
+      next.delete("timeline_page");
+    }
+    if (next.toString() !== params.toString())
+      setParams(next, { replace: true });
+  }, [fullResults, panel, row, view, params, trials.data, setParams]);
   const requestedSection = params.get("result_view");
   const resultSection =
     requestedSection === "metrics" ||
     requestedSection === "details" ||
-    requestedSection === "analysis"
+    requestedSection === "charts"
       ? requestedSection
-      : "charts";
+      : "analysis";
   const chartOverview =
     view === "results" &&
-    (!fullResults ||
-      resultSection === "charts" ||
-      resultSection === "analysis");
+    (resultSection === "charts" || resultSection === "analysis");
   const values = useRead(
     path(id, "metrics", {
-      trial: !fullResults || chartOverview ? undefined : query.trial,
+      trial: view === "scene" || chartOverview ? undefined : query.trial,
       window: query.window || "overall",
     }),
     hasResults,
@@ -279,10 +307,13 @@ export default function Run({
     applyRange("", "");
   };
   const openDiagnostic = (relative?: string) => {
-    const next = new URLSearchParams(params);
-    if (relative && settings?.grafana_url) next.set("source", relative);
-    else next.delete("source");
-    navigate(`/runs/${encodeURIComponent(id)}/diagnostics?${next}`);
+    navigate(
+      taskHref(id, "diagnostics", params, {
+        source: settings?.grafana_url ? (relative ?? "") : "",
+        section: "",
+      }),
+      { state: { taskReturn: location.pathname + location.search } },
+    );
   };
   const stats = useRead(
     path(id, "statistics", {
@@ -291,7 +322,7 @@ export default function Run({
       view: query.view || "distribution",
     }),
     hasResults &&
-      fullResults &&
+      view === "results" &&
       resultSection === "details" &&
       !!expanded.statistics,
   );
@@ -322,6 +353,28 @@ export default function Run({
     trials.error ||
     values.error ||
     windows.error
+  );
+  const viewActions = (
+    <div className="task-view-actions">
+      {row && resultsReady && refreshing && !refreshFailed && (
+        <span
+          className="desk-refresh-message"
+          role="status"
+          title="当前显示已读取的结果"
+        >
+          正在刷新…
+        </span>
+      )}
+      {row && active && (
+        <button
+          aria-pressed={paused}
+          onClick={() => setPaused((value) => !value)}
+        >
+          {paused ? "继续更新" : "暂停更新"}
+        </button>
+      )}
+      <TaskRefresh onRefresh={() => void refresh()} />
+    </div>
   );
   const trialControl = (
     <label>
@@ -413,25 +466,77 @@ export default function Run({
       }
     />
   );
+  const metricRows = values.data?.items ?? [];
+  const recordedTrials = trials.data?.items ?? [];
+  const hasRunMetrics = chartOverview && hasRunOverview(metricRows, id);
+  const overviewTrial =
+    query.trial ||
+    (!hasRunMetrics ? text(recordedTrials[0]?.trial_id ?? "") : "");
+  const performanceOverview = chartOverview && resultsReady && (
+    <PerformanceOverview
+      rows={metricRows}
+      scope={overviewTrial ? "trial" : "run"}
+      scopeId={overviewTrial || id}
+    >
+      {recordedTrials.length > 0 && (
+        <label>
+          测试轮次
+          <select
+            aria-label="关键指标轮次"
+            value={overviewTrial}
+            onChange={(event) => change("trial", event.target.value)}
+          >
+            {hasRunMetrics && <option value="">任务汇总</option>}
+            {overviewTrial && !(overviewTrial in scopeLabels) && (
+              <option value={overviewTrial}>当前轮次不可用</option>
+            )}
+            {recordedTrials.map((trial) => {
+              const key = text(trial.trial_id);
+              return (
+                <option key={key} value={key}>
+                  {scopeLabels[key]}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+      )}
+      {metricControl}
+    </PerformanceOverview>
+  );
+  const runTotals = row && hasResults && (
+    <div className="desk-run-totals" aria-label="任务累计请求结果">
+      <span className="desk-total-success">
+        累计成功<strong>{numeric(row.succeeded_turns) ?? "—"}</strong>
+      </span>
+      <span className="desk-total-failed">
+        累计失败<strong>{numeric(row.failed_turns) ?? "—"}</strong>
+      </span>
+      <span>
+        累计取消<strong>{numeric(row.cancelled_turns) ?? "—"}</strong>
+      </span>
+    </div>
+  );
   const resultWorkspace = (
     <section className="results-workspace" aria-label="测试结果工作区">
       <div className="results-toolbar" aria-label="结果导航">
         <div
-          className="results-mode-nav"
+          className="task-section-tabs"
           role="tablist"
           aria-label="结果分析视图"
           onKeyDown={moveTabFocus}
         >
           {(
             [
-              ["charts", "图表总览", "负载与最终表现"],
-              ["analysis", "轮次明细", "逐轮筛选与下钻"],
-              ["metrics", "指标统计", "按类别查看正式结果"],
-              ["details", "测试信息", "条件、采集与原始数据"],
+              ["analysis", "轮次分析"],
+              ["charts", "图表总览"],
+              ["metrics", "指标统计"],
+              ["details", "测试记录"],
             ] as const
-          ).map(([section, label, description]) => (
+          ).map(([section, label]) => (
             <button
               key={section}
+              className="task-section-tab"
               role="tab"
               id={`result-mode-${section}`}
               aria-label={label}
@@ -440,26 +545,11 @@ export default function Run({
               tabIndex={resultSection === section ? 0 : -1}
               onClick={() => change("result_view", section)}
             >
-              <strong>{label}</strong>
-              <small>{description}</small>
+              {label}
             </button>
           ))}
         </div>
-        {resultSection === "metrics" && (
-          <div className="results-group-nav" role="group" aria-label="指标分组">
-            {RESULT_METRIC_GROUPS.map((group) => (
-              <button
-                key={group.id}
-                aria-pressed={metricGroup === group.id}
-                title={group.description}
-                onClick={() => change("metric_group", group.id)}
-              >
-                {group.label}
-                <span aria-hidden="true">↗</span>
-              </button>
-            ))}
-          </div>
-        )}
+        {viewActions}
       </div>
       <div
         className="results-content"
@@ -468,25 +558,31 @@ export default function Run({
         role="tabpanel"
         aria-labelledby={`result-mode-${resultSection}`}
       >
-        {resultSection !== "charts" && resultSection !== "analysis" && (
+        {resultSection === "metrics" && (
           <header className="results-context" aria-label="测试结果范围">
-            <div>
-              <h2>
-                {resultSection === "metrics"
-                  ? RESULT_METRIC_GROUPS.find(
-                      (group) => group.id === metricGroup,
-                    )?.label
-                  : "测试信息"}
-              </h2>
-              <p>
-                {resultSection === "metrics"
-                  ? "指标横向对照，Mean 与分位值纵向比较。"
-                  : "查看本次测试的条件、统计口径与记录。"}
-              </p>
-            </div>
+            <h2>
+              {
+                RESULT_METRIC_GROUPS.find((group) => group.id === metricGroup)
+                  ?.label
+              }
+            </h2>
+            <label>
+              指标分组
+              <select
+                value={metricGroup}
+                onChange={(e) => change("metric_group", e.target.value)}
+              >
+                {RESULT_METRIC_GROUPS.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </header>
         )}
         {(!row || resultSection !== "details") && resultLoading}
+        {performanceOverview}
         {resultSection === "charts" && resultsReady && (
           <ChartBoundary>
             <Suspense fallback={<div className="empty">加载结果图表…</div>}>
@@ -495,7 +591,7 @@ export default function Run({
                 trials={trials.data?.items ?? []}
                 rows={values.data?.items ?? []}
                 scopeLabels={scopeLabels}
-                selectedTrial={query.trial}
+                selectedTrial={overviewTrial || undefined}
                 onTrial={(trial) => change("trial", trial)}
                 window={query.window || "overall"}
                 state={text(values.data?.state)}
@@ -505,6 +601,7 @@ export default function Run({
         )}
         {resultSection === "metrics" && resultsReady && (
           <>
+            {resultSummary}
             <ResultMetrics
               key={`${id}-${query.trial}-${query.window}-${metricGroup}`}
               rows={values.data?.items ?? []}
@@ -516,16 +613,22 @@ export default function Run({
             </div>
           </>
         )}
-        {resultSection === "analysis" && resultsReady && (
-          <MetricExplorer
-            id={id}
-            controls={metricControl}
-            trials={trials.data?.items ?? []}
-            rows={values.data?.items ?? []}
-            params={params}
-            onChange={changeAnalysis}
-          />
-        )}
+        {resultSection === "analysis" &&
+          resultsReady &&
+          (!trials.data?.items?.length ? (
+            <p role="status">尚未保存轮次结果。</p>
+          ) : (
+            <>
+              <MetricExplorer
+                id={id}
+                trials={trials.data?.items ?? []}
+                rows={values.data?.items ?? []}
+                params={params}
+                onChange={changeAnalysis}
+              />
+              {runTotals}
+            </>
+          ))}
         {row && resultSection === "details" && (
           <Panel title="详细统计与测试信息">
             {(["statistics", "evidence", "stages", "groups"] as const).map(
@@ -608,97 +711,62 @@ export default function Run({
       trials={trials.data?.items ?? []}
       stale={!!run.error || !!trials.error}
       paused={paused}
-      compact
     />
   );
   const header = (
     <header className="desk-header">
       <div className="desk-identity">
-        <div className="run-breadcrumb">
-          <RunSwitcher id={id} name={row ? text(row.name) : undefined} />
-        </div>
         <div className="desk-title">
-          <h1>{row ? text(row.name) : "测试任务"}</h1>
+          <h2 title={row ? text(row.name) : undefined}>
+            {row ? text(row.name) : "测试任务"}
+          </h2>
           {row && <State value={row.status} label={taskLabel(row.status)} />}
         </div>
       </div>
-      {row && hasResults && (
-        <div className="desk-run-totals" aria-label="任务累计请求结果">
-          <span className="desk-total-success">
-            累计成功<strong>{numeric(row.succeeded_turns) ?? "—"}</strong>
-          </span>
-          <span className="desk-total-failed">
-            累计失败<strong>{numeric(row.failed_turns) ?? "—"}</strong>
-          </span>
-          <span>
-            累计取消<strong>{numeric(row.cancelled_turns) ?? "—"}</strong>
-          </span>
-        </div>
-      )}
       <div className="desk-header-actions">
         {row?.managed_task === true &&
           settings?.control_enabled &&
           row.process_state === "running" && (
             <StopTask id={id} name={text(row.name)} />
           )}
-        {row && active && (
-          <button
-            aria-pressed={paused}
-            onClick={() => setPaused((value) => !value)}
-          >
-            {paused ? "继续更新" : "暂停更新"}
-          </button>
-        )}
-        <button onClick={() => void refresh()}>刷新</button>
-        <details className="run-task-actions">
-          <summary>任务信息</summary>
-          <div className="run-task-menu">
-            <span className="identity">{id}</span>
-            <CopyButton key={id} value={id} label="复制任务编号" />
-            {row?.managed_task === true && row.log_available === true && (
-              <a href={`api/runs/${encodeURIComponent(id)}/task.log`} download>
-                下载诊断日志
-              </a>
-            )}
-            {row?.report_available === true && (
-              <a
-                href={`api/runs/${encodeURIComponent(id)}/report.html`}
-                download
-              >
-                下载 HTML 报告
-              </a>
-            )}
-            {row?.managed_task === true && settings?.control_enabled && (
-              <DeleteTask
-                id={id}
-                name={text(row.name)}
-                blockedReason={
-                  finishing
-                    ? "收尾仍在进行，结束后即可删除。"
-                    : active
-                      ? "请先停止测试，等待任务结束后再删除。"
-                      : undefined
-                }
-              />
-            )}
-          </div>
-        </details>
+        <TaskInfo id={id} task={row}>
+          {row?.managed_task === true && settings?.control_enabled && (
+            <DeleteTask
+              id={id}
+              name={text(row.name)}
+              blockedReason={
+                finishing
+                  ? "收尾仍在进行，结束后即可删除。"
+                  : active
+                    ? "请先停止测试，等待任务结束后再删除。"
+                    : undefined
+              }
+            />
+          )}
+        </TaskInfo>
       </div>
     </header>
   );
+
+  const failureLog = row?.status === "failed" &&
+    row.managed_task === true &&
+    row.log_available === true && <TaskFailureLog key={id} id={id} />;
 
   if (row?.results_ready === false) {
     return (
       <div className="run-workbench run-desk">
         {header}
         <section className="panel" aria-label="任务启动状态">
-          <h2>
-            {row.status === "failed"
-              ? "任务启动失败"
-              : row.status === "cancelled"
-                ? "任务已停止"
-                : "正在准备测试…"}
-          </h2>
+          <div className="task-view-toolbar">
+            <h2>
+              {row.status === "failed"
+                ? "任务启动失败"
+                : row.status === "cancelled"
+                  ? "任务已停止"
+                  : "正在准备测试…"}
+            </h2>
+            {viewActions}
+          </div>
           <p role="status">
             {row.status === "failed"
               ? taskFailureReason(row.failure_reason)
@@ -706,6 +774,7 @@ export default function Run({
                 ? "任务已结束，尚未生成测试结果。"
                 : "首次结果写入后，本页将自动显示测试进度。"}
           </p>
+          {failureLog}
           <ErrorMessage error={run.error} />
         </section>
       </div>
@@ -713,170 +782,114 @@ export default function Run({
   }
   return (
     <div
-      className={`run-workbench run-desk ${fullResults ? "desk-detail-page" : ""}`}
+      className={`run-workbench run-desk ${view === "results" ? "desk-detail-page" : ""}`}
     >
       {header}
-      {row?.status === "failed" && (
-        <p className="notice error">
-          <strong>失败原因</strong> · {taskFailureReason(row.failure_reason)}
-        </p>
-      )}
-      {row?.detail_state === "expired" && (
-        <p className="notice" role="status">
-          请求明细已超过七天保留期，汇总结果仍可查看。
-        </p>
-      )}
-      <TaskNavigation
-        active={view}
-        hrefs={{
-          scene: `/runs/${encodeURIComponent(id)}?${new URLSearchParams({ ...query, panel: "scene" })}`,
-          results: `/runs/${encodeURIComponent(id)}/results?${params}`,
-          requests: `/runs/${encodeURIComponent(id)}/requests?${detailScope}`,
-          trace: `/runs/${encodeURIComponent(id)}/trace?${detailScope}`,
-          diagnostics: `/runs/${encodeURIComponent(id)}/diagnostics?${detailScope}`,
-        }}
-      />
-      <ErrorMessage error={run.error} />
-      <ErrorMessage error={trials.error} />
-      <ErrorMessage error={values.error} />
-      <ErrorMessage error={windows.error} />
-      {fullResults && row && resultsReady && (refreshing || refreshFailed) && (
-        <div className="muted" role="status">
-          {refreshing
-            ? "正在刷新测试数据，当前显示已读取的结果。"
-            : "更新失败，当前显示上次成功读取的结果。"}
-        </div>
-      )}
-      {(row?.status === "cancelled" || row?.status === "failed") && (
-        <div
-          className={`notice ${row.status === "failed" ? "error" : "warning"}`}
-          role="status"
-        >
-          {row.status === "failed" ? "测试失败" : "测试已停止"}
-          ，仅保留已保存的结果，不能作为完整测试结论。
-        </div>
-      )}
-      {!fullResults &&
-        row &&
-        (view === "scene" && row.status === "succeeded" ? (
-          <details className="desk-lifecycle">
-            <summary>测试流程</summary>
-            {lifecycle}
-          </details>
-        ) : (
-          lifecycle
-        ))}
-      {fullResults ? (
-        <>
-          {resultSection === "metrics" && resultSummary}
-          {resultWorkspace}
-        </>
-      ) : (
-        <>
-          <section className="desk-main" aria-label="压测主舞台">
-            <header className="desk-section-head">
+      <TaskNavigation id={id} active={view} params={params}>
+        <ErrorMessage error={run.error} />
+        <ErrorMessage error={trials.error} />
+        <ErrorMessage error={values.error} />
+        <ErrorMessage error={windows.error} />
+        {row && resultsReady && refreshFailed && (
+          <div className="muted" role="status">
+            更新失败，当前显示上次成功读取的结果。
+          </div>
+        )}
+        {(row?.status === "cancelled" || row?.status === "failed") && (
+          <div
+            className={`notice ${row.status === "failed" ? "error" : "warning"}`}
+            role="status"
+          >
+            {row.status === "failed" ? "测试失败" : "测试已停止"}
+            ，仅保留已保存的结果，不能作为完整测试结论。
+            {row.status === "failed" && (
               <div>
-                <h2>{view === "scene" ? "压测现场" : "轮次分析"}</h2>
+                <strong>失败原因</strong> ·{" "}
+                {taskFailureReason(row.failure_reason)}
               </div>
-              <Link
-                className="desk-more"
-                to={`/runs/${encodeURIComponent(id)}/results?${params}`}
-              >
-                全部图表与统计 ↗
-              </Link>
-            </header>
-            <div
-              id="run-stage-panel"
-              role="region"
-              aria-label={view === "scene" ? "现场监控内容" : "轮次分析内容"}
-            >
-              {row && resultsReady && (refreshing || refreshFailed) && (
-                <div className="muted" role="status">
-                  {refreshing
-                    ? "正在刷新测试数据，当前显示已读取的结果。"
-                    : "更新失败，当前显示上次成功读取的结果。"}
-                </div>
-              )}
-              {!row || !resultsReady ? (
-                resultLoading
-              ) : view === "scene" ? (
-                <>
-                  {paused && (
-                    <p className="notice" role="status">
-                      已暂停自动更新。筛选、请求回放与手动刷新仍可使用。
-                    </p>
-                  )}
-                  <RunScene
-                    id={id}
-                    run={row}
-                    trials={trials.data?.items ?? []}
-                    metrics={values.data?.items ?? []}
-                    updatedAt={values.dataUpdatedAt}
-                    stale={!!values.error}
-                    paused={paused}
-                    params={params}
-                    onTrial={(trial) => change("trial", trial)}
-                    onSettings={changeAnalysis}
-                    onRange={range}
-                    onDiagnostic={openDiagnostic}
-                    metricControls={metricControl}
-                    timeControls={
-                      <>
-                        {timeControl}
-                        <details className="scene-time-editor">
-                          <summary>设置精确时段</summary>
-                          <TimeRangeForm
-                            key={`${query.from}-${query.to}`}
-                            from={query.from}
-                            to={query.to}
-                            defaultFrom={numeric(row?.start_ms)}
-                            defaultTo={numeric(row?.end_ms)}
-                            onApply={applyRange}
-                            onReset={resetRange}
-                          >
-                            <p className="muted">
-                              使用毫秒时间戳；留空查看整个测试过程，结束时间可填
-                              now。
-                            </p>
-                          </TimeRangeForm>
-                        </details>
-                      </>
-                    }
-                  />
-                </>
-              ) : (
-                <>
-                  <ChartBoundary>
-                    <Suspense
-                      fallback={<div className="empty">加载结果图表…</div>}
-                    >
-                      <MetricExplorer
-                        id={id}
-                        controls={metricControl}
-                        trials={trials.data?.items ?? []}
-                        rows={values.data?.items ?? []}
-                        params={params}
-                        onChange={changeAnalysis}
-                      />
-                    </Suspense>
-                  </ChartBoundary>
-                </>
-              )}
+            )}
+          </div>
+        )}
+        {failureLog}
+        {row?.detail_state === "expired" && (
+          <p className="notice" role="status">
+            请求明细已超过七天保留期，汇总结果仍可查看。
+          </p>
+        )}
+        {view === "results" ? (
+          resultWorkspace
+        ) : (
+          <>
+            <div className="task-view-toolbar">
+              <h2 className="task-content-heading">压测现场</h2>
+              {viewActions}
             </div>
-          </section>
-          {row && (
-            <details
-              className="analysis-diagnostics"
-              onToggle={(event) => setDiagnosticsOpen(event.currentTarget.open)}
-            >
-              <summary>请求与资源诊断</summary>
-              {diagnosticsOpen && (
-                <DeskDiagnostics id={id} params={params} settings={settings} />
-              )}
-            </details>
-          )}
-        </>
-      )}
+            <section className="desk-main" aria-label="压测主舞台">
+              <div id="run-stage-panel" role="region" aria-label="现场监控内容">
+                {!row || !resultsReady ? (
+                  resultLoading
+                ) : (
+                  <>
+                    {paused && (
+                      <p className="notice" role="status">
+                        已暂停自动更新。筛选、请求回放与手动刷新仍可使用。
+                      </p>
+                    )}
+                    <RunScene
+                      id={id}
+                      run={row}
+                      trials={trials.data?.items ?? []}
+                      metrics={values.data?.items ?? []}
+                      paused={paused}
+                      params={params}
+                      onTrial={(trial) => change("trial", trial)}
+                      onSettings={changeAnalysis}
+                      onRange={range}
+                      onDiagnostic={openDiagnostic}
+                      metricControls={metricControl}
+                      timeControls={
+                        <>
+                          {timeControl}
+                          <details className="scene-time-editor">
+                            <summary>设置精确时段</summary>
+                            <TimeRangeForm
+                              key={`${query.from}-${query.to}`}
+                              from={query.from}
+                              to={query.to}
+                              defaultFrom={numeric(row?.start_ms)}
+                              defaultTo={numeric(row?.end_ms)}
+                              onApply={applyRange}
+                              onReset={resetRange}
+                            >
+                              <p className="muted">
+                                使用毫秒时间戳；留空查看整个测试过程，结束时间可填
+                                now。
+                              </p>
+                            </TimeRangeForm>
+                          </details>
+                        </>
+                      }
+                    />
+                  </>
+                )}
+              </div>
+            </section>
+            {lifecycle}
+            {runTotals}
+          </>
+        )}
+        {row && (view === "scene" || resultSection === "analysis") && (
+          <details
+            className="analysis-diagnostics"
+            onToggle={(event) => setDiagnosticsOpen(event.currentTarget.open)}
+          >
+            <summary>请求与资源诊断</summary>
+            {diagnosticsOpen && (
+              <DeskDiagnostics id={id} params={params} settings={settings} />
+            )}
+          </details>
+        )}
+      </TaskNavigation>
     </div>
   );
 }

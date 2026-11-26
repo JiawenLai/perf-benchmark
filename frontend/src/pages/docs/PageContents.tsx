@@ -49,12 +49,6 @@ export default function PageContents({
       className={`wide-container docs-content${entries.length ? " doc-page-grid" : ""}`}
     >
       <div ref={article} className="doc-page-body">
-        {entries.length > 0 && (
-          <details className="doc-toc-inline">
-            <summary>本页目录</summary>
-            <nav aria-label="本页目录">{links}</nav>
-          </details>
-        )}
         {children}
       </div>
       {entries.length > 0 && (

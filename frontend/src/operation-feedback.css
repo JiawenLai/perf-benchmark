@@ -102,16 +102,6 @@
   }
 }
 
-@media (max-width: 600px) {
-  .workbench-feedback[data-sonner-toaster] [data-sonner-toast] {
-    width: calc(100% - var(--mobile-offset-left) - var(--mobile-offset-right));
-  }
-
-  .workbench-feedback .operation-notice-close {
-    min-width: 44px;
-    min-height: 44px;
-  }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .workbench-feedback[data-sonner-toaster] [data-sonner-toast] {

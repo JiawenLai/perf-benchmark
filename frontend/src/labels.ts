@@ -1,5 +1,14 @@
 import { numeric, text, type Row } from "./api";
 
+export function timeBound(value: string | number | undefined, empty = "—") {
+  if (value === undefined || value === "") return empty;
+  if (value === "now") return "当前时间";
+  const date = new Date(Number(value));
+  return Number.isFinite(date.getTime())
+    ? date.toISOString().replace("T", " ").replace(".000Z", "").replace("Z", "")
+    : String(value);
+}
+
 export function trialLabel(row: Row): string {
   const ordinal = numeric(row.ordinal);
   const number = ordinal === null ? "" : `轮次 ${ordinal + 1}`;

@@ -99,6 +99,45 @@
   border-radius: 50%;
   background: var(--point-color);
 }
+.result-chart-index {
+  position: sticky;
+  z-index: var(--z-raised);
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding-inline: 4px;
+  border-bottom: 1px solid var(--wb-line);
+  background: var(--wb-bg);
+  font-size: 13px;
+}
+.result-chart-index > span {
+  padding-inline-end: 8px;
+  color: var(--wb-muted);
+}
+.workbench-page .result-chart-index button {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+  color: var(--cobalt-accent-deep);
+  font: inherit;
+  font-weight: 500;
+}
+.workbench-page .result-chart-index button:hover {
+  background: var(--wb-hover);
+}
+.result-dashboard-section h2[id] {
+  scroll-margin-top: 56px;
+}
+.result-dashboard-section h2[tabindex]:focus-visible {
+  outline: 2px solid var(--cobalt-focus);
+  outline-offset: 3px;
+}
 .result-dashboard-section {
   display: flex;
   gap: 16px;

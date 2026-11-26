@@ -143,24 +143,6 @@ function Editor({
         {mode === "view" && source && (
           <div className="yaml-tools">
             <button
-              aria-label="下载场景模板"
-              title="下载场景模板"
-              onClick={() => {
-                const url = URL.createObjectURL(
-                  new Blob([source.content], { type: "application/yaml" }),
-                );
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = name.startsWith("preset:")
-                  ? name.slice(7) + ".yaml"
-                  : name.split("/").pop()!;
-                link.click();
-                setTimeout(() => URL.revokeObjectURL(url), 1000);
-              }}
-            >
-              <DownloadSimpleIcon />
-            </button>
-            <button
               onClick={() => {
                 setDraft(source.content);
                 setMode("edit");
@@ -291,8 +273,8 @@ export default function ScenarioManager({
         <h2>场景管理</h2>
         <ScenarioImport enabled={enabled} />
       </div>
-      <label className="scenario-search">
-        <MagnifyingGlassIcon size={18} />
+      <label className="scenario-search cobalt-search">
+        <MagnifyingGlassIcon size={16} aria-hidden="true" />
         <input
           type="search"
           aria-label="搜索场景"
@@ -313,6 +295,7 @@ export default function ScenarioManager({
             {visible.map((name) => (
               <li key={name}>
                 <button
+                  className="cobalt-list-row"
                   aria-pressed={current === name}
                   onClick={() => {
                     if (
@@ -330,6 +313,15 @@ export default function ScenarioManager({
                     {name.startsWith("preset:") ? "内置" : "自定义"}
                   </small>
                 </button>
+                <a
+                  className="scenario-download"
+                  href={"api/control/template?" + new URLSearchParams({ name })}
+                  aria-label={`下载「${title(name)}」场景模板`}
+                  download
+                >
+                  <DownloadSimpleIcon size={16} aria-hidden="true" />
+                  下载
+                </a>
               </li>
             ))}
           </ul>

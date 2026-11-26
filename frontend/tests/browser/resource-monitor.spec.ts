@@ -101,9 +101,9 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText("host-a:9400 · GPU 0");
   await expect(rows.nth(1)).toContainText("host-b:9400 · GPU 0");
-  await expect(rows.nth(0).locator("strong")).toHaveText("0 %");
+  await expect(rows.nth(0).locator("strong")).toHaveText("0.00 %");
   await expect(rows.nth(1).locator("strong")).toHaveText("—");
-  await expect(rows.nth(1)).toContainText("样本已过期；上次观测 80 %");
+  await expect(rows.nth(1)).toContainText("样本已过期；上次观测 80.00 %");
   await expect(rows.nth(0).locator("svg")).toHaveAttribute(
     "aria-label",
     /可用查询点 4\/7/,
@@ -140,12 +140,15 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
   await expect(nativeGpu.locator(".desk-resource-row")).toHaveCount(2);
   await expect(
     nativeGpu.locator(".desk-resource-row").nth(0).locator("strong"),
-  ).toHaveText("0 %");
+  ).toHaveText("0.00 %");
   await expect(nativeGpu.locator(".desk-resource-row").nth(1)).toContainText(
-    "样本已过期；上次观测 80 %",
+    "样本已过期；上次观测 80.00 %",
   );
   await expect(page.getByLabel("资源实际查询范围")).toContainText(
-    `${from} → ${times[6]}`,
+    `${new Date(from).toISOString().slice(0, 19).replace("T", " ")}`,
+  );
+  await expect(page.getByLabel("资源实际查询范围")).toContainText(
+    "UTC · Run 关联资源",
   );
   await page
     .getByRole("navigation", { name: "诊断分类" })
@@ -166,26 +169,12 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
       .getByRole("region", { name: "GPU / NPU监控", exact: true })
       .locator("svg"),
   ).toHaveCount(2);
-  await page.setViewportSize({ width: 390, height: 844 });
-  const navigation = page.getByRole("navigation", { name: "任务页面" });
-  for (const name of ["概览", "请求", "诊断"])
-    await expect(
-      navigation.getByRole("group", { name, exact: true }),
-    ).toBeVisible();
-  for (const name of [
-    "压测现场",
-    "测试结果",
-    "请求明细",
-    "请求 Trace",
-    "资源诊断",
-  ]) {
-    const link = navigation.getByRole("link", { name, exact: true });
-    await expect(link).toBeVisible();
-    const bounds = await link.boundingBox();
-    expect(bounds!.x).toBeGreaterThanOrEqual(0);
-    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
-  }
-  await expect(navigation.locator('[aria-current="page"]')).toHaveCount(1);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(
+    page
+      .getByRole("navigation", { name: "任务页面" })
+      .getByRole("link", { name: "资源诊断" }),
+  ).toHaveAttribute("aria-current", "page");
   await expect
     .poll(() =>
       page.evaluate(
@@ -194,7 +183,7 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
     )
     .toBeLessThanOrEqual(1);
   await page.screenshot({
-    path: testInfo.outputPath("resource-native-mobile.png"),
+    path: testInfo.outputPath("resource-native-desktop.png"),
     fullPage: true,
   });
   let releaseDeskSuccess!: () => void;
@@ -202,7 +191,7 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
     releaseDeskSuccess = resolve;
   });
   try {
-    await page.getByRole("link", { name: "← 返回工作台", exact: true }).click();
+    await page.getByRole("link", { name: "返回工作台", exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 1000 });
     const disclosure = page.getByText("请求与资源诊断", { exact: true });
     if (
@@ -219,13 +208,12 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
     releaseDeskSuccess();
     deskSuccessGate = undefined;
     await expect(rows).toHaveCount(2);
-    await expect(rows.nth(0).locator("strong")).toHaveText("0 %");
+    await expect(rows.nth(0).locator("strong")).toHaveText("0.00 %");
     failed = true;
     const refresh = page.getByRole("button", { name: "刷新", exact: true });
-    await refresh.focus();
-    // Refresh only reads visible observers. Keep the cards in view while
-    // activating the focused button so this actually issues a monitor request.
+    // Keep the monitor active while moving keyboard focus to Refresh.
     await gpu.scrollIntoViewIfNeeded();
+    await refresh.evaluate((button) => button.focus({ preventScroll: true }));
     await expect(gpu).toBeInViewport();
     await expect(refresh).toBeFocused();
     const failure = page.waitForResponse(

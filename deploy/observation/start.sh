@@ -31,5 +31,5 @@ if profile != "direct":
     Path("/etc/observation/config.alloy").write_text((root / alloy_filename(profile)).read_text())
 Path("/etc/supervisord.conf").write_text(render_supervisor((root / "supervisord.conf").read_text(), profile))
 PY
-export GF_SERVER_ROOT_URL="${WORKBENCH_PUBLIC_URL%/}/grafana/"
+export GF_SERVER_ROOT_URL="${GF_SERVER_ROOT_URL:-${WORKBENCH_PUBLIC_URL%/}/grafana/}"
 exec supervisord -c /etc/supervisord.conf

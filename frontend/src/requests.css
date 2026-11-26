@@ -178,7 +178,7 @@
   overflow-wrap: anywhere;
 }
 
-.workbench-page .requests-page > .panel {
+.workbench-page .requests-page .task-workspace-content > .panel {
   margin-block: 0;
 }
 

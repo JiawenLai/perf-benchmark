@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { numeric, path, useRead } from "./api";
 import { ErrorMessage } from "./components";
-import { reasonLabel } from "./labels";
+import { reasonLabel, timeBound } from "./labels";
 import { displayUnit, displayValue } from "./result-dashboard-model";
+import { formatChartNumber } from "./chart-model";
 import "./desk-diagnostics.css";
+import { taskHref } from "./task-routes";
 
 type MonitorPoint = {
   evaluated_at_ms: number;
@@ -65,7 +67,7 @@ const states: Record<string, string> = {
   not_configured: "未配置采集",
   expired: "超出七天诊断保留期",
   no_samples: "所选时段无样本",
-  backend_unreachable: "监控后端不可达",
+  backend_unreachable: "无法连接 Prometheus，暂时无法读取监控样本",
   invalid_response: "监控响应无效",
 };
 const reasons: Record<string, string> = {
@@ -85,10 +87,9 @@ const reasons: Record<string, string> = {
 export const displayResourceValue = (value: unknown, unit: unknown = "") => {
   const n = numeric(value);
   if (n === null) return "—";
-  if (unit === "bytes")
-    return `${(n / 1024 / 1024).toLocaleString("zh-CN", { maximumFractionDigits: 1 })} MiB`;
+  if (unit === "bytes") return `${formatChartNumber(n / 1024 / 1024)} MiB`;
   const metric = { value: n, unit, availability: "available" };
-  return `${displayValue(metric)!.toLocaleString("zh-CN", { maximumSignificantDigits: 4 })}${unit ? ` ${displayUnit(metric)}` : ""}`;
+  return `${formatChartNumber(displayValue(metric)!)}${unit ? ` ${displayUnit(metric)}` : ""}`;
 };
 
 const freshPoint = (point: MonitorPoint) =>
@@ -271,6 +272,7 @@ export default function ResourceMonitor({
   compact?: boolean;
   group?: "service" | "gpu" | "client";
 }) {
+  const { pathname, search } = useLocation();
   const visible = enabled;
   const [device, setDevice] = useState<MonitorDevice>();
   const monitorPath = path(id, "monitor", {
@@ -305,12 +307,8 @@ export default function ResourceMonitor({
         group.series.length === 0
       );
     });
-  const base = `/runs/${encodeURIComponent(id)}`;
-  const link = (section: string) => {
-    const next = new URLSearchParams(params);
-    next.set("section", section);
-    return `${base}/diagnostics?${next}`;
-  };
+  const link = (section: string) =>
+    taskHref(id, "diagnostics", params, { section, source: "" });
   const renderSeries = (row: MonitorSeries) => {
     const latest = row.points.at(-1);
     const fresh =
@@ -376,16 +374,14 @@ export default function ResourceMonitor({
         Number.isFinite(actualWindow.from_ms) &&
         Number.isFinite(actualWindow.to_ms) && (
           <p className="desk-resource-range" aria-label="资源实际查询范围">
-            实际查询 {actualWindow.from_ms} → {actualWindow.to_ms}
-            （毫秒时间戳）；
+            实际查询 {timeBound(actualWindow.from_ms)} →{" "}
+            {timeBound(actualWindow.to_ms)} · UTC
             {monitorData.selected_from_ms != null &&
             monitorData.from_ms > monitorData.selected_from_ms
-              ? "所选范围较长，仅展示末 5 分钟；"
-              : "最多展示所选范围末 5 分钟；"}
-            {actualWindow.evaluation_count} 个查询点 ·{" "}
-            {shared
-              ? "共享设备活动，限于当前 Run 时段。"
-              : "run_resource：Run 关联资源，不代表所选轮次独占。"}
+              ? " · 仅展示末 5 分钟"
+              : ""}
+            {" · "}
+            {shared ? "共享设备活动，限于当前 Run 时段。" : "Run 关联资源"}
           </p>
         )}
       <div
@@ -435,7 +431,14 @@ export default function ResourceMonitor({
                     </small>
                   )}
                 </h2>
-                {compact && <Link to={link(key)}>展开 ↗</Link>}
+                {compact && (
+                  <Link
+                    to={link(key)}
+                    state={{ taskReturn: pathname + search }}
+                  >
+                    展开 ↗
+                  </Link>
+                )}
               </header>
               <div className="desk-resource-body">
                 {!compact &&

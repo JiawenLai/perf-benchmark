@@ -1,7 +1,6 @@
 /* Hallmark: Cobalt desktop workbench. Signature: shared load axes and Trial table selection. */
-/* Critique: one scope toolbar, two compact charts, one authoritative result table. */
 .analysis-workbench {
-  padding: 16px;
+  padding: 0;
   border: 0;
   border-radius: 0;
 }
@@ -18,7 +17,10 @@
   line-height: 1.2;
   margin: 0;
 }
-.analysis-heading p,
+.analysis-heading {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
 .analysis-note {
   font-size: 12px;
   color: var(--chart-muted);
@@ -26,9 +28,6 @@
 }
 .analysis-toolbar {
   justify-content: flex-start;
-  margin: 12px 0;
-  padding: 12px 0;
-  border-block: 1px solid var(--chart-grid);
 }
 .analysis-toolbar label,
 .analysis-table-toolbar label {
@@ -91,6 +90,9 @@
   z-index: 1;
   background: var(--chart-surface);
 }
+.analysis-table thead th {
+  white-space: normal;
+}
 .analysis-table tr[data-selected="true"] {
   background: var(--chart-selected);
 }
@@ -124,8 +126,7 @@
   cursor: pointer;
   padding: 8px;
 }
-.analysis-popover > div,
-.analysis-popover > fieldset {
+.analysis-popover > div {
   position: absolute;
   top: 100%;
   right: 0;
@@ -267,7 +268,6 @@
 .analysis-toolbar {
   flex-wrap: wrap;
   gap: 12px;
-  margin: 12px 0;
 }
 .analysis-table {
   min-height: 0;
@@ -278,25 +278,6 @@
 .analysis-table-toolbar {
   margin-top: 12px;
 }
-.run-desk .run-stages {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: 16px;
-  padding: 4px 16px;
-}
-.run-desk .run-stages-heading {
-  gap: 12px;
-}
-.run-desk .run-stages-heading > span {
-  display: none;
-}
-.run-desk .run-stages-help {
-  font-size: 12px;
-}
-.run-desk .run-stages-notice {
-  grid-column: 1/-1;
-}
 .workbench-detail .platform-header {
   min-height: 56px;
 }
@@ -305,12 +286,6 @@
 }
 .workbench-page .workbench-main > .workspace-context {
   margin-bottom: 8px;
-}
-.run-desk .run-stages[data-compact="true"] {
-  padding: 4px 16px;
-}
-.run-desk .analysis-workbench {
-  padding: 12px 16px;
 }
 .run-desk .analysis-table {
   min-height: 0;
@@ -344,37 +319,6 @@
   display: block;
   margin-top: 16px;
 }
-@media (max-width: 800px) {
-  .analysis-charts,
-  .scene-analysis-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .analysis-heading,
-  .analysis-table-toolbar {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-  .analysis-table-toolbar h3 {
-    flex-basis: 100%;
-  }
-  .analysis-table-toolbar > label,
-  .analysis-table-toolbar > input,
-  .analysis-table-toolbar > select {
-    max-width: 100%;
-  }
-  .run-desk .analysis-workbench {
-    padding: 16px;
-  }
-  .analysis-charts > section {
-    padding: 12px;
-  }
-  .analysis-drawer {
-    padding: 20px;
-  }
-  .analysis-drawer header {
-    top: -20px;
-  }
-}
 
 /* Scope controls form a single working band; charts retain their measured height. */
 .run-workbench .run-scene .scene-trial-bar {
@@ -392,19 +336,6 @@
   min-height: 40px;
   padding: 8px 12px;
   font-size: 14px;
-}
-.run-workbench .run-scene .scene-totals {
-  padding: 8px 0;
-  gap: 8px 16px;
-}
-.run-workbench .scene-totals > div:not(.scene-metric-controls) {
-  gap: 8px;
-}
-.run-workbench .scene-metric-controls {
-  gap: 8px 12px;
-}
-.run-workbench .scene-metric-controls label {
-  gap: 8px;
 }
 .run-workbench .run-metric-controls {
   display: flex;
@@ -495,80 +426,6 @@
 .run-workbench .analysis-workbench input[type="search"] {
   min-height: 40px;
 }
-@media (max-width: 700px) {
-  .run-workbench .run-stages {
-    padding-inline: 8px;
-    gap: 8px;
-  }
-  .run-workbench .run-scene .scene-trial-options button,
-  .run-workbench .scene-time-editor > summary,
-  .run-workbench .analysis-workbench select,
-  .run-workbench .analysis-workbench input[type="search"] {
-    min-height: 44px;
-  }
-  .run-workbench .run-scene .scene-totals {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px 12px;
-  }
-  .run-workbench .scene-totals > div:not(.scene-metric-controls) {
-    display: grid;
-    gap: 4px;
-  }
-  .run-workbench .scene-totals .scene-scope {
-    grid-column: 1 / -1;
-  }
-  .run-workbench .scene-metric-controls {
-    grid-column: 1 / -1;
-    display: flex;
-    width: 100%;
-    margin-left: 0;
-  }
-  .run-workbench .scene-metric-controls .run-metric-controls {
-    width: 100%;
-  }
-  .run-workbench .scene-metric-controls .run-metric-controls > label {
-    flex: 1;
-  }
-  .run-workbench .scene-metric-controls .run-metric-controls select {
-    flex: 1;
-    width: 100%;
-  }
-  .run-workbench .scene-time-controls {
-    flex: 1;
-    justify-content: space-between;
-  }
-  .run-workbench .scene-time-editor[open] > .toolbar {
-    position: fixed;
-    inset: auto 16px 16px;
-    width: auto;
-    max-height: 70dvh;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .run-workbench .scene-monitor-toolbar > span {
-    order: 3;
-    flex-basis: 100%;
-  }
-  .run-workbench .scene-monitor-toolbar > button {
-    margin-left: auto;
-  }
-  .run-workbench .analysis-workbench {
-    padding: 12px 0;
-  }
-  .analysis-toolbar > label {
-    display: grid;
-    min-width: 0;
-    white-space: normal;
-  }
-}
-/* Keep lifecycle and Trial selection legible when the shared controls use key material. */
-.workbench-page .run-workbench .run-stage-trigger {
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  transform: none;
-  padding: 4px 0;
-}
 .run-workbench .run-scene .scene-trial-options button {
   flex: 0 0 auto;
 }
@@ -576,40 +433,4 @@
   padding: 0;
   margin: 0;
   border: 0;
-}
-@media (max-width: 700px) {
-  .run-workbench .run-stages[data-compact="true"] {
-    display: block;
-    padding: 8px;
-  }
-  .run-workbench .run-stages-heading {
-    margin-bottom: 4px;
-  }
-  .run-workbench .run-stages-list {
-    gap: 8px;
-  }
-  .run-workbench .run-stage-group {
-    padding-inline: 4px;
-  }
-  .workbench-page .run-workbench .run-stage-trigger {
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-    gap: 0 4px;
-  }
-  .run-workbench .run-stage-marker {
-    grid-column: 1;
-    grid-row: 1 / span 2;
-  }
-  .run-workbench .run-stage-label,
-  .run-workbench .run-stage-status {
-    grid-column: 2;
-    margin-left: 0;
-  }
-  .run-workbench .run-stage-chevron {
-    grid-column: 3;
-    grid-row: 1 / span 2;
-  }
-  .run-workbench .scene-totals > .scene-scope {
-    display: none;
-  }
 }

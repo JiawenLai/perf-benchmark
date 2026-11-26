@@ -66,7 +66,7 @@ ENV PATH="/opt/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
 RUN python -c 'import pathlib, shutil, sysconfig; pure=pathlib.Path(sysconfig.get_path("purelib")); shutil.copy("/opt/perf-benchmark/deploy/benchmark/openssl_armcap.py", pure/"openssl_armcap.py"); (pure/"sitecustomize.py").write_text("import openssl_armcap\nopenssl_armcap.configure()\n")' \
     && python /opt/perf-benchmark/deploy/benchmark/check_native_extension.py \
     && python -c 'import paramiko, scipy, PIL' \
-    && mkdir -p /work/cache /work/targets /work/results /work/logs /work/config /work/data /work/tokenizer \
+    && mkdir -p /work/cache /work/targets /work/results /work/logs /work/config /work/datasets /work/tokenizer \
     && mkdir -p /work/cache/perf-benchmark/result-sealing \
     && mkdir -p /opt/perf-benchmark/deploy/observation \
     && ln -s /work/targets /opt/perf-benchmark/deploy/observation/targets \

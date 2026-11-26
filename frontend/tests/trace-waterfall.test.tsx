@@ -69,7 +69,7 @@ describe("Trace waterfall", () => {
     ).toBeTruthy();
     expect(
       screen.getByLabelText("相对首个区间的时间刻度").textContent,
-    ).toContain("1,000 ms");
+    ).toContain("1,000.00 ms");
     expect(container.querySelector('input[type="range"]')).toBeNull();
     expect(screen.queryByRole("button", { name: /播放|回放/ })).toBeNull();
   });
@@ -146,7 +146,7 @@ describe("Trace waterfall", () => {
         .getAttribute("aria-pressed"),
     ).toBe("true");
     expect(screen.getByLabelText("选中区间详情").textContent).toContain(
-      "120 ms",
+      "120.00 ms",
     );
     fireEvent.click(screen.getByRole("button", { name: "关闭区间详情" }));
     expect(screen.queryByLabelText("选中区间详情")).toBeNull();

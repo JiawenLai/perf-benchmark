@@ -4,13 +4,13 @@
 
 矩阵和结果图上的 P50 / P90 / P95 / P99 是 SQLite 正式分位数。Grafana 面板里由 Prometheus `histogram_quantile` 得到的分位数是估算，可以和 SQLite 不一致。禁止把面板分位数当作验收或门禁。
 
-标准 Docker 部署使用 `http://127.0.0.1:8088/`，默认进入 `#/dashboard`；首页左侧提供开始测试、任务中心、结果对比、Docs 和设置，右侧保留动态背景，详见[平台首页](platform-dashboard.md)。任务中心仍可直接访问 `http://127.0.0.1:8088/#/runs`。同一工作台的 `/benchmarks` 可以选择 Perf 或 Eval。Compose 通过共享的 `OBSERVATION_NETWORK` 探测 Eval，`EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`。`EVAL_BENCHMARK_PUBLIC_URL` 是浏览器跳转地址，默认为 `http://127.0.0.1:5001/`。本机安装依赖并构建工作台后，可运行 `scripts/start-workbench.sh`，默认通过 `http://127.0.0.1:5001/` 连接 Eval。运行中默认现场，已完成、失败或取消默认结果。任务内导航分为概览、请求和诊断。监控与排查先显示推理服务、GPU 和工具自身的原生趋势；日志、CPU 分析以及展开后的完整 Grafana 看板才内嵌 iframe。没有 Nsight 分类。
+标准 Docker 部署使用 `http://127.0.0.1:8088/`，默认进入 `#/dashboard`；首页左侧提供开始测试、任务中心、结果对比、Docs 和设置，右侧保留动态背景，详见[平台首页](platform-dashboard.md)。任务中心仍可直接访问 `http://127.0.0.1:8088/#/runs`。同一工作台的 `/benchmarks` 可以选择 Perf 或 Eval。Compose 通过共享的 `OBSERVATION_NETWORK` 探测 Eval，`EVAL_BENCHMARK_INTERNAL_URL` 默认为 `http://eval-benchmark:5000/`。`EVAL_BENCHMARK_PUBLIC_URL` 是浏览器跳转地址，默认为 `http://127.0.0.1:5001/`。本机安装依赖并构建工作台后，可运行 `scripts/start-workbench.sh`，默认通过 `http://127.0.0.1:5001/` 连接 Eval。运行中默认现场，已完成、失败或取消默认结果。任务内左侧是压测现场、测试结果、请求和资源诊断。资源诊断显示推理服务、GPU / NPU 和工具自身的原生趋势，也可打开 Grafana 查看带当前范围的完整看板、日志和 CPU 分析。
 
-页面共享浅色背景、字体和控件规范，不显示全局导航栏；功能页左上角是返回与页面名称。设置支持分别保存现场和结果的图表布局、显示项与统计值，窄屏自动减少列数；仅修改展示，不修改正式计算口径。成功、警示和失败保留独立语义颜色。正式结果始终由 ResultReader 提供，专用模拟服务明确标记模拟数据。
+工作台各功能页、测试详情及其结果、请求、Trace 和诊断子页与 Docs 共用 Cobalt 页头样式，左侧并排显示「返回」按钮和页面名称。搜索框、下拉框和可选列表共享控件尺寸、色板与焦点反馈。设置支持分别保存现场和结果的图表布局、显示项与统计值；仅修改展示，不修改正式计算口径。成功、警示和失败保留独立语义颜色。正式结果始终由 ResultReader 提供，专用模拟服务明确标记模拟数据。
 
-功能页沿用首页的 Cobalt 色板、`p/` 品牌和键帽反馈。任务中心查看、搜索、按状态筛选和刷新，并提供「开始测试」与「对比结果」；没有勾选多个任务的对比栏。对比页搜索、分页选择两个已结束任务作为基准与候选，并支持更换与交换。一侧需要轮次且该任务只有一个轮次时，轮次写入 URL；多个轮次仍要明确选择，显式无效轮次阻止比较，比较本身仍要点「比较结果」。任务详情「任务信息」里的比较入口预选当前任务为基准。任务页按概览（压测现场、测试结果）、请求（请求明细、请求 Trace）和诊断（资源诊断）分组，原目的地和返回范围仍可达。Docs 在当前服务的 `/docs` 打开兼容数据集目录和使用指南。设置中的图表预览使用实际分页组件，手机默认折叠；启动页展示当前步骤与所选配置摘要，选择配置不会自动开跑。请求明细收到 404／409／410 时清除已撤销明细和分页；暂时性 503 保留仍可用的缓存事实并显示错误。
+功能页沿用首页的 Cobalt 色板、`p/` 品牌和键帽反馈。任务中心查看、搜索、按状态筛选和刷新，并提供「开始测试」与「对比结果」；没有勾选多个任务的对比栏。对比页搜索、分页选择两个已结束任务作为基准与候选，并支持更换与交换。一侧需要轮次且该任务只有一个轮次时，轮次写入 URL；多个轮次仍要明确选择，显式无效轮次阻止比较，比较本身仍要点「比较结果」。任务详情「任务信息」里的比较入口预选当前任务为基准。任务页左侧切换主功能，右侧显示当前功能的标签和筛选。「返回任务中心」恢复会话中的列表筛选与页码。Docs 在当前服务的 `/docs` 打开兼容数据集目录和使用指南。设置中的图表预览使用实际分页组件；启动页展示当前步骤与所选配置摘要，选择配置不会自动开跑。请求明细收到 404／409／410 时清除已撤销明细和分页；暂时性 503 保留仍可用的缓存事实并显示错误。
 
-功能页使用紧凑的 24px 标题和统一选择器，桌面／平板控件高 40px、手机高 44px。设置把布局与显示项集中编辑，旁边展示格位预览和统计值，底栏统一保存；现场与结果的草稿分别保留，切换视图不会自动保存。任务列表压缩为对齐的记录行；对比页将任务和轮次成对排列。请求页直接展示轮次与状态，精确时间、标识及分页条件收在高级筛选，并显示已应用条件数量。手机 Trace 新选择请求后会定位并聚焦证据标题，刷新不重复定位。
+功能页使用紧凑的 24px 标题和统一选择器，控件高 40px。设置把布局与显示项集中编辑，旁边展示格位预览和统计值，底栏统一保存；现场与结果的草稿分别保留，切换视图不会自动保存。任务列表压缩为对齐的记录行；对比页将任务和轮次成对排列。请求页直接展示轮次与状态，精确时间、标识及分页条件收在高级筛选，并显示已应用条件数量。
 
 关键结果直接读取所选 Run 或 Trial、所选统计窗口中的 `workload_rps.value` 与
 `e2e/ttft/tpot.p99`。不合并 Trial，也不从其他范围借数；未记录和不可用原因保持可见，零值正常显示。
@@ -38,7 +38,7 @@ uv run perf-benchmark results serve --root /absolute/results \
 
 从首页点击 Docs 或打开 `http://127.0.0.1:8088/docs`。工作台服务在这个地址提供文档站首页、搜索和使用指南。YAML 预览与下载在构建时读取仓库示例，指标页从结果格式定义读取契约版本。站内的「兼容数据集」进入随当前版本打包的数据集目录。Hugging Face、ModelScope 和发布者的数据下载地址仍指向各自站点。
 
-维护文档站时，在 [文档总目录](index.md) 中用二级标题划分栏目，用缩进列表表达子目录，再把每篇 Markdown 的相对路径加到列表中。新增指南可放在 `docs/site/`，每个文件独立成页。页面标题用 `#`，正文中的 `##` 到 `######` 会自动生成「本页目录」和跳转链接。窄屏可在正文开头展开目录。编辑后重新构建工作台静态资源。
+维护文档站时，在 [文档总目录](index.md) 中用二级标题划分栏目，用缩进列表表达子目录，再把每篇 Markdown 的相对路径加到列表中。新增指南可放在 `docs/site/`，每个文件独立成页。页面标题用 `#`，正文中的 `##` 到 `######` 会自动生成「本页目录」和跳转链接。编辑后重新构建工作台静态资源。
 
 每个 Normalization 适配入口对应 `docs/datasets/<plugin>.md`。详情页同时展示数据列、来源、`pipeline.normalization.plugin` 和场景 YAML。「在本页查看上游 Markdown」会按需读取发布者的 README，适配说明和场景随工作台离线提供。
 
@@ -76,7 +76,7 @@ uv run perf-benchmark results serve --root /absolute/results \
 路径必须是 config-root 内已有的 YAML，拒绝越界与指向外部的符号链接。摘要在线程中读取，
 解析失败只返回固定原因，不回显源文件内容。读取失败或未读完时网页不能启动该配置。
 
-「设置 → 场景管理」使用 `POST /api/control/upload`，JSON 正文为 `name` 与 `content`。只接受配置目录根下的 `.yaml` / `.yml` 文件名，UTF-8 内容最大 256 KB；目录必须可写。常规 YAML 校验八个 Stage，表单模板在上传时检查插件和固定阶段配置，在启动时校验填值后的完整配置。通过后，以 0600 权限原子保存，已有同名文件返回 409，不覆盖。上传后即可在启动页选择场景。场景管理的分类纵向排列。点选列表中的场景后，可在右侧直接查看、编辑 YAML，保存前会校验。在线编辑器通过同源管理接口读取完整 YAML。修改和删除会检查打开时的版本，防止覆盖他人的修改。内置场景的修改和删除记录保存在配置目录的 `.scenario-state/` 下，服务重启后继续生效。删除配置保留已有任务和结果。校验错误不回显 YAML 原文或凭据，浏览器不持久化 YAML。相对路径仍以服务端配置目录为基准；鉴权环境变量须在服务进程中可用。只读服务不注册上传接口。
+「设置 → 场景管理」使用 `POST /api/control/upload`，JSON 正文为 `name` 与 `content`。只接受配置目录根下的 `.yaml` / `.yml` 文件名，UTF-8 内容最大 256 KB；目录必须可写。常规 YAML 校验八个 Stage，表单模板在上传时检查插件和固定阶段配置，在启动时校验填值后的完整配置。通过后，以 0600 权限原子保存，已有同名文件返回 409，不覆盖。上传后即可在启动页选择场景。场景管理的分类纵向排列。点选列表中的场景后，可在右侧直接查看、编辑 YAML，保存前会校验。每个内置或自定义场景都可以从列表下载当前已保存的 YAML。在线编辑器通过同源管理接口读取完整 YAML。修改和删除会检查打开时的版本，防止覆盖他人的修改。内置场景的修改和删除记录保存在配置目录的 `.scenario-state/` 下，服务重启后继续生效。删除配置保留已有任务和结果。校验错误不回显 YAML 原文或凭据，浏览器不持久化 YAML。相对路径仍以服务端配置目录为基准；鉴权环境变量须在服务进程中可用。只读服务不注册上传接口。
 启动详情展示进程状态和退出码；正式结果从 ResultReader 读取。
 
 未提供 `--config-root` 时不注册 `/api/control/*`，`control_enabled` 为 false。`#/control` 标题为「当前为只读查看」，不渲染启动或取消，也不把只读服务说成可以开跑。
@@ -84,6 +84,8 @@ uv run perf-benchmark results serve --root /absolute/results \
 启动响应的 `id` 就是正式 Run ID。任务名称取“场景名 · 提交时间 · 短 ID”。受理后可立即打开 `#/runs/<id>`；SQLite 发布前显示启动登记或启动错误，发布后使用同一 URL 查看正式结果。所有 Trial 共用这个任务目录。
 
 `GET /api/runs` 和 `GET /api/runs/<id>` 对失败任务返回相同的 `failure_reason` 文本，其他状态返回 `null`。正式任务优先采用 Run 汇总记录的 HTTP 状态码、协议错误或已知异常。启动阶段从任务登记读取已识别的配置错误、异常类型与退出码。进程中断时标明有无可读结果；已写入结果时，`result_status` 保留与任务状态不同的正式状态。缺少具体记录时说明可用证据。原因从固定诊断词表生成，汇总或登记在日志和请求明细过期后仍可读取。
+
+失败任务的详情页在原因下展开诊断日志，并提供完整诊断日志下载。日志保留异常类型、项目内代码位置和能安全识别的错误信息。有日志的启动失败任务同样可查看。
 
 网页提交时，后端在本次运行的配置中将 SQLite Saver 的 `settings.path` 指向任务目录内的 `results.sqlite`，将已配置的 HTML Exporter 的 `settings.output` 指向同目录的 `report.html`。场景 YAML 文件保留原值。直接执行 `perf-benchmark run 场景.yaml` 时按 YAML 中的路径写入，相对路径以该 YAML 所在目录为准。
 
@@ -108,19 +110,24 @@ runs/<id>/
 
 ### Docker 网页起 Run
 
-执行 `bash deploy/benchmark/deploy.sh up` 后，打开 `http://127.0.0.1:8088/#/control`。镜像自带 13 个中文场景，部署时不用复制示例 YAML。列表也包含 `/work/config` 下已有的 YAML。
+执行 `bash deploy/benchmark/deploy.sh up` 后，打开 `http://127.0.0.1:8088/#/control`。镜像自带 15 个中文场景，部署时不用复制示例 YAML。列表也包含 `/work/config` 下已有的 YAML。
 
 1. 选择场景。并发扫描按档位比较，开环按到达速率发压，固定并发和稳定性测试按时长运行，自适应搜索寻找满足 SLO 的并发范围。两个稳定性场景的时长以秒填写，七天为 604800 秒；模板保留 10% 请求取消概率。
-2. 填写推理服务地址与模型 ID，API Key 可留空。已有数据集场景填写数据目录内的文件或目录。生成前缀数据的场景填写 tokenizer 与生成参数。
+2. 填写推理服务地址和所需的 API Key，工作台会查询 `/v1/models`。服务只返回一个模型时会自动选中，返回多个时可在「模型名称」下拉框搜索选择。也可以直接手填模型 ID。查询失败时页面会提示具体原因。「单轮问答 · 通用并发扫描」可直接选择已登记的数据集，其他场景按 YAML 提供的数据字段填写。选定模型后，工作台按完整模型 ID 匹配离线「Tokenizer」，可以手动更改。普通模板的 Tokenizer 为选填，数据已含归一化所需的 token 数时可留空，原始文本需要现场分词时请选用匹配的 Tokenizer。生成前缀场景必须选 Tokenizer 并填写生成参数。工作台会在创建任务前检查所选 tokenizer 能否在本地加载。
 3. 需要服务端监控时，展开「服务监控（选填）」，按需填写推理引擎 Metrics URL（例如 `http://model-host:8000/metrics`）和 GPU/NPU Exporter URL（例如 `http://npu-host:8082/metrics`）。多个 Exporter 地址可每行一个或用英文逗号分隔。留空的类别不会注册抓取目标，两项都留空也能启动。
 4. 填写负载参数并启动。并发档位填 `1,2,4` 时，同一 Run 依次执行三个 Trial。「每个并发档位测试的数据条数」填 `100,200,400`，三个档位分别跑 100、200、400 段对话。条数的个数必须与档位数一致，多轮对话整段算一条。自适应搜索从所填最低并发开始，每档 128 个会话，最低有效样本数 100，TTFT P90 ≤ 10 秒、平均 TPOT ≤ 30 毫秒。
 
 开环模板填写固定 RPS 和持续秒数。其他负载写法见 [完整配置参考](../examples/config-reference.yaml)。
 
-**生成前缀数据并压测**。选「单轮合成 · 生成前缀数据并压测」，填写模型服务、tokenizer 挂载目录（根目录填 `.`）、生成条数、每条输入和输出长度以及并发。共享输入比例填 `0.5`，每条输入 2048 个 token 时有 1024 个共享 token。服务需支持 OpenAI Completions 的整数 token ID 输入和固定输出预算。
+内置场景的「随机种子」默认填 42，可以编辑。Run 的顶层 `seed` 用于本工具的调度、抽样等随机逻辑，生成配方的 `generate_dataset.seed` 用于合成输入。内置前缀场景用 YAML 标量别名把同一次填写应用到两处。自定义模板可用 `seed: "<| INT? |>"` 开放编辑，留空同样使用 42。
+
+**补充离线 Tokenizer**。把官方仓库的分词文件放进 `<工作目录>/tokenizer/<组织>/<模型名>/`，例如 `tokenizer/Qwen/Qwen3.6-27B/`，刷新「开始测试」即可搜索该模型 ID。Docker 容器内的根目录是 `/work/tokenizer`。保留 `tokenizer.json`、`tokenizer_config.json`、适用的词表和官方 `chat_template.jinja`。
+
+**生成前缀数据并压测**。选「单轮合成 · 生成前缀数据并压测」，填写模型服务、选择离线 tokenizer，再填生成条数、每条输入和输出长度以及并发。共享输入比例填 `0.5`，每条输入 2048 个 token 时有 1024 个共享 token。服务需支持 OpenAI Completions 的整数 token ID 输入和固定输出预算。
 
 ```yaml
 # 场景 YAML 顶层，完整可启动模板见 examples/workbench/13-generated-prefix.yaml
+seed: &seed "<| INT? |>" # 默认 42，同时用于压测和合成数据
 generate_dataset:
   mode: tokenid
   tokenize_prompt: true
@@ -130,13 +137,30 @@ generate_dataset:
   output_tokens: "<| INT |>"  # 每条输出 token 数，例如 256
   shared_prefix_ratio: "<| FLOAT |>"  # 填 0 到 1，例如 0.5 表示一半
   prefix_groups: 1
-  seed: 42
+  seed: *seed
   output_policy: fixed
 ```
 
 点启动后，同一任务先在自己的 `generated-prefix/` 目录生成 `data.parquet` 与 `manifest.yaml`，再用 `tokenize-prompt` 读取精确 token ID 发压。任务可在准备或发压期间停止。生成的输入随七天明细清理，manifest 随整任务删除。
 
-**维护表单模板**。选中内置场景，点击「下载场景模板」。每个 YAML 定义一个场景，`name` 为场景名。将完整字段值写成 `"<| STR |>"`、`"<| INT |>"`、`"<| FLOAT |>"`、`"<| BOOL |>"`、`"<| INT[] |>"` 或 `"<| STR[] |>"`，页面会生成文本框、整数框、小数框、是/否选择、整数列表或字符串列表。类型名默认表示必填，加 `?` 表示可选，例如 `"<| STR? |>"`。可选项留空会省略该配置项，填写的 `0` 和 `false` 会保留。页面先检查输入，接口再绑定模板、校验插件及数据文件，通过后才登记任务。行尾 `#` 注释是输入提示，普通 YAML 值固定。用标量锚点和别名可复用一次填写的值，例如搜索起点引用最低并发。
+#### 256K 共享前缀预热和并发扫描
+
+在场景列表选择「256K 共享前缀 · 预热并压测（vLLM）」，也可在场景管理下载 [完整模板](../examples/workbench/15-aisbench-prefix-warmup.yaml)。模型服务需要支持 `/v1/completions` 的整数 token ID 和 `cache_salt`。示例的每条正式请求输入 262144、输出 1024，需要至少 263168 的服务上下文。服务上限为 262144 时，可将输入减到 261120，并据此重算前缀长度。
+
+例如第一档 `C=8`，填写前缀组数 8、生成对话条数 32、种子 2048。共享比例 90% 对应 `floor(262144 × 0.9) = 235929` 个 token。准备阶段截取每组实际的 token ID 前缀，各发两次，共 16 条，同时最多 2 条，每条输出 1 token。预热结束后以并发 8 发完 32 条正式请求。预热和正式首个 cycle 共享 `cache_salt`，正式结果只统计该阶段发出的 32 条请求。卡数 16 用于单卡吞吐，DP 各 rank 的缓存命中以服务端观测为准。
+
+同一 Run 内的 `scheduler.settings.sweep.values` 适用于用同一份数据比较多个并发。要实现 `prefix_groups=C`、`sessions=4C` 且每档拥有自己的前缀，在网页按档创建独立任务并依次填 `2048`、`2049`、`2050`，或执行 [串行扫档脚本](../examples/corpus/aisbench-prefix-sweep.py)。
+
+```bash
+uv run python examples/corpus/aisbench-prefix-sweep.py 8 16 32 \
+  --base-url http://127.0.0.1:8000 --model SERVED_MODEL \
+  --tokenizer /path/to/model/tokenizer --context-tokens 263168 \
+  --seed 2048 --output results/prefix-sweep-2048
+```
+
+每档生成 `generate.yaml`、`run.yaml`、带种子的 `data/manifest.yaml` 和独立的 SQLite 结果。启动前加 `--plan-only` 可以先生成 YAML 检查参数。服务若需要鉴权，可通过环境变量 `PERF_BENCHMARK_API_KEY` 提供。
+
+**维护表单模板**。在「设置 → 场景管理」找到场景，点击该行的「下载」。每个 YAML 定义一个场景，`name` 为场景名。将完整字段值写成 `"<| STR |>"`、`"<| INT |>"`、`"<| FLOAT |>"`、`"<| BOOL |>"`、`"<| INT[] |>"` 或 `"<| STR[] |>"`，页面会生成文本框、整数框、小数框、是/否选择、整数列表或字符串列表。类型名默认表示必填，加 `?` 表示可选，例如 `"<| STR? |>"`。可选项留空时由后端应用已有默认值，其他留空项会省略。填写的 `0` 和 `false` 会保留。页面先检查输入，接口再绑定模板、校验插件及数据文件，通过后才登记任务。行尾 `#` 注释是输入提示，普通 YAML 值固定。用标量锚点和别名可复用一次填写的值，例如搜索起点引用最低并发。
 
 ```yaml
 # turn-closed-loop 的 scheduler.settings 片段
@@ -152,11 +176,70 @@ on_exhausted: cycle
 
 保存后在工作台「上传场景」选择 YAML 并点击「校验并上传」，即可用同一张表单启动。网页模板的 `pipeline.executor.settings.api_key` 用 `"<| STR? |>"` 标记；启动时密钥通过该任务的子进程环境传入。子进程在 `results` 容器内运行，每次写入独立的 `/work/results/runs/<任务ID>/results.sqlite`。关闭标签页后测试继续运行；停止服务时发送 SIGINT 并等待收尾。部署的 Nginx 默认仅在宿主机回环地址发布工作台。
 
-13 个内置场景从网页启动后均生成 HTML 报告。任务结束后，在「任务信息」中点击「下载 HTML 报告」。直接运行场景 YAML 的 CLI 任务遵循模板自己的 exporter 配置。
+内置场景从网页启动后均生成 HTML 报告。任务结束后，在「任务信息」中点击「下载 HTML 报告」。直接运行场景 YAML 的 CLI 任务遵循模板自己的 exporter 配置。
 
-13 份场景源模板位于 `examples/workbench/`，发布副本逐份归档在 `perf_benchmark/app/scenario_templates/`。更新内置模板时同步两处 YAML。工作台从安装包自动读取归档，Docker 和本机启动脚本共用这些默认场景。本机脚本将上传的 YAML 放在仓库下的 `workbench-configs/`，Docker 使用 `/work/config/`。已有自定义 YAML 可以通过 `--config-root` 指定目录，例如 `scripts/start-workbench.sh --config-root examples`。显式设置 `PERF_WORKBENCH_PRESETS` 可替换内置模板来源。
+场景源模板位于 `examples/workbench/`，发布副本逐份归档在 `perf_benchmark/app/scenario_templates/`。更新内置模板时同步两处 YAML。工作台从安装包自动读取归档，Docker 和本机启动脚本共用这些默认场景。本机脚本将上传的 YAML 放在仓库下的 `workbench-configs/`，Docker 使用 `/work/config/`。已有自定义 YAML 可以通过 `--config-root` 指定目录，例如 `scripts/start-workbench.sh --config-root examples`。显式设置 `PERF_WORKBENCH_PRESETS` 可替换内置模板来源。
 
-本机原生运行时，可将 `PERF_WORKBENCH_WORK_ROOT` 指向包含 `data/`、`tokenizer/`、`targets/` 的本地目录。`PERF_WORKBENCH_OBSERVER_HOST` 是采集端可访问的 Observer 主机名，`PERF_WORKBENCH_OTLP_ENDPOINT` 是压测进程访问的 Trace 接收地址。Docker 默认使用 `/work`、`results` 和 `http://observation:4318/v1/traces`。
+本机启动脚本默认用仓库目录作为工作目录。可将 `PERF_WORKBENCH_WORK_ROOT` 指向包含 `datasets/`、`tokenizer/`、`targets/` 的其他目录。`PERF_WORKBENCH_OBSERVER_BIND` 设置 Observer 监听地址，`PERF_WORKBENCH_OBSERVER_HOST` 是采集端可访问的主机名，`PERF_WORKBENCH_OTLP_ENDPOINT` 是压测进程访问的 Trace 接收地址。Docker 默认使用 `/work`、`results` 和 `http://observation:4318/v1/traces`。
+
+本机预设已开启 Observation 时，可用 `PERF_WORKBENCH_TRACE_MODE=observe` 启用请求 Trace。模板内显式的模式优先。`PERF_WORKBENCH_TRACE_SAMPLE_RATE` 可按部署设置采样率。例如诊断环境设为 `1.0` 时采样全部请求。
+
+### 登记数据集并绑定场景
+
+在「设置 → 数据集管理」上传文件或文件夹，也可以为已放在数据集目录中的资源点击「登记」。填写显示名称，选择仓库已安装的 Normalization 插件，再登记读取范围。此后在「开始测试」选用兼容场景，按显示名称搜索数据集即可。只登记一个范围时会直接使用它，有多个范围时会预选默认项。
+
+| 数据来源 | 读取范围示例 | Loader split |
+| --- | --- | --- |
+| `<工作目录>/datasets/openqa/openqa.jsonl` | `openqa.jsonl`，格式选 JSON / JSONL，Normalization 选 `openqa` | `train` |
+| 资源内的 `train/*.jsonl` 和 `test/*.jsonl` | 两个范围分别填 `train` 和 `test`，需要遍历更深的层级时勾选递归 | 文件读取器均使用 `train`，范围决定实际读取哪些文件 |
+| `save_to_disk` 保存的 `DatasetDict` | 格式选 Hugging Face 已保存目录，填写相对目录，`.` 表示资源根目录 | 填实际的 `train`、`test` 等分区 |
+| Hugging Face Hub | 点「登记 Hugging Face」，填写 `owner/name`。高级读取参数可指定 `name`、`revision` 和 `data_dir` | 填仓库支持的 split |
+
+Loader 读取参数按来源保存。例如 JSON 可用 `{"field":"data"}` 读取顶层对象中的记录数组。Normalizer 的数据参数也在登记中填写，例如 `longbench_v1` 需要 `{"output_tokens":256}`。场景声明兼容的插件，并保留 Tokenizer、读批大小、缓存、请求和负载参数。工作台启动前用现有插件校验合并后的配置。如果同一个 Normalization 参数两边都有定义，修改一处后再启动。
+
+下载「单轮问答 · 通用并发扫描」可得到完整的工作台模板。其他 OpenAI Chat 单轮数据可以通过新增场景声明不同的兼容插件。固定场景使用「编辑登记」中展示的 ID，可选地锁定范围。
+
+```yaml
+workbench:
+  dataset:
+    fixed: "0123456789abcdef0123456789abcdef" # 替换为实际登记 ID
+    source: test                            # 可省略，届时使用默认范围
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      batch_rows: 128
+      cache_dir: /work/cache/datasets
+  normalization:
+    settings:
+      tokenizer_path: "<| STR? |>" # 原始文本要按模型分词时选择本地 Tokenizer
+  # 其余阶段按完整模板填写
+```
+
+给通用场景使用 `workbench.dataset.accepts: [openqa, longbench_v1, gsm8k]`。工作台读取该声明，然后把 Loader 来源和 Normalization 插件写入子进程实际使用的标准 YAML。完整的原生运行配置仍可直接写 `pipeline.loader` 和 `pipeline.normalization`，由 CLI 或工作台启动。任务的 `task.json` 保存此次使用的登记 ID、版本、范围、Loader 设置和数据适配参数。登记保存在 `--config-root` 下的 `.dataset-bindings/`，迁移时随场景配置目录和资源目录一起复制。
+
+### 在场景中直接配置数据路径
+
+场景 YAML 的占位符决定字段是否必填，行尾注释提供普通字段的提示。数据集和 Tokenizer 的选项及目录说明由后端随场景预览返回，使用当前部署的工作目录。Docker 默认显示容器内的 `/work/datasets`，宿主机文件放到 `BENCHMARK_DATA` 指定的目录。
+
+- 把文件放到 `datasets/<显示名称>/`。例如 `datasets/openqa/openqa.jsonl` 显示为「openqa」。工作台按当前场景的文件格式列出可选数据集。
+- 文件型场景将选择结果填进 `pipeline.loader.settings.data_files`。文件路径只读该文件。目录默认读取当前层中与 `settings.dataset` 格式匹配的文件。需要遍历子目录的场景可固定设置 `settings.recursive: true`。递归读取会跳过隐藏文件和符号链接。
+- 训练集和测试集分别放到 `datasets/<显示名称>/train/` 和 `datasets/<显示名称>/test/`，在下拉框选择对应范围。文件型场景的 `split: train` 是文件读取器的逻辑名称，实际范围由选中的文件或目录决定。
+- Hugging Face `save_to_disk` 保存的目录放到 `datasets/<显示名称>/`。自定义场景使用 `hf-datasets`，在 `settings.dataset` 用字符串占位符，省略 `data_files`，并用 `settings.split` 指定要读的分片名称。
+- 文件型场景也可以手输数据集目录内的相对路径或绝对路径。补充文件后刷新页面。已有 Docker 场景中的绝对路径 `/work/data/…` 要改为 `/work/datasets/…`。
+
+在「设置 → 数据集管理」或「设置 → Tokenizer 管理」可以上传文件或整个文件夹。上传文件夹会保留 `train/`、`test/` 等内部结构。两类上传都要填写显示名称，Tokenizer 可使用官方模型 ID，例如 `Qwen/Qwen3.5-4B`，以便场景表单自动匹配。页面显示传输进度、平均速度和预计剩余时间，传输完成后等待服务器校验和发布。失败的上传会清理临时文件。每次最多上传 20 GiB 和 10,000 个文件。同名资源须另取名称。删除时会显示实际路径并要求确认，运行中的测试结束后才可删除。删除文件会同时移除关联的数据集登记。只需移除选择项时，可在「编辑登记」中注销并保留文件。
+
+上传保留数据原有结构。选择场景时，`loader` 决定文件读取范围，`normalization.plugin` 决定数据记录的字段和如何构造请求。可对照以下示例。
+
+| 示例 | Normalization | 数据记录 |
+| --- | --- | --- |
+| `01-sweep-single-openqa.yaml` | `openqa` | `question` 和包含文本答案的 `chatgpt_answers` |
+| `02-sweep-single-longbench.yaml` | `longbench_v1` | `question`，输出长度由场景设置 |
+| `03-sweep-multiturn-sharegpt.yaml` | `sharegpt` | `id` 和由 human、gpt 成对组成的 `conversations` |
+| `06-fixed-multiturn-swe-20min.yaml` | `openai-messages` | 已转换的请求快照，含 `id`、`token_name`、`created` 和 `messages` |
+
+Docker 的工作台服务需对 `BENCHMARK_DATA` 和 `BENCHMARK_TOKENIZER` 挂载有写权限。独立的命令行工具容器以只读方式挂载相同目录。
 
 ### QA：启动 → run_id → `#/runs/:id`
 
@@ -171,11 +254,12 @@ on_exhausted: cycle
 7. Docker 执行 `bash deploy/benchmark/deploy.sh up` 后，从列表选择内置场景，填写目标和数据并启动，确认出现本次 Run 的结果。再次选择同一场景时显示该模板的输入项和填写提示。
 
 开发热更新使用 `npm run dev`，Vite 将 `/api` 代理到 8088 并保留 Host，与同源校验一致。不能通过放开 CORS/Origin 调试控制 POST。
-本地 `--grafana-url` 可显式配置浏览器可达的独立 Grafana 地址及其子路径；内嵌要求该 Grafana 允许 iframe 且认证 Cookie 可在页面中使用。标准部署使用下文的同源网关管理这些条件。
+本地 `--grafana-url` 配置浏览器可达的 Grafana 地址及其子路径。独立部署 Observation 时，`GF_SERVER_ROOT_URL` 可指定 Grafana 的入口，例如 `http://127.0.0.1:18089/grafana/`。工作台的 `--prometheus-url` 用于原生资源曲线。
 
 ## 页面操作与数据语义
 
-- 「压测现场」默认展示 TTFT、整体输出 Token 吞吐和实测并发三张图，展开更多指标后展示六张图。固定桌面三列；每张图可以切换指标，分布统计统一选择 Mean/P99、单一分位或全部分位，标量保持 `value`。阶段节点场景及其展示组件已删除，现场不再为节点查询 Stage 记录。
+- 启动成功后进入该任务详情的「压测现场」。首屏显示选中轮次和统计范围内的 TTFT P90、TPOT 均值、ITL 均值、E2E 均值及请求吞吐。趋势图下方直接显示准备数据、执行测试、收尾结果各步骤的状态和耗时。进行中的已用时间随阶段接口更新，结束后显示记录的耗时。阶段生命周期可重叠。
+- 「压测现场」默认展示 TTFT、整体输出 Token 吞吐和实测并发三张图，展开更多指标后展示六张图。固定桌面三列；每张图可以切换指标，分布统计统一选择 Mean/P99、单一分位或全部分位，标量保持 `value`。
 - 六图上方提供并发流：光轨密度表达本轮桶平均并发相对所选范围最大桶均值的强弱，两侧显示真实平均并发与完成响应的输出吞吐。运行中跟随最近完整的 10 秒并发桶；首桶完成前显示等待，尚未结束的桶保留未知并继续显示在完整曲线中。历史现场默认以 8× 循环回放已保存的最终统计桶，支持暂停、速度、拖动和完整曲线。六图共享时间游标、当前桶读数，历史曲线随桶推进展开；回放不重算正式结果，也不还原桶首次发布的时刻。光点不是独立请求或 token，未知桶不补零，不同轮次分别展示。并发流复用原有并发与输出吞吐查询；播放时钟不产生新请求。隐藏页面或整个监控区离屏暂停，减少动态效果设置下默认静态查看。
 - 监控图共享所选轮次与时间范围，任一图的时间框选应用于整个现场。下方“更多过程指标”默认查看输入 Token，与请求 Top 5 并排；最下方为推理服务、GPU、工具自身三个资源区。中央切换结果视图时，下方摘要仍保留。顶部成功、失败、取消计数始终标明为 Run 累计。
 - 指标选择器覆盖全部十四种已保存时间序列：四种延迟、输入/输出 Token、整体输入/输出/总吞吐、每请求 prefill/decode 吞吐、实测并发、每输出事件 Token 估算与投机接受代理估算。仅为接近视口的图启用查询与绘图，已有读取队列仍限制最多四个并行请求；切换指标或离开视图时撤销旧查询。时间桶吞吐使用柱图，其余使用折线。
@@ -184,10 +268,11 @@ on_exhausted: cycle
 - 请求 Top 5 从所选范围全部已提交最终 Turn 中按正式 E2E 降序取五条，不以当前请求页或 Trace 采样子集代替排名。TTFT、TPOT、ITL Mean、E2E 统一显示为毫秒，输入/输出/缓存 Token 沿用正式记录；缓存未上报与真实零值分开显示。新测试保存每个最终 Turn 的 ITL 均值，历史结果缺失则标注不可用，不根据 Trace 补算。
 - 点击 Top 请求进入完整请求页并选择该 Turn；“完整 Trace”进入独立的请求与 Trace 页。Trace 页保留按执行顺序每页六条的请求切片，选中后读取完整正式指标、客户端终态区间与采集覆盖，最多展示前八十个区间。翻页保留所选请求，筛选变化回第一页并清除旧选择。分页、截断、未采样、关闭 Trace 和过期均明确提示。输出事件不等于 token，客户端区间不代表服务端处理阶段。
 - 「测试中心」按开始时间倒序列出任务，每页五十条，并用计数区分全部、进行中和已结束。可按名称、任务编号和状态筛选。运行中的成功、失败、取消计数显示为「—」，提示结束后汇总，不生成进度或 ETA。同名任务同时显示短 ID，重复 ID 禁止进入。页头可开始测试或进入结果对比；没有底部勾选栏。汇总长期保留，请求明细保留七天。
-- 工作台标题旁提供「切换任务」，展开后才读取可搜索、分页的任务目录，关闭后取消未完成查询。首次打开另一 Run 使用干净筛选；返回已访问 Run 恢复该 Run 自己的主视图、Trial、统计和请求选择。浏览器当前会话最多保存二十个任务的位置，直接打开的链接优先；存储不可用时仍可正常切换。
-- 一次「测试任务」（Run）可包含多个「测试轮次」（Trial），每轮对应一组负载设置或一次重复测试。「测试结果」按所选轮次和统计范围展示指标。任务汇总没有对应指标时提示选择轮次，不平均轮次的 P99 或速率；运行中尚未生成轮次正式请求总数时明确提示等待轮次结束汇总。TTFT 为首个输出耗时，TPOT 为每 token 输出耗时，E2E 为请求总耗时；页面提供解释和原始数据入口。
-- 工作台中央“测试结果”集中展示一张主图，可切换吞吐与延迟、请求吞吐、Token 吞吐、TTFT、请求结果、并发与等待队列六种视角；下方辅助区展示按轮次对照的正式请求吞吐。“全部图表与统计”进入独立完整结果页，保留十二组结果图、指标矩阵和测试信息。结果图按每轮目标并发、Request rate 或 Session rate 对照最终统计；横轴来自已保存的类型化负载事实，不解析任务名称。请求/Token 吞吐和延迟分位值使用负载点图，吞吐与延迟使用散点图，输入/输出 Token 使用分组柱图，成功/失败/取消使用堆叠柱图。缓存覆盖和代理估算独立呈现。结果图没有时间横轴或序列查询，链接中的过程时段不影响正式结果图。
-- 图表总览用一次跨轮次正式指标查询，高亮轮次不隐藏其他轮次；相同负载的重复轮次保留独立身份，不连线推断未测容量、不合并分位数。没有目标负载的轮次可按独立轮次查看，数值横轴明确提示未纳入的轮次。负载上限、目标到达率和实测吞吐分别表达；没有资格证据时不宣布容量达标。图进入视口附近才挂载，时间图和结果图共用一次本地图表库加载。
+- 任务详情的左栏在压测现场、测试结果、请求和资源诊断之间切换。「返回任务中心」恢复列表的搜索、状态筛选和页码，从列表可打开其他任务。默认图表总览提供图表分组跳转。
+- 一次「测试任务」（Run）可包含多个「测试轮次」（Trial），每轮对应一组负载设置或一次重复测试。结果首屏按所选轮次和统计范围读取已保存的关键指标。任务汇总缺少关键指标且页面未指定轮次时，默认显示第一轮，可在指标旁切换轮次。跨轮次图表和明细继续保留每轮数据。TTFT 为首个输出耗时，TPOT 为每 token 输出耗时，E2E 为请求总耗时。解释和原始数据可从图表及统计表查看。
+- 「轮次汇总」在图表下方展示 Trial 明细。默认图表依次为 TTFT P90、TPOT 均值、ITL 均值和 E2E 均值。在「设置 → 图表 → 测试结果 → 轮次汇总图表」可更改每张图的指标和统计值，保存后应用于本浏览器。
+- 「测试结果」默认选中轮次分析，图表总览、指标统计与测试记录可在该页标签之间切换。请求明细与请求 Trace 共用请求筛选、分页和选中请求。进入资源诊断时保留轮次与现场时段。结果图按每轮目标并发、Request rate 或 Session rate 对照最终统计；横轴来自已保存的类型化负载事实，不解析任务名称。请求/Token 吞吐和延迟分位值使用负载点图，吞吐与延迟使用散点图，输入/输出 Token 使用分组柱图，成功/失败/取消使用堆叠柱图。缓存覆盖和代理估算独立呈现。结果图没有时间横轴或序列查询，链接中的过程时段不影响正式结果图。
+- 图表总览先呈现请求延迟，再呈现负载与产出、请求组成与执行结果。用一次跨轮次正式指标查询，高亮轮次不隐藏其他轮次；相同负载的重复轮次保留独立身份，不连线推断未测容量、不合并分位数。没有目标负载的轮次可按独立轮次查看，数值横轴明确提示未纳入的轮次。负载上限、目标到达率和实测吞吐分别表达；没有资格证据时不宣布容量达标。图进入视口附近才挂载，时间图和结果图共用一次本地图表库加载。
 - 「指标统计」保留分类矩阵：列为指标及单位，行为 Mean、P50、P90、P95、P99、Min、Max；其他统计、样本数和次要指标按需展开。整体吞吐等标量使用单行汇总，不补造分位值；多个轮次各自成表，不混合计算。「测试信息」提供条件、统计口径和原始记录。
 - 过程监控图、结果图表和矩阵的耗时统一显示为毫秒，比例显示为百分比；单位换算只作用于显示副本，不修改正式记录。样本数有独立单位。矩阵数值和结果图来源可展开核对原始值、统计范围及不可用原因。零值保留为零；矩阵中 `N/A` 表示已有不可用记录，`—` 表示没有该项统计。
 - 手动时间筛选只在现场的「设置精确时段」和诊断视图内提供，使用毫秒时间戳，结束时间可填 `now`。编辑保留草稿，点击「应用时段」或按 Enter 一次提交起止范围，输入期间不查询；无效或反向范围保留已应用时段和所选请求。离开现场后卸载时间图及其查询。
@@ -196,8 +281,8 @@ on_exhausted: cycle
 - 「结果对比」选择基准与候选两个已结束任务，支持搜索、分页、更换与交换，无需复制任务编号。需要轮次时，唯一轮次写入 URL，多个轮次保留选择；显式无效轮次阻止比较。结论、证据缺口和简洁数值在前，指标与允许变化的条件在「高级比较规则」里展开。比较仍由「比较结果」提交，不自动比较。两个任务都有效时，「按目标负载查看轮次分布」按目标并发、Request rate 或 Session rate 对照各 Trial 的整体窗口最终统计；重复负载保留独立点，单位不同时分图，缺失和不可用数据不画成零。每个 Run 只读取 Trials 与整体 Metrics，没有过程时间查询，也不在浏览器重新聚合。
 - 跨 Run 图用于查看数据差异，正式比较仍选择一组基准、候选及各自 Trial，检查原有测试条件和负载有效性。支持交换基准与候选，Trial 随对应 Run 交换；更换一侧不会改变另一侧。未设退化上限只展示差异；负载证据未满足要求时，不据此判定服务容量。比例显示为百分数，原始比较数据保留在高级详情。
 - 任务中心、工作台、对比与详情页共享浅色背景、字体、细边框与清晰键盘焦点。全局入口集中在主页，功能页使用左上角返回与页面名称；任务内部保留现场、结果、请求和诊断之间的操作。颜色与基础尺寸集中在 `styles.css` 的 `--wb-*` 变量，D3 图表共用 `chart-theme.ts` 的坐标轴、图例与提示框样式。
-- 「监控与排查」（任务导航里的「资源诊断」）按推理服务、GPU、工具自身、日志和 CPU 分析分类，没有 Nsight。前三类直接显示该组原生趋势和采集状态：来源身份、实际窗口、零值、缺失和过期分开保留；资源按 Run 关联，不表示所选轮次独占。实时 GPU 遥测是 DCGM。日志和 CPU 分析打开对应 Grafana 面板。完整看板收在「高级诊断：完整 Grafana 看板」，展开后才挂载 iframe，并固定 `theme=dark` 与 `kiosk=1`。首次打开 Grafana 使用管理员提供的账号登录；未配置采集的项目保留无数据状态。未配置 `grafana_url` 时仍可看已返回的原生趋势，iframe 写明不可用。该页 Grafana 分位数是 Prometheus `histogram_quantile` 估算，不能当作验收或门禁；官方分位数在结果页的 SQLite 矩阵。CUDA kernel 在工作台外用 `nsys` 采集，并用 Nsight Systems 查看原始报告。客户端链路不代表已取得服务端处理证据。
-- 身份跳转只在配置了 `grafana_url` 且未超出七天诊断保留期时挂载 iframe。监控地址是 `{grafana_url}/d/perf-run`：`var-run` 为当前 Run，`var-trial` 为当前 Trial，未选 Trial 时为 `$__all`，`from`/`to` 为当前时段（未手选时用该 Run 的起止，进行中的结束为 `now`），并带浏览器 IANA `timezone`。请求详情打开 Trace 时，Explore 同样带 `var-run`、该请求所属 Trial 的 `var-trial`、已选 `from`/`to` 和 `timezone`。`panes.workbench.queries[0].query` 是该 Turn 或 Attempt 已记录的 Trace ID，同条查询带 `turn_id`，Attempt 另带 `attempt`；`panes.workbench.range` 使用已选时段，未选时保留该请求自己的起止。返回详情保留 `selected_turn`。Session 不是 Grafana 变量，请求页的会话 ID 不写入 `var-session`。没有 `grafana_url` 或诊断过期时不挂载 iframe，并说明原因；`http://127.0.0.1:8088/#/runs` 上的正式结果仍然可读。这不改变 `observation.enabled` 默认 `false`。契约与用户手册 [6.1](user-guide.md#61-工作台到-grafana-的身份跳转) 相同。
+- 「资源诊断」的推理服务、GPU / NPU、工具自身显示工作台原生曲线。状态会区分采集未配置、Prometheus 不可达、所选时段无样本和超出保留期。日志、CPU 分析和「打开完整 Grafana 看板」在新标签页打开 Grafana。与正式分位数不同，看板里的 `histogram_quantile` 是 Prometheus 估算值。
+- 配置 `grafana_url` 后，完整看板和当前可用的诊断页面可以直接打开。监控地址是 `{grafana_url}/d/perf-run`：`var-run` 为当前 Run，`var-trial` 为当前 Trial，未选 Trial 时为 `$__all`，`from`/`to` 为当前时段（未手选时用该 Run 的起止，进行中的结束为 `now`），并带浏览器 IANA `timezone`。请求详情打开 Trace 时，Explore 同样带 `var-run`、该请求所属 Trial 的 `var-trial`、已选 `from`/`to` 和 `timezone`。`panes.workbench.queries[0].query` 是该 Turn 或 Attempt 已记录的 Trace ID，同条查询带 `turn_id`，Attempt 另带 `attempt`；`panes.workbench.range` 使用已选时段，未选时保留该请求自己的起止。原请求页面保留 `selected_turn`。隐藏或缺失的诊断入口会显示原因，正式结果仍在 `http://127.0.0.1:8088/#/runs` 查看。会话 ID 用于筛选请求页面。这不改变 `observation.enabled` 默认 `false`。契约与用户手册 [6.1](user-guide.md#61-工作台到-grafana-的身份跳转) 相同。
 - 请求证据仍可展示已保存的客户端终态区间与采集覆盖；确认 Trace 导出关闭时不显示「查看请求 Trace」，也不据此补出逐输出事件或服务端区间。
 
 API 字段和参数仍使用 Run/Trial/Turn/Attempt、metric、window 等技术标识；页面中文只负责解释用途，不改变身份、统计范围、公式或可用性。列表 total 和本页在同一事务读取，不承诺运行中跨页数据冻结。原始值与错误信息可通过提示或高级详情核对。
@@ -226,7 +311,7 @@ summary永久；SQLite与完整Parquet details从Run.finished_at起保留七天�
 
 远程访问使用 SSH 隧道或 HTTPS 反向代理到宿主机 loopback 端口。外层代理必须保留工作台 `/` 与 Grafana `/grafana/` 路径，并转发原始 Host、Origin、`X-Forwarded-Proto` 和 WebSocket Upgrade。标准网关不支持工作台 `/bench/` 这类子路径。
 
-Grafana 设置 `root_url=<公开 origin>/grafana/`、`serve_from_sub_path=true`、`allow_embedding=true`，保留原账号登录，不启用 anonymous 或放宽 Cookie SameSite。网关返回 `X-Frame-Options: SAMEORIGIN` 与 `frame-ancestors 'self'`，只允许同源工作台内嵌。固定看板的顶层静态导航使用 `/grafana` 前缀，表格与字段数据链接保留原始表达式，由 Grafana 原生处理子路径；所有固定导航保持在 iframe 内。查询和测量设置不变，不增加工作台回链或新标签页。Grafana 3000 只对 Docker 网络开放，管理员也从统一 `/grafana/` 入口登录。
+Grafana 的 `root_url` 默认为 `<公开 origin>/grafana/`，`serve_from_sub_path=true`。固定看板使用 Grafana 自己的登录和导航。标准部署的 3000 端口仅在 Docker 网络内开放，浏览器和管理员通过网关的 `/grafana/` 访问。
 
 ## 构建、分发和验证
 

@@ -69,6 +69,7 @@
 }
 .preset-fields small {
   color: var(--cobalt-muted);
+  overflow-wrap: anywhere;
 }
 .preset-fields summary {
   cursor: pointer;
@@ -81,6 +82,7 @@
   resize: vertical;
 }
 .preset-fields textarea,
+.preset-fields select,
 .preset-fields input {
   width: 100%;
   min-width: 0;
@@ -90,4 +92,64 @@
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
+}
+
+.searchable-picker {
+  position: relative;
+}
+.dataset-selection-source {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--cobalt-muted);
+}
+.dataset-selection-source label {
+  margin-top: 6px;
+}
+.dataset-selection-source code {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.workbench-page .searchable-picker input {
+  padding-right: 36px;
+  background-image: var(--wb-select-chevron);
+  background-position: right 12px center;
+  background-repeat: no-repeat;
+}
+.searchable-picker-options {
+  position: absolute;
+  top: calc(100% + 4px);
+  inset-inline: 0;
+  z-index: var(--z-dropdown);
+  padding: 4px;
+  border: 1px solid var(--cobalt-rule-2);
+  border-radius: var(--radius-input);
+  background: var(--cobalt-key-face);
+  box-shadow: var(--cobalt-shadow-panel);
+}
+.searchable-picker-options ul {
+  max-height: 16rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.searchable-picker-options li {
+  cursor: pointer;
+}
+.searchable-picker-path {
+  display: block;
+  color: var(--wb-muted);
+  overflow-wrap: anywhere;
+}
+.workbench-page
+  .searchable-picker-options
+  li:is([data-active="true"], [aria-selected="true"]) {
+  background: var(--cobalt-accent-wash);
+  color: var(--cobalt-accent-deep);
+}
+.searchable-picker-options p {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--cobalt-muted);
 }

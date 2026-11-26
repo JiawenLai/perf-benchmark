@@ -208,41 +208,6 @@
   margin-top: 16px;
   color: #384454;
 }
-.function-heading {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding: 22px clamp(20px, 3vw, 48px);
-  max-width: 1800px;
-  margin: auto;
-}
-.page-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  padding: 10px 14px;
-  min-height: 44px;
-  background: #eef2f7;
-  border: 1px solid #d7dfe9;
-  border-radius: 6px;
-  color: #384454;
-  text-decoration: none;
-  font-size: 14px;
-}
-.page-back:hover {
-  background: #d7dfe9;
-  color: #fff;
-}
-.function-name {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 500;
-}
-.function-brand {
-  margin-left: auto;
-  color: #808080;
-  font-size: 13px;
-}
 .menu-workspace .workbench-main {
   padding-top: 14px;
 }
@@ -377,63 +342,6 @@
     padding: 15px;
     font-size: 15px;
   }
-  .configured-chart-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 700px) {
-  .launch-home {
-    display: block;
-    padding: 28px 20px;
-  }
-  .launch-brand {
-    margin-bottom: 24px;
-  }
-  .launch-mark {
-    font-size: 44px;
-  }
-  .launch-start {
-    min-height: 100px;
-    font-size: 26px;
-  }
-  .launch-pair a {
-    min-height: 64px;
-  }
-  .launch-footnote {
-    display: none;
-  }
-  .launch-tasks {
-    margin-top: 40px;
-  }
-  .launch-quiet {
-    min-height: 48px;
-  }
-  .launch-task-list li {
-    gap: 10px;
-  }
-  .function-heading {
-    padding: 14px 16px;
-    gap: 14px;
-  }
-  .function-brand {
-    display: none;
-  }
-  .function-name {
-    font-size: 18px;
-  }
-  .settings-row {
-    grid-template-columns: 1fr;
-    gap: 20px;
-  }
-  .settings-checks {
-    grid-template-columns: 1fr;
-  }
-  .configured-chart-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .settings-save {
-    flex-wrap: wrap;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .launch-actions a {
@@ -454,8 +362,7 @@
 .launch-task-filters button[aria-pressed="true"] {
   color: #141d2c;
 }
-.launch-quiet:hover,
-.page-back:hover {
+.launch-quiet:hover {
   color: #141d2c;
 }
 .settings-tabs button[aria-selected="true"] {
@@ -492,12 +399,4 @@
   background: var(--wb-bg);
   padding: 16px 0;
   border-top: 1px solid var(--wb-line);
-}
-@media (max-width: 700px) {
-  .launch-footnote {
-    margin-top: 16px;
-  }
-  .menu-workspace .workbench-main {
-    padding: 12px 16px 32px;
-  }
 }

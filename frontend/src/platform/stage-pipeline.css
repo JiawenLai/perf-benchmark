@@ -159,47 +159,6 @@
     gap: 16px;
   }
 }
-@media (max-width: 640px) {
-  .cobalt-platform.restored-home .cobalt-workflow {
-    gap: 16px;
-    padding-block: 32px;
-  }
-  .restored-home .cobalt-workflow .cobalt-workflow-heading {
-    align-items: start;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .restored-home .cobalt-workflow .cobalt-workflow-heading h2 {
-    font-size: 30px;
-  }
-  .restored-home .cobalt-workflow .cobalt-workflow-heading > p {
-    font-size: 14px;
-  }
-  .workflow-tabs button {
-    min-height: 52px;
-    padding: 8px 0;
-    justify-items: center;
-    text-align: center;
-  }
-  .workflow-tabs button code {
-    font-size: 12px;
-    letter-spacing: -0.02em;
-  }
-  .workflow-tabs button > span {
-    font-size: 12px;
-  }
-  .workflow-panel {
-    gap: 12px;
-    padding-top: 16px;
-  }
-  .workflow-stage-heading {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-  .workflow-stage-heading h3 {
-    font-size: 18px;
-  }
-}
 @media (max-height: 760px) {
   .cobalt-platform.restored-home .cobalt-workflow {
     gap: 12px;
@@ -208,12 +167,6 @@
   .workflow-panel {
     gap: 12px;
     padding-top: 16px;
-  }
-}
-@media (max-width: 640px) and (max-height: 760px) {
-  .cobalt-platform.restored-home .cobalt-workflow {
-    gap: 12px;
-    padding-block: 16px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -9,7 +9,7 @@ pipeline:
     settings:
       dataset: json
       data_files:
-      - /work/data/requests.jsonl
+      - /work/datasets/requests.jsonl
       split: train
       cache_dir: /work/cache/datasets
       batch_rows: 128

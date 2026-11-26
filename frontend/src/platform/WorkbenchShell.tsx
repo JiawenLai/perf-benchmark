@@ -1,9 +1,23 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useLocation, Link } from "react-router-dom";
 import { ArrowLeftIcon } from "@phosphor-icons/react";
+import { taskReturnHref } from "../task-routes";
 import "./workbench.css";
 import "../menu-workspace.css";
 import { isDemo } from "./DemoStatus";
+
+const TASK_LIST_SEARCH = "workbench.task-list-search";
+
+function readTaskListSearch() {
+  try {
+    return new URLSearchParams(
+      sessionStorage.getItem(TASK_LIST_SEARCH) ?? "",
+    ).toString();
+  } catch {
+    return "";
+  }
+}
+
 export function pageNavigation(pathname: string) {
   const detail = pathname.match(
     /^\/runs\/([^/]+)(?:\/(requests|results|trace|diagnostics))?$/,
@@ -23,7 +37,7 @@ export function pageNavigation(pathname: string) {
   const name = detail
     ? (detailNames[detail[2]] ?? "测试详情")
     : (names[pathname] ?? "页面");
-  return { name, back: "/dashboard" };
+  return { name, back: detail ? "/runs" : "/dashboard" };
 }
 export default function WorkbenchShell({
   children,
@@ -32,10 +46,20 @@ export default function WorkbenchShell({
   children: ReactNode;
   focused: boolean;
 }) {
-  const { pathname } = useLocation();
+  const { pathname, search, state } = useLocation();
   const pagePath = pathname.replace(/\/$/, "");
   const { name, back } = pageNavigation(pagePath);
-  const settingsPage = pagePath === "/settings";
+  const contextBack = taskReturnHref(pagePath, search, state?.taskReturn);
+  const taskListSearch = useRef(readTaskListSearch());
+  useEffect(() => {
+    if (pagePath !== "/runs") return;
+    taskListSearch.current = new URLSearchParams(search).toString();
+    try {
+      sessionStorage.setItem(TASK_LIST_SEARCH, taskListSearch.current);
+    } catch {
+      // Keep the last list view for this mounted workbench.
+    }
+  }, [pagePath, search]);
   useEffect(() => {
     document.title = `${name} · perf-benchmark`;
   }, [name]);
@@ -70,22 +94,27 @@ export default function WorkbenchShell({
           </span>
         </div>
       </header>
-      <div
-        className={
-          settingsPage
-            ? "function-heading settings-heading"
-            : "function-heading"
-        }
-      >
-        <Link className="page-back" to={back} aria-label="返回首页">
+      <div className="function-heading">
+        <Link
+          className="page-back"
+          to={
+            contextBack ?? {
+              pathname: back,
+              search: back === "/runs" ? taskListSearch.current : "",
+            }
+          }
+          aria-label={
+            contextBack
+              ? "返回工作台"
+              : back === "/runs"
+                ? "返回任务中心"
+                : "返回首页"
+          }
+        >
           <ArrowLeftIcon size={16} aria-hidden="true" />
-          <span>返回</span>
+          <span>{!contextBack && back === "/runs" ? "任务中心" : "返回"}</span>
         </Link>
-        {settingsPage ? (
-          <h1 className="function-name">{name}</h1>
-        ) : (
-          <p className="function-name">{name}</p>
-        )}
+        <h1 className="function-name">{name}</h1>
       </div>
       <main
         key={pathname}

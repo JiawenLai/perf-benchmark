@@ -131,8 +131,6 @@ function app(
           }}
           trials={trials}
           metrics={options.metrics ?? []}
-          updatedAt={0}
-          stale={false}
           params={params}
           onTrial={onTrial}
           onSettings={(values) =>
@@ -342,13 +340,24 @@ describe("测试过程多指标监控", () => {
           unit: "req/s",
           availability: "available",
         },
+        {
+          scope: "trial",
+          scope_id: "active",
+          metric: "ttft",
+          statistic: "p90",
+          value: 0.14,
+          unit: "s",
+          availability: "available",
+        },
       ],
     });
     await ready();
-    const totals = screen.getByRole("group", { name: "当前范围性能指标" });
+    const totals = screen.getByRole("region", { name: "关键性能指标" });
     expect(totals.textContent).toContain("12");
+    expect(within(totals).getByText("140.00", { exact: true })).toBeTruthy();
+    expect(within(totals).getByText("ms", { exact: true })).toBeTruthy();
     expect(totals.textContent).not.toContain("999");
-    expect(totals.textContent).toContain("尚未取得");
+    expect(totals.textContent).toContain("尚无记录");
     expect(totals.textContent).not.toContain("累计成功");
   });
   it("keeps raw Trial identity and real diagnostic navigation available", async () => {

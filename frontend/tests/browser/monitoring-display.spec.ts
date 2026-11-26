@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 const metrics = ["ttft", "tpot", "e2e", "itl", "input_tokens", "output_tokens"];
 const scene = "/#/runs/edges-64?panel=scene&trial=edges-64%3Atrial";
 
-for (const width of [1440, 768, 390]) {
+for (const width of [1440, 1024]) {
   test(`Monitoring display uses six mean/P90 metrics and reachable pages at ${width}px`, async ({
     page,
   }, testInfo) => {
@@ -90,7 +90,9 @@ test("Monitoring display saves an independent custom preset and restores it afte
   page,
 }) => {
   await page.goto(scene);
-  await page.getByRole("link", { name: "返回首页", exact: true }).click();
+  await page
+    .getByRole("link", { name: "perf-benchmark 主页", exact: true })
+    .click();
   await page
     .getByRole("region", { name: "功能入口", exact: true })
     .getByRole("link", { name: "设置", exact: true })
@@ -147,7 +149,9 @@ test("Monitoring display saves an independent custom preset and restores it afte
   expect(new URLSearchParams(page.url().split("?")[1]).get("trial")).toBe(
     "edges-64:trial",
   );
-  await page.getByRole("link", { name: "返回首页", exact: true }).click();
+  await page
+    .getByRole("link", { name: "perf-benchmark 主页", exact: true })
+    .click();
   await page
     .getByRole("region", { name: "功能入口", exact: true })
     .getByRole("link", { name: "设置", exact: true })

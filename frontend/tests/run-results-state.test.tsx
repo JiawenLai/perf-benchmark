@@ -255,7 +255,9 @@ describe("Run result loading and navigation", () => {
     backend({ run: () => run.promise });
     page();
     fireEvent.click(screen.getByRole("tab", { name: "指标统计" }));
-    fireEvent.click(screen.getByRole("button", { name: "Token 数量" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "指标分组" }), {
+      target: { value: "tokens" },
+    });
     expect(
       screen.getByRole("tabpanel", { name: "指标统计" }),
     ).toHaveTextContent("正在读取测试状态…");
@@ -264,9 +266,8 @@ describe("Run result loading and navigation", () => {
       run.resolve(reply(RUN));
     });
     await screen.findByRole("button", { name: /32 tokens，查看数据说明/ });
-    expect(screen.getByRole("button", { name: "Token 数量" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    expect(screen.getByRole("combobox", { name: "指标分组" })).toHaveValue(
+      "tokens",
     );
   });
 
@@ -355,7 +356,7 @@ describe("Run result loading and navigation", () => {
     const pending = deferred();
     responses.metrics = () => pending.promise;
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
-    await screen.findByText("正在刷新测试数据，当前显示已读取的结果。");
+    await screen.findByText("正在刷新…", { exact: true });
     expect(
       screen.getByRole("button", { name: /32 tokens，查看数据说明/ }),
     ).toBeInTheDocument();
@@ -399,25 +400,24 @@ describe("Run result loading and navigation", () => {
       "aria-selected",
       "true",
     );
-    expect(screen.getByRole("button", { name: "Token 数量" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    expect(screen.getByRole("combobox", { name: "指标分组" })).toHaveValue(
+      "tokens",
     );
-    fireEvent.click(screen.getByRole("button", { name: "吞吐与速率" }));
-    fireEvent.click(screen.getByRole("tab", { name: "测试信息" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "指标分组" }), {
+      target: { value: "throughput" },
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "测试记录" }));
     fireEvent.click(screen.getByRole("button", { name: "历史后退" }));
     expect(screen.getByRole("tab", { name: "指标统计" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(screen.getByRole("button", { name: "吞吐与速率" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    expect(screen.getByRole("combobox", { name: "指标分组" })).toHaveValue(
+      "throughput",
     );
     fireEvent.click(screen.getByRole("button", { name: "历史后退" }));
-    expect(screen.getByRole("button", { name: "Token 数量" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    expect(screen.getByRole("combobox", { name: "指标分组" })).toHaveValue(
+      "tokens",
     );
     const address = screen.getByLabelText("页面地址").textContent!;
     const query = new URLSearchParams(address.split("?")[1]);
@@ -437,9 +437,8 @@ describe("Run result loading and navigation", () => {
       "aria-selected",
       "true",
     );
-    expect(screen.getByRole("button", { name: "Token 数量" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    expect(screen.getByRole("combobox", { name: "指标分组" })).toHaveValue(
+      "tokens",
     );
   });
 
@@ -447,14 +446,13 @@ describe("Run result loading and navigation", () => {
     backend();
     page("/runs/run/results?result_view=unknown&metric_group=unknown");
     await screen.findByRole("heading", { name: "Results fixture" });
-    expect(screen.getByRole("tab", { name: "图表总览" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "轮次分析" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     fireEvent.click(screen.getByRole("tab", { name: "指标统计" }));
-    expect(screen.getByRole("button", { name: "时间与延迟" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    expect(screen.getByRole("combobox", { name: "指标分组" })).toHaveValue(
+      "latency",
     );
   });
 
@@ -469,7 +467,7 @@ describe("Run result loading and navigation", () => {
     expect(results).not.toHaveAttribute("aria-current");
     expect(results).toHaveAttribute(
       "href",
-      "/runs/run/results?panel=scene&trial=trial-1&window=last30s",
+      "/runs/run/results?trial=trial-1&window=last30s",
     );
     results.focus();
     expect(results).toHaveFocus();
@@ -477,15 +475,15 @@ describe("Run result loading and navigation", () => {
     await screen.findAllByTestId("dashboard-chart");
     expect(screen.queryByTestId("load-view")).not.toBeInTheDocument();
     const charts = screen.getByRole("tab", { name: "图表总览" });
-    const analysis = screen.getByRole("tab", { name: "轮次明细" });
+    const analysis = screen.getByRole("tab", { name: "轮次分析" });
     charts.focus();
-    fireEvent.keyDown(charts, { key: "ArrowRight" });
+    fireEvent.keyDown(charts, { key: "ArrowLeft" });
     expect(analysis).toHaveFocus();
     expect(analysis).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tabpanel", { name: "轮次明细" }).id).toBe(
+    expect(screen.getByRole("tabpanel", { name: "轮次分析" }).id).toBe(
       analysis.getAttribute("aria-controls"),
     );
-    fireEvent.keyDown(analysis, { key: "Home" });
+    fireEvent.keyDown(analysis, { key: "ArrowRight" });
     expect(charts).toHaveFocus();
     expect(charts).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("link", { name: "压测现场" }));
@@ -798,6 +796,53 @@ describe("managed task lifecycle", () => {
       page();
       const label = await screen.findByText("失败原因", { exact: true });
       expect(label.parentElement).toHaveTextContent(expected!);
+    },
+  );
+
+  it.each([false, true])(
+    "shows the diagnostic log for a failed task when results_ready is %s",
+    async (resultsReady) => {
+      const traceback = '  File "perf_benchmark/app/main.py", line 42';
+      backend({
+        run: () =>
+          reply({
+            items: [
+              {
+                ...task,
+                status: "failed",
+                results_ready: resultsReady,
+                failure_reason: "记录的异常类型为 ValueError。",
+                log_available: true,
+              },
+            ],
+          }),
+        "task.log": () =>
+          reply({
+            tail: [
+              "Traceback (most recent call last):",
+              traceback,
+              "[unstructured diagnostic omitted]",
+              "ValueError: [message omitted]",
+            ].join("\n"),
+            tail_truncated: true,
+          }),
+      });
+      page();
+      expect(
+        await screen.findByText(traceback.trim(), { exact: false }),
+      ).toBeVisible();
+      expect(screen.getByText(/ValueError: \[message omitted\]/)).toBeVisible();
+      expect(screen.queryByText(/unstructured diagnostic omitted/)).toBeNull();
+      const log = screen.getByRole("link", { name: "下载完整诊断日志" });
+      expect(log).toHaveAttribute("href", "api/runs/run/task.log");
+      expect(log).toHaveAttribute("download");
+      expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pathname: "/api/runs/run/task.log",
+          search: "?preview=tail",
+        }),
+        expect.objectContaining({ cache: "no-store" }),
+      );
     },
   );
 

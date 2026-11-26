@@ -4,6 +4,7 @@ import asyncio
 from hashlib import sha256
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 from types import MappingProxyType
@@ -29,11 +30,16 @@ _SUFFIXES = {
 }
 
 
+def local_file_suffixes(dataset: str) -> frozenset[str]:
+    return _SUFFIXES.get(dataset, frozenset())
+
+
 @dataclass(frozen=True, slots=True)
 class _HFDatasetsSettings:
     dataset: str
     split: str
     data_files: str | tuple[str, ...] | None
+    recursive: bool
     cache_dir: str | None
     batch_rows: int
     load_kwargs: Mapping[str, Any]
@@ -44,6 +50,7 @@ def parse_settings(settings: dict[str, Any]) -> _HFDatasetsSettings:
         "dataset",
         "split",
         "data_files",
+        "recursive",
         "cache_dir",
         "batch_rows",
         "load_kwargs",
@@ -82,6 +89,9 @@ def parse_settings(settings: dict[str, Any]) -> _HFDatasetsSettings:
         raise TypeError("hf-datasets data_files must contain paths")
     if dataset in _BUILDERS and not data_files:
         raise ValueError("hf-datasets data_files is required for a file builder")
+    recursive = settings.get("recursive", False)
+    if type(recursive) is not bool or (recursive and dataset not in _BUILDERS):
+        raise ValueError("hf-datasets recursive must be a boolean for a file builder")
     cache_dir = settings.get("cache_dir")
     if cache_dir is not None and (not isinstance(cache_dir, str) or not cache_dir):
         raise TypeError("hf-datasets cache_dir must be a path")
@@ -92,6 +102,7 @@ def parse_settings(settings: dict[str, Any]) -> _HFDatasetsSettings:
         dataset,
         split,
         data_files,
+        recursive,
         cache_dir,
         batch_rows,
         MappingProxyType(dict(load_kwargs)),
@@ -112,7 +123,7 @@ class HFDatasetsLoader(LoaderPlugin):
 
     async def open(self, ctx: LoaderContext) -> _HFDatasetSource:
         settings = self._settings
-        data_files = _data_files(settings.dataset, settings.data_files, ctx.base_dir)
+        data_files = await asyncio.to_thread(_data_files, settings, ctx.base_dir)
         cache_dir = _cache_dir(settings.cache_dir, ctx.base_dir)
         prepared = await asyncio.to_thread(
             _load_dataset,
@@ -164,7 +175,7 @@ def _load_dataset(
 
     datasets.disable_progress_bars()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    object_files = _json_object_files(dataset, data_files)
+    object_files = None if "field" in load_kwargs else _json_object_files(dataset, data_files)
     if object_files is not None:
         from datasets.data_files import DataFilesList
 
@@ -191,6 +202,11 @@ def _load_dataset(
                 keep_in_memory=False,
                 **load_kwargs,
             )
+        if isinstance(loaded, datasets.DatasetDict):
+            if split not in loaded:
+                choices = ", ".join(sorted(loaded))
+                raise ValueError(f"local dataset has no split {split!r}; available splits: {choices}")
+            loaded = loaded[split]
     else:
         loaded = datasets.load_dataset(
             dataset,
@@ -295,8 +311,9 @@ def _local_dataset_path(dataset: str, base_dir: Path) -> str:
 
 
 def _data_files(
-    dataset: str, value: str | tuple[str, ...] | None, base_dir: Path,
+    settings: _HFDatasetsSettings, base_dir: Path,
 ) -> str | tuple[str, ...] | list[str] | None:
+    dataset, value = settings.dataset, settings.data_files
     if dataset not in _BUILDERS:
         return value
     if not isinstance(value, (str, list, tuple)):
@@ -310,7 +327,8 @@ def _data_files(
     if local:
         resolved.extend(
             str(path)
-            for path in resolve_local_files(local, base_dir=base_dir, suffixes=_SUFFIXES[dataset])
+            for path in resolve_local_files(local, base_dir=base_dir, suffixes=_SUFFIXES[dataset],
+                                            recursive=settings.recursive)
         )
     return resolved
 
@@ -318,7 +336,7 @@ def _data_files(
 def validate_local_inputs(settings: _HFDatasetsSettings, base_dir: Path) -> None:
     """Check local file-builder inputs without loading rows or contacting a remote source."""
     if settings.dataset in _BUILDERS:
-        files = _data_files(settings.dataset, settings.data_files, base_dir)
+        files = _data_files(settings, base_dir)
         if files and all(not urlparse(path).scheme for path in files) and not any(Path(path).stat().st_size for path in files):
             raise ValueError("dataset contains no data")
 
@@ -330,7 +348,7 @@ def source_identity(settings: Mapping[str, Any], base_dir: Path) -> dict[str, ob
         return {"status": "unknown", "value": None}
     dataset = _local_dataset_path(parsed.dataset, base_dir)
     if parsed.dataset in _BUILDERS:
-        files = _data_files(parsed.dataset, parsed.data_files, base_dir)
+        files = _data_files(parsed, base_dir)
         if not isinstance(files, list) or any(urlparse(path).scheme for path in files):
             return {"status": "unknown", "value": None}
         paths = tuple(Path(path) for path in files)
@@ -372,6 +390,7 @@ def resolve_local_files(
     *,
     base_dir: Path,
     suffixes: frozenset[str],
+    recursive: bool = False,
 ) -> tuple[Path, ...]:
     requested = (value,) if isinstance(value, str) else tuple(value)
     files: list[Path] = []
@@ -382,7 +401,17 @@ def resolve_local_files(
         if not path.is_absolute():
             path = base_dir / path
         path = path.resolve()
-        if path.is_dir():
+        if path.is_dir() and recursive:
+            for root, directories, names in os.walk(path):
+                folder = Path(root)
+                directories[:] = sorted(name for name in directories
+                                        if not name.startswith(".") and not (folder / name).is_symlink())
+                files.extend(
+                    candidate for candidate in sorted(map(folder.joinpath, names), key=_natural_path_key)
+                    if not candidate.name.startswith(".") and not candidate.is_symlink()
+                    and candidate.suffix.lower() in suffixes and candidate.is_file()
+                )
+        elif path.is_dir():
             files.extend(
                 candidate
                 for candidate in sorted(path.iterdir(), key=_natural_path_key)

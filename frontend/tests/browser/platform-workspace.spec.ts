@@ -37,7 +37,7 @@ for (const width of [1440]) {
       ).toContain("IBM Plex Sans Variable");
       await expect(
         page.getByRole("link", {
-          name: "返回首页",
+          name: path.startsWith("/runs/") ? "返回任务中心" : "返回首页",
           exact: true,
         }),
       ).toBeVisible();

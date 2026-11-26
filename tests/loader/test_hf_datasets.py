@@ -29,6 +29,18 @@ async def _rows(settings, run_context):
         await source.close()
 
 
+async def test_hf_saved_dataset_dict_loads_only_the_configured_split(tmp_path, run_context) -> None:
+    from datasets import Dataset, DatasetDict
+
+    directory = tmp_path / "saved"
+    DatasetDict({name: Dataset.from_dict({"text": [name]}) for name in ("train", "test")}).save_to_disk(directory)
+    settings = {"dataset": str(directory), "split": "test", "cache_dir": str(tmp_path / "cache")}
+    rows, _ = await _rows(settings, run_context)
+    assert [row["text"] for row in rows] == ["test"]
+    with pytest.raises(ValueError, match="available splits: test, train"):
+        await _rows(settings | {"split": "validation"}, run_context)
+
+
 def test_hf_datasets_settings_reject_unknown_keys() -> None:
     with pytest.raises(ValueError, match="unknown hf-datasets settings"):
         parse_settings({"dataset": "json", "split": "train", "mystery": True})
@@ -129,6 +141,14 @@ async def test_hf_datasets_caches_multiline_json_objects_with_mixed_content(
     assert any((tmp_path / "cache").rglob("*.arrow"))
 
 
+async def test_json_field_loads_records_inside_a_top_level_object(tmp_path, run_context):
+    path = tmp_path / "records.json"
+    path.write_text(json.dumps({"data": [{"question": "first"}, {"question": "second"}]}))
+    rows, _ = await _rows({"dataset": "json", "data_files": str(path), "split": "train",
+                           "load_kwargs": {"field": "data"}, "cache_dir": str(tmp_path / "cache")}, run_context)
+    assert [row["question"] for row in rows] == ["first", "second"]
+
+
 async def test_hf_datasets_orders_local_directory(tmp_path, run_context) -> None:
     directory = tmp_path / "parts"
     directory.mkdir()
@@ -141,6 +161,25 @@ async def test_hf_datasets_orders_local_directory(tmp_path, run_context) -> None
         "cache_dir": str(tmp_path / "cache"),
     }, run_context)
     assert [row["question"] for row in rows] == ["a", "b", "part-2", "part-10"]
+
+
+async def test_hf_datasets_only_reads_descendants_when_requested(tmp_path, run_context) -> None:
+    directory = tmp_path / "parts"
+    nested = directory / "sub"
+    nested.mkdir(parents=True)
+    (directory / "top.jsonl").write_text('{"question":"top"}\n')
+    (nested / "part-10.jsonl").write_text('{"question":"10"}\n')
+    (nested / "part-2.jsonl").write_text('{"question":"2"}\n')
+    (nested / ".private.jsonl").write_text('{"question":"hidden"}\n')
+    (nested / "linked.jsonl").symlink_to(directory / "top.jsonl")
+    settings = {"dataset": "json", "data_files": str(directory),
+                "split": "train", "cache_dir": str(tmp_path / "cache")}
+    ordinary, _ = await _rows(settings, run_context)
+    recursive, _ = await _rows(settings | {"recursive": True}, run_context)
+    single, _ = await _rows(settings | {"recursive": True, "data_files": str(directory / "top.jsonl")}, run_context)
+    assert [row["question"] for row in ordinary] == ["top"]
+    assert [row["question"] for row in recursive] == ["top", "2", "10"]
+    assert [row["question"] for row in single] == ["top"]
 
 
 async def test_hf_datasets_does_not_fork_from_loader_thread(

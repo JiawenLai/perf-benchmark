@@ -15,6 +15,8 @@ export interface MetricOption {
   label: string;
 }
 export const metricKey = (row: Row) => `${row.metric}:${row.statistic}`;
+export const metricOptionLabel = (metric: string, statistic: string) =>
+  `${metricLabel(metric)}${!statistic || statistic === "value" ? "" : ` / ${statisticLabel(statistic)}`}`;
 export function trialLoadAxis(trial: Row): Exclude<LoadAxis, "trial"> | null {
   if (loadValue(trial, "request_rate") !== null) return "request_rate";
   if (loadValue(trial, "session_rate") !== null) return "session_rate";
@@ -39,7 +41,7 @@ export function metricOptions(rows: Row[]): MetricOption[] {
               key,
               metric,
               statistic,
-              label: `${metricLabel(metric)}${statistic === "value" ? "" : ` / ${statisticLabel(statistic)}`}`,
+              label: metricOptionLabel(metric, statistic),
             },
           ];
         }),

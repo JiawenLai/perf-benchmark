@@ -73,7 +73,7 @@ function renderExport(kind: "SVG" | "表格") {
               load_profile: { target_concurrency: 4 },
             },
           ]}
-          params={new URLSearchParams("plot_view=table&result_stats=p95")}
+          params={new URLSearchParams("columns=workload_rps:value,ttft:p95")}
           onChange={vi.fn()}
         />
       )}

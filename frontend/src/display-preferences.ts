@@ -64,6 +64,26 @@ export const STATISTICS = [
   "min",
   "max",
 ];
+const TRIAL_DISTRIBUTIONS = [
+  "ttft",
+  "tpot",
+  "itl",
+  "e2e",
+  "input_tokens",
+  "output_tokens",
+  "speculative_acceptance_proxy",
+];
+export const TRIAL_CHART_OPTIONS = RESULT_METRICS.map((metric) => ({
+  metric,
+  statistics: TRIAL_DISTRIBUTIONS.includes(metric)
+    ? STATISTICS.filter((statistic) => statistic !== "hm")
+    : ["value"],
+}));
+const TRIAL_CHART_KEYS = new Set(
+  TRIAL_CHART_OPTIONS.flatMap(({ metric, statistics }) =>
+    statistics.map((statistic) => `${metric}:${statistic}`),
+  ),
+);
 export type DisplayView = "scene" | "results";
 export type DisplayPreference = {
   rows: number;
@@ -72,7 +92,9 @@ export type DisplayPreference = {
   metrics: string[];
   statistics: string[];
 };
-export type DisplayPreferences = Record<DisplayView, DisplayPreference>;
+export type DisplayPreferences = Record<DisplayView, DisplayPreference> & {
+  trialCharts: string[];
+};
 export const DEFAULT_DISPLAY: DisplayPreferences = {
   scene: {
     rows: 2,
@@ -88,6 +110,7 @@ export const DEFAULT_DISPLAY: DisplayPreferences = {
     metrics: RESULT_METRICS,
     statistics: ["am", "p90", "p99"],
   },
+  trialCharts: ["ttft:p90", "tpot:am", "itl:am", "e2e:am"],
 };
 const KEY = "perf-benchmark.display.v1";
 function read() {
@@ -109,7 +132,21 @@ export function parseDisplay(raw: string | null): DisplayPreferences {
   try {
     const value = JSON.parse(raw || "null");
     if (!value) return DEFAULT_DISPLAY;
-    const result = {} as DisplayPreferences;
+    const trialCharts = Array.isArray(value.trialCharts)
+      ? DEFAULT_DISPLAY.trialCharts.map((fallback, index) => {
+          const choice: unknown = value.trialCharts[index];
+          return typeof choice === "string" &&
+            (choice === "" || TRIAL_CHART_KEYS.has(choice))
+            ? choice
+            : fallback;
+        })
+      : DEFAULT_DISPLAY.trialCharts;
+    const result = {
+      ...DEFAULT_DISPLAY,
+      trialCharts: trialCharts.some(Boolean)
+        ? trialCharts
+        : DEFAULT_DISPLAY.trialCharts,
+    };
     for (const view of ["scene", "results"] as const) {
       const item = value[view],
         base = DEFAULT_DISPLAY[view];

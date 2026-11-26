@@ -38,8 +38,11 @@ async def test_demo_results_monitoring_scenarios_and_retention(tmp_path):
         assert {row["trial_id"] for row in active_requests["items"]} == {"demo-lifecycle:c8"}
         pending_requests = await (await client.get(lifecycle + "/requests?trial=demo-lifecycle:c16")).json()
         assert pending_requests["total"] == 0
-        stages = (await (await client.get(lifecycle + "/stages")).json())["items"]
-        assert next(row for row in stages if row["stage"] == "scheduler")["status"] == "started"
+        snapshot = await (await client.get(lifecycle + "/stages")).json()
+        stages = snapshot["items"]
+        scheduler = next(row for row in stages if row["stage"] == "scheduler")
+        assert scheduler["status"] == "started" and scheduler["duration_s"] is None
+        assert snapshot["observed_at_ms"] >= scheduler["start_ms"]
         assert next(row for row in stages if row["stage"] == "exporter")["status"] == "not_started"
         pending_monitor = await (await client.get(lifecycle + "/monitor?trial=demo-lifecycle:c16")).json()
         assert pending_monitor["items"] == []

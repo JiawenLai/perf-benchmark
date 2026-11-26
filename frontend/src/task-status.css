@@ -9,7 +9,7 @@
   white-space: nowrap;
 }
 .task-status-filter select {
-  min-width: 144px;
+  min-width: var(--wb-select-width);
   margin: 0;
 }
 .task-failure {

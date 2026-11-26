@@ -2,6 +2,8 @@
 /* Critique: the dropdown concealed lifecycle states and the route back to the active Trial. */
 /* Review 39b: existing compact metric controls are outside this change; Trial buttons exceed 44px. */
 .run-scene {
+  display: grid;
+  gap: 14px;
   min-width: 0;
   color: var(--wb-ink);
   font-variant-numeric: tabular-nums;
@@ -54,70 +56,6 @@
   border: 1px solid var(--wb-control-line);
   border-radius: var(--wb-control-radius);
   padding: 4px 8px;
-}
-.scene-overview {
-  border-bottom: 1px solid var(--wb-line);
-}
-.scene-totals {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  min-height: 40px;
-  padding: 4px 12px;
-}
-.scene-totals > div:not(.scene-metric-controls) {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.scene-totals > div > span:first-child {
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 16px;
-}
-.scene-totals strong {
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
-  color: var(--wb-accent);
-}
-.scene-totals small {
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 16px;
-}
-.scene-totals .scene-no-value {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--wb-muted);
-}
-.scene-scope {
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 16px;
-}
-.scene-metric-controls {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.scene-metric-controls label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--wb-muted);
-  font-size: 12px;
-  line-height: 16px;
-  white-space: nowrap;
-}
-.scene-metric-controls .state {
-  font-size: 12px;
-  line-height: 16px;
-  padding: 2px 4px;
 }
 .scene-trial-bar {
   display: flex;
@@ -216,12 +154,6 @@
   font-size: 12px;
   line-height: 16px;
 }
-.run-scene .scene-monitor-scope {
-  padding: 8px 12px;
-  color: var(--wb-muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
 .scene-monitor-links {
   display: flex;
   flex-wrap: wrap;
@@ -240,11 +172,6 @@
 }
 .scene-monitoring :is(a, button, select) {
   min-height: 32px;
-}
-@media (max-width: 700px) {
-  .scene-monitoring :is(a, button, select) {
-    min-height: 44px;
-  }
 }
 .scene-monitor-toolbar label {
   display: flex;

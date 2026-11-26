@@ -197,16 +197,21 @@ def _available(path):
 def _pending_view(record):
     from .projections import unix_ms
     reason = registration_failure(record)
-    return dict(id=record["id"], run_id=record["id"], name=record["name"], managed_task=True,
+    row = dict(id=record["id"], run_id=record["id"], name=record["name"], managed_task=True,
                 results_ready=False, status=record["status"], created_at=record["submitted_at"],
                 process_state="exited" if record["status"] in TERMINAL else "running",
                 start_ms=unix_ms(record["submitted_at"]), end_ms=unix_ms(record.get("finished_at")),
                 finished_at=record.get("finished_at"), failure_reason=reason, launch_error=reason)
+    if "dataset" in record:
+        row["dataset"] = record["dataset"]
+    return row
 
 
 def _apply_registration(row, record):
     row.update(run_id=record["id"], managed_task=True, results_ready=True,
                process_state="exited" if record["status"] in TERMINAL else "running")
+    if "dataset" in record:
+        row["dataset"] = record["dataset"]
     status = row["status"]
     post_result_failure = record["status"] == "failed" and (
         status == "succeeded" or (status == "cancelled" and record.get("diagnostic_exception") == "ResultArchiveError"))

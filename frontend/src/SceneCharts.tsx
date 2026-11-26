@@ -1,18 +1,24 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { numeric, path, terminal, text, useRead, type Row } from "./api";
 import { ChartBoundary, ErrorMessage, State, Updated } from "./components";
 import { metricHelp, metricLabel, reasonLabel, statisticLabel } from "./labels";
-import {
-  displayUnit,
-  displayValue,
-  formatResultNumber,
-} from "./result-dashboard-model";
+import { displayUnit, displayValue } from "./result-dashboard-model";
 import type { SceneObservation } from "./Plot";
 import { useSceneLoadView } from "./SceneLoadView";
 import LoadSchedule from "./LoadSchedule";
 import "./run-scene.css";
 import { useDisplayPreferences } from "./display-preferences";
 import ChartPages from "./ChartPages";
+import { taskHref } from "./task-routes";
+import { formatChartNumber } from "./chart-model";
 
 const Plot = lazy(() => import("./Plot"));
 const scalarSeries = new Set([
@@ -153,7 +159,10 @@ function MetricSelect({
         <optgroup key={group.id} label={group.label}>
           {group.metrics.map((metric) => (
             <option key={metric} value={metric}>
-              {metricLabel(metric)}
+              {metricLabel(metric).replace(
+                /^(.+)（(TTFT|TPOT|ITL|E2E)）$/,
+                "$2 · $1",
+              )}
             </option>
           ))}
         </optgroup>
@@ -354,9 +363,7 @@ function MetricPanel({
     >
       <div className="scene-preview-controls">
         <label>
-          <span>
-            {preview ? "指标" : String((index ?? 0) + 1).padStart(2, "0")}
-          </span>
+          {preview && <span>指标</span>}
           <MetricSelect
             label={preview ? "现场指标" : "监控指标 " + ((index ?? 0) + 1)}
             value={metric}
@@ -427,7 +434,7 @@ function MetricPanel({
                 {row.availability === "available" &&
                 numeric(row.value) !== null ? (
                   <strong>
-                    {formatResultNumber(numeric(row.value)!)}{" "}
+                    {formatChartNumber(numeric(row.value)!)}{" "}
                     <i>{text(row.unit)}</i>
                   </strong>
                 ) : (
@@ -494,11 +501,17 @@ function MetricPanel({
 
 export function SceneMonitoring({
   onSettings,
+  onOpenDiagnostics,
+  tools,
   active = false,
   trials = [],
   paused = false,
   ...props
-}: LoadViewProps & { onSettings: (values: Record<string, string>) => void }) {
+}: LoadViewProps & {
+  onSettings: (values: Record<string, string>) => void;
+  onOpenDiagnostics?: () => void;
+  tools?: ReactNode;
+}) {
   const { preferences } = useDisplayPreferences();
   const preference = preferences.scene;
   const [cursor, setCursor] = useState<number | null>(null);
@@ -531,8 +544,6 @@ export function SceneMonitoring({
     onSettings({ scene_metrics: next.join(",") });
   const setStatistics = (next: string) =>
     onSettings({ scene_statistics: next });
-  const failedParams = new URLSearchParams(props.params);
-  failedParams.set("status", "failed");
   const metricPanel = (metric: string, index: number) => (
     <MetricPanel
       key={index}
@@ -570,7 +581,7 @@ export function SceneMonitoring({
             hmAllowed
           />
         </label>
-        <span>10 秒桶，已记录样本随运行更新</span>
+        {tools}
         <button
           onClick={() =>
             onSettings({
@@ -582,10 +593,6 @@ export function SceneMonitoring({
           恢复已保存配置
         </button>
       </div>
-      <p className="scene-monitor-scope">
-        当前是运行过程趋势；测试结果按统计窗口汇总。输入、输出 Token
-        为每请求用量。
-      </p>
       <ChartPages preference={preference} label="现场图表布局">
         {preference.charts.includes("metrics") && metrics.map(metricPanel)}
         {preference.charts.includes("load") && loadView.panel}
@@ -602,12 +609,29 @@ export function SceneMonitoring({
       )}
       <nav className="scene-monitor-links" aria-label="监控相关分析">
         <a
-          href={`#/runs/${encodeURIComponent(props.id)}/requests?${failedParams}`}
+          href={`#${taskHref(props.id, "requests", props.params, {
+            status: "failed",
+            selected_turn: "",
+            offset: "",
+            attempt_offset: "",
+          })}`}
         >
           查看失败请求
         </a>
         <a
-          href={`#/runs/${encodeURIComponent(props.id)}/diagnostics?${props.params}`}
+          href={`#${taskHref(props.id, "diagnostics", props.params, { section: "", source: "" })}`}
+          onClick={(event) => {
+            if (
+              onOpenDiagnostics &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.shiftKey
+            ) {
+              event.preventDefault();
+              onOpenDiagnostics();
+            }
+          }}
         >
           资源诊断
         </a>
