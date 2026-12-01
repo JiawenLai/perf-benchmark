@@ -15,6 +15,7 @@ afterEach(() => {
 
 const engines = "/observation/targets/engines";
 const gpu = "/observation/targets/gpu";
+const storageKey = "perf-benchmark.monitor-targets.v1";
 const fields: PresetFieldsSchema = {
   [engines]: { kind: "STR", required: false, hint: "" },
   [gpu]: { kind: "STR[]", required: false, hint: "" },
@@ -81,4 +82,50 @@ it("rejects credentials and leaves the default intact on an invalid edit", () =>
   expect(screen.getByLabelText("推理引擎 Metrics 地址")).toHaveValue(
     "https://model/metrics",
   );
+});
+
+it.each([
+  "https://model/metrics/sk-example000",
+  "https://model/Authorization/metrics",
+  "https://model/ſk-example000",
+  "https://model/authorızation/metrics",
+  "https://model/metric\u0085path",
+  "https://model/proxy/https://user:example@other/metrics",
+])("rejects credential markers before persisting %s", (address) => {
+  openSettings();
+  fireEvent.change(screen.getByLabelText("推理引擎 Metrics 地址"), {
+    target: { value: address },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "保存默认采集地址" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("不含凭据");
+  expect(localStorage.getItem(storageKey)).toBeNull();
+});
+
+it("removes invalid stored targets before autofill and asks for review in settings", () => {
+  const legitimate = "http://model/内部authorization检查";
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({
+      [engines]: `${legitimate}\nhttps://model/sk-example000`,
+      [gpu]: "https://node:9400",
+    }),
+  );
+  const preset = render(
+    <form>
+      <PresetFields fields={fields} />
+    </form>,
+  );
+  expect(readPreset(preset.container.querySelector("form")!, fields)).toEqual({
+    [engines]: legitimate,
+    [gpu]: ["https://node:9400"],
+  });
+  expect(localStorage.getItem(storageKey)).not.toContain("sk-example000");
+  preset.unmount();
+  openSettings();
+  expect(screen.getByRole("alert")).toHaveTextContent("重新填写");
+  expect(screen.getByLabelText("推理引擎 Metrics 地址")).toHaveValue(
+    legitimate,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "保存默认采集地址" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

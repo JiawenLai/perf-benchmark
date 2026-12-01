@@ -356,7 +356,7 @@ async def test_raw_prefix_sample_selects_only_initial_sessions_before_deduplicat
     corpus = corpus_factory([[1, 2, 3], [1, 2, 4], [5, 6, 7]])
     runtime = RecordingRuntime()
     fact = await run_prepare(corpus, {"source": "token_prefix", "tokens": 2,
-        "sessions": 2, "max_requests": 1, "repeats": 2}, runtime)
+        "sessions": 2, "max_requests": 1, "repeats": 2, "request_limit": 2}, runtime)
     assert [row[1]["prompt"] for row in runtime.inputs[1:]] == [[1, 2], [1, 2]]
     assert fact.cache_warmup.selected_sessions == 2
     assert fact.cache_warmup.input_count == 1

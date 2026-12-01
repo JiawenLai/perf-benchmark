@@ -1,5 +1,6 @@
 """Persist the public launch parameters of a registered workbench task."""
 
+from io import BytesIO
 import math
 import os
 from pathlib import Path
@@ -8,9 +9,11 @@ from tempfile import NamedTemporaryFile
 
 import yaml
 
+from perf_benchmark.pipeline.scheduling.sweep import threshold
 from .redaction import contains_secret
 
 PUBLIC_LAUNCH_FILE = "public-launch.yaml"
+_CHECKED_HEADER = "# perf-benchmark public-launch v2\n"
 
 
 def _number(value):
@@ -18,13 +21,25 @@ def _number(value):
 
 
 def _threshold(value):
-    return _number(value) or (isinstance(value, str) and re.fullmatch(r"\d+(?:\.\d+)?(?:ms|s|%)", value) is not None)
+    if _number(value):
+        return True
+    if not isinstance(value, str) or not (unit := re.search(r"[a-z/]+$", value)):
+        return False
+    try:
+        threshold(value, unit[0])
+    except ValueError:
+        return False
+    return True
 
 
 def _numbers(value):
     if isinstance(value, list):
         return all(_number(item) for item in value)
     return _number(value)
+
+
+def _numeric_object(value, keys):
+    return isinstance(value, dict) and value.keys() == keys and all(_number(item) for item in value.values())
 
 
 def _identifier(value):
@@ -46,10 +61,11 @@ _SCHEDULER = {
     **_fields(numbers="max_concurrency request_rate session_rate max_pending_requests max_pending_sessions repetitions",
               identifiers="on_exhausted arrival_distribution"),
     "max_active_sessions": _numbers,
-    "stop": {"session_count": _numbers, "duration_s": _number},
+    "stop": {"session_count": lambda v: _numbers(v) or _numeric_object(v, {"per_concurrency"}), "duration_s": _number},
     "load": _fields(numbers="ramp_up_s hold_s"),
     "retry": {**_fields(identifiers="model", numbers="probability max_attempts delay_s"), "on_status": [_identifier]},
-    "cancel": {**_fields(identifiers="model", numbers="probability"), "after_outputs": _fields(numbers="min max")},
+    "cancel": {**_fields(identifiers="model", numbers="probability after_first_output_ms"),
+               "after_outputs": lambda v: _number(v) or _numeric_object(v, {"min", "max"})},
     "sweep": {"axis": _identifier, "values": _numbers, **_fields(numbers="nextn acceptance_rate"),
               "search": _fields(numbers="min max initial resolution max_trials timeout_s"),
               "validity": _fields(numbers="min_duration_s max_scheduler_lag_ms load_tolerance_ratio"),
@@ -105,15 +121,47 @@ def _project(value, schema):
     return None
 
 
-def save_launch_record(directory, config, registration):
-    # The task name already passed the registration check. URLs may contain secrets in paths or queries.
-    name = registration["name"]
-    public = {"name": name} if "://" not in name and not contains_secret(name) else {}
-    public.update(_project({**config, "dataset_binding": registration.get("dataset")}, _SCHEMA) or {})
+def _public_record(config, name, base_dir):
+    # URLs may contain secrets in their paths and queries.
+    public = {"name": name} if isinstance(name, str) and "://" not in name and not contains_secret(name) else {}
+    public.update(_project(config, _SCHEMA) or {})
+    loader = public.get("pipeline", {}).get("loader", {})
+    settings = loader.get("settings", {})
+    if dataset := settings.get("dataset"):
+        from perf_benchmark.plugins.loader.hf_datasets import local_file_suffixes, resolve_dataset_path
+        # The same org/name spelling can be a Hub ID or a directory beside the template.
+        known_public = bool(local_file_suffixes(dataset)) or (
+            base_dir is not None and dataset.count("/") <= 1 and resolve_dataset_path(dataset, base_dir) == dataset
+        )
+        if loader.get("plugin") != "hf-datasets" or not known_public:
+            del settings["dataset"]
+    return public
+
+
+def public_launch_reader(stream):
+    """Stream checked records; project older records without assuming their original launch directory."""
+    header = _CHECKED_HEADER.encode("ascii")
+    checked = stream.read(len(header)) == header
+    stream.seek(0)
+    if checked:
+        return stream
+    try:
+        record = yaml.safe_load(stream)
+    except yaml.YAMLError:
+        raise ValueError("启动记录格式无效。") from None
+    if not isinstance(record, dict):
+        raise ValueError("启动记录格式无效。")
+    public = _public_record(record, record.get("name"), None)
+    return BytesIO(yaml.safe_dump(public, allow_unicode=True, sort_keys=False, encoding="utf-8"))
+
+
+def save_launch_record(directory, config, registration, base_dir):
+    public = _public_record({**config, "dataset_binding": registration.get("dataset")}, registration["name"], base_dir)
     temporary = None
     try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as stream:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=directory, delete=False) as stream:
             temporary = Path(stream.name)
+            stream.write(_CHECKED_HEADER)
             yaml.safe_dump(public, stream, allow_unicode=True, sort_keys=False)
             stream.flush()
             os.fsync(stream.fileno())

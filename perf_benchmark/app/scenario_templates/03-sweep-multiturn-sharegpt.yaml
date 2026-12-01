@@ -49,7 +49,7 @@ pipeline:
   scheduler:
     plugin: session-closed-loop
     settings:
-      max_active_sessions: "<| INT[] |>"  # 每档同时进行的会话数，例如 2,4,8；每项至少等于同档请求并发。
+      max_active_sessions: "<| INT[] |>"  # 填 8 让各档共用上限，或填 2,4,8 逐档设置。每档上限至少等于该档请求并发。
       sweep:
         axis: max_concurrency
         values: "<| INT[] |>"  # 例如 1,2,4，每个并发档位执行一个 Trial

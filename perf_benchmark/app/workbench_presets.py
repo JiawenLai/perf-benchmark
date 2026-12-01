@@ -44,6 +44,10 @@ SCHEDULER = "/pipeline/scheduler/settings/"
 MONITOR_SERVICES = {"/observation/targets/engines": "inference", "/observation/targets/gpu": "gpu-exporter"}
 
 
+class InvalidSweepTemplate(ValueError):
+    """A template error with a fixed, user-facing message."""
+
+
 @dataclass
 class Template:
     base_dir: Path
@@ -206,6 +210,14 @@ def read_template(path):
     sweep = settings.get("sweep", {}) if isinstance(settings, dict) else {}
     if not isinstance(scheduler, dict) or not isinstance(settings, dict) or not isinstance(sweep, dict):
         raise ValueError("scheduler、settings 和 sweep 必须是对象。")
+    cap_key = locations.get(SCHEDULER + "max_active_sessions")
+    cap = fields.get(cap_key)
+    if isinstance(settings.get("max_active_sessions"), list) or (cap and cap["kind"].endswith("[]")):
+        if (sweep.get("axis") != "max_concurrency" or "values" not in sweep
+                or scheduler.get("plugin") not in {"session-open-loop", "session-closed-loop"}):
+            raise InvalidSweepTemplate("活跃会话上限列表仅适用于多轮场景的显式并发档位。多轮请求速率扫描可填写单个活跃会话上限。")
+        if cap and cap["kind"] == "INT[]" and len(bindings[cap_key]) == 1:
+            cap["allowScalar"] = True
     if sweep.get("axis") in ("max_concurrency", "request_rate") and "values" in sweep:
         points_field = locations.get(SCHEDULER + "sweep/values")
         if points_field is not None:
@@ -214,7 +226,6 @@ def read_template(path):
             field = fields.get(locations.get(SCHEDULER + setting))
             if field and field["kind"] == "INT[]":
                 field.update(sweepAxis=sweep["axis"], pairedWith=points_field or sweep["values"])
-    cap = fields.get(locations.get(SCHEDULER + "max_active_sessions"))
     if cap and scheduler.get("plugin") == "session-closed-loop":
         endpoint, bound = _concurrency_bound(settings)
         cap["minimumFrom"] = locations.get(SCHEDULER + endpoint, bound)
@@ -387,7 +398,8 @@ def _bind_parameters(template, inputs, *, partial=False):
             raise ValueError(f"请将 {name} 中的占位符替换为实际值。")
         for pointer, parent, key in targets:
             try:
-                value = _validate(pointer, field["kind"], raw)
+                kind = "INT" if field.get("allowScalar") and type(raw) is int else field["kind"]
+                value = _validate(pointer, kind, raw)
             except OverflowError:
                 raise ValueError(f"数值超出范围：{name}。") from None
             if pointer == API_KEY:
@@ -512,11 +524,11 @@ def _render_launch_yaml(template, environment):
                              ("otlp_endpoint", "PERF_WORKBENCH_OTLP_ENDPOINT")):
                 if env in os.environ:
                     obs[key] = os.environ[env]
-            if obs.get("enabled") is True:
-                if trace_mode := os.environ.get("PERF_WORKBENCH_TRACE_MODE"):
-                    obs.setdefault("trace_mode", trace_mode)
-                if sample_rate := os.environ.get("PERF_WORKBENCH_TRACE_SAMPLE_RATE"):
-                    obs["sample_rate"] = float(sample_rate)
+        if obs.get("enabled") is True:
+            if trace_mode := os.environ.get("PERF_WORKBENCH_TRACE_MODE"):
+                obs.setdefault("trace_mode", trace_mode)
+            if sample_rate := os.environ.get("PERF_WORKBENCH_TRACE_SAMPLE_RATE"):
+                obs["sample_rate"] = float(sample_rate)
         scheduler = pipeline["scheduler"].get("settings", {})
         sweep = scheduler.get("sweep", {})
         registry = create_registry()
@@ -545,6 +557,8 @@ def _render_launch_yaml(template, environment):
         except (TypeError, ValueError, KeyError, AttributeError):
             raise ValueError("服务预热参数无效，请检查预热条数、并发数和缓存隔离设置。") from None
         warmup = preparation.cache_settings
+        if warmup and warmup.minimum_requests > warmup.request_limit:
+            raise ValueError(f"所选预热参数至少需要 {warmup.minimum_requests} 次请求，超过预热总请求上限 {warmup.request_limit}。")
         if warmup and warmup.source != "dataset" and warmup.sessions is not None:
             parsed = stages["scheduler"].settings
             counts = parsed.get("sweep", {}).get("session_counts") or [parsed.get("stop", {}).get("session_count")]

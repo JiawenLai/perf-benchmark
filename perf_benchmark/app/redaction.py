@@ -2,6 +2,7 @@
 
 import builtins
 import json
+from pathlib import Path
 import re
 from perf_benchmark.pipeline.registry import StageRegistry
 
@@ -39,14 +40,8 @@ def diagnostic_cause(kind, message):
         return "unsupported or missing dataset path"
     return message if message in DIAGNOSTIC_CAUSES else None
 
-_LEAK = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
-    r"|[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]+@"
-    r"|\bbearer\s+\S+"
-    r"|\bauthorization\b"
-    r"|\bsk-[A-Za-z0-9_-]{8,}\b",
-    re.IGNORECASE,
-)
+_PATTERNS = json.loads(Path(__file__).with_name("credential_patterns.json").read_text(encoding="utf-8"))
+_LEAK = re.compile("|".join(_PATTERNS), re.IGNORECASE)
 
 
 def contains_secret(value) -> bool:

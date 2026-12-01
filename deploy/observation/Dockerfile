@@ -27,7 +27,7 @@ COPY config.alloy tempo.yaml prometheus.yaml prometheus.direct.yaml loki.yaml py
 COPY config.alloy config.minimal.alloy supervisord.conf /opt/observation/
 COPY runs.json overview.json datasources.yaml datasources.minimal.yaml /opt/observation/templates/
 COPY dashboards.yaml /etc/grafana/provisioning/dashboards/perf.yaml
-COPY start.sh health.py observation_profile.py workbench_links.py /opt/observation/
+COPY start.sh grafana-password.sh health.py observation_profile.py workbench_links.py /opt/observation/
 RUN mkdir -p /etc/alloy/targets /var/log/perf-benchmark /data \
     && alloy --version && tempo -version && prometheus --version \
     && loki -version && pyroscope -version && /usr/share/grafana/bin/grafana --version

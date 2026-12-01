@@ -13,6 +13,7 @@
 !runs.json
 !supervisord.conf
 !start.sh
+!grafana-password.sh
 !health.py
 !observation_profile.py
 !workbench_links.py

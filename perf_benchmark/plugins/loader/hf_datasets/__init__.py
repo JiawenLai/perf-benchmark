@@ -127,7 +127,7 @@ class HFDatasetsLoader(LoaderPlugin):
         cache_dir = _cache_dir(settings.cache_dir, ctx.base_dir)
         prepared = await asyncio.to_thread(
             _load_dataset,
-            _local_dataset_path(settings.dataset, ctx.base_dir),
+            resolve_dataset_path(settings.dataset, ctx.base_dir),
             data_files,
             settings.split,
             cache_dir,
@@ -302,7 +302,8 @@ def _cache_dir(value: object, base_dir: Path) -> Path:
     return path if path.is_absolute() else (base_dir / path).resolve()
 
 
-def _local_dataset_path(dataset: str, base_dir: Path) -> str:
+def resolve_dataset_path(dataset: str, base_dir: Path) -> str:
+    """Resolve a local dataset beside its config, preserving file builders and Hub identifiers."""
     if dataset in _BUILDERS or urlparse(dataset).scheme:
         return dataset
     path = Path(dataset).expanduser()
@@ -346,7 +347,7 @@ def source_identity(settings: Mapping[str, Any], base_dir: Path) -> dict[str, ob
     parsed = parse_settings(dict(settings))
     if set(parsed.load_kwargs) - {"revision"}:
         return {"status": "unknown", "value": None}
-    dataset = _local_dataset_path(parsed.dataset, base_dir)
+    dataset = resolve_dataset_path(parsed.dataset, base_dir)
     if parsed.dataset in _BUILDERS:
         files = _data_files(parsed, base_dir)
         if not isinstance(files, list) or any(urlparse(path).scheme for path in files):

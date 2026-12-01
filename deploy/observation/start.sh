@@ -13,7 +13,8 @@ if [ "$OBSERVATION_PROFILE" = direct ]; then
 else
   set -- alloy tempo prometheus loki pyroscope
   if [ "$OBSERVATION_GRAFANA_ENABLED" = true ]; then
-    : "${GF_SECURITY_ADMIN_PASSWORD:?Set GF_SECURITY_ADMIN_PASSWORD to enable Grafana}"
+    . "$(dirname "$0")/grafana-password.sh"
+    require_grafana_password "${GF_SECURITY_ADMIN_PASSWORD-}" GF_SECURITY_ADMIN_PASSWORD
     set -- "$@" grafana
   fi
 fi

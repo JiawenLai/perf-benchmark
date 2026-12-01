@@ -163,6 +163,7 @@ it("validates each session cap against its own concurrency", () => {
       minimumFrom: points,
       pairedWith: points,
       sweepAxis: "max_concurrency",
+      allowScalar: true,
     },
   } as const;
   render(
@@ -175,6 +176,12 @@ it("validates each session cap against its own concurrency", () => {
     target: { value: "2,8" },
   });
   const caps = screen.getByLabelText("活跃会话上限");
+  fireEvent.change(caps, { target: { value: "4" } });
+  expect(readPreset(form, fields)).toBeNull();
+  fireEvent.change(caps, { target: { value: "8" } });
+  expect(readPreset(form, fields)).toEqual({ [points]: [2, 8], [cap]: 8 });
+  expect(screen.getByRole("row", { name: "2 8" })).toBeVisible();
+  expect(screen.getByRole("row", { name: "8 8" })).toBeVisible();
   fireEvent.change(caps, { target: { value: "4,7" } });
   expect(readPreset(form, fields)).toBeNull();
   fireEvent.change(caps, { target: { value: "2,8" } });

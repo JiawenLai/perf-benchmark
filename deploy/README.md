@@ -12,7 +12,7 @@ Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchma
 
 ## 一键构建并启动
 
-先准备 [锁定的 benchmark-hub wheel](../docs/benchmark-hub.md)。开启 Grafana 时，在 `deploy/.env` 中设置 `GRAFANA_ADMIN_PASSWORD`，也可以通过环境传入。用 `DEPLOY_ENV_FILE` 可以指定另一份部署配置。
+先准备 [锁定的 benchmark-hub wheel](../docs/benchmark-hub.md)。开启 Grafana 时，通过环境变量 `GRAFANA_ADMIN_PASSWORD` 传入管理员密码，或在 `deploy/.env` 中设置。环境变量优先，空值和旧版示例密码都会使启动失败。关闭 Grafana 时无需提供密码。用 `DEPLOY_ENV_FILE` 可以指定另一份部署配置。
 
 ```bash
 bash deploy/deploy.sh --port 18088 --grafana on --trace-mode observe --trace-sample-rate 1
@@ -58,14 +58,14 @@ docker exec -it perf-benchmark bash
 需要排查时可启动诊断容器。默认 **minimal** 运行 Grafana、Prometheus、Tempo 和 Alloy。日志和 Profile 使用 **full**，另发布 3100、4040、9999。
 
 ```bash
-# 先把 deploy/.env 里的 GRAFANA_ADMIN_PASSWORD 换成随机长密码
+# 先通过环境变量或 deploy/.env 设置 GRAFANA_ADMIN_PASSWORD，使用随机长密码
 bash deploy/observation/deploy.sh up
 # bash deploy/observation/deploy.sh up full
 ```
 
 只用工作台的 Run 资源诊断时，可运行 `bash deploy/observation/deploy.sh up direct`，只启动 Prometheus，复用同一份目标注册和数据卷。详细行为见[观测平台运维](observation/README.md)。
 
-两个脚本 source `deploy/.env`，同名配置以该文件为准；`DEPLOY_ENV_FILE` 可指定另一份可信环境文件。Observation 裸 `up` 固定为 minimal，其他档位由命令参数选择。
+两个脚本读取 `deploy/.env`。Grafana 管理员密码优先使用环境变量，其余同名配置以文件为准。`DEPLOY_ENV_FILE` 可指定另一份可信环境文件。Observation 裸 `up` 固定为 minimal，其他档位由命令参数选择。
 minimal 或 full 启动后，在工作台切换到 “监控与排查”，首次使用时在页面内按已有 Grafana 账号登录。minimal 下 `/grafana/` 可以打开；缺 Loki 或 Pyroscope 的面板显示缺失，不填零。
 `WORKBENCH_PORT` 指定宿主机 loopback 端口；`WORKBENCH_PUBLIC_URL` 是浏览器实际访问的 HTTP(S) origin，默认 `http://127.0.0.1:8088`。换端口时同步修改公开 URL。远程访问使用 SSH 隧道，或反向代理到宿主机 `127.0.0.1:8088`；HTTPS 代理须保留 `/` 和 `/grafana/` 路径及 Host、Origin、WebSocket Upgrade，并传递 `X-Forwarded-Proto`。标准网关仅支持站点根路径，拒绝 `/bench` 等 URL 前缀。详见[工作台说明](../docs/workbench.md)。
 

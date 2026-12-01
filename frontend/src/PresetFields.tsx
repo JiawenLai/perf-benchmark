@@ -25,6 +25,7 @@ export type PresetFieldsSchema = Record<
     picker?: "dataset";
     modelDiscovery?: ModelDiscovery;
     pairedWith?: string | readonly number[];
+    allowScalar?: boolean;
     sweepAxis?: "max_concurrency" | "request_rate";
     minimumFrom?: string | number[] | number;
   }
@@ -218,7 +219,10 @@ export function readPreset(
           numbers.some((n) => n <= 0)
         )
           return reject(control, "每个档位都需要填写正整数。");
-        values[key] = numbers;
+        values[key] =
+          fields[key].allowScalar && numbers.length === 1
+            ? numbers[0]
+            : numbers;
         break;
       }
       default: {
@@ -495,7 +499,11 @@ function SweepPreview({
             <tr key={i}>
               <td>{point || "待填写"}</td>
               {columns.map((items, column) => (
-                <td key={paired[column][0]}>{items[i] || "待填写"}</td>
+                <td key={paired[column][0]}>
+                  {(paired[column][1].allowScalar && items.length === 1
+                    ? items[0]
+                    : items[i]) || "待填写"}
+                </td>
               ))}
             </tr>
           ))}

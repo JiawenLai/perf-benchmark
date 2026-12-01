@@ -29,8 +29,6 @@ def public_url(value, option="grafana-url"):
 async def settings(request):
     configured = request.app[WORKBENCH]
     health_url = request.app.get(GRAFANA_HEALTH)
-    if health_url is None:
-        return web.json_response(configured)
 
     async def ready(url):
         try:
@@ -40,8 +38,11 @@ async def settings(request):
         except (ClientError, TimeoutError):
             return False
 
-    grafana, tempo = await asyncio.gather(ready(health_url), ready(request.app[BACKENDS]["tempo"] + "/ready"))
-    return web.json_response({**configured, "grafana_available": grafana, "tempo_available": tempo})
+    probes = {"tempo_available": request.app[BACKENDS]["tempo"] + "/ready"}
+    if health_url:
+        probes["grafana_available"] = health_url
+    availability = await asyncio.gather(*(ready(url) for url in probes.values()))
+    return web.json_response({**configured, **dict(zip(probes, availability, strict=True))})
 
 
 def workbench_index(filename="index.html"):

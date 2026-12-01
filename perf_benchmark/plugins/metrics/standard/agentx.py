@@ -23,7 +23,7 @@ from perf_benchmark.plugins.metrics.standard.catalog import MetricDefinition
 
 
 WINDOW = "agentx_profiling"
-FORMULA_VERSION = "agentx-v1.0.7-derived-v1"
+FORMULA_VERSION = "agentx-v1.0.7-derived-v2"
 METRICS = (
     MetricDefinition("agentx_request_itl", "ms", ("n", "eligible_n", "am")),
     MetricDefinition("agentx_output_token_throughput", "tok/s", ("value",)),
@@ -83,7 +83,7 @@ def profiling_report(db, fact: TrialFact):
     def point(name, statistic, value, count, *, reason=None, source):
         points.append(MetricPoint(
             "trial", fact.trial_id, WINDOW, name, statistic, value,
-            _DEFINITIONS[name].unit, FORMULA_VERSION,
+            "samples" if statistic in {"n", "eligible_n"} else _DEFINITIONS[name].unit, FORMULA_VERSION,
             "available" if value is not None else "unavailable",
             None if value is not None else reason,
             source if value is not None else None,

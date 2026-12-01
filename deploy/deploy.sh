@@ -19,12 +19,8 @@ EOF
 fail() { printf '%s\n' "$1" >&2; exit 2; }
 
 base=$(cd "$(dirname "$0")" && pwd)
-environment_file=${DEPLOY_ENV_FILE:-$base/.env}
-if [[ -f "$environment_file" ]]; then
-  set -a
-  source "$environment_file"
-  set +a
-fi
+source "$base/observation/grafana-password.sh"
+load_deploy_env "${DEPLOY_ENV_FILE:-$base/.env}"
 
 port=${WORKBENCH_PORT:-8088}
 grafana=${WORKBENCH_GRAFANA:-off}
@@ -59,7 +55,7 @@ export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL%/}
 export PERF_WORKBENCH_TRACE_MODE="$trace_mode" PERF_WORKBENCH_TRACE_SAMPLE_RATE="$sample_rate"
 case "$grafana" in
   on)
-    : "${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in deploy/.env or the environment}"
+    require_grafana_password "${GRAFANA_ADMIN_PASSWORD-}" GRAFANA_ADMIN_PASSWORD
     export OBSERVATION_GRAFANA_ENABLED=true
     export WORKBENCH_GRAFANA_URL="$WORKBENCH_PUBLIC_URL/grafana"
     export WORKBENCH_GRAFANA_HEALTH_URL=http://observation:3000/grafana/api/health

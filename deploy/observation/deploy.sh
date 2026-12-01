@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 base=$(cd "$(dirname "$0")" && pwd)
-environment_file=${DEPLOY_ENV_FILE:-$base/../.env}
-if [[ -f "$environment_file" ]]; then
-  set -a; source "$environment_file"; set +a
-fi
+source "$base/grafana-password.sh"
+load_deploy_env "${DEPLOY_ENV_FILE:-$base/../.env}"
 export OBSERVATION_NETWORK=${OBSERVATION_NETWORK:-perf-observation}
 export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:${WORKBENCH_PORT:-8088}}
 export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL%/}
@@ -34,13 +32,13 @@ case "${1:-up}" in
       minimal|full|direct) ;;
       *) usage ;;
     esac
-    mkdir -p "$base/targets"
     if [[ "$profile" != "direct" ]]; then
       if [[ ${OBSERVATION_GRAFANA_ENABLED:-true} == true ]]; then
-        : "${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in deploy/.env}"
+        require_grafana_password "${GRAFANA_ADMIN_PASSWORD-}" GRAFANA_ADMIN_PASSWORD
       fi
       mkdir -p "$base/logs"
     fi
+    mkdir -p "$base/targets"
     docker network inspect "$OBSERVATION_NETWORK" >/dev/null 2>&1 \
       || docker network create "$OBSERVATION_NETWORK" >/dev/null
     # The command selects the profile. A value in deploy/.env does not turn plain `up` into full.

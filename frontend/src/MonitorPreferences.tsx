@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Settings } from "./api";
 import {
   monitorLabels,
-  readMonitorTargets,
+  readMonitorPreferences,
   saveMonitorTargets,
 } from "./monitor-targets";
 import { notify } from "./operation-feedback";
@@ -17,7 +17,9 @@ export default function MonitorPreferences({
 }: {
   settings?: Settings;
 }) {
-  const [targets, setTargets] = useState(readMonitorTargets);
+  const [{ targets, needsReview }, setPreferences] = useState(
+    readMonitorPreferences,
+  );
   const [error, setError] = useState("");
   return (
     <section className="asset-workspace monitor-preferences">
@@ -31,7 +33,10 @@ export default function MonitorPreferences({
         onSubmit={(event) => {
           event.preventDefault();
           try {
-            setTargets(saveMonitorTargets(targets));
+            setPreferences({
+              targets: saveMonitorTargets(targets),
+              needsReview: false,
+            });
             setError("");
             notify.success("默认采集地址已保存");
           } catch (cause) {
@@ -48,13 +53,20 @@ export default function MonitorPreferences({
               placeholder="每行一个 HTTP(S) 地址"
               value={targets[field] ?? ""}
               onChange={(event) => {
-                setTargets({ ...targets, [field]: event.target.value });
+                setPreferences({
+                  targets: { ...targets, [field]: event.target.value },
+                  needsReview,
+                });
                 setError("");
               }}
             />
           </label>
         ))}
-        {error && <p role="alert">{error}</p>}
+        {(error || needsReview) && (
+          <p role="alert">
+            {error || "部分已保存的监控地址无效，请重新填写并保存。"}
+          </p>
+        )}
         <button type="submit" className="primary">
           保存默认采集地址
         </button>

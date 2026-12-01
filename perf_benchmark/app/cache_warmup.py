@@ -57,6 +57,13 @@ class CacheWarmupSettings:
             raise ValueError("cache_warmup.concurrency must not exceed 32")
         return cls(**{key: item for key, item in value.items() if key != "dataset"}, dataset=dataset)
 
+    @property
+    def minimum_requests(self) -> int:
+        # Multiple sampled sessions can share the same token prefix.
+        if self.source == "token_prefix" or self.sessions is None:
+            return self.repeats
+        return self.sessions * self.repeats
+
     def initial_fact(self, shared_base_url=None):
         fingerprint = (sha256(str(URL(shared_base_url)).rstrip("/").encode()).hexdigest()
                        if shared_base_url else None)

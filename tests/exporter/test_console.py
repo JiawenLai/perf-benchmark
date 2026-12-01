@@ -157,6 +157,8 @@ class Reader:
             ),
             "tpot": _point("ms", {"p50": 5.0}),
             "target_concurrency": _point("requests", {"value": 2.0}),
+            "average_in_flight": _point("requests", {"value": 0.7109}),
+            "total_input": _point("tokens", {"value": 12345.0}),
         }
         return points if names is None else {name: points[name] for name in names if name in points}
 
@@ -203,6 +205,8 @@ async def test_console_renders_trial_window_and_sweep_tables(stage_context) -> N
     assert "128 requests" in text
     assert "TTFT" in text
     assert "0.100" in text
+    assert "0.7109" in text
+    assert "12,345" in text
     assert "target_not_reached" in text
     assert "/tmp/results.db" in text
     assert "Request goodput" not in text

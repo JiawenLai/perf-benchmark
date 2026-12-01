@@ -647,14 +647,62 @@ def test_plain_up_offers_web_launch(tmp_path, benchmark_deployment):
     assert extra.returncode == 2
 
 
-@pytest.mark.parametrize("grafana", ["on", "off"])
-@pytest.mark.parametrize("public_url", [None, "https://bench.example.org/"])
-def test_one_command_docker_start_wires_private_ports_and_trace(tmp_path, benchmark_deployment, grafana, public_url):
+@pytest.fixture
+def combined_deployment(benchmark_deployment):
     benchmark_script, _ = benchmark_deployment
     deploy = benchmark_script.parent.parent
     (deploy / "deploy.sh").write_bytes((DEPLOY / "deploy.sh").read_bytes())
     (deploy / "observation").mkdir()
-    (deploy / "observation/deploy.sh").write_bytes((DEPLOY / "observation/deploy.sh").read_bytes())
+    for script in (DEPLOY / "observation").glob("*.sh"):
+        (deploy / "observation" / script.name).write_bytes(script.read_bytes())
+    return deploy
+
+
+@pytest.mark.parametrize("entry,args", [("deploy.sh", ["--grafana", "on"]), ("observation/deploy.sh", ["up"])])
+@pytest.mark.parametrize("injected", [None, "", "runtime-fixture"])
+def test_grafana_password_from_environment_or_legacy_config(tmp_path, combined_deployment, entry, args, injected):
+    config = tmp_path / "legacy.env"
+    config.write_text("GRAFANA_ADMIN_PASSWORD=replace-with-a-long-random-password\n")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "docker").write_text(
+        '#!/bin/sh\ncase "$*" in *" up -d"*) [ "$GRAFANA_ADMIN_PASSWORD" = runtime-fixture ] || exit 78;; esac\n'
+    )
+    (fake / "docker").chmod(0o755)
+    env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "DEPLOY_ENV_FILE": str(config)}
+    env.pop("GRAFANA_ADMIN_PASSWORD", None)
+    if injected is not None:
+        env["GRAFANA_ADMIN_PASSWORD"] = injected
+    result = subprocess.run(["bash", str(combined_deployment / entry), *args], env=env, capture_output=True, text=True)
+    if injected:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 2 and "GRAFANA_ADMIN_PASSWORD" in result.stderr
+    assert "runtime-fixture" not in result.stderr
+
+
+@pytest.mark.parametrize("password", ["", "replace-with-a-long-random-password"])
+def test_grafana_container_rejects_missing_or_example_password_before_initialization(tmp_path, password):
+    fake = tmp_path / "mkdir"
+    fake.write_text("#!/bin/sh\nexit 78\n")
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "GF_SECURITY_ADMIN_PASSWORD": password,
+           "OBSERVATION_PROFILE": "full", "OBSERVATION_GRAFANA_ENABLED": "true"}
+    result = subprocess.run(["sh", str(DEPLOY / "observation/start.sh")], env=env, capture_output=True, text=True)
+    assert result.returncode == 2 and "GF_SECURITY_ADMIN_PASSWORD" in result.stderr
+
+
+def test_observation_image_includes_the_password_check():
+    observation = DEPLOY / "observation"
+    assert "!grafana-password.sh" in (observation / ".dockerignore").read_text().splitlines()
+    assert any("grafana-password.sh" in line.split() and line.endswith(" /opt/observation/")
+               for line in (observation / "Dockerfile").read_text().splitlines() if line.startswith("COPY "))
+
+
+@pytest.mark.parametrize("grafana", ["on", "off"])
+@pytest.mark.parametrize("public_url", [None, "https://bench.example.org/"])
+def test_one_command_docker_start_wires_private_ports_and_trace(tmp_path, combined_deployment, grafana, public_url):
+    deploy = combined_deployment
     config = deploy / ".env"
     password_line = "GRAFANA_ADMIN_PASSWORD=fixture-password\n" if grafana == "on" else ""
     public_url_line = f"WORKBENCH_PUBLIC_URL={public_url}\n" if public_url else ""

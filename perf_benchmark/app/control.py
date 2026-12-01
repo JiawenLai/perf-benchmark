@@ -401,6 +401,8 @@ class RunControl:
                     config, _ = load_config(temporary)
                     create_registry().bind_pipeline(config.get('pipeline', {}))
                 config_summary(temporary)
+            except workbench_presets.InvalidSweepTemplate:
+                raise
             except Exception:
                 # Validators may include arbitrary source values, including secrets.
                 raise ValueError('场景校验失败：请检查 YAML 结构、插件名称及其设置。') from None

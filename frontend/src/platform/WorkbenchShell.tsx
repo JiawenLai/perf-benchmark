@@ -55,7 +55,7 @@ export default function WorkbenchShell({
 }) {
   const { pathname, search, state } = useLocation();
   const pagePath = pathname.replace(/\/$/, "");
-  const { name, back } = pageNavigation(pagePath);
+  const { name, back } = pageNavigation(pagePath + search);
   const contextBack = taskReturnHref(pagePath, search, state?.taskReturn);
   const scenarioReturn =
     pagePath === "/control" && typeof state?.scenarioReturn === "string"

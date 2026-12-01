@@ -447,12 +447,22 @@ async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
         {"address": "engine:443", "scheme": "https", "metrics_path": "/metrics", "service_name": "inference"}]}),
     ("gpu", ["http://gpu/custom"], {"gpu": [
         {"address": "gpu:80", "scheme": "http", "metrics_path": "/custom", "service_name": "gpu-exporter"}]}),
+    ("engines", "https://model/内部authorization检查", {"engines": [
+        {"address": "model:443", "scheme": "https", "metrics_path": "/内部authorization检查", "service_name": "inference"}]}),
 ])
 async def test_optional_monitoring_groups(workspace, group, endpoint, expected):
     template = presets.read_template(TEMPLATES[0])
     params = inputs({k: v for k, v in template.fields.items() if v["required"]})
     rendered, _ = await presets.launch_yaml(template, params | {presets.MODEL: "chat", f"/observation/targets/{group}": endpoint})
     assert yaml.safe_load(rendered)["observation"]["targets"] == expected
+
+
+@pytest.mark.parametrize("address", ["https://model/ſk-example000", "https://model/authorızation/metrics"])
+async def test_monitor_targets_reject_credential_markers_in_paths(workspace, address):
+    template = presets.read_template(TEMPLATES[0])
+    params = inputs({k: v for k, v in template.fields.items() if v["required"]})
+    with pytest.raises(ValueError, match="不可包含凭据"):
+        await presets.launch_yaml(template, params | {"/observation/targets/engines": address})
 
 
 @pytest.mark.parametrize("trace_enabled", [False, True])
@@ -522,6 +532,76 @@ async def test_custom_int_default_survives_aliases_and_blank_input(workspace):
         launch, _ = await presets.launch_yaml(template, inputs(template.fields) | {"/seed": supplied})
         config = yaml.safe_load(launch)
         assert config["seed"] == config["metadata"]["copied_seed"] == expected
+
+
+@pytest.mark.parametrize("cap", [8, [2, 8]])
+async def test_multi_turn_cap_accepts_shared_or_per_point_values(workspace, cap):
+    template = presets.read_template(TEMPLATES[2])
+    key = presets.SCHEDULER + "max_active_sessions"
+    assert template.fields[key]["allowScalar"]
+    params = inputs(template.fields) | {key: cap, presets.SCHEDULER + "sweep/values": [2, 8],
+                                        presets.SCHEDULER + "stop/session_count": [4, 12]}
+    launch, _ = await presets.launch_yaml(template, params)
+    assert yaml.safe_load(launch)["pipeline"]["scheduler"]["settings"]["max_active_sessions"] == cap
+
+
+@pytest.mark.parametrize("cap", ['"<| INT[] |>"', "[2, 3]"])
+def test_rate_sweep_rejects_active_cap_list_before_showing_form(workspace, cap):
+    from perf_benchmark.app.control import RunControl
+
+    source = (DIRECTORY / "17-request-rate-sweep-sharegpt.yaml").read_text().replace(
+        "      max_pending_sessions: 256", f"      max_pending_sessions: 256\n      max_active_sessions: {cap}")
+    with pytest.raises(ValueError, match="活跃会话上限列表"):
+        RunControl(workspace, workspace).upload("custom.yaml", source)
+    assert not (workspace / "custom.yaml").exists()
+
+
+@pytest.mark.parametrize("directory,mode,enabled", [(None, None, True), ("custom", "benchmark", True),
+                                                    ("custom", None, False)])
+async def test_trace_policy_is_independent_of_discovery_directory(workspace, monkeypatch, directory, mode, enabled):
+    monkeypatch.setenv("PERF_WORKBENCH_TRACE_MODE", "observe")
+    monkeypatch.setenv("PERF_WORKBENCH_TRACE_SAMPLE_RATE", "0.5")
+    template = presets.read_template(TEMPLATES[0])
+    obs = template.config["observation"]
+    obs.pop("discovery_dir")
+    if directory:
+        obs["discovery_dir"] = directory
+    if mode:
+        obs["trace_mode"] = mode
+    obs["enabled"] = enabled
+    params = inputs({key: field for key, field in template.fields.items() if field["required"] or key == presets.MODEL})
+    launch, _ = await presets.launch_yaml(template, params)
+    effective = yaml.safe_load(launch)["observation"]
+    assert effective.get("discovery_dir") == directory
+    assert effective.get("trace_mode") == (mode or ("observe" if enabled else None))
+    assert effective["sample_rate"] == (0.5 if enabled else 0.01)
+
+
+async def test_warmup_budget_rejected_before_dataset_generation(workspace, synthetic_tokenizer_path):
+    from perf_benchmark.app.control import RunControl
+
+    shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
+    template = presets.read_template(DIRECTORY / "15-aisbench-prefix-warmup.yaml")
+    params = inputs({key: field for key, field in template.fields.items() if field["required"] or key == presets.MODEL})
+    params.update({"/generate_dataset/model/path": "fixture", "/generate_dataset/prefix_groups": 1,
+                   "/generate_dataset/sessions": 4, "/application/preparation/cache_warmup/repeats": 10001})
+    with pytest.raises(ValueError, match="预热总请求上限"):
+        await RunControl(workspace, workspace).start("preset:15-aisbench-prefix-warmup", params)
+    assert not list(workspace.glob("runs/run-*"))
+    template.config["application"]["preparation"]["cache_warmup"]["request_limit"] = 2
+    params.update({"/generate_dataset/prefix_groups": 2, "/application/preparation/cache_warmup/repeats": 2})
+    rendered, _ = await presets.launch_yaml(template, params)
+    # Two inputs may have one distinct prefix, so the actual budget is checked during planning.
+    assert yaml.safe_load(rendered)["application"]["preparation"]["cache_warmup"]["request_limit"] == 2
+
+
+async def test_first_turns_budget_uses_all_selected_inputs(workspace):
+    template = presets.read_template(DIRECTORY / "18-multiturn-first-turn-warmup.yaml")
+    template.config["application"]["preparation"]["cache_warmup"].update(repeats=2, request_limit=3)
+    params = inputs({key: field for key, field in template.fields.items() if field["required"] or key == presets.MODEL})
+    params.update({"/application/preparation/cache_warmup/sessions": 2, presets.SCHEDULER + "stop/session_count": 2})
+    with pytest.raises(ValueError, match="预热总请求上限"):
+        await presets.launch_yaml(template, params)
 
 
 async def test_downloaded_preset_with_aliased_scheduler_settings_uploads(workspace):

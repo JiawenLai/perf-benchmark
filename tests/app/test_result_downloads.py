@@ -1,9 +1,11 @@
 import asyncio
+from copy import deepcopy
 import csv
 from datetime import datetime, timezone
 import io
 
 from aiohttp.test_utils import TestClient, TestServer
+import pytest
 import yaml
 
 from perf_benchmark.app import main, task_records, task_retention
@@ -12,6 +14,7 @@ from perf_benchmark.app.results import create_app
 from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.pipeline.contracts.results import MetricPoint
 from perf_benchmark.pipeline.results.saver import SaverRuntime
+from perf_benchmark.plugins.scheduler.turn_closed_loop import validate as validate_closed_loop
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
 from perf_benchmark.plugins.saver.sqlite.archive import archive_path, cleanup
 from tests.observation.test_results_service import BASE, iso, store as store
@@ -38,7 +41,19 @@ async def test_managed_launch_download_uses_effective_config_without_credentials
         public.symlink_to(historical)
         assert (await client.get(api + "/launch.yaml?preview=1")).status == 404
         public.unlink()
+        previous = "seed: 17\npipeline: {loader: {plugin: hf-datasets, settings: {dataset: old-team/private, split: train}}}"
+        public.write_text(previous)
+        preview = await (await client.get(api + "/launch.yaml?preview=1")).json()
+        downloaded = await (await client.get(api + "/launch.yaml")).text()
+        assert downloaded == preview['text'] and 'old-team/private' not in downloaded
+        assert yaml.safe_load(downloaded) == {
+            'seed': 17, 'pipeline': {'loader': {'plugin': 'hf-datasets', 'settings': {'split': 'train'}}},
+        }
+        assert public.read_text() == previous
     temporary = directory / '.launch.yaml'
+    templates = tmp_path / 'templates'
+    (templates / 'private-team' / 'corpus').mkdir(parents=True)
+    monkeypatch.setenv('PERF_WORKBENCH_TEMPLATE_DIR', str(templates))
     temporary.write_text('''name: template title
 seed: 77
 metadata: {description: secret-in-metadata}
@@ -53,7 +68,7 @@ hooks:
 pipeline:
   loader:
     plugin: hf-datasets
-    settings: {data_files: /private/path/corpus.jsonl}
+    settings: {dataset: private-team/corpus, split: train, data_files: /private/path/corpus.jsonl}
   scheduler:
     plugin: turn-open-loop
     settings:
@@ -111,6 +126,7 @@ pipeline:
     ]
     assert config['dataset_binding'] == {'id': 'multi-turn', 'revision': 'a' * 64, 'source': 'train'}
     assert config['pipeline']['saver'] == {'plugin': 'sqlite'}
+    assert config['pipeline']['loader']['settings'] == {'split': 'train'}
     settings = config['pipeline']['executor']['settings']
     assert settings['model'] == 'actual-model'
     assert settings == {'model': 'actual-model'}
@@ -122,6 +138,40 @@ pipeline:
     assert (directory / PUBLIC_LAUNCH_FILE).is_file()
     await asyncio.to_thread(task_retention.delete_task, tmp_path, run_id)
     assert not directory.exists()
+
+
+@pytest.mark.parametrize("factor,trigger,threshold", [(4, {"after_outputs": 2}, "500us"),
+                                                       (8, {"after_first_output_ms": 7}, "1e3ns")])
+async def test_launch_record_keeps_public_scheduler_forms(tmp_path, monkeypatch, factor, trigger, threshold):
+    run_id = 'run-' + 'c' * 32
+    directory = tmp_path / 'runs' / run_id
+    directory.mkdir(parents=True)
+    task_records.write_record(directory, {'id': run_id, 'name': 'Test', 'status': 'starting',
+                                          'submitted_at': '2026-11-26T00:00:00+00:00'})
+    scheduler = {
+        'stop': {'session_count': {'per_concurrency': factor}},
+        'cancel': {'model': 'constant', **trigger},
+        'sweep': {'axis': 'max_concurrency', 'values': [2, 8], 'slo': {'rules': [
+            {'metric': 'ttft', 'statistic': 'p90', 'op': 'le', 'value': threshold},
+            {'metric': 'workload_rps', 'statistic': 'value', 'op': 'ge', 'value': '1e2req/s'},
+        ]}},
+        'on_exhausted': 'error',
+    }
+    assert validate_closed_loop(deepcopy(scheduler))['sweep']['session_counts'] == [2 * factor, 8 * factor]
+    source = tmp_path / 'config.yaml'
+    source.write_text(yaml.safe_dump({'pipeline': {
+        'loader': {'plugin': 'hf-datasets', 'settings': {'dataset': 'public-org/corpus'}},
+        'scheduler': {'plugin': 'turn-closed-loop', 'settings': scheduler},
+    }}))
+
+    async def execute(*_):
+        return 0
+
+    monkeypatch.setattr(main, '_run', execute)
+    await main.run_config(source, directory / 'results.sqlite', task_id=run_id, task_name='Test')
+    pipeline = yaml.safe_load((directory / PUBLIC_LAUNCH_FILE).read_text())['pipeline']
+    assert pipeline['scheduler']['settings'] == scheduler
+    assert pipeline['loader']['settings']['dataset'] == 'public-org/corpus'
 
 
 async def test_csv_download_exports_all_trial_statistics_from_sqlite_and_permanent_summary(store):

@@ -97,7 +97,7 @@ async def task_access(request, handler):
 
 
 async def artifact(request):
-    from ..launch_record import PUBLIC_LAUNCH_FILE
+    from ..launch_record import PUBLIC_LAUNCH_FILE, public_launch_reader
     from ..task_records import managed_directory, open_artifact_readonly, read_diagnostic_tail
     service = request.app[SERVICE]
     run_id = request.match_info["run_id"]
@@ -120,6 +120,8 @@ async def artifact(request):
             temp = Path(files.enter_context(TemporaryDirectory())) / filename
             await service.read(lambda: write_download(service.catalog, run_id, temp, directory))
             stream = files.enter_context(temp.open("rb"))
+        if filename == "launch.yaml":
+            stream = await service.read(lambda: public_launch_reader(stream))
         if filename == "task.log" and request.query.get("preview") == "tail":
             return web.json_response(await service.read(lambda: read_diagnostic_tail(stream)))
         if filename == "launch.yaml" and request.query.get("preview") == "1":

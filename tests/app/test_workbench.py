@@ -30,7 +30,9 @@ def assets(tmp_path, monkeypatch):
 
 
 async def test_readonly_workbench_assets_and_api_cache(tmp_path, assets):
-    async with TestClient(TestServer(create_app(tmp_path, grafana_url='https://example.test/grafana/'))) as client:
+    async with TestClient(TestServer(create_app(
+        tmp_path, grafana_url='https://example.test/grafana/', tempo_url='http://127.0.0.1:0',
+    ))) as client:
         response = await client.get('/')
         assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
         docs = await client.get('/docs')
@@ -41,12 +43,29 @@ async def test_readonly_workbench_assets_and_api_cache(tmp_path, assets):
         assert response.status == 200
         assert response.headers['Cache-Control'] == 'public, max-age=31536000, immutable'
         meta = await client.get('/api/workbench')
-        assert await meta.json() == {'control_enabled': False, 'grafana_url': 'https://example.test/grafana'}
+        assert await meta.json() == {
+            'control_enabled': False, 'grafana_url': 'https://example.test/grafana', 'tempo_available': False,
+        }
         assert meta.headers['Cache-Control'] == 'no-store'
         assert (await client.get('/api/control/jobs')).status == 404
         for path in ('/assets/missing-12345678.js', '/api/unknown', '/runs/anything', '/assets/index.html'):
             missing = await client.get(path)
             assert missing.status == 404 and missing.headers['Cache-Control'] == 'no-store'
+
+
+async def test_workbench_tracks_tempo_with_grafana_disabled(tmp_path):
+    status = 503
+
+    async def ready(_request):
+        return web.Response(status=status)
+
+    tempo = web.Application()
+    tempo.router.add_get("/ready", ready)
+    async with TestServer(tempo) as backend:
+        async with TestClient(TestServer(create_app(tmp_path, tempo_url=str(backend.make_url("/"))))) as client:
+            for status in (503, 200):
+                settings = await (await client.get("/api/workbench")).json()
+                assert settings == {"control_enabled": False, "grafana_url": None, "tempo_available": status == 200}
 
 
 async def test_workbench_tracks_grafana_and_tempo_readiness_without_a_restart(tmp_path):

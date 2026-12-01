@@ -651,9 +651,9 @@ def _format_value(value: object, unit: str) -> str:
         return "-"
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return "-"
-    numeric = float(value)
     if unit in {"requests", "attempts", "sessions", "samples", "tokens", "turns"}:
-        return f"{int(numeric):,}"
+        return f"{int(value):,}" if isinstance(value, int) or value.is_integer() else f"{value:,}"
+    numeric = float(value)
     if unit == "ratio":
         return f"{numeric * 100:.2f}%"
     if numeric and (abs(numeric) >= 1e9 or abs(numeric) < 1e-3):

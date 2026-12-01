@@ -120,7 +120,7 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--prometheus-url", default="http://127.0.0.1:9090")
     serve.add_argument("--tempo-url", default="http://127.0.0.1:3200")
     serve.add_argument("--grafana-url", help="Browser-visible Grafana URL for diagnostic navigation")
-    serve.add_argument("--grafana-health-url", help="Internal Grafana health URL for dynamic Grafana and Tempo readiness")
+    serve.add_argument("--grafana-health-url", help="Internal health URL for Grafana readiness")
     dataset = commands.add_parser("dataset")
     operations = dataset.add_subparsers(dest="dataset_command", required=True)
     for name in ("stats", "generate", "compare", "prepare-trace", "inspect"):
@@ -192,7 +192,7 @@ async def run_config(path: Path, output_database: Path | None = None, *, tui=Fal
             _bind_outputs(config, output_database, managed=task_id is not None)
         if registration is not None:
             from .launch_record import save_launch_record
-            await asyncio.to_thread(save_launch_record, output_database.parent, config, registration)
+            await asyncio.to_thread(save_launch_record, output_database.parent, config, registration, base_dir)
         if "generate_dataset" in config:
             if task_id is None:
                 raise ValueError("此场景通过网页生成数据集。命令行可使用 dataset generate 后再运行压测。")

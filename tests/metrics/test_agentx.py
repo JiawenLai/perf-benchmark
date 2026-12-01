@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+from datetime import datetime, timezone
 
 import pytest
 
@@ -13,7 +14,7 @@ from perf_benchmark.pipeline.contracts.executor import AttemptResult
 from perf_benchmark.pipeline.contracts.facts import (
     LoadProfile, RepetitionPlan, ResourceLimits, TrialFact, TrialSchedulingFact,
 )
-from perf_benchmark.pipeline.contracts.results import TrialFactRecord
+from perf_benchmark.pipeline.contracts.results import MetricPoint, TrialFactRecord
 from perf_benchmark.pipeline.preparation.payloads import PayloadRef
 from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.pipeline.results.saver import SaverRuntime
@@ -21,6 +22,7 @@ from perf_benchmark.plugins.metrics.standard import StandardMetrics
 from perf_benchmark.plugins.metrics.standard.agentx import FORMULA_VERSION, WINDOW, profiling_report
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
+from perf_benchmark.plugins.saver.sqlite.archive import archive_path
 from tests.metrics.test_groups import fact
 
 
@@ -129,6 +131,9 @@ def test_agentx_formulas_match_reference_arithmetic_and_include_drain(backend):
     assert points[("agentx_request_itl", "am")].value == sum(expected_itls) / 2
     assert points[("agentx_request_itl", "n")].value == 2
     assert points[("agentx_request_itl", "eligible_n")].value == 2
+    assert [points[("agentx_request_itl", stat)].unit for stat in ("am", "n", "eligible_n")] == [
+        "ms", "samples", "samples",
+    ]
     throughput = points[("agentx_output_token_throughput", "value")]
     assert throughput.value == pytest.approx(10 / 14)
     assert throughput.unit == "tok/s" and throughput.formula_version == FORMULA_VERSION
@@ -253,6 +258,9 @@ async def test_agentx_metrics_checks_and_typed_facts_round_trip_through_result_r
         metrics = await asyncio.to_thread(reader.metric_points, run.id, scope="trial", scope_id=trial.id, window=WINDOW)
         assert metrics["agentx_request_itl"]["statistics"]["am"] == pytest.approx(1000 / 3)
         assert metrics["agentx_request_itl"]["formula_version"] == FORMULA_VERSION
+        assert {key: meta["unit"] for key, meta in metrics["agentx_request_itl"]["statistic_metadata"].items()} == {
+            "am": "ms", "n": "samples", "eligible_n": "samples",
+        }
         assert metrics["agentx_output_token_throughput"]["statistics"]["value"] == pytest.approx(4 / 14)
         stored = await asyncio.to_thread(reader.measurements, run.id, scope="trial", scope_id=trial.id)
         assert stored["diagnostics"]["agentx"]["submission_valid"] is False
@@ -265,6 +273,18 @@ async def test_agentx_metrics_checks_and_typed_facts_round_trip_through_result_r
         assert turns["warmup"]["measurements"]["request"]["phase"] == "warmup"
         assert turns["turn"]["measurements"]["request"]["phase"] == "profiling"
         assert attempts[0]["measurements"]["phase"] == "warmup"
+        run.status = "succeeded"
+        run.finished_at = datetime.now(timezone.utc).isoformat()
+        await sink.finalize(run)
     finally:
         await runtime.close()
         await sink.close()
+
+    def archived_itl():
+        reader = SQLiteSaver.open_reader(str(archive_path(database)))
+        return {p.statistic: (p.value, p.unit) for p in reader.iter_summary_records(run.id)
+                if isinstance(p, MetricPoint) and p.metric == "agentx_request_itl"}
+
+    assert await asyncio.to_thread(archived_itl) == {
+        "am": (pytest.approx(1000 / 3), "ms"), "n": (1, "samples"), "eligible_n": (1, "samples"),
+    }

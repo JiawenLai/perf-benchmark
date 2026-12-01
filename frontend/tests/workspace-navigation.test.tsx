@@ -153,6 +153,8 @@ describe("workspace navigation", () => {
     ["/control", "开始测试"],
     ["/settings", "设置"],
     ["/runs/task", "测试详情"],
+    ["/runs/task?trial=t&panel=scene", "压测现场"],
+    ["/runs/task?panel=results", "测试结果"],
     ["/runs/task/results", "测试结果"],
     ["/runs/task/requests", "请求明细"],
     ["/runs/task/trace", "请求 Trace"],
@@ -166,6 +168,7 @@ describe("workspace navigation", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: title }),
     ).toBeVisible();
+    expect(document.title).toBe(`${title} · perf-benchmark`);
     expect(
       screen.getByRole("link", {
         name: path.startsWith("/runs/") ? "返回任务中心" : "返回首页",
