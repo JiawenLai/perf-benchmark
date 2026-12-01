@@ -390,6 +390,44 @@ test("the local docs site keeps its navigation and search on the workbench origi
   ).toBeVisible();
 });
 
+test("Platform dashboard docs explain metrics and statistics by metric code", async ({
+  page,
+}) => {
+  await page.goto("/tools/docs?page=docs%2Fsite%2Fmetrics.md");
+  const article = page.getByRole("main");
+  await expect(
+    article.getByRole("row", { name: /steady_strip_10pct/ }),
+  ).toContainText("floor(稳定区间长度 × 0.1)");
+  await article
+    .getByRole("link", { name: "指标计算公式", exact: true })
+    .click();
+  await expect(
+    article.getByRole("row", { name: /首个输出耗时（TTFT） ttft/ }),
+  ).toContainText("F − S");
+
+  await page.getByRole("button", { name: "搜索文档" }).click();
+  const search = page.getByRole("dialog");
+  await search.getByRole("searchbox").fill("workload_completion_per_gpu");
+  await search.getByRole("link", { name: /^指标计算公式/ }).click();
+  await expect(
+    article.getByRole("row", { name: /workload_completion_per_gpu/ }),
+  ).toContainText("workload_completion / gpu_count");
+
+  const sidebar = page.getByRole("navigation", { name: "总目录" });
+  await sidebar
+    .getByRole("link", { name: "统计值计算公式", exact: true })
+    .click();
+  await expect(article.getByRole("row", { name: /^p90 / })).toContainText(
+    "x(ceil(0.90 × n))",
+  );
+  await sidebar
+    .getByRole("link", { name: "AISBench 与 AgentX 指标公式" })
+    .click();
+  await expect(
+    article.getByRole("row", { name: /agentx_request_itl/ }),
+  ).toContainText("(O − 1)");
+});
+
 test("local docs render the master navigation and keep Markdown headings linkable", async ({
   page,
 }) => {

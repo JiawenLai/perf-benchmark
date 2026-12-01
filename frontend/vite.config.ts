@@ -40,6 +40,7 @@ export default defineConfig({
         ".",
         "../docs",
         "../examples",
+        "../perf_benchmark/app/result_labels.json",
         "../perf_benchmark/app/scenario_templates",
       ]
         .map(frontendPath)

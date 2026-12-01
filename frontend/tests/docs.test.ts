@@ -14,6 +14,26 @@ import {
 import { loadDatasetScenarios } from "../src/pages/docs/dataset-scenario";
 import profiles from "../src/pages/docs/profiles.json";
 
+test("the metric and statistic formulas are linked and render in the Docs workspace", async () => {
+  for (const filename of [
+    "metric-formulas",
+    "statistic-formulas",
+    "metric-profiles",
+  ]) {
+    const path = `docs/site/${filename}.md`;
+    expect(
+      documentLinks.some((entry) => entry.path === path),
+      path,
+    ).toBe(true);
+    expect((await loadArticle(path))?.html, path).toContain("<table>");
+  }
+  const metrics = await loadArticle("docs/site/metric-formulas.md");
+  expect(metrics?.html).toContain("<code>workload_completion_per_gpu</code>");
+  const statistics = await loadArticle("docs/site/statistic-formulas.md");
+  expect(statistics?.html).toContain("quantile_disc");
+  expect(statistics?.html).toContain("Token 加权平均值");
+});
+
 test("catalogue links each dataset and preserves its chart denominators", () => {
   const ids = groups.flatMap((group) =>
     group.sections.flatMap((section) => section.datasets),

@@ -19,6 +19,7 @@ COPY examples/corpus/*.yaml /build/examples/corpus/
 COPY examples/workbench/*.yaml /build/examples/workbench/
 COPY examples/observation/observe.yaml examples/observation/ollama.yaml /build/examples/observation/
 COPY perf_benchmark/plugins/saver/sqlite/schema.py /build/perf_benchmark/plugins/saver/sqlite/schema.py
+COPY perf_benchmark/app/result_labels.json /build/perf_benchmark/app/result_labels.json
 COPY perf_benchmark/app/scenario_templates/*.yaml /build/perf_benchmark/app/scenario_templates/
 RUN npm run build
 FROM ${RUST_IMAGE} AS rust

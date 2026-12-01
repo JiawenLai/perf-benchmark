@@ -1,6 +1,7 @@
 """Prefix-cache window reasons stay unavailable and do not invent a zero delta."""
 
-from pathlib import Path
+from importlib.resources import files
+import json
 
 from perf_benchmark.integrations.prefix_cache_observation import (
     NOT_CONFIGURED,
@@ -103,11 +104,7 @@ def test_unconfigured_and_non_overall_windows_do_not_publish_a_delta():
     assert {point.value for point in points} == {None}
 
 
-def test_published_reasons_have_frontend_labels():
-    text = Path(__file__).resolve().parents[2].joinpath("frontend/src/labels.ts").read_text(
-        encoding="utf-8",
-    )
-    start = text.index("const reasons: Record<string, string> = {")
-    block = text[start:text.index("};", start)]
-    missing = [reason for reason in _PUBLISHED_REASONS if f"{reason}:" not in block]
-    assert missing == []
+def test_published_reasons_have_result_labels():
+    resource = files("perf_benchmark.app").joinpath("result_labels.json")
+    reasons = json.loads(resource.read_text("utf-8"))["reasons"]
+    assert set(_PUBLISHED_REASONS).issubset(reasons)
