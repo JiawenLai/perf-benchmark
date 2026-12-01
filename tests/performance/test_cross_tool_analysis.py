@@ -22,6 +22,37 @@ def test_native_unavailable_values_are_not_fabricated():
     assert percentile(normalized["metrics"]["e2e_ms"], 99) == 470
 
 
+def test_flat_throughput_is_scalar_and_latency_keeps_reported_percentiles():
+    metrics = canonical({
+        "tool": "evalscope",
+        "request_throughput_rps": 7.5,
+        "output_token_throughput_tps": 0,
+        "ttft_mean_ms": 8,
+        "ttft_p90_ms": 11,
+    })["metrics"]
+    assert metrics["request_throughput"]["stats"] == {"value": 7.5}
+    assert metrics["output_token_throughput"]["stats"] == {"value": 0}
+    assert metrics["ttft_ms"]["stats"] == {"am": 8, "p90": 11}
+
+
+def test_rereading_scalar_stats_preserves_native_rate_distributions_and_source_data():
+    scalar = {
+        "native_name": "output_token_throughput_tps", "unit": "tok/s", "value": 12,
+        "stats": {"am": 12, "p50": 12, "p90": 12, "p99": 12},
+    }
+    distribution = {"native_name": "requests_per_second", "value": 7.5,
+                    "native_statistics": {"percentiles": {"p90": 9}}}
+    data = {"tool": "fixture", "counts": {}, "metrics": {
+        "output_token_throughput": scalar, "request_throughput": distribution,
+    }}
+    before = deepcopy(data)
+    result = canonical(data)
+    assert result["metrics"]["output_token_throughput"] == {**scalar, "stats": {"value": 12}}
+    assert percentile(result["metrics"]["request_throughput"], 90) == 9
+    assert canonical(result) == result
+    assert data == before
+
+
 def test_expected_http_failures_cannot_hide_infrastructure_failure():
     formal = {"run": {"status": "failed", "error": "HTTP 500: upstream request rejected"}, "trials": [{"execution_status": "succeeded"}], "attempts": [{"status": "succeeded"} for _ in range(16)] + [{"status": "failed", "error_origin": "service", "measurements": {"http_status": 500}} for _ in range(4)]}
     counts = {"submitted": 20, "succeeded": 16, "failed": 4, "cancelled": 0}

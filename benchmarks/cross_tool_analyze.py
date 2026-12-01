@@ -9,23 +9,41 @@ import math
 from pathlib import Path
 
 METRICS = ("ttft_ms", "e2e_ms", "tpot_ms", "itl_ms", "request_throughput", "output_token_throughput")
+SCALAR_THROUGHPUT_FIELDS = {
+    "request_throughput": "request_throughput_rps",
+    "output_token_throughput": "output_token_throughput_tps",
+}
 
 
 def canonical(data: dict) -> dict:
     if "counts" in data:
+        metrics = data.get("metrics") or {}
+        corrected = {}
+        for name, source in SCALAR_THROUGHPUT_FIELDS.items():
+            metric = metrics.get(name) or {}
+            if metric.get("native_name") == source:
+                value = metric.get("value")
+                # Earlier flat reports copied this scalar into all four statistics.
+                if value is not None and metric.get("stats") == dict.fromkeys(("am", "p50", "p90", "p99"), value):
+                    corrected[name] = {**metric, "stats": {"value": value}}
+        if corrected:
+            return {**data, "metrics": {**metrics, **corrected}}
         return data
     counts = {target: data.get(source) for target, source in {"submitted": "requests_total", "succeeded": "requests_succeeded", "failed": "requests_failed", "input_tokens": "input_tokens_total", "output_tokens": "output_tokens_total"}.items()}
-    mapping = {"ttft_ms": "ttft_mean_ms", "e2e_ms": "e2e_mean_ms", "tpot_ms": "tpot_mean_ms", "itl_ms": "itl_mean_ms", "request_throughput": "request_throughput_rps", "output_token_throughput": "output_token_throughput_tps"}
+    mapping = {"ttft_ms": "ttft_mean_ms", "e2e_ms": "e2e_mean_ms", "tpot_ms": "tpot_mean_ms", "itl_ms": "itl_mean_ms", **SCALAR_THROUGHPUT_FIELDS}
     metrics = {}
     for target, source in mapping.items():
         value = data.get(source)
         if value is None:
             continue
-        stats = {"am": value}
-        for percentile in (50, 90, 99):
-            key = source.replace("mean", f"p{percentile}")
-            if key in data:
-                stats[f"p{percentile}"] = data[key]
+        if target in SCALAR_THROUGHPUT_FIELDS:
+            stats = {"value": value}
+        else:
+            stats = {"am": value}
+            for p in (50, 90, 99):
+                key = source.replace("_mean_ms", f"_p{p}_ms")
+                if key in data:
+                    stats[f"p{p}"] = data[key]
         metrics[target] = {"value": value, "unit": "ms" if target.endswith("_ms") else "req/s" if target == "request_throughput" else "tok/s", "stats": stats, "native_name": source}
     return {"tool": data["tool"], "counts": counts, "metrics": metrics, "definitions": data.get("definitions", {})}
 
