@@ -534,6 +534,19 @@ def test_full_gc_budget_is_confined_to_alloy_and_below_trace_refusal_limit():
     assert dict(minimal["program:alloy"]) == dict(baseline["program:alloy"])
 
 
+def test_full_observation_can_disable_grafana_without_disabling_trace():
+    observation = DEPLOY / "observation"
+    profile = _load(observation / "observation_profile.py", "observation_profile")
+    health = _load(observation / "health.py", "observation_health")
+    supervisor = configparser.ConfigParser()
+    supervisor.read_string(profile.render_supervisor(
+        (observation / "supervisord.conf").read_text(), "full", grafana=False))
+    assert {section.removeprefix("program:") for section in supervisor.sections()
+            if section.startswith("program:")} == {"alloy", "prometheus", "tempo", "loki", "pyroscope"}
+    assert (3200, "/ready") in health.endpoints("full", grafana=False)
+    assert all(port != 3000 for port, _ in health.endpoints("full", grafana=False))
+
+
 def test_minimal_collector_keeps_its_original_memory_budget():
     assert _collector_memory_budget("config.minimal.alloy") == (256 * 1024 ** 2, 64 * 1024 ** 2)
 
@@ -632,6 +645,49 @@ def test_plain_up_offers_web_launch(tmp_path, benchmark_deployment):
     assert rejected.returncode == 2
     extra, _ = run("up", "web-start")
     assert extra.returncode == 2
+
+
+@pytest.mark.parametrize("grafana", ["on", "off"])
+@pytest.mark.parametrize("public_url", [None, "https://bench.example.org/"])
+def test_one_command_docker_start_wires_private_ports_and_trace(tmp_path, benchmark_deployment, grafana, public_url):
+    benchmark_script, _ = benchmark_deployment
+    deploy = benchmark_script.parent.parent
+    (deploy / "deploy.sh").write_bytes((DEPLOY / "deploy.sh").read_bytes())
+    (deploy / "observation").mkdir()
+    (deploy / "observation/deploy.sh").write_bytes((DEPLOY / "observation/deploy.sh").read_bytes())
+    config = deploy / ".env"
+    password_line = "GRAFANA_ADMIN_PASSWORD=fixture-password\n" if grafana == "on" else ""
+    public_url_line = f"WORKBENCH_PUBLIC_URL={public_url}\n" if public_url else ""
+    config.write_text("WORKBENCH_PORT=8088\nPERF_WORKBENCH_TRACE_MODE=benchmark\n" + password_line + public_url_line)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    log = tmp_path / "docker.log"
+    (fake / "docker").write_text(
+        '#!/bin/sh\nprintf "%s | %s | %s | %s | %s | %s | %s\\n" "$*" '
+        '"$WORKBENCH_PORT" "$WORKBENCH_PUBLIC_URL" "$OBSERVATION_GRAFANA_ENABLED" '
+        '"$WORKBENCH_GRAFANA_URL" "$PERF_WORKBENCH_TRACE_MODE" '
+        '"$PERF_WORKBENCH_TRACE_SAMPLE_RATE" >> "$DOCKER_LOG"\n')
+    (fake / "docker").chmod(0o755)
+    env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}",
+           "DOCKER_LOG": str(log), "DEPLOY_ENV_FILE": str(config)}
+    env.pop("GRAFANA_ADMIN_PASSWORD", None)
+    env.pop("WORKBENCH_PUBLIC_URL", None)
+    completed = subprocess.run(
+        ["bash", str(deploy / "deploy.sh"), "--port", "18091", "--grafana", grafana,
+         "--trace-mode", "observe", "--trace-sample-rate", "0.25"],
+        env=env, check=False, capture_output=True, text=True, timeout=10)
+    assert completed.returncode == 0, completed.stderr
+    commands = log.read_text().splitlines()
+    assert any("benchmark/compose.yaml build" in line for line in commands)
+    assert any("benchmark/compose.yaml up -d --wait" in line for line in commands)
+    assert any("compose.full.yaml" in line and "compose.private.yaml up -d --build --wait" in line
+               for line in commands)
+    url = public_url.rstrip("/") if public_url else "http://127.0.0.1:18091"
+    enabled = "true" if grafana == "on" else "false"
+    grafana_url = url + "/grafana" if grafana == "on" else ""
+    assert all(line.endswith(f"| 18091 | {url} | {enabled} | {grafana_url} | observe | 0.25")
+               for line in commands)
+    assert ("/grafana/" in completed.stdout) == (grafana == "on")
 
 
 def test_minimal_and_full_docs_keep_sqlite_as_the_official_result():

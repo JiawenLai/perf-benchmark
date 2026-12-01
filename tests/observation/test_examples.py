@@ -8,13 +8,21 @@ from perf_benchmark.pipeline.contracts import ObservationSettings
 ROOT = Path(__file__).resolve().parents[2] / "deploy/observation"
 
 
+class ComposeLoader(yaml.SafeLoader):
+    """Read Compose's sequence reset in the private deployment override."""
+
+
+ComposeLoader.add_constructor("!reset", yaml.SafeLoader.construct_sequence)
+
+
 def test_standard_tool_configuration_and_dashboard_references():
-    values = {p.name: yaml.safe_load(p.read_text()) for p in ROOT.glob("*.yaml")}
+    values = {p.name: yaml.load(p.read_text(), Loader=ComposeLoader) for p in ROOT.glob("*.yaml")}
     ObservationSettings.parse(yaml.safe_load((ROOT.parent.parent / "examples/observation/observe.yaml").read_text()))
     assert values["prometheus.yaml"]["global"]["scrape_interval"] == "2s"
     assert set(values["compose.yaml"]["services"]) == {"observation"}
     assert set(values["compose.yaml"]["volumes"]) == {"observation"}
     assert values["compose.yaml"]["services"]["observation"]["volumes"][0] == "observation:/data"
+    assert values["compose.private.yaml"]["services"]["observation"]["ports"] == []
     assert values["prometheus.yaml"]["scrape_configs"] == []  # No duplicate scraping alongside Alloy.
     datasources = {d["uid"] for d in values["datasources.yaml"]["datasources"]}
     assert datasources == {"prometheus", "tempo", "loki", "pyroscope", "benchmark-results"}

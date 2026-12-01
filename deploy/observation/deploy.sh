@@ -22,6 +22,9 @@ compose_for() {
     full) compose=(docker compose -f "$base/compose.yaml" -f "$base/compose.full.yaml") ;;
     minimal) compose=(docker compose -f "$base/compose.yaml") ;;
   esac
+  if [[ ${OBSERVATION_PRIVATE:-false} == true ]]; then
+    compose+=(-f "$base/compose.private.yaml")
+  fi
 }
 case "${1:-up}" in
   up)
@@ -33,7 +36,9 @@ case "${1:-up}" in
     esac
     mkdir -p "$base/targets"
     if [[ "$profile" != "direct" ]]; then
-      : "${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in deploy/.env}"
+      if [[ ${OBSERVATION_GRAFANA_ENABLED:-true} == true ]]; then
+        : "${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in deploy/.env}"
+      fi
       mkdir -p "$base/logs"
     fi
     docker network inspect "$OBSERVATION_NETWORK" >/dev/null 2>&1 \
@@ -44,6 +49,8 @@ case "${1:-up}" in
     "${compose[@]}" up -d --build --wait --wait-timeout 180
     if [[ "$profile" == "direct" ]]; then
       echo "Observation direct ready; use the Run resource diagnostics in the workbench"
+    elif [[ ${OBSERVATION_GRAFANA_ENABLED:-true} == false ]]; then
+      echo "Observation ${profile} ready (Grafana disabled)."
     else
       echo "Observation ${profile} ready; Grafana diagnostics use $WORKBENCH_PUBLIC_URL/grafana/ after starting Benchmark"
     fi

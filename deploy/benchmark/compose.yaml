@@ -32,10 +32,12 @@ services:
       PERF_TARGET_API_KEY: ${PERF_TARGET_API_KEY:-}
       EVAL_BENCHMARK_INTERNAL_URL: ${EVAL_BENCHMARK_INTERNAL_URL:-http://eval-benchmark:5000/}
       EVAL_BENCHMARK_PUBLIC_URL: ${EVAL_BENCHMARK_PUBLIC_URL:-http://127.0.0.1:5001/}
+      PERF_WORKBENCH_TRACE_MODE: ${PERF_WORKBENCH_TRACE_MODE:-}
+      PERF_WORKBENCH_TRACE_SAMPLE_RATE: ${PERF_WORKBENCH_TRACE_SAMPLE_RATE:-}
     command: ["perf-benchmark", "results", "serve", "--root", "/work/results", "--host", "0.0.0.0",
               "--prometheus-url", "http://observation:9090",
-              "--tempo-url", "http://observation:3200", "--grafana-url", "${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:8088}/grafana",
-              "--grafana-health-url", "http://observation:3000/grafana/api/health",
+              "--tempo-url", "http://observation:3200", "--grafana-url", "${WORKBENCH_GRAFANA_URL-${WORKBENCH_PUBLIC_URL:-http://127.0.0.1:8088}/grafana}",
+              "--grafana-health-url", "${WORKBENCH_GRAFANA_HEALTH_URL-http://observation:3000/grafana/api/health}",
               "--config-root", "/work/config"]
     volumes:
     - workspace:/work

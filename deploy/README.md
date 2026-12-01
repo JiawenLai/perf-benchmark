@@ -10,6 +10,27 @@ Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchma
 
 浏览器打开 `http://127.0.0.1:8088/` 会进入 `#/dashboard` Cobalt 平台概览。首页是功能菜单、Stage 流水线和背景，没有合成性能图。Stage 示意图是流程说明：不发送请求，不创建 Run，不是吞吐、TTFT、TPOT、goodput 或 SLO 的实测。首页文案在 `frontend/src/platform/homepage.config.json`，不在本目录。
 
+## 一键构建并启动
+
+先准备 [锁定的 benchmark-hub wheel](../docs/benchmark-hub.md)。开启 Grafana 时，在 `deploy/.env` 中设置 `GRAFANA_ADMIN_PASSWORD`，也可以通过环境传入。用 `DEPLOY_ENV_FILE` 可以指定另一份部署配置。
+
+```bash
+bash deploy/deploy.sh --port 18088 --grafana on --trace-mode observe --trace-sample-rate 1
+```
+
+脚本从 Dockerfile 构建 Benchmark 和 Observation，启动容器并等待健康检查通过。工作台使用 `http://127.0.0.1:18088/`，Grafana 看板使用 `http://127.0.0.1:18088/grafana/`。两个页面共享所选端口，采集器和各观测后端走 Docker 内网。
+
+| 参数 | 默认值 | 作用 |
+| --- | --- | --- |
+| `--port` | `8088` | 本机页面端口 |
+| `--grafana` | `off` | `on` 启动 Grafana，`off` 时仍可在工作台使用资源诊断和 Trace |
+| `--trace-mode` | `benchmark` | `benchmark` 关闭请求 Trace，`observe` 采集请求 Trace，`debug` 开启详细诊断 |
+| `--trace-sample-rate` | `0.01` | 新建工作台任务的抽样比例，`1` 表示全量 |
+
+使用反向代理时，在 `deploy/.env` 设置 `WORKBENCH_PUBLIC_URL` 为浏览器访问的公开地址。`--port` 控制本地监听端口。Trace 参数用于工作台创建的新任务。自定义场景中的 `trace_mode` 可以覆盖部署默认模式，直接运行 CLI 时由 Run YAML 配置。配置、数据集和 Tokenizer 路径可在 `deploy/.env` 中指定，压测结果和观测数据保存在 Docker 数据卷中。已有测试完成后，可用同一条命令更新部署并复用数据卷。
+
+## 分别部署组件
+
 | 组件 | 入口 | 容器 | 生命周期 |
 | --- | --- | --- | --- |
 | Observation | `bash deploy/observation/deploy.sh up`（minimal），日志和 Profile 用 `up full` | `perf-observation` | 按需常驻。minimal 四个进程，full 六个进程，共用同一个数据卷 |

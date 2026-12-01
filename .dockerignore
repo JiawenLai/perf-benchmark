@@ -30,6 +30,11 @@ frontend/playwright-report/
 !repository/
 !repository/**
 !deploy/
+!deploy/benchmark/
+!deploy/benchmark/aarch64-cargo-config.toml
+!deploy/benchmark/check_native_extension.py
+!deploy/benchmark/openssl_armcap.py
+!deploy/benchmark/sve-probe.c
 !deploy/gpu/
 !deploy/gpu/**
 deploy/gpu/*.deb

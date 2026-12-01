@@ -64,7 +64,10 @@ case "${1:-up}" in
     "${compose[@]}" exec -T benchmark perf-benchmark --help >/dev/null
     echo "Workbench ready: $WORKBENCH_PUBLIC_URL/ opens #/dashboard (Cobalt overview; no synthetic performance charts)."
     echo "Official results: $WORKBENCH_PUBLIC_URL/#/runs"
-    echo "Grafana: ${WORKBENCH_PUBLIC_URL%/}/grafana/ (when Observation is up)."
+    grafana_url=${WORKBENCH_GRAFANA_URL-$WORKBENCH_PUBLIC_URL/grafana}
+    if [[ -n "$grafana_url" ]]; then
+      echo "Grafana: $grafana_url/ (when Observation is up)."
+    fi
     echo 'The runs list stays empty until a database is written under /work/results.'
     echo 'A local mock in examples/scenarios/debug is not scanned. Next: bash deploy/benchmark/deploy.sh smoke'
     echo 'Benchmark toolbox: docker exec -it perf-benchmark bash'

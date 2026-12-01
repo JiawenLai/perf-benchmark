@@ -7,31 +7,30 @@ MINIMAL = (
     (12345, "/-/ready"),
     (9090, "/-/ready"),
     (3200, "/ready"),
-    (3000, "/grafana/api/health"),
 )
 FULL = (
-    (12345, "/-/ready"),
-    (9090, "/-/ready"),
-    (3200, "/ready"),
+    *MINIMAL,
     (3100, "/ready"),
     (4040, "/ready"),
-    (3000, "/grafana/api/health"),
 )
 
 
-def endpoints(profile=None):
+def endpoints(profile=None, *, grafana=True):
     selected = profile if profile is not None else os.environ.get("OBSERVATION_PROFILE") or "minimal"
-    if selected == "minimal":
-        return MINIMAL
-    if selected == "full":
-        return FULL
     if selected == "direct":
         return ((9090, "/-/ready"),)
-    raise ValueError("OBSERVATION_PROFILE must be minimal, full or direct")
+    if selected == "minimal":
+        checks = MINIMAL
+    elif selected == "full":
+        checks = FULL
+    else:
+        raise ValueError("OBSERVATION_PROFILE must be minimal, full or direct")
+    return checks + ((3000, "/grafana/api/health"),) if grafana else checks
 
 
 def check(profile=None):
-    for port, path in endpoints(profile):
+    grafana = os.environ.get("OBSERVATION_GRAFANA_ENABLED", "true") == "true"
+    for port, path in endpoints(profile, grafana=grafana):
         try:
             with urlopen(f"http://127.0.0.1:{port}{path}", timeout=2) as response:
                 if response.status != 200:
