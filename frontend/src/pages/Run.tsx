@@ -39,7 +39,7 @@ import {
   Updated,
 } from "../components";
 import TimeRangeForm from "../TimeRangeForm";
-import DeskDiagnostics from "../DeskDiagnostics";
+import { DiagnosticsDisclosure } from "../DeskDiagnostics";
 import TaskNavigation from "../TaskNavigation";
 import { taskHref } from "../task-routes";
 import "../run-desk.css";
@@ -195,7 +195,6 @@ export default function Run({
   const panel = params.get("panel");
 
   const [paused, setPaused] = useState(false);
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const run = useRead(`/api/runs/${encodeURIComponent(id)}`);
   const row = run.data?.items?.[0];
   const hasResults = !!row && row.results_ready !== false;
@@ -879,15 +878,7 @@ export default function Run({
           </>
         )}
         {row && (view === "scene" || resultSection === "analysis") && (
-          <details
-            className="analysis-diagnostics"
-            onToggle={(event) => setDiagnosticsOpen(event.currentTarget.open)}
-          >
-            <summary>请求与资源诊断</summary>
-            {diagnosticsOpen && (
-              <DeskDiagnostics id={id} params={params} settings={settings} />
-            )}
-          </details>
+          <DiagnosticsDisclosure id={id} params={params} settings={settings} />
         )}
       </TaskNavigation>
     </div>

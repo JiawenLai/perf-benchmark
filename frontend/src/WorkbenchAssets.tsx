@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ChangeEvent } from "react";
+import { useId, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, uploadForm } from "./api";
 import { ErrorMessage } from "./components";
@@ -134,6 +134,14 @@ export default function WorkbenchAssets({
         record,
       })),
   ];
+  const listReady = !!query.data && (!isDataset || !!catalog.data);
+  const selectionBytes = useMemo(
+    () => selection.reduce((size, { file }) => size + file.size, 0),
+    [selection],
+  );
+  const nameTaken =
+    !!name.trim() && local.some((asset) => asset.name === name.trim());
+  const canUpload = !busy && !!name.trim() && !!selection.length && !nameTaken;
   const { loaded, total, rate, sent } = transfer;
   const percent = sent
     ? 100
@@ -169,7 +177,9 @@ export default function WorkbenchAssets({
       </header>
       <ErrorMessage error={query.error} />
       {isDataset && <ErrorMessage error={catalog.error} />}
-      {query.isPending && <p role="status">正在读取资源…</p>}
+      {(query.isPending || (isDataset && catalog.isPending)) && (
+        <p role="status">正在读取资源…</p>
+      )}
       {query.data && !writable && (
         <p role="status">此资源目录只读。请检查部署挂载和目录权限。</p>
       )}
@@ -178,7 +188,7 @@ export default function WorkbenchAssets({
           className="asset-upload"
           onSubmit={(event) => {
             event.preventDefault();
-            if (busy || !name.trim() || !selection.length) return;
+            if (!canUpload) return;
             const body = new FormData();
             body.append(
               "manifest",
@@ -202,6 +212,11 @@ export default function WorkbenchAssets({
               onChange={(event) => setName(event.target.value)}
             />
           </label>
+          <small className="asset-guidance">
+            {isDataset
+              ? "上传后登记 Normalization 插件和读取范围，场景即可选用。"
+              : "选择包含 tokenizer.json、tokenizer.model、spiece.model、vocab.txt 或 vocab.json 和 merges.txt 的目录。无需模型权重。"}
+          </small>
           <div className="toolbar">
             <input
               hidden
@@ -234,11 +249,7 @@ export default function WorkbenchAssets({
             >
               选择文件夹
             </button>
-            <button
-              type="submit"
-              className="primary"
-              disabled={busy || !name.trim() || !selection.length}
-            >
+            <button type="submit" className="primary" disabled={!canUpload}>
               {upload.isPending
                 ? "正在上传…"
                 : isDataset
@@ -247,8 +258,11 @@ export default function WorkbenchAssets({
             </button>
           </div>
           {!!selection.length && (
-            <small role="status">已选择 {selection.length} 个文件</small>
+            <small role="status">
+              已选择 {selection.length} 个文件 · {transferSize(selectionBytes)}
+            </small>
           )}
+          {nameTaken && <p role="status">已有同名{label}，请更换名称。</p>}
           {upload.isPending && (
             <div className="asset-upload-progress">
               <progress aria-label="上传进度" max={100} value={percent} />
@@ -312,7 +326,9 @@ export default function WorkbenchAssets({
                       <td>
                         {record
                           ? `${record.normalization.plugin} · ${Object.keys(record.sources).length} 个范围`
-                          : "未登记"}
+                          : catalog.data
+                            ? "未登记"
+                            : "登记状态未知"}
                       </td>
                     )}
                     <td>
@@ -349,9 +365,9 @@ export default function WorkbenchAssets({
               </tbody>
             </table>
           </div>
-        ) : (
+        ) : listReady ? (
           <p>还没有{label}。</p>
-        ))}
+        ) : null)}
       {editing && catalog.data && (
         <RegistrationDialog
           {...editing}
@@ -374,8 +390,8 @@ export default function WorkbenchAssets({
       >
         <h2 id={titleId}>永久删除{label}？</h2>
         <p>将删除整个资源及其中的文件。删除后无法恢复。</p>
-        {isDataset && registeredAssets.has(target) && (
-          <p>关联的数据集登记也会删除。</p>
+        {isDataset && (!catalog.data || registeredAssets.has(target)) && (
+          <p>如有关联的数据集登记，也会一并删除。</p>
         )}
         <p>
           <code>

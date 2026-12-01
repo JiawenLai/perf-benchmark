@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -29,9 +28,6 @@ vi.mock("../src/RunScene", () => ({
 vi.mock("../src/SceneCharts", () => ({
   SceneMetricPreview: () => <div />,
   RunLoadView: () => <div data-testid="load-view" />,
-}));
-vi.mock("../src/DeskDiagnostics", () => ({
-  default: ({ activity }: { activity: ReactNode }) => <>{activity}</>,
 }));
 
 const RUN = {

@@ -33,7 +33,11 @@ def workspace(tmp_path, monkeypatch):
 
 
 def inputs(fields):
-    return {key: ANSWERS[key.split("/")[-1]] for key in fields}
+    values = {key: ANSWERS[key.split("/")[-1]] for key in fields}
+    cap = presets.SCHEDULER + "max_active_sessions"
+    if fields.get(cap, {}).get("kind") == "INT[]":
+        values[cap] = [1, 2, 4]
+    return values
 
 
 @pytest.mark.parametrize("path", [TEMPLATES[0], PREFIX_TEMPLATE])
@@ -64,8 +68,9 @@ async def test_aisbench_prefix_template_builds_a_single_warmup_and_formal_point(
 
     shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
     template = presets.read_template(DIRECTORY / "15-aisbench-prefix-warmup.yaml")
-    parameters = inputs(template.fields) | {
-        "/seed": 2048, "/generate_dataset/model/path": "fixture",
+    parameters = inputs({key: field for key, field in template.fields.items()
+                         if field["required"] or key == presets.MODEL}) | {
+        "/generate_dataset/model/path": "fixture",
         "/generate_dataset/prefix_groups": 8, "/generate_dataset/sessions": 32,
     }
     config = yaml.safe_load((await presets.launch_yaml(template, parameters))[0])
@@ -80,6 +85,20 @@ async def test_aisbench_prefix_template_builds_a_single_warmup_and_formal_point(
     assert warmup.repeats == warmup.concurrency == 2
     scheduler = config["pipeline"]["scheduler"]["settings"]
     assert scheduler["max_concurrency"] == 8 and scheduler["stop"]["session_count"] == recipe["sessions"] == 32
+
+
+async def test_first_turn_warmup_cannot_exceed_formal_session_count_on_start(workspace):
+    name = "preset:18-multiturn-first-turn-warmup"
+    path = DIRECTORY / "18-multiturn-first-turn-warmup.yaml"
+    fields = presets.read_template(path).fields
+    parameters = inputs({key: field for key, field in fields.items() if field["required"]}) | {
+        presets.MODEL: "mock", presets.SCHEDULER + "stop/session_count": 1,
+        "/application/preparation/cache_warmup/sessions": 2}
+    async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
+        response = await client.post("/api/control/start", json={"config": name, "parameters": parameters})
+        assert response.status == 400
+        assert "预热会话数不能超过" in await response.text()
+    assert not list(workspace.glob("runs/run-*"))
 
 
 async def test_workbench_previews_model_ids_without_creating_task(workspace):
@@ -391,7 +410,8 @@ async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
         params = {**inputs(fields), stream: False, presets.API_KEY: "example-credential"}
         values = "/pipeline/scheduler/settings/sweep/values"
         count = "/pipeline/scheduler/settings/stop/session_count"
-        assert fields[count]["concurrency"] == values
+        assert fields[count]["pairedWith"] == values
+        assert fields[count]["sweepAxis"] == fields[values]["sweepAxis"] == "max_concurrency"
         for invalid in ([100, 200], [100, 200, 300, 400], [100, False, 400], [100, 0, 400], 100, {"per_concurrency": 2}):
             rejected = await client.post("/api/control/start", json={"config": "custom.yaml", "parameters": params | {count: invalid}})
             assert rejected.status == 400
@@ -463,12 +483,55 @@ async def test_session_counts_validate_against_fixed_template_points(workspace):
     path.write_text(TEMPLATES[0].read_text().replace('values: "<| INT[] |>"', "values: [4, 2]"))
     template = presets.read_template(path)
     count = presets.SCHEDULER + "stop/session_count"
-    assert template.fields[count]["concurrency"] == [4, 2]
+    assert template.fields[count]["pairedWith"] == [4, 2]
     with pytest.raises(ValueError):
         await presets.launch_yaml(template, inputs(template.fields) | {count: [100]})
     template = presets.read_template(path)
     text, _ = await presets.launch_yaml(template, inputs(template.fields) | {count: [40, 20]})
     assert yaml.safe_load(text)["pipeline"]["scheduler"]["settings"]["stop"] == {"session_count": [40, 20]}
+
+
+@pytest.mark.parametrize("path", sorted(DIRECTORY.glob("*-request-rate-sweep-*.yaml")), ids=lambda p: p.stem)
+async def test_rate_sweep_fields_bind_decimal_rates_and_point_counts(path, workspace):
+    template = presets.read_template(path)
+    rates, counts = (presets.SCHEDULER + key for key in ("sweep/values", "stop/session_count"))
+    fields = presets.preview_fields(template)
+    assert fields[rates]["sweepAxis"] == fields[counts]["sweepAxis"] == "request_rate"
+    assert fields[rates]["kind"] == "FLOAT[]" and fields[counts]["pairedWith"] == rates
+    params = inputs(fields) | {rates: [2.5, 0.25], counts: [8, 4], "/seed": 0}
+    launch, _ = await presets.launch_yaml(template, params)
+    config = yaml.safe_load(launch)
+    settings = config["pipeline"]["scheduler"]["settings"]
+    assert settings["sweep"] == {"axis": "request_rate", "values": [2.5, 0.25]}
+    assert settings["stop"] == {"session_count": [8, 4]}
+    assert settings["arrival_distribution"] == "poisson" and config["seed"] == 0
+    assert "request_rate" not in settings
+    for change in ({rates: [0.25, False]}, {rates: [0.25, float("inf")]}, {rates: [0.0, 5.5]},
+                   {rates: [2, 2.0]}, {counts: [8]}, {counts: [8, 0]}):
+        with pytest.raises(ValueError):
+            await presets.launch_yaml(presets.read_template(path), params | change)
+
+
+async def test_custom_int_default_survives_aliases_and_blank_input(workspace):
+    path = workspace / "defaults.yaml"
+    path.write_text(TEMPLATES[0].read_text().replace('seed: "<| INT? |>"', 'seed: &myseed "<| INT?=2048 |>"')
+                    + "\nmetadata: {copied_seed: *myseed}\n")
+    for supplied, expected in ((None, 2048), (0, 0), (-34, -34)):
+        template = presets.read_template(path)
+        assert template.fields["/seed"]["default"] == 2048
+        launch, _ = await presets.launch_yaml(template, inputs(template.fields) | {"/seed": supplied})
+        config = yaml.safe_load(launch)
+        assert config["seed"] == config["metadata"]["copied_seed"] == expected
+
+
+async def test_downloaded_preset_with_aliased_scheduler_settings_uploads(workspace):
+    name = "preset:15-aisbench-prefix-warmup"
+    async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
+        source = await (await client.get("/api/control/template", params={"name": name})).text()
+        response = await client.post("/api/control/upload", json={"name": "reused.yaml", "content": source})
+        assert response.status == 200, await response.text()
+        fields = await (await client.get("/api/control/config", params={"name": "reused.yaml"})).json()
+        assert "/generate_dataset/prefix_groups" in fields["fields"]
 
 
 async def test_reject_undersampled_search(workspace):
@@ -482,8 +545,9 @@ async def test_multi_turn_cap_rejected_before_launch(workspace):
     template = presets.read_template(TEMPLATES[2])
     cap = presets.SCHEDULER + "max_active_sessions"
     assert template.fields[cap]["minimumFrom"] == presets.SCHEDULER + "sweep/values"
-    with pytest.raises(ValueError, match="至少应为 4"):
-        await presets.launch_yaml(template, inputs(template.fields) | {cap: 2})
+    assert template.fields[cap]["pairedWith"] == presets.SCHEDULER + "sweep/values"
+    with pytest.raises(ValueError, match="第 3 档活跃会话上限至少应为 4"):
+        await presets.launch_yaml(template, inputs(template.fields) | {cap: [1, 3, 3]})
 
 
 @pytest.mark.parametrize("field,marker,value", [

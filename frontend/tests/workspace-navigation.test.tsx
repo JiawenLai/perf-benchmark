@@ -42,6 +42,7 @@ describe("workspace navigation", () => {
     const back = screen.getByRole("link", {
       name: task ? "返回任务中心" : "返回首页",
     });
+    expect(back).toHaveTextContent(task ? "返回任务中心" : "返回首页");
     expect(back).toHaveAttribute("href", task ? "/runs" : "/dashboard");
     fireEvent.click(back);
     expect(screen.getByLabelText("当前地址")).toHaveTextContent(
@@ -98,6 +99,52 @@ describe("workspace navigation", () => {
     expect(back).toHaveAttribute("href", list);
     fireEvent.click(back);
     expect(screen.getByLabelText("当前地址")).toHaveTextContent(list);
+  });
+
+  it("returns from monitor settings to the task's selected trial and resource section", () => {
+    const source = "/runs/task/diagnostics?section=gpu&trial=t";
+    render(
+      <MemoryRouter
+        initialEntries={[
+          {
+            pathname: "/settings",
+            search: "?tab=monitoring",
+            state: { monitorReturn: source },
+          },
+        ]}
+      >
+        <Workspace />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "返回任务监控" }));
+    expect(screen.getByLabelText("当前地址")).toHaveTextContent(source);
+  });
+
+  it.each([
+    ["/runs/task?panel=scene&trial=t", "返回压测现场"],
+    ["/runs/task?trial=t&panel=results", "返回测试结果"],
+    ["/runs/task/results?trial=t", "返回测试结果"],
+    ["/runs/task/requests?trial=t&offset=50", "返回请求明细"],
+    ["/runs/task/trace?trial=t&selected_turn=turn", "返回请求 Trace"],
+  ])("names and restores the actual source %s", (target, label) => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          {
+            pathname: "/runs/task/diagnostics",
+            search: "?trial=t",
+            state: { taskReturn: target },
+          },
+        ]}
+      >
+        <Workspace />
+      </MemoryRouter>,
+    );
+    const back = screen.getByRole("link", { name: label });
+    expect(back).toHaveTextContent(label);
+    expect(back).toHaveAttribute("href", target);
+    fireEvent.click(back);
+    expect(screen.getByLabelText("当前地址").textContent).toBe(target);
   });
 
   it.each([

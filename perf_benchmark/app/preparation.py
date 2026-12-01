@@ -139,8 +139,6 @@ class ServicePreparation:
                         raise ValueError("Chat token_prefix requires at least two sessions")
                     if len(executor["settings"].get("api_keys", ())) > 1:
                         raise ValueError("Chat token_prefix requires at most one configured API key")
-                elif sessions is not None:
-                    raise ValueError("token_prefix sessions is supported only for openai-chat")
         self.settings, self.executor = freeze_snapshot(settings), freeze_snapshot(executor)
         self.observe_prefix_cache = observe_prefix_cache
         self.base_dir, self.seed = Path(base_dir or ".").resolve(), seed

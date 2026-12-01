@@ -90,7 +90,7 @@ async def build_plan(settings, trial, cancellation, corpus, executor, *, render_
         count = min(count, trial.plan.stop.session_count)
     if count == 0 or (settings.sessions is not None and settings.sessions > count):
         raise ValueError("cache_warmup exceeds the selected initial Session count")
-    if render_chat is not None:
+    if settings.source == "token_prefix" and settings.sessions is not None:
         count = settings.sessions
     store = BlobStore() if settings.source == "token_prefix" else None
     plan = CacheWarmupPlan([], store or corpus.payloads, settings.initial_fact(), store)

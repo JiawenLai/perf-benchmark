@@ -113,7 +113,7 @@ for (const width of [1440, 1024]) {
     await expect(
       page.getByRole("region", { name: "场景 YAML", exact: true }),
     ).toContainText("plugin: agentx");
-    await page.getByRole("link", { name: "返回工作台" }).click();
+    await page.getByRole("link", { name: "返回首页" }).click();
     await expect(page).toHaveURL(/#\/dashboard$/);
     await expect(
       page.locator(".launch-pair").last().getByRole("link"),
@@ -306,7 +306,7 @@ test("Platform dashboard docs preserve the workbench subpath", async ({
   await expect(
     page.getByRole("heading", { name: "离线负载", exact: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "返回工作台" }).click();
+  await page.getByRole("link", { name: "返回首页" }).click();
   await expect(page).toHaveURL(/\/tools\/#\/dashboard$/);
 });
 

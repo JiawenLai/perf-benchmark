@@ -2,7 +2,7 @@
 /* Critique: repeated action buttons buried the selected scenario and the configuration it runs. */
 .workbench-page .settings-page .preferences-shell {
   display: grid;
-  grid-template-columns: 156px minmax(0, 1fr);
+  grid-template-columns: 148px minmax(0, 1fr);
   align-items: start;
   gap: 24px;
 }
@@ -11,31 +11,6 @@
 }
 .settings-page .settings-fields.trial-chart-fields {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-}
-.workbench-page .settings-page .preferences-shell > .settings-tabs {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  width: auto;
-  margin: 0;
-  padding: 4px;
-  gap: 4px;
-  background: var(--cobalt-paper-2);
-  border: 1px solid var(--cobalt-rule-2);
-}
-.workbench-page .preferences-shell .settings-tabs button {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  padding: 8px 12px;
-  min-height: 40px;
-  text-align: left;
-}
-.workbench-page .preferences-shell .settings-tabs button[aria-selected="true"] {
-  background: var(--cobalt-accent-wash);
-  color: var(--cobalt-accent-deep);
-  border-color: var(--cobalt-accent);
 }
 .settings-page .scenario-workspace {
   min-width: 0;
@@ -145,6 +120,15 @@
 }
 .yaml-filename svg {
   flex: none;
+}
+.yaml-tools a {
+  color: var(--cobalt-graphite-ink);
+  text-underline-offset: 3px;
+}
+.yaml-placeholder {
+  color: var(--cobalt-graphite-ink);
+  background: var(--cobalt-graphite-3);
+  border-bottom: 1px dotted currentColor;
 }
 .workbench-page .settings-page .yaml-pane button {
   display: inline-flex;
@@ -266,10 +250,6 @@
   outline-offset: -2px;
 }
 @media (max-width: 1050px) {
-  .workbench-page .settings-page .preferences-shell {
-    grid-template-columns: 120px minmax(0, 1fr);
-    gap: 16px;
-  }
   .scenario-split {
     gap: 12px;
   }

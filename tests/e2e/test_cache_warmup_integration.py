@@ -4,6 +4,7 @@ import asyncio
 from functools import partial
 import json
 from pathlib import Path
+import shutil
 import sys
 
 import aiohttp
@@ -26,6 +27,7 @@ from benchmarks.cache_warmup_mock import (
 )
 from tests.request_hooks import request_parameters
 
+from perf_benchmark.app import workbench_presets as presets
 from perf_benchmark.app.main import execute_config
 from perf_benchmark.app.preparation import PreparationCancelled, PreparationFailed, ServicePreparation
 from perf_benchmark.corpus.trace_prepare import TRACE_SCHEMA
@@ -103,6 +105,48 @@ async def test_aisbench_prefix_sweep_generates_new_data_and_warms_each_round(
         result = SQLiteResultReader(point / "results.sqlite")
         assert len(tuple(result.iter_turn_records(result.run_ids()[0]))) == 4 * concurrency
     assert position == len(mock.requests)
+
+
+async def test_workbench_coding_trajectory_warms_one_first_turn_and_measures_all_turns(
+    tmp_path, private_sealing_root, tokenizer_path, monkeypatch
+):
+    monkeypatch.setattr(presets, "WORK", tmp_path)
+    shutil.copytree(tokenizer_path, tmp_path / "tokenizer" / "fixture")
+    datasets = tmp_path / "datasets"
+    datasets.mkdir()
+    rows = []
+    for session in ("alpha", "beta"):
+        messages = []
+        for turn in range(2):
+            messages.append({"role": "user", "content": f"{session}-{turn}"})
+            rows.append({"id": f"{session}-{turn}", "token_name": session,
+                         "created": f"2026-11-01T10:00:0{turn}Z", "messages": list(messages),
+                         "response_body_content": "OK"})
+            messages.append({"role": "assistant", "content": "OK"})
+    write_rows(datasets / "coding.jsonl", rows)
+    mock = StatefulCacheMock()
+    template = presets.read_template(presets.BUNDLED_TEMPLATES / "18-multiturn-first-turn-warmup.yaml")
+    assert template.fields.keys().isdisjoint({"/generate_dataset/seed", "/generate_dataset/prefix_groups"})
+    async with mock.listen() as (base_url, _):
+        rendered, _ = await presets.launch_yaml(template, {
+            presets.BASE_URL: base_url, presets.MODEL: "mock", presets.TOKENIZER: "fixture",
+            presets.DATASET: "coding.jsonl", presets.SCHEDULER + "max_concurrency": 1,
+            presets.SCHEDULER + "stop/session_count": 2, "/application/preparation/cache_warmup/sessions": 1,
+        })
+        settings = yaml.safe_load(rendered)
+        settings.pop("observation")
+        run = await execute_config(settings, tmp_path)
+
+    assert run.status == "succeeded", run.error
+    warmup, first, second, third, fourth = mock.requests
+    assert warmup.body == first.body
+    assert [req.body["messages"][-1]["content"] for req in (first, second, third, fourth)] == [
+        "alpha-0", "alpha-1", "beta-0", "beta-1"]
+    assert second.body["messages"][1] == {"role": "assistant", "content": "OK"}
+    reader = SQLiteResultReader(tmp_path / settings["pipeline"]["saver"]["settings"]["path"])
+    assert len(tuple(reader.iter_turn_records(run.id))) == 4
+    cache = reader.trials(run.id)[0]["metadata"]["preparation"]["cache_warmup"]
+    assert cache["selected_sessions"] == cache["succeeded_requests"] == 1
 
 
 @pytest.mark.parametrize("live", [True, False], ids=["live", "recorded"])

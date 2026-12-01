@@ -272,7 +272,7 @@ export default function ResourceMonitor({
   compact?: boolean;
   group?: "service" | "gpu" | "client";
 }) {
-  const { pathname, search } = useLocation();
+  const { pathname, search, state } = useLocation();
   const visible = enabled;
   const [device, setDevice] = useState<MonitorDevice>();
   const monitorPath = path(id, "monitor", {
@@ -516,6 +516,26 @@ export default function ResourceMonitor({
           );
         })}
       </div>
+      {!monitor.error &&
+        monitorData?.items?.some(
+          (item) =>
+            (item.group === "service" || item.group === "gpu") &&
+            (!group || item.group === group) &&
+            item.state === "not_configured",
+        ) && (
+          <p className="desk-resource-query-time">
+            本次测试未配置全部资源采集地址。{" "}
+            <Link
+              to="/settings?tab=monitoring"
+              state={{
+                monitorReturn: pathname + search,
+                taskReturn: state?.taskReturn,
+              }}
+            >
+              为后续测试设置监控
+            </Link>
+          </p>
+        )}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useLocation } from "react-router-dom";
 import {
   CodeIcon,
   FileTextIcon,
@@ -23,6 +24,7 @@ function SourceLines({ source }: { source: string }) {
       <code>
         {source.split("\n").map((line, i) => {
           const key = line.match(/^(\s*(?:-\s+)?)([\w.-]+:)(.*)$/);
+          const parts = key?.[3].split(/(<\|[^|\n]+\|>)/);
           return (
             <span className="yaml-line" key={i}>
               <span aria-hidden="true" className="yaml-num">
@@ -37,7 +39,15 @@ function SourceLines({ source }: { source: string }) {
                   <>
                     {key[1]}
                     <b>{key[2]}</b>
-                    {key[3]}
+                    {parts?.map((part, j) =>
+                      part.startsWith("<|") ? (
+                        <mark key={j} className="yaml-placeholder">
+                          {part}
+                        </mark>
+                      ) : (
+                        part
+                      ),
+                    )}
                   </>
                 ) : (
                   line
@@ -142,6 +152,12 @@ function Editor({
         </div>
         {mode === "view" && source && (
           <div className="yaml-tools">
+            <Link
+              to={"/control?" + new URLSearchParams({ config: name })}
+              state={{ scenarioReturn: name }}
+            >
+              查看启动表单
+            </Link>
             <button
               onClick={() => {
                 setDraft(source.content);
@@ -246,7 +262,10 @@ export default function ScenarioManager({
   setDirty: (v: boolean) => void;
 }) {
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState("");
+  const { state } = useLocation();
+  const [selected, setSelected] = useState<string>(
+    typeof state?.selectedScenario === "string" ? state.selectedScenario : "",
+  );
   const catalog = useQuery({
     queryKey: ["api", "/api/control/configs"],
     queryFn: ({ signal }) =>

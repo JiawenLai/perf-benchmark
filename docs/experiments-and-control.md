@@ -78,7 +78,7 @@ marker 会修改实际输入文本，不能据此宣称输入 token 数不变。
 | --- | --- | --- |
 | `first_turns` | `sessions` | 取前 N 个已选 Session 的首个已选 Turn。保留完整首轮输入、逐记录 headers、有效参数和原输出预算。 |
 | `dataset` | `sessions`、`dataset`，可选 `max_tokens` | 从独立配置的 Loader / Normalization / Selector 读取前 N 个单 Turn Session；保留输入，可单独覆盖预热输出预算。 |
-| `token_prefix` + `openai-completions` | `tokens`、`max_requests` | 取每个普通单 Turn Completions 整数 prompt 的前 K 个原始 ID，按实际序列去重。 |
+| `token_prefix` + `openai-completions` | `tokens`、`max_requests`，可选 `sessions` | 取前 N 个已选单 Turn 会话中每个整数 prompt 的前 K 个 ID，按实际序列去重。省略 `sessions` 时取所有已选会话。 |
 | `token_prefix` + `openai-chat` | `sessions`（至少 2）、`tokens`、`max_requests` | 取前 N 个已选 Session 的首个已选 Turn，以 vLLM 渲染后的前 K 个 ID 分组，仅发送至少两个不同 Session 共享的前缀。 |
 
 数量都必须显式填写正整数。从正式数据集取输入时，范围取 Selector 已选 Session 数与 `stop.session_count` 的较小值，省略

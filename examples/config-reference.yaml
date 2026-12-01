@@ -302,6 +302,7 @@ pipeline:
         # session_count: [100, 200, 400]  # 内置扫描模板逐档填写。列表长度须等于档位数，每项是正整数。
         # session_count: 100              # 每档各跑 100 段。
         # session_count: {per_concurrency: 100}  # 各档并发乘以 100，分别跑 100、200、400 段。
+        # 请求速率扫描（axis: request_rate，values: [0.5, 2]）也能填列表，如 [10, 40]。
         # duration_s: 1200             # 有限数 >0，秒；20min=1200，7day=604800；不可写 "20min"/"7d"。
       on_exhausted: cycle              # 有 stop 或 load 时必填；只能 cycle | error；两者均无时省略。
       # cycle：耗尽后从头生成新 Session/Turn 身份；error：显式目标尚未满足就耗尽时失败。

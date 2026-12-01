@@ -35,7 +35,7 @@ export default function TaskNavigation({
   const scope = taskScope(params);
   return (
     <div className="task-workspace">
-      <nav className="task-sidebar" aria-label="任务页面">
+      <nav className="task-sidebar workbench-rail" aria-label="任务页面">
         {destinations.map(([key, label, Icon]) => (
           <Link
             key={key}

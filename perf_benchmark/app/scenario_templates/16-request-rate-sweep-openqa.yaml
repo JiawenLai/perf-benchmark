@@ -1,0 +1,69 @@
+name: 单轮 OpenQA · 请求速率扫描
+seed: "<| INT? |>"  # 默认 42。同一档位复用相同种子可重放 Poisson 到达间隔。
+logging:
+  level: INFO
+  stream: stderr
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: /work/targets
+  advertise_host: results
+  targets:
+    engines: "<| STR? |>"  # 推理引擎 Metrics URL，例如 http://model-host:8000/metrics；可留空
+    gpu: "<| STR[]? |>"  # 每行一个地址，或用英文逗号分隔，例如 http://gpu-host:9400/metrics, http://npu-host:8082/metrics
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://observation:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings:
+      dataset: json
+      data_files: "<| STR |>"  # 数据集根目录下的文件或目录，例如 openqa/openqa.jsonl
+      split: train
+      batch_rows: 128
+      cache_dir: /work/cache/datasets
+  normalization:
+    plugin: openqa
+    settings:
+      tokenizer_path: "<| STR? |>"  # 数据已含所需 token 数时可留空
+  selector:
+    plugin: all
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: "<| STR |>"  # 例如 http://gpu-server:8000
+      model: "<| STR? |>"  # 留空时从 /v1/models 获取
+      stream: true
+      timeout_seconds: 120
+      connection_scope: session
+      cache_isolation: none
+      max_tokens: 256
+      api_key: "<| STR? |>"  # 服务无需鉴权时留空
+  scheduler:
+    plugin: turn-open-loop
+    settings:
+      sweep:
+        axis: request_rate
+        values: "<| FLOAT[] |>"  # 每秒请求数，例如 0.5,2,5，按填写顺序依次测试。
+      arrival_distribution: poisson
+      max_pending_requests: 256
+      stop:
+        session_count: "<| INT[] |>"  # 每个速率档分别执行多少段完整对话，例如 10,40,100。
+      on_exhausted: cycle
+      repetitions: 1
+  metrics:
+    plugin: standard
+    settings:
+      memory_limit: 512MB
+  saver:
+    plugin: sqlite
+    settings:
+      path: debug/16-request-rate-sweep-openqa.db
+  exporter:
+    plugins:
+    - plugin: html

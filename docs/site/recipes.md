@@ -6,7 +6,7 @@
 
 在「设置 → 场景管理」上传自定义 YAML。在[启动测试](/#/control)选择内置或自定义场景，填写参数后启动。工作台为每个任务分配独立的 SQLite 与日志。
 
-占位符必须占满一个 YAML 字段。`<| STR |>`、`<| INT |>`、`<| FLOAT |>`、`<| BOOL |>` 和 `<| INT[] |>` 分别生成对应类型的输入，尾部加 `?` 表示可选。字段行尾注释就是表单提示。
+占位符必须占满一个 YAML 字段。可使用 `STR`、`INT`、`FLOAT`、`BOOL`，以及 `STR[]`、`INT[]`、`FLOAT[]` 列表。类型尾部加 `?` 表示选填，例如 `<| INT?=2 |>` 会预填 2，清空也使用 2。字段行尾注释会显示在启动表单。
 
 ## 内置模板下载
 
@@ -65,6 +65,13 @@
 填写模型服务、tokenizer 目录、生成条数、输入和输出长度、并发。共享输入比例填 0 到 1，例如 0.5 表示一半。启动后工作台先生成数据，再向模型发送 token ID。
 
 [13-generated-prefix.yaml](../../examples/workbench/13-generated-prefix.yaml "预览 YAML")
+
+### 登记数据集、速率扫描与缓存预热
+
+- 单轮问答从已登记的数据集中选择，输入并发档位和每档会话数。[通用并发扫描](../../examples/workbench/14-catalog-single-turn.yaml "预览 YAML")
+- 256K 前缀场景可设置候选会话数、单个前缀的预热次数和预热并发。[AISBench 前缀预热](../../examples/workbench/15-aisbench-prefix-warmup.yaml "预览 YAML")
+- 请求速率档位支持小数，每档可分别填写会话数。多轮场景还可设置会话的到达速率。[单轮 OpenQA 速率扫描](../../examples/workbench/16-request-rate-sweep-openqa.yaml "预览 YAML")、[多轮 ShareGPT 速率扫描](../../examples/workbench/17-request-rate-sweep-sharegpt.yaml "预览 YAML")
+- 从录制的编码对话中选前 N 个会话，各预热第一轮，然后正式回放。[多轮编码对话首轮预热](../../examples/workbench/18-multiturn-first-turn-warmup.yaml "预览 YAML")
 
 ## 单轮命令行样例
 

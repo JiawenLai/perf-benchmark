@@ -92,7 +92,8 @@ class _Trials:
             async def worker_stopped(self, index):
                 pass
 
-        execution = TrialExecution(_sessions(self.count, self.turns), Runner())
+        count = self.count if self.count is not None else plan.stop.session_count
+        execution = TrialExecution(_sessions(count, self.turns), Runner())
         yield execution
         execution._outcome = TrialOutcome(str(len(self.plans)), "succeeded", self.scheduling[-1], ())
 
@@ -133,6 +134,34 @@ async def test_session_counts_follow_concurrency_in_declared_order(count, expect
     trials = _Trials(1)
     await _plugin("turn-closed-loop", settings).schedule(trials, _ctx())
     assert [p.stop.session_count for p in trials.plans] == [n for n in expected for _ in range(2)]
+
+
+async def test_request_rate_sweep_replays_seeded_arrivals_and_paired_session_counts():
+    settings = {"sweep": {"axis": "request_rate", "values": [3000.5, 1200.25]}, "repetitions": 1,
+                "arrival_distribution": "poisson", "max_pending_requests": 8,
+                "stop": {"session_count": [5, 3]}, "on_exhausted": "error"}
+    intervals = []
+    for seed in (2048, 2048, 0):
+        trials = _Trials(None, delay=0)
+        await _plugin("turn-open-loop", settings).schedule(trials, SchedulerContext(CancellationToken(), seed=seed))
+        assert [p.load_profile.target_request_rate for p in trials.plans] == [3000.5, 1200.25]
+        assert [p.stop.session_count for p in trials.plans] == [5, 3]
+        assert [fact.completed_sessions for fact in trials.scheduling] == [5, 3]
+        targets = [item.target_ns for item in trials.session_admissions[:5]]
+        intervals.append([target - targets[0] for target in targets])
+    assert intervals[0] == intervals[1] and intervals[0] != intervals[2]
+
+
+async def test_session_sweep_pairs_concurrency_with_active_limits_and_counts():
+    settings = {"sweep": {"axis": "max_concurrency", "values": [4, 1]}, "repetitions": 2,
+                "max_active_sessions": [5, 2], "stop": {"session_count": [8, 3]}, "on_exhausted": "error"}
+    trials = _Trials(None, turns=2, delay=0)
+    await _plugin("session-closed-loop", settings).schedule(trials, _ctx())
+    assert [(p.load_profile.max_concurrency, p.load_profile.max_active_sessions, p.stop.session_count)
+            for p in trials.plans] == [(4, 5, 8), (4, 5, 8), (1, 2, 3), (1, 2, 3)]
+    for invalid in ([3, 10], [4], [4, True]):
+        with pytest.raises(ValueError):
+            _plugin("session-closed-loop", settings | {"max_active_sessions": invalid})
 
 
 @pytest.mark.parametrize("count", [[1], [True, 2], [1, 0], {"per_concurrency": -3},

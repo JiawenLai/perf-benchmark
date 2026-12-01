@@ -185,7 +185,7 @@ async function assertResultCharts(page: Page) {
 }
 
 async function returnToScene(page: Page) {
-  const back = page.getByRole("link", { name: "返回工作台", exact: true });
+  const back = page.getByRole("link", { name: "返回压测现场", exact: true });
   const href = (await back.isVisible())
     ? await back.getAttribute("href")
     : null;
@@ -1072,7 +1072,7 @@ test("results workspace compares typed load points without timeline reads and pr
   await openDiagnostics(page);
   await serviceMonitorLink(page).click();
   await expect(page).toHaveURL(/\/diagnostics\?/);
-  const back = page.getByRole("link", { name: "返回工作台", exact: true });
+  const back = page.getByRole("link", { name: "返回压测现场", exact: true });
   await expect(back).toHaveAttribute("href", /[?&]window=last30s(?:&|$)/);
   await back.click();
   await expect(page.locator(".run-scene")).toBeVisible();
@@ -1817,6 +1817,42 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
     JSON.stringify({ peak, completed, series_response_bytes: bytes, memory }),
   );
   await cdp.detach();
+});
+
+test("subpath deployment opens the selected scenario and previews the actual sweep and warmup settings", async ({
+  page,
+}) => {
+  await page.goto("/control-test/#/settings?tab=scenarios");
+  await page
+    .getByRole("searchbox", { name: "搜索场景" })
+    .fill("16-request-rate-sweep");
+  await page.getByRole("link", { name: "查看启动表单" }).click();
+  const picker = page.getByRole("combobox", { name: "测试配置" });
+  await expect(picker).toHaveValue("preset:16-request-rate-sweep-openqa");
+  await page.getByLabel("请求速率档位（req/s）").fill("0.5,2");
+  await page.getByLabel("每个速率档位测试的数据条数").fill("10,40");
+  await expect(page.getByRole("row", { name: "0.5 10" })).toBeVisible();
+  await expect(page.getByRole("row", { name: "2 40" })).toBeVisible();
+  await picker.selectOption("preset:15-aisbench-prefix-warmup");
+  await expect(page.getByRole("group", { name: "预热" })).toBeVisible();
+  await expect(page.getByLabel("随机种子")).toHaveValue("2048");
+  await expect(page.getByLabel("预热并发上限")).toHaveValue("2");
+  await expect(page.getByRole("table", { name: "扫描档位预览" })).toHaveCount(
+    0,
+  );
+  await page.getByText("场景固定参数", { exact: true }).click();
+  await expect(page.getByText("262144", { exact: true })).toBeVisible();
+  await picker.selectOption("preset:18-multiturn-first-turn-warmup");
+  await expect(page.getByLabel("预热会话数", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("正式会话数")).toBeVisible();
+  await expect(page.getByRole("group", { name: "生成数据" })).toHaveCount(0);
+  await page.getByRole("link", { name: "返回场景管理" }).click();
+  await expect(
+    page.locator('.scenario-list [aria-pressed="true"]'),
+  ).toContainText("单轮 OpenQA");
+  await expect(page.locator(".yaml-filename")).toContainText(
+    "16-request-rate-sweep",
+  );
 });
 
 test("subpath deployment manages custom scenarios only in settings", async ({

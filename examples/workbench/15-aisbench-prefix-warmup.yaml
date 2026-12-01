@@ -1,5 +1,5 @@
 name: 256K 共享前缀 · 预热并压测（vLLM）
-seed: &seed "<| INT? |>"  # 默认 42；复现 AISBench 示例填 2048，下一档填不同种子。
+seed: &seed "<| INT?=2048 |>"  # 使用相同种子和参数可复现生成的 token 序列。
 generate_dataset:
   mode: tokenid
   tokenize_prompt: true
@@ -24,9 +24,10 @@ application:
     cache_warmup:
       source: token_prefix
       tokens: *prefix_tokens
+      sessions: "<| INT? |>"  # 从前 N 条正式输入提取前缀。留空覆盖全部 C 组；填 1 到 C 可只预热前 N 组。
       max_requests: *concurrency
-      repeats: 2
-      concurrency: 2
+      repeats: "<| INT?=2 |>"  # 每组前缀的预热次数；填 2 对应 AISBench 的 dp=2。去重后的组数乘以次数最多 10000。
+      concurrency: "<| INT?=2 |>"  # 同时进行的预热请求数，范围 1 到 32。复现示例使用 2。
 hooks:
   events:
     trial.before_start:

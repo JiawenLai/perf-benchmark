@@ -222,6 +222,11 @@ describe("Desk diagnostics", () => {
       name: "监控采集未配置",
     });
     expect(within(summary).getAllByText("未配置采集")).toHaveLength(3);
+    expect(
+      screen
+        .getByRole("link", { name: "为后续测试设置监控" })
+        .getAttribute("href"),
+    ).toBe("/settings?tab=monitoring");
     for (const [name, section] of [
       ["推理服务", "service"],
       ["GPU / NPU", "gpu"],

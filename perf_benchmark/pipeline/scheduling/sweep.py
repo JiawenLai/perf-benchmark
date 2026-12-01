@@ -54,20 +54,33 @@ def _point_session_counts(stop, sweep):
     count = stop.get("session_count") if isinstance(stop, dict) else None
     if not isinstance(count, (list, dict)):
         return None
-    if sweep["axis"] != "max_concurrency" or "values" not in sweep:
-        raise ValueError("variable session counts require explicit max_concurrency sweep values")
+    if sweep["axis"] not in ("max_concurrency", "request_rate") or "values" not in sweep:
+        raise ValueError("variable session counts require explicit max_concurrency or request_rate sweep values")
     points = sweep["values"]
     if isinstance(count, list):
         if len(count) != len(points):
-            raise ValueError("session_count list must match the number of concurrency values")
+            raise ValueError("session_count list must match the number of sweep values")
         counts = [positive_int(n, "session_count") for n in count]
     else:
+        if sweep["axis"] != "max_concurrency":
+            raise ValueError("per_concurrency requires a max_concurrency sweep")
         _object(count, {"per_concurrency"}, {"per_concurrency"})
         factor = positive_int(count["per_concurrency"], "per_concurrency")
         counts = [factor * point for point in points]
     if max(counts) >= 2**53:
         raise ValueError("per-point session_count exceeds the safe integer range")
     return counts
+
+
+def _point_settings(settings, sweep, value, index=None):
+    point = dict(settings)
+    if sweep["axis"] not in _DIMENSION_AXES:
+        point[sweep["axis"]] = value
+    if index is not None and "session_counts" in sweep:
+        point["stop"] = {**point["stop"], "session_count": sweep["session_counts"][index]}
+    if index is not None and "active_session_limits" in sweep:
+        point["max_active_sessions"] = sweep["active_session_limits"][index]
+    return point
 
 
 def parse_sweep(settings, parser, axes):
@@ -130,15 +143,18 @@ def parse_sweep(settings, parser, axes):
             if rule["op"] not in {"le", "ge"}:
                 raise ValueError("SLO op must be le or ge")
         sweep["slo"] = slo
-    stop = settings.get("stop")
-    counts = _point_session_counts(stop, sweep)
+    counts = _point_session_counts(settings.get("stop"), sweep)
     if counts is not None:
         sweep["session_counts"] = counts
+    limits = settings.get("max_active_sessions")
+    if isinstance(limits, list):
+        if axis != "max_concurrency" or "values" not in sweep or "max_active_sessions" not in axes:
+            raise ValueError("max_active_sessions list requires an explicit session concurrency sweep")
+        if len(limits) != len(values):
+            raise ValueError("max_active_sessions list must match the number of sweep values")
+        sweep["active_session_limits"] = limits
     for index, value in enumerate(values):
-        point = settings if axis in _DIMENSION_AXES else {**settings, axis: value}
-        if counts is not None:
-            point = {**point, "stop": {**stop, "session_count": counts[index]}}
-        parsed = parser(point)
+        parsed = parser(_point_settings(settings, sweep, value, index))
         if index == 0:
             first = parsed
     return {**first, "sweep": sweep}
@@ -207,17 +223,13 @@ class Sweep:
                                                  lower=self.lower, upper=self.upper, **kwargs))
         self.sequence += 1
 
-    async def probe(self, value, phase="probe", *, session_count=None):
+    async def probe(self, value, phase="probe", *, point_index=None):
         if self.search and self.used + self.repetitions > self.search["max_trials"]:
             return "budget_exhausted"
         checks, validity = [], []
         group = f"{self.spec['axis']}-{value}-{self.sequence}"
         await self.record("started", "running", value=value, reason=group)
-        settings = self.scheduler.settings
-        if self.spec["axis"] not in _DIMENSION_AXES:
-            settings = {**settings, self.spec["axis"]: value}
-        if session_count is not None:
-            settings = {**settings, "stop": {"session_count": session_count}}
+        settings = _point_settings(self.scheduler.settings, self.spec, value, point_index)
         for index in range(1, self.repetitions + 1):
             if self.ctx.cancellation.is_cancelled():
                 return "cancelled"
@@ -280,9 +292,8 @@ class Sweep:
 
     async def select(self):
         if not self.search:
-            counts = self.spec.get("session_counts")
             for index, value in enumerate(self.spec["values"]):
-                status = await self.probe(value, session_count=counts[index] if counts is not None else None)
+                status = await self.probe(value, point_index=index)
                 if status == "cancelled":
                     return status
                 if status == "pass" and self.rules:

@@ -18,7 +18,8 @@ function readTaskListSearch() {
   }
 }
 
-export function pageNavigation(pathname: string) {
+export function pageNavigation(href: string) {
+  const [pathname, search] = href.split("?", 2);
   const detail = pathname.match(
     /^\/runs\/([^/]+)(?:\/(requests|results|trace|diagnostics))?$/,
   );
@@ -34,8 +35,14 @@ export function pageNavigation(pathname: string) {
     trace: "请求 Trace",
     diagnostics: "监控与诊断",
   };
+  const panel = new URLSearchParams(search).get("panel");
   const name = detail
-    ? (detailNames[detail[2]] ?? "测试详情")
+    ? (detailNames[detail[2]] ??
+      (panel === "scene"
+        ? "压测现场"
+        : panel === "results"
+          ? "测试结果"
+          : "测试详情"))
     : (names[pathname] ?? "页面");
   return { name, back: detail ? "/runs" : "/dashboard" };
 }
@@ -50,6 +57,27 @@ export default function WorkbenchShell({
   const pagePath = pathname.replace(/\/$/, "");
   const { name, back } = pageNavigation(pagePath);
   const contextBack = taskReturnHref(pagePath, search, state?.taskReturn);
+  const scenarioReturn =
+    pagePath === "/control" && typeof state?.scenarioReturn === "string"
+      ? state.scenarioReturn
+      : undefined;
+  const monitorBack =
+    pagePath === "/settings" &&
+    typeof state?.monitorReturn === "string" &&
+    /^\/runs\/[^/?#\\]+(?:\/(?:results|diagnostics))?(?:\?[^#]*)?$/.test(
+      state.monitorReturn,
+    )
+      ? (state.monitorReturn as string)
+      : undefined;
+  const backLabel = scenarioReturn
+    ? "返回场景管理"
+    : monitorBack
+      ? "返回任务监控"
+      : contextBack
+        ? `返回${pageNavigation(contextBack).name}`
+        : back === "/runs"
+          ? "返回任务中心"
+          : "返回首页";
   const taskListSearch = useRef(readTaskListSearch());
   useEffect(() => {
     if (pagePath !== "/runs") return;
@@ -98,21 +126,23 @@ export default function WorkbenchShell({
         <Link
           className="page-back"
           to={
+            (scenarioReturn ? "/settings?tab=scenarios" : undefined) ??
+            monitorBack ??
             contextBack ?? {
               pathname: back,
               search: back === "/runs" ? taskListSearch.current : "",
             }
           }
-          aria-label={
-            contextBack
-              ? "返回工作台"
-              : back === "/runs"
-                ? "返回任务中心"
-                : "返回首页"
+          state={
+            scenarioReturn
+              ? { selectedScenario: scenarioReturn }
+              : monitorBack
+                ? { taskReturn: state?.taskReturn, showDiagnostics: true }
+                : undefined
           }
         >
           <ArrowLeftIcon size={16} aria-hidden="true" />
-          <span>{!contextBack && back === "/runs" ? "任务中心" : "返回"}</span>
+          <span>{backLabel}</span>
         </Link>
         <h1 className="function-name">{name}</h1>
       </div>

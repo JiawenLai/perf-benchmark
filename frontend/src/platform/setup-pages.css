@@ -20,11 +20,6 @@
   background: var(--cobalt-paper-2);
   scrollbar-width: thin;
 }
-.setup-page .setup-tabs button {
-  flex-shrink: 0;
-  min-width: 96px;
-  padding-inline: 16px;
-}
 .setup-page :is(a, button, select, input):focus-visible {
   outline: 2px solid var(--cobalt-focus);
   outline-offset: 3px;

@@ -101,7 +101,7 @@ export default function Control({ settings }: { settings?: Settings }) {
     const next = new URLSearchParams(params);
     if (value) next.set("config", value);
     else next.delete("config");
-    setParams(next);
+    setParams(next, { state: location.state });
   }
   const actionInFlight = useRef(false);
   const operationId = useId();
@@ -307,16 +307,21 @@ export default function Control({ settings }: { settings?: Settings }) {
                   </p>
                 )}
                 {config && preview.data?.fields && !preview.error && (
-                  <PresetFields
-                    key={config}
-                    config={config}
-                    fields={preview.data.fields}
-                    dataset={
-                      preview.data.dataset && (
-                        <DatasetField preview={preview.data.dataset} />
-                      )
-                    }
-                  />
+                  <>
+                    <PresetFields
+                      key={config}
+                      config={config}
+                      fields={preview.data.fields}
+                      dataset={
+                        preview.data.dataset && (
+                          <DatasetField preview={preview.data.dataset} />
+                        )
+                      }
+                    />
+                    {preview.data.items.length > 0 && (
+                      <ControlPreview summary={preview.data} />
+                    )}
+                  </>
                 )}
                 {config &&
                   preview.data &&

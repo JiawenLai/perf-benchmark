@@ -36,6 +36,82 @@
   --workbench-container: 1600px;
   --workbench-gutter: 32px;
 }
+.workbench-page .workbench-rail,
+.workbench-page .setup-page .workbench-rail {
+  position: sticky;
+  top: var(--workbench-sticky-top);
+  display: grid;
+  gap: 4px;
+  padding: 0 8px 0 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  border-inline-end: 1px solid var(--cobalt-rule);
+  border-radius: 0;
+}
+.workbench-page .workbench-rail > :is(a, button) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: var(--wb-control-height);
+  padding: 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: none;
+  color: var(--cobalt-ink-2);
+  font-weight: 500;
+  text-align: start;
+  text-decoration: none;
+  transform: none;
+}
+.workbench-rail > :is(a, button) > svg {
+  flex: none;
+}
+.workbench-page .workbench-rail > :is(a, button):hover {
+  background: var(--cobalt-paper-2);
+  color: var(--cobalt-ink);
+}
+.workbench-page
+  .workbench-rail
+  > :is([aria-current="page"], [aria-selected="true"]) {
+  background: var(--cobalt-accent-wash);
+  color: var(--cobalt-accent-deep);
+  font-weight: 600;
+}
+.workbench-page
+  .workbench-rail
+  > :is([aria-current="page"], [aria-selected="true"])::before {
+  content: "";
+  position: absolute;
+  inset-block: 10px;
+  inset-inline-start: 0;
+  width: 3px;
+  background: var(--cobalt-accent);
+  border-radius: 0 2px 2px 0;
+}
+@media (max-width: 720px) {
+  .workbench-page .task-workspace,
+  .workbench-page.menu-workspace .settings-page .preferences-shell {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .workbench-page .workbench-rail,
+  .workbench-page .setup-page .workbench-rail {
+    position: static;
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    padding: 0 0 4px;
+    border: 0;
+    border-bottom: 1px solid var(--cobalt-rule);
+  }
+  .workbench-page .workbench-rail > :is(a, button) {
+    flex-shrink: 0;
+  }
+}
 .workbench-masthead {
   border-bottom: 1px solid var(--cobalt-rule);
   background: var(--cobalt-paper);

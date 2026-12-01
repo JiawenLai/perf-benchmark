@@ -191,7 +191,7 @@ test("resource monitoring preserves source identity, gaps and stale evidence", a
     releaseDeskSuccess = resolve;
   });
   try {
-    await page.getByRole("link", { name: "返回工作台", exact: true }).click();
+    await page.getByRole("link", { name: "返回压测现场", exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 1000 });
     const disclosure = page.getByText("请求与资源诊断", { exact: true });
     if (

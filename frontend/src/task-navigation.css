@@ -10,45 +10,6 @@ body:has(.task-workspace) {
   margin-top: 12px;
   min-width: 0;
 }
-.task-sidebar {
-  position: sticky;
-  top: var(--workbench-sticky-top);
-  display: grid;
-  gap: 4px;
-  padding-inline-end: 12px;
-  border-inline-end: 1px solid var(--cobalt-rule);
-}
-.task-sidebar a {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 10px;
-  min-height: var(--wb-control-height);
-  padding: 8px 10px;
-  border-radius: 6px;
-  color: var(--cobalt-ink-2);
-  font-weight: 500;
-  text-decoration: none;
-}
-.task-sidebar a:hover {
-  background: var(--cobalt-paper-2);
-  color: var(--cobalt-ink);
-}
-.task-sidebar a[aria-current="page"] {
-  background: var(--cobalt-accent-wash);
-  color: var(--cobalt-accent-deep);
-  font-weight: 600;
-}
-.task-sidebar a[aria-current="page"]::before {
-  position: absolute;
-  inset-block: 10px;
-  inset-inline-start: 0;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
-  background: var(--cobalt-accent);
-  content: "";
-}
 .task-workspace-content {
   display: grid;
   gap: 12px;

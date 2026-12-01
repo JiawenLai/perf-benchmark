@@ -17,6 +17,21 @@ type Props = {
 };
 const countNumber = new Intl.NumberFormat("zh-CN");
 
+export function DiagnosticsDisclosure(props: Props) {
+  const location = useLocation();
+  const [open, setOpen] = useState(location.state?.showDiagnostics === true);
+  return (
+    <details
+      className="analysis-diagnostics"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>请求与资源诊断</summary>
+      {open && <DeskDiagnostics {...props} />}
+    </details>
+  );
+}
+
 function tokenCount(value: unknown) {
   const count = numeric(value);
   return count === null ? "—" : countNumber.format(count);

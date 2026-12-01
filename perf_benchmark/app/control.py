@@ -376,7 +376,8 @@ class RunControl:
             try:
                 template = workbench_presets.read_template(temporary)
                 if template:
-                    config, fields = template.config, template.fields
+                    config = template.config
+                    fields = {pointer for places in template.bindings.values() for pointer, _, _ in places}
                     registry = create_registry()
                     pipeline = config["pipeline"]
                     if set(pipeline) != set(registry.STAGES):
@@ -701,7 +702,7 @@ async def endpoint(request):
     action = request.match_info["action"]
     if request.method == "GET":
         if action == "config":
-            from .control_config import config_summary
+            from .control_config import config_summary, summary_items
 
             if set(request.query) != {"name"} or not request.query["name"]:
                 raise ValueError("config summary requires config filename")
@@ -713,7 +714,8 @@ async def endpoint(request):
                 except (OSError, UnicodeError):
                     raise ValueError("cannot read config summary") from None
                 if template and (template.fields or template.dataset_policy is not None):
-                    preview = {"config": name, "items": [], "fields": workbench_presets.preview_fields(template)}
+                    preview = {"config": name, "items": summary_items(template.config, fixed_only=True),
+                               "fields": workbench_presets.preview_fields(template)}
                     if template.dataset_policy is not None:
                         preview["dataset"] = control.datasets.preview(template.dataset_policy)
                     return preview

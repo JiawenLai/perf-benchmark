@@ -683,7 +683,7 @@ describe("benchmark task page navigation", () => {
         )
         .map((url) => url.pathname + url.search),
     ).toEqual([]);
-    fireEvent.click(screen.getByRole("link", { name: "返回工作台" }));
+    fireEvent.click(screen.getByRole("link", { name: "返回测试结果" }));
     await screen.findByTestId("result-overview");
     expect(screen.getByLabelText("页面地址").textContent).toBe(
       "/runs/run?trial=trial-2&from=100&to=200&panel=results",

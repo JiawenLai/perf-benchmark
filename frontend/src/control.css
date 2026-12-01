@@ -14,11 +14,20 @@
   font-size: 16px;
   line-height: 24px;
 }
+.control-preview summary {
+  cursor: pointer;
+  font-weight: 600;
+}
 .control-preview dl {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin: 16px 0 0;
+}
+@media (max-width: 640px) {
+  .control-preview dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .control-preview dl > div {
   min-width: 0;
@@ -66,6 +75,24 @@
 .preset-fields legend {
   font-weight: 600;
   margin-bottom: 12px;
+}
+.sweep-preview {
+  grid-column: 1 / -1;
+  overflow-x: auto;
+}
+.sweep-preview table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.sweep-preview caption {
+  text-align: start;
+  font-weight: 600;
+}
+.sweep-preview :is(td, th) {
+  padding: 4px 8px;
+  text-align: start;
+  border-bottom: 1px solid var(--cobalt-rule-2);
 }
 .preset-fields small {
   color: var(--cobalt-muted);

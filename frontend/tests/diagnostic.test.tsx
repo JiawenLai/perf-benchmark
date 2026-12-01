@@ -988,7 +988,7 @@ describe("desk diagnostics and detail routes", () => {
     vi.useFakeTimers();
     await act(() => vi.advanceTimersByTimeAsync(6000));
     expect(heavyReads()).toBe(before);
-    fireEvent.click(screen.getByRole("link", { name: "返回工作台" }));
+    fireEvent.click(screen.getByRole("link", { name: "返回压测现场" }));
     expect(view.container.querySelector("iframe")).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(6000));
     expect(heavyReads()).toBeGreaterThan(before);
@@ -1105,7 +1105,7 @@ describe("desk diagnostics and detail routes", () => {
       expect(screen.getByLabelText("页面地址").textContent).not.toContain(
         "timeline_page",
       );
-      fireEvent.click(screen.getByRole("link", { name: "返回工作台" }));
+      fireEvent.click(screen.getByRole("link", { name: "返回请求 Trace" }));
       await screen.findByRole("heading", { name: "请求与 Trace" });
       await waitFor(() =>
         expect(
@@ -1161,7 +1161,7 @@ describe("desk diagnostics and detail routes", () => {
     url = dashboardUrl();
     expect(url.searchParams.get("from")).toBe("150");
     expect(url.searchParams.get("to")).toBe("180");
-    fireEvent.click(screen.getByRole("link", { name: "返回工作台" }));
+    fireEvent.click(screen.getByRole("link", { name: "返回请求 Trace" }));
     await screen.findByRole("heading", { name: "请求与 Trace" });
     await waitFor(() =>
       expect(
@@ -1225,7 +1225,7 @@ describe("desk diagnostics and detail routes", () => {
       const url = dashboardUrl();
       expect(url.searchParams.get("from")).toBe("100");
       expect(url.searchParams.get("to")).toBe("200");
-      fireEvent.click(screen.getByRole("link", { name: "返回工作台" }));
+      fireEvent.click(screen.getByRole("link", { name: "返回请求 Trace" }));
       await screen.findByRole("heading", { name: "请求与 Trace" });
       const href = screen
         .getByRole("link", { name: "完整请求列表" })

@@ -11,9 +11,21 @@ _CACHE_WARMUP_FIELDS = {"first_turns": ("sessions",), "token_prefix": ("tokens",
                        "dataset": ("sessions", "max_tokens")}
 
 
+def _display_number(value):
+    return ((type(value) is int and abs(value) < 2**53)
+            or (type(value) is float and math.isfinite(value)))
+
+
 def config_summary(path):
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        raise ValueError("cannot read config summary") from None
+    return {"items": summary_items(raw)}
+
+
+def summary_items(raw, *, fixed_only=False):
+    try:
         if not isinstance(raw, dict) or not isinstance(raw.get("pipeline"), dict):
             raise ValueError
         pipeline = raw["pipeline"]
@@ -25,18 +37,23 @@ def config_summary(path):
         stop, load, sweep = (scheduler.get(key, {}) for key in ("stop", "load", "sweep"))
         if any(not isinstance(value, dict) for value in (stop, load, sweep)):
             raise ValueError
-    except (OSError, UnicodeError, ValueError, yaml.YAMLError):
+    except ValueError:
         # Parser errors may quote credentials or arbitrary YAML source lines.
         raise ValueError("cannot read config summary") from None
 
     fields = []
 
     def add(name, value):
+        if name in {"session_count", "max_active_sessions"} and isinstance(value, list):
+            value = ", ".join(map(str, value)) if value and all(
+                type(n) is int and 0 < n < 2**53 for n in value) else None
         if isinstance(value, str):
-            value = value if value.strip() and len(value) <= 200 and not contains_secret(value) and "://" not in value else None
-        elif isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            value = value if (value.strip() and len(value) <= 200 and not contains_secret(value)
+                              and "://" not in value and "<|" not in value) else None
+        elif not _display_number(value):
             value = None
-        fields.append({"field": name, "value": value})
+        if value is not None or not fixed_only:
+            fields.append({"field": name, "value": value})
 
     add("model", executor.get("model"))
     add("protocol", bindings["executor"].get("plugin"))
@@ -57,10 +74,15 @@ def config_summary(path):
         add("sweep_axis", sweep.get("axis"))
         values = sweep.get("values")
         if isinstance(values, list):
-            numeric = all(not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
-                          for value in values)
+            numeric = all(_display_number(value) for value in values)
             add("sweep_values", ", ".join(map(str, values)) if numeric else None)
     application = raw.get("application")
+    generation = raw.get("generate_dataset")
+    if isinstance(generation, dict):
+        for key in ("input", "output_tokens", "shared_prefix_tokens", "prefix_groups", "sessions"):
+            value = generation.get(key)
+            if type(value) is int and 0 < value < 2**53:
+                add(f"generated_{key}", value)
     preparation = application.get("preparation") if isinstance(application, dict) else None
     cache_warmup = preparation.get("cache_warmup") if isinstance(preparation, dict) else None
     source = cache_warmup.get("source") if isinstance(cache_warmup, dict) else None
@@ -74,4 +96,4 @@ def config_summary(path):
             value = cache_warmup.get(key)
             if type(value) is int and abs(value) < 2**53:
                 add(f"cache_warmup_{key}", value)
-    return {"items": fields}
+    return fields

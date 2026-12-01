@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { type Settings } from "../api";
 import { notify } from "../operation-feedback";
 import { metricHelp, metricLabel, statisticLabel } from "../labels";
 import ChartPages from "../ChartPages";
 import ScenarioManager from "../ScenarioManager";
 import WorkbenchAssets from "../WorkbenchAssets";
+import MonitorPreferences from "../MonitorPreferences";
 import {
   CHARTS,
   DEFAULT_DISPLAY,
@@ -28,6 +29,7 @@ import {
   DatabaseIcon,
   FilesIcon,
   PlayCircleIcon,
+  PulseIcon,
   TextAaIcon,
 } from "@phosphor-icons/react";
 
@@ -37,6 +39,7 @@ const SETTINGS_TABS = [
   ["scenarios", "场景管理", FilesIcon],
   ["tokenizers", "Tokenizer 管理", TextAaIcon],
   ["datasets", "数据集管理", DatabaseIcon],
+  ["monitoring", "监控配置", PulseIcon],
 ] as const;
 
 const COMMON_METRICS = [
@@ -179,6 +182,7 @@ export default function Preferences({ settings }: { settings?: Settings }) {
     }
   });
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const requestedTab = params.get("tab");
   const tabs = isDemo()
     ? [...SETTINGS_TABS, ["demo", "演示", PlayCircleIcon] as const]
@@ -203,12 +207,21 @@ export default function Preferences({ settings }: { settings?: Settings }) {
     setYamlDirty(false);
     const next = new URLSearchParams(params);
     next.set("tab", value);
-    setParams(next);
+    setParams(next, { state });
     return true;
   };
   const [saveError, setSaveError] = useState<Error | null>(null);
   const [draftStorageFailed, setDraftStorageFailed] = useState(false);
   const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const [horizontalTabs, setHorizontalTabs] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia?.("(max-width: 720px)");
+    if (!query) return;
+    const update = () => setHorizontalTabs(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   function moveTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next =
       event.key === "ArrowDown" || event.key === "ArrowRight"
@@ -267,8 +280,8 @@ export default function Preferences({ settings }: { settings?: Settings }) {
     <div className="settings-page setup-page">
       <div className="preferences-shell">
         <div
-          aria-orientation="vertical"
-          className="settings-tabs setup-tabs"
+          aria-orientation={horizontalTabs ? "horizontal" : "vertical"}
+          className="settings-tabs setup-tabs workbench-rail"
           role="tablist"
           aria-label="设置分类"
         >
@@ -309,17 +322,29 @@ export default function Preferences({ settings }: { settings?: Settings }) {
                 setDirty={setYamlDirty}
               />
             </div>
+          ) : tab === "monitoring" ? (
+            <div
+              role="tabpanel"
+              id="settings-panel-monitoring"
+              aria-labelledby="settings-tab-monitoring"
+            >
+              <MonitorPreferences settings={settings} />
+            </div>
           ) : tab === "tokenizers" || tab === "datasets" ? (
             <div
               role="tabpanel"
               id={`settings-panel-${tab}`}
               aria-labelledby={`settings-tab-${tab}`}
             >
-              <WorkbenchAssets
-                key={tab}
-                kind={tab}
-                enabled={!!settings?.control_enabled}
-              />
+              {settings ? (
+                <WorkbenchAssets
+                  key={tab}
+                  kind={tab}
+                  enabled={settings.control_enabled}
+                />
+              ) : (
+                <p role="status">正在读取资源管理权限…</p>
+              )}
             </div>
           ) : (
             <div
@@ -336,7 +361,7 @@ export default function Preferences({ settings }: { settings?: Settings }) {
                     onChange={(event) => {
                       const next = new URLSearchParams(params);
                       next.set("view", event.target.value);
-                      setParams(next);
+                      setParams(next, { state });
                       setSaveError(null);
                     }}
                   >

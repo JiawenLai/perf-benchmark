@@ -71,6 +71,21 @@ def test_launch_preview_only_displays_safe_warmup_scalars(tmp_path):
     assert preview(["PRIVATE"]) == {}
 
 
+def test_fixed_template_preview_preserves_point_lists_and_hides_editable_values():
+    from perf_benchmark.app.control_config import summary_items
+
+    settings = {"sweep": {"axis": "max_concurrency", "values": "<| INT[] |>"},
+                "max_active_sessions": [2, 4], "stop": {"session_count": [10, 20]}}
+    raw = {"pipeline": {"scheduler": {"settings": settings}}, "generate_dataset": {"input": 262144}}
+    def fixed():
+        return {item["field"]: item["value"] for item in summary_items(raw, fixed_only=True)}
+
+    assert fixed() == {"max_active_sessions": "2, 4", "session_count": "10, 20",
+                       "sweep_axis": "max_concurrency", "generated_input": 262144}
+    settings["stop"]["session_count"] = [1, "private"]
+    assert "session_count" not in fixed()
+
+
 @pytest.mark.parametrize("contents", ["pipeline: [sk-PRIVATE123456", "pipeline: 8", "[]", "!!python/object:PRIVATE {}"])
 async def test_preview_parser_errors_do_not_echo_yaml(tmp_path, contents):
     (tmp_path / "bad.yaml").write_text(contents)

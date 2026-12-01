@@ -616,7 +616,7 @@ test("Task detail walkthrough follows live charts, requests, Trace and diagnosti
   ).toHaveAttribute("target", "_blank");
   await expect(page.locator("iframe")).toHaveCount(0);
   await expect(
-    page.locator("#main-content").getByRole("link", { name: /返回工作台/ }),
+    page.locator("#main-content").getByRole("link", { name: /^返回/ }),
   ).toHaveCount(0);
   await expect(page.getByRole("link", { name: "返回任务中心" })).toBeVisible();
   await expect(

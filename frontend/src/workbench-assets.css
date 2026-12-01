@@ -31,6 +31,42 @@
 .asset-upload .toolbar {
   margin: 0;
 }
+.asset-upload .asset-guidance {
+  grid-column: 1 / -1;
+  color: var(--cobalt-muted);
+  order: 1;
+}
+.monitor-preferences form,
+.monitor-preferences label {
+  display: grid;
+  gap: 8px;
+}
+.monitor-preferences form {
+  max-width: 640px;
+  gap: 16px;
+  margin-block: 20px;
+}
+.monitor-preferences button {
+  justify-self: start;
+}
+.monitor-preferences textarea {
+  resize: vertical;
+}
+.monitor-preferences dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 24px;
+}
+.monitor-preferences dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .asset-workspace .asset-upload,
+  .dataset-registration-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .workbench-page .asset-upload input[hidden] {
   display: none;
 }

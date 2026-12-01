@@ -27,6 +27,11 @@ const LABELS: Record<string, string> = {
   cache_warmup_repeats: "每输入重复次数",
   cache_warmup_concurrency: "预热并发上限",
   cache_warmup_request_limit: "预热总请求上限",
+  generated_input: "每条输入 token 数",
+  generated_output_tokens: "每条输出 token 数",
+  generated_shared_prefix_tokens: "共享前缀 token 数",
+  generated_prefix_groups: "前缀组数",
+  generated_sessions: "生成对话条数",
 };
 export interface ConfigSummary {
   config: string;
@@ -39,6 +44,29 @@ export default function ControlPreview({
 }: {
   summary: ConfigSummary;
 }) {
+  const items = (
+    <dl>
+      {summary.items.map(({ field, value }) => (
+        <div key={field}>
+          <dt>{LABELS[field]}</dt>
+          <dd>
+            {value === null
+              ? "未指定或不可展示"
+              : field === "cache_warmup_source"
+                ? cacheWarmupSourceLabel(value)
+                : value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+  if (summary.fields)
+    return (
+      <details className="control-preview">
+        <summary>场景固定参数</summary>
+        {items}
+      </details>
+    );
   return (
     <section className="control-preview" aria-label="配置摘要">
       <header>
@@ -48,20 +76,7 @@ export default function ControlPreview({
       <p className="muted">
         所选 YAML 中的显式设置。测试的实际状态与正式结果请在结果页查看。
       </p>
-      <dl>
-        {summary.items.map(({ field, value }) => (
-          <div key={field}>
-            <dt>{LABELS[field]}</dt>
-            <dd>
-              {value === null
-                ? "未指定或不可展示"
-                : field === "cache_warmup_source"
-                  ? cacheWarmupSourceLabel(value)
-                  : value}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {items}
     </section>
   );
 }

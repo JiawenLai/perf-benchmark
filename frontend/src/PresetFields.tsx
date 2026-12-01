@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
+import {
+  monitorLabels,
+  readMonitorTargets,
+  validMonitorUrl,
+  validServiceUrl,
+} from "./monitor-targets";
 
 type Choice = { value: string; label: string; description?: string };
 type ModelDiscovery = { baseUrl?: string; apiKey?: string };
@@ -11,14 +17,15 @@ export type PresetParameters = Record<
 export type PresetFieldsSchema = Record<
   string,
   {
-    kind: "STR" | "STR[]" | "INT" | "FLOAT" | "INT[]" | "BOOL";
+    kind: "STR" | "STR[]" | "INT" | "FLOAT" | "INT[]" | "FLOAT[]" | "BOOL";
     hint: string;
     required: boolean;
     default?: number;
     choices?: readonly Choice[];
     picker?: "dataset";
     modelDiscovery?: ModelDiscovery;
-    concurrency?: string | number[];
+    pairedWith?: string | readonly number[];
+    sweepAxis?: "max_concurrency" | "request_rate";
     minimumFrom?: string | number[] | number;
   }
 >;
@@ -38,13 +45,13 @@ const labels: Record<string, string> = {
   values: "并发档位",
   min: "最低并发",
   max: "最高并发",
-  session_count: "每个并发档位测试的数据条数",
+  session_count: "正式会话数",
   "/seed": "随机种子",
   "/generate_dataset/seed": "前缀生成种子",
   "/generate_dataset/model/path": "Tokenizer",
   "/generate_dataset/model/context_tokens": "服务最大上下文长度",
   prefix_groups: "前缀组数",
-  sessions: "生成对话条数",
+  "/generate_dataset/sessions": "生成对话条数",
   input: "每条输入 token 数",
   output_tokens: "每条输出 token 数",
   shared_prefix_ratio: "共享输入比例",
@@ -53,15 +60,51 @@ const labels: Record<string, string> = {
   stream: "流式响应",
 };
 const secretField = "/pipeline/executor/settings/api_key";
-const monitorLabels: Record<string, string> = {
-  "/observation/targets/engines": "推理引擎 Metrics 地址",
-  "/observation/targets/gpu": "GPU/NPU Exporter 地址",
+const warmupPath = "/application/preparation/cache_warmup/";
+const warmupLabels: Record<string, string> = {
+  sessions: "预热会话数",
+  repeats: "每个输入的预热次数",
+  concurrency: "预热并发上限",
+  max_requests: "不同前缀请求上限",
+  request_limit: "预热总请求上限",
+  tokens: "每个预热前缀的 token 数",
+  max_tokens: "预热输出 token 上限",
 };
 type PresetControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const leaf = (key: string) => key.substring(key.lastIndexOf("/") + 1);
 
+function fieldLabel(key: string, fields: PresetFieldsSchema) {
+  const field = fields[key];
+  const name = leaf(key);
+  if (field.pairedWith !== undefined && name === "session_count")
+    return field.sweepAxis === "request_rate"
+      ? "每个速率档位测试的数据条数"
+      : "每个并发档位测试的数据条数";
+  if (field.sweepAxis === "request_rate" && field.pairedWith === undefined)
+    return "请求速率档位（req/s）";
+  if (key.startsWith(warmupPath)) return warmupLabels[name] ?? name;
+  return (
+    monitorLabels[key] ??
+    labels[key] ??
+    (Object.keys(fields).some((other) => other !== key && leaf(other) === name)
+      ? key.slice(1)
+      : (labels[name] ?? name))
+  );
+}
+
+const fieldGroups = ["服务与数据", "生成数据", "场景参数", "预热", "服务监控"];
+
+function fieldGroup(key: string) {
+  if (key in monitorLabels) return "服务监控";
+  if (key.startsWith("/application/preparation/")) return "预热";
+  if (key.startsWith("/generate_dataset/")) return "生成数据";
+  if (/^\/pipeline\/(loader|executor|normalization)\//.test(key))
+    return "服务与数据";
+  return "场景参数";
+}
+
 const reservedMarker =
-  /<\|(?:\s*(?:PAD|(?:STR|INT)(?:\[\])?|FLOAT|BOOL)\??\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>/;
+  /<\|(?:\s*(?:PAD|(?:STR|FLOAT|INT)(?:\[\])?|BOOL)(?:\?(?:=[+-]?\d+)?)?\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>/;
 const load = "/pipeline/scheduler/settings/";
 const positiveFields = new Set([
   ...[
@@ -81,31 +124,6 @@ const positiveFields = new Set([
   "/generate_dataset/input",
   "/generate_dataset/output_tokens",
 ]);
-
-function validServiceUrl(raw: string) {
-  try {
-    const url = new URL(raw);
-    return (
-      /^https?:\/\//i.test(raw) &&
-      !/[?#\s\\]/.test(raw) &&
-      !url.username &&
-      !url.password
-    );
-  } catch {
-    return false;
-  }
-}
-
-function validMonitorUrl(value: string) {
-  const authority = /^https?:\/\/([^/]+)/i.exec(value)?.[1];
-  return (
-    !!authority &&
-    !authority.includes("@") &&
-    !authority.endsWith(":") &&
-    validServiceUrl(value) &&
-    new URL(value).port !== "0"
-  );
-}
 
 export function readPreset(
   form: HTMLFormElement,
@@ -167,10 +185,12 @@ export function readPreset(
           return reject(control, "请选择是或否。");
         values[key] = raw === "true";
         break;
-      case "INT[]": {
+      case "INT[]":
+      case "FLOAT[]": {
         const parts = raw.split(/[,，]/).map((part) => part.trim());
         const numbers = parts.map(Number);
         if (
+          kind === "INT[]" &&
           parts.some(
             (part, i) =>
               !/^[+-]?[0-9]+$/.test(part) || !Number.isSafeInteger(numbers[i]),
@@ -178,13 +198,26 @@ export function readPreset(
         )
           return reject(control, "请填写用逗号分隔的整数。");
         if (
-          key === load + "sweep/values" &&
+          kind === "FLOAT[]" &&
+          parts.some(
+            (part, i) =>
+              !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(part) ||
+              !Number.isFinite(numbers[i]),
+          )
+        )
+          return reject(control, "请填写用逗号分隔的有限数值。");
+        if (
+          (key === load + "sweep/values" ||
+            (fields[key].sweepAxis && !fields[key].pairedWith)) &&
           (numbers.some((n) => n <= 0) ||
             new Set(numbers).size !== numbers.length)
         )
-          return reject(control, "档位必须为大于零且互不重复的整数。");
-        if (key === load + "stop/session_count" && numbers.some((n) => n <= 0))
-          return reject(control, "每个档位的数据条数必须是正整数。");
+          return reject(control, "档位必须大于零且互不重复。");
+        if (
+          (key === load + "stop/session_count" || fields[key].pairedWith) &&
+          numbers.some((n) => n <= 0)
+        )
+          return reject(control, "每个档位都需要填写正整数。");
         values[key] = numbers;
         break;
       }
@@ -199,7 +232,11 @@ export function readPreset(
             control,
             kind === "INT" ? "请填写有效的整数。" : "请填写有限数值。",
           );
-        if (positiveFields.has(key) && number <= 0)
+        if (
+          (positiveFields.has(key) ||
+            (key.startsWith(warmupPath) && leaf(key) in warmupLabels)) &&
+          number <= 0
+        )
           return reject(control, "数值必须大于零。");
         if (
           key === "/generate_dataset/shared_prefix_ratio" &&
@@ -217,16 +254,31 @@ export function readPreset(
         typeof field.minimumFrom === "string"
           ? values[field.minimumFrom]
           : field.minimumFrom;
-      const maximum = Array.isArray(bound)
-        ? bound.reduce<number>((max, n) => Math.max(max, Number(n)), 0)
-        : Number(bound);
-      if (Number(values[key]) < maximum)
-        return reject(control, `活跃会话上限至少应为 ${maximum}。`);
+      const cap = values[key];
+      if (Array.isArray(cap) && Array.isArray(bound)) {
+        const index = cap.findIndex(
+          (value, i) => Number(value) < Number(bound[i]),
+        );
+        if (index >= 0)
+          return reject(
+            control,
+            `第 ${index + 1} 档的活跃会话上限至少应为 ${bound[index]}。`,
+          );
+      } else {
+        const maximum = Array.isArray(bound)
+          ? bound.reduce<number>(
+              (max, value) => Math.max(max, Number(value)),
+              0,
+            )
+          : Number(bound);
+        if (Number(cap) < maximum)
+          return reject(control, `活跃会话上限至少应为 ${maximum}。`);
+      }
     }
     const points =
-      typeof field.concurrency === "string"
-        ? values[field.concurrency]
-        : field.concurrency;
+      typeof field.pairedWith === "string"
+        ? values[field.pairedWith]
+        : field.pairedWith;
     const counts = values[key];
     if (
       Array.isArray(counts) &&
@@ -235,7 +287,7 @@ export function readPreset(
     )
       return reject(
         control,
-        `有 ${points.length} 个并发档位，请按顺序填写 ${points.length} 个数据条数。`,
+        `有 ${points.length} 个档位，请按顺序填写 ${points.length} 个值。`,
       );
   }
   const min = values[load + "sweep/search/min"],
@@ -402,6 +454,63 @@ export function SearchablePicker({
   );
 }
 
+function SweepPreview({
+  paired,
+  inputs,
+  fields,
+}: {
+  paired: [string, PresetFieldsSchema[string]][];
+  inputs: Record<string, string>;
+  fields: PresetFieldsSchema;
+}) {
+  const parts = (key: string) =>
+    inputs[key]?.trim()
+      ? inputs[key].split(/[,，]/).map((value) => value.trim())
+      : [];
+  const { pairedWith, sweepAxis } = paired[0][1];
+  const points =
+    typeof pairedWith === "string" ? parts(pairedWith) : (pairedWith ?? []);
+  if (!points.length) return null;
+  const columns = paired.map(([key]) => parts(key));
+  return (
+    <div className="sweep-preview">
+      <table>
+        <caption>扫描档位预览</caption>
+        <thead>
+          <tr>
+            <th scope="col">
+              {sweepAxis === "request_rate" ? "请求速率（req/s）" : "并发数"}
+            </th>
+            {paired.map(([key]) => (
+              <th key={key} scope="col">
+                {leaf(key) === "session_count"
+                  ? "会话数"
+                  : fieldLabel(key, fields)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {points.slice(0, 10).map((point, i) => (
+            <tr key={i}>
+              <td>{point || "待填写"}</td>
+              {columns.map((items, column) => (
+                <td key={paired[column][0]}>{items[i] || "待填写"}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {points.length > 10 && (
+        <small>共 {points.length} 档，预览前 10 档。</small>
+      )}
+      {columns.some((column) => column.length > points.length) && (
+        <small>有参数找不到对应档位，请核对列表长度。</small>
+      )}
+    </div>
+  );
+}
+
 export default function PresetFields({
   fields,
   config,
@@ -412,6 +521,7 @@ export default function PresetFields({
   dataset?: React.ReactNode;
 }) {
   const entries = Object.entries(fields);
+  const [monitorTargets] = useState(readMonitorTargets);
   const discovery = entries.find(([, field]) => field.modelDiscovery)?.[1]
     .modelDiscovery;
   const baseField = discovery?.baseUrl;
@@ -429,6 +539,8 @@ export default function PresetFields({
     Record<string, { modelId: string; value: string }>
   >({});
   const [datasetPaths, setDatasetPaths] = useState<Record<string, string>>({});
+  const [scanInputs, setScanInputs] = useState<Record<string, string>>({});
+  const paired = entries.filter(([, field]) => field.pairedWith !== undefined);
   const models = catalog?.models ?? [];
   const modelValue = model?.value ?? (models.length === 1 ? models[0] : "");
   const modelId = modelValue.trim();
@@ -484,6 +596,18 @@ export default function PresetFields({
         const target = e.target;
         if (
           target instanceof HTMLInputElement &&
+          paired.some(
+            ([key, field]) =>
+              key === target.name || field.pairedWith === target.name,
+          )
+        ) {
+          setScanInputs((previous) => ({
+            ...previous,
+            [target.name]: target.value,
+          }));
+        }
+        if (
+          target instanceof HTMLInputElement &&
           (target.name === baseField || target.name === keyField)
         ) {
           const value =
@@ -500,17 +624,8 @@ export default function PresetFields({
           input.setCustomValidity("");
       }}
     >
-      {["服务与数据", "场景参数", "服务监控"].map((title) => {
-        const group = entries.filter(([key]) => {
-          if (key in monitorLabels) return title === "服务监控";
-          return (
-            title ===
-            (/^\/pipeline\/(loader|executor|normalization)\//.test(key) ||
-            key.startsWith("/generate_dataset/")
-              ? "服务与数据"
-              : "场景参数")
-          );
-        });
+      {fieldGroups.map((title) => {
+        const group = entries.filter(([key]) => fieldGroup(key) === title);
         const datasetGroup = title === "服务与数据" ? dataset : undefined;
         if (!group.length && !datasetGroup) return null;
         const monitoring = title === "服务监控";
@@ -532,12 +647,7 @@ export default function PresetFields({
                 },
               ]) => {
                 const field = leaf(key);
-                const label =
-                  monitorLabels[key] ??
-                  labels[key] ??
-                  (entries.filter(([k]) => leaf(k) === field).length > 1
-                    ? key.slice(1)
-                    : (labels[field] ?? field));
+                const label = fieldLabel(key, fields);
                 const id = "preset-" + key;
                 const override = tokenizers[key];
                 const manualTokenizer =
@@ -616,11 +726,25 @@ export default function PresetFields({
                             dataset
                               ? "搜索数据集或手动填写路径"
                               : choices.length
-                                ? "搜索并选择模型"
+                                ? "搜索并选择 Tokenizer"
                                 : "暂无可用的 Tokenizer"
                           }
                         />
                         <small id={id + "-hint"}>{hint}</small>
+                        {choices.length === 0 && (
+                          <a
+                            href={
+                              dataset
+                                ? "#/settings?tab=datasets"
+                                : "#/settings?tab=tokenizers"
+                            }
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {dataset ? "打开数据集管理" : "打开 Tokenizer 管理"}
+                            （新标签页）
+                          </a>
+                        )}
                         {!dataset &&
                           modelId &&
                           manualTokenizer === undefined && (
@@ -637,6 +761,11 @@ export default function PresetFields({
                       <textarea
                         id={id}
                         name={key}
+                        defaultValue={
+                          monitoring
+                            ? monitorTargets[key] || undefined
+                            : undefined
+                        }
                         rows={2}
                         placeholder={hint}
                         required={required}
@@ -664,7 +793,9 @@ export default function PresetFields({
                         defaultValue={defaultValue}
                         placeholder={hint}
                         required={required}
-                        aria-describedby={id + "-requirement"}
+                        aria-describedby={
+                          id + "-requirement" + (hint ? " " + id + "-hint" : "")
+                        }
                         type={
                           key === secretField
                             ? "password"
@@ -689,9 +820,22 @@ export default function PresetFields({
                         }
                       />
                     )}
+                    {!modelDiscovery &&
+                      !choices &&
+                      !monitoring &&
+                      kind !== "STR[]" &&
+                      kind !== "BOOL" &&
+                      hint && <small id={id + "-hint"}>{hint}</small>}
                   </div>
                 );
               },
+            )}
+            {title === "场景参数" && paired.length > 0 && (
+              <SweepPreview
+                paired={paired}
+                inputs={scanInputs}
+                fields={fields}
+              />
             )}
           </fieldset>
         );
@@ -700,7 +844,11 @@ export default function PresetFields({
         return (
           <details
             key={title}
-            open={required || undefined}
+            open={
+              required ||
+              group.some(([key]) => monitorTargets[key]) ||
+              undefined
+            }
             onInvalidCapture={(event) => {
               event.currentTarget.open = true;
             }}

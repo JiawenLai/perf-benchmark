@@ -73,7 +73,7 @@ it("renders native array and ratio placeholders and checks the per-point count",
       kind: "INT[]",
       required: true,
       hint: "100,200,400",
-      concurrency: points,
+      pairedWith: points,
     },
     [ratio]: { kind: "FLOAT", required: true, hint: "0.5 表示一半" },
   } as const;
@@ -103,6 +103,82 @@ it("renders native array and ratio placeholders and checks the per-point count",
   });
   fill("共享输入比例", "50");
   expect(readPreset(form, fields)).toBeNull();
+});
+
+it("pairs fractional request rates with the session counts in the submitted order", () => {
+  const points = "/pipeline/scheduler/settings/sweep/values";
+  const count = "/pipeline/scheduler/settings/stop/session_count";
+  const fields = {
+    [points]: {
+      kind: "FLOAT[]",
+      required: true,
+      hint: "0.5,2",
+      sweepAxis: "request_rate",
+    },
+    [count]: {
+      kind: "INT[]",
+      required: true,
+      hint: "5,20",
+      pairedWith: points,
+      sweepAxis: "request_rate",
+    },
+  } as const;
+  render(
+    <form aria-label="速率扫描">
+      <PresetFields fields={fields} />
+    </form>,
+  );
+  const form = screen.getByRole("form") as HTMLFormElement;
+  const rates = screen.getByLabelText("请求速率档位（req/s）");
+  const counts = screen.getByLabelText("每个速率档位测试的数据条数");
+  fireEvent.change(counts, { target: { value: "5,20" } });
+  for (const invalid of ["0,2", "1,1.0", "1,Infinity", "1,0x10", "1,"]) {
+    fireEvent.change(rates, { target: { value: invalid } });
+    expect(readPreset(form, fields)).toBeNull();
+  }
+  fireEvent.change(rates, { target: { value: ".5，2" } });
+  expect(screen.getByRole("row", { name: ".5 5" })).toBeVisible();
+  expect(screen.getByRole("row", { name: "2 20" })).toBeVisible();
+  expect(readPreset(form, fields)).toEqual({
+    [points]: [0.5, 2],
+    [count]: [5, 20],
+  });
+  expect(screen.queryByText("预热")).toBeNull();
+});
+
+it("validates each session cap against its own concurrency", () => {
+  const points = "/pipeline/scheduler/settings/sweep/values";
+  const cap = "/pipeline/scheduler/settings/max_active_sessions";
+  const fields = {
+    [points]: {
+      kind: "INT[]",
+      required: true,
+      hint: "",
+      sweepAxis: "max_concurrency",
+    },
+    [cap]: {
+      kind: "INT[]",
+      required: true,
+      hint: "",
+      minimumFrom: points,
+      pairedWith: points,
+      sweepAxis: "max_concurrency",
+    },
+  } as const;
+  render(
+    <form aria-label="多轮并发">
+      <PresetFields fields={fields} />
+    </form>,
+  );
+  const form = screen.getByRole("form") as HTMLFormElement;
+  fireEvent.change(screen.getByLabelText("并发档位"), {
+    target: { value: "2,8" },
+  });
+  const caps = screen.getByLabelText("活跃会话上限");
+  fireEvent.change(caps, { target: { value: "4,7" } });
+  expect(readPreset(form, fields)).toBeNull();
+  fireEvent.change(caps, { target: { value: "2,8" } });
+  expect(readPreset(form, fields)).toEqual({ [points]: [2, 8], [cap]: [2, 8] });
 });
 
 it("shows the backend dataset directory and submits the path behind a selected name", () => {

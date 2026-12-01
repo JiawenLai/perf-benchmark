@@ -120,7 +120,7 @@ def corpus_factory():
     {"source": "first_turns", "sessions": 1, "tokens": 4},
     {"source": "token_prefix", "tokens": 4},
     {"source": "token_prefix", "tokens": 4, "max_requests": False},
-    {"source": "token_prefix", "tokens": 4, "max_requests": 3, "sessions": 1},
+    {"source": "token_prefix", "tokens": 4, "max_requests": 3, "sessions": 0},
 ])
 def test_invalid_cache_policy_rejected(cache):
     with pytest.raises(ValueError):
@@ -350,6 +350,18 @@ async def test_token_prefix_deduplicates_actual_ids_and_preserves_formal_budget(
     assert fact.cache_warmup.planned_requests == fact.cache_warmup.succeeded_requests == 2
     assert fact.cache_warmup.selected_sessions == 3
     assert all(session.turns[0].requested_output_tokens == 7 for session in corpus.sessions)
+
+
+async def test_raw_prefix_sample_selects_only_initial_sessions_before_deduplication(corpus_factory):
+    corpus = corpus_factory([[1, 2, 3], [1, 2, 4], [5, 6, 7]])
+    runtime = RecordingRuntime()
+    fact = await run_prepare(corpus, {"source": "token_prefix", "tokens": 2,
+        "sessions": 2, "max_requests": 1, "repeats": 2}, runtime)
+    assert [row[1]["prompt"] for row in runtime.inputs[1:]] == [[1, 2], [1, 2]]
+    assert fact.cache_warmup.selected_sessions == 2
+    assert fact.cache_warmup.input_count == 1
+    assert fact.cache_warmup.succeeded_requests == 2
+    assert corpus.session_count == 3
 
 
 @pytest.mark.parametrize("policy, trial, turns", [

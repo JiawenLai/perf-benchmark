@@ -25,8 +25,9 @@ from perf_benchmark.runtime.http.request import validate_api_keys
 
 WORK = Path(os.environ.get("PERF_WORKBENCH_WORK_ROOT", "/work")).resolve()
 MARKERS = {f"<| {kind}{suffix} |>": (kind, suffix == "")
-           for kind in ("STR", "INT", "FLOAT", "BOOL", "INT[]", "STR[]") for suffix in ("", "?")}
-RESERVED = re.compile(r"<\|(?:\s*(?:PAD|(?:STR|INT)(?:\[\])?|FLOAT|BOOL)\??\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>")
+           for kind in ("STR", "INT", "FLOAT", "BOOL", "INT[]", "FLOAT[]", "STR[]") for suffix in ("", "?")}
+INT_DEFAULT = re.compile(r"<\| INT\?=(-?(?:0|[1-9][0-9]{0,15})) \|>")
+RESERVED = re.compile(r"<\|(?:\s*(?:PAD|(?:STR|INT|FLOAT)(?:\[\])?|BOOL)\??(?:=[^|\n]*)?\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>")
 EXECUTOR = "/pipeline/executor/settings/"
 BASE_URL = EXECUTOR + "base_url"
 API_KEY = EXECUTOR + "api_key"
@@ -124,6 +125,9 @@ def read_template(path):
             if node.tag != "tag:yaml.org,2002:str":
                 return
             declaration = MARKERS.get(node.value)
+            default = INT_DEFAULT.fullmatch(node.value)
+            if default:
+                declaration = ("INT", False)
             if declaration is None:
                 if RESERVED.search(node.value):
                     raise ValueError(f"字段 {pointer} 含无效占位符；占位符必须独占字段值。")
@@ -134,6 +138,11 @@ def read_template(path):
                 tail = lines[mark.line][mark.column:].lstrip()
                 hint = tail[1:].strip() if tail.startswith("#") else ""
                 fields[pointer] = {"kind": kind, "required": required, "hint": hint}
+                if default:
+                    number = int(default[1])
+                    if abs(number) >= 2**53:
+                        raise ValueError(f"字段 {pointer} 的默认整数超出范围。")
+                    fields[pointer]["default"] = number
                 nodes[node] = (pointer, [])
             nodes[node][1].append((pointer, parent, key))
             return
@@ -178,8 +187,9 @@ def read_template(path):
         field = fields[key]
         if (field["kind"] == "INT" and not field["required"]
                 and any(pointer in SEED_FIELDS for pointer, _, _ in places)):
-            field["default"] = DEFAULT_SEED
-    if isinstance(config.get("name"), str) and config["name"] in MARKERS:
+            field.setdefault("default", DEFAULT_SEED)
+    locations = {pointer: key for key, places in bindings.items() for pointer, _, _ in places}
+    if "/name" in locations:
         raise ValueError("模板的场景名称必须固定。")
     if not isinstance(config.get("pipeline"), dict) or not isinstance(config["pipeline"].get("executor"), dict):
         raise ValueError("模板缺少有效的 pipeline.executor。")
@@ -196,21 +206,18 @@ def read_template(path):
     sweep = settings.get("sweep", {}) if isinstance(settings, dict) else {}
     if not isinstance(scheduler, dict) or not isinstance(settings, dict) or not isinstance(sweep, dict):
         raise ValueError("scheduler、settings 和 sweep 必须是对象。")
-    count = fields.get(SCHEDULER + "stop/session_count")
-    if count and count["kind"] == "INT[]" and sweep.get("axis") == "max_concurrency":
-        points = sweep.get("values")
-        if isinstance(points, list) and all(type(n) is int for n in points):
-            count["concurrency"] = points
-        else:
-            for key, places in bindings.items():
-                if any(p == SCHEDULER + "sweep/values" for p, _, _ in places):
-                    count["concurrency"] = key
-                    break
-    cap = fields.get(SCHEDULER + "max_active_sessions")
+    if sweep.get("axis") in ("max_concurrency", "request_rate") and "values" in sweep:
+        points_field = locations.get(SCHEDULER + "sweep/values")
+        if points_field is not None:
+            fields[points_field]["sweepAxis"] = sweep["axis"]
+        for setting in ("stop/session_count", "max_active_sessions"):
+            field = fields.get(locations.get(SCHEDULER + setting))
+            if field and field["kind"] == "INT[]":
+                field.update(sweepAxis=sweep["axis"], pairedWith=points_field or sweep["values"])
+    cap = fields.get(locations.get(SCHEDULER + "max_active_sessions"))
     if cap and scheduler.get("plugin") == "session-closed-loop":
         endpoint, bound = _concurrency_bound(settings)
-        cap["minimumFrom"] = next((key for key, places in bindings.items()
-                                   if any(p == SCHEDULER + endpoint for p, _, _ in places)), bound)
+        cap["minimumFrom"] = locations.get(SCHEDULER + endpoint, bound)
     model_field = None
     if executor_config.get("plugin") in _MODEL_CATALOG_PLUGINS:
         model_field = next((key for key, places in bindings.items() if fields[key]["kind"] == "STR"
@@ -245,7 +252,7 @@ def preview_fields(template):
             directory_mode = "递归读取目录及下级目录" if recursive else "仅读取所选目录的当前层"
             fields[key] = {**fields[key], "picker": "dataset",
                            "choices": workbench_datasets.file_choices(root, suffixes, recursive=recursive) if suffixes else [],
-                           "hint": f"目录 {root}。可以填写文件或目录。此场景{directory_mode}。可在设置中上传。"}
+                           "hint": f"{fields[key]['hint']} 目录 {root}。此场景{directory_mode}。可在设置中上传。".strip()}
         elif SAVED_DATASET in pointers and settings.get("data_files") is None and loader.get("plugin") == "hf-datasets":
             split = settings.get("split")
             split = split if isinstance(split, str) and split not in MARKERS else None
@@ -315,6 +322,8 @@ def _validate(name, kind, value):
             isinstance(item, str) and item.strip() and "\x00" not in item and not RESERVED.search(item)
             for item in value),
         "INT[]": lambda: isinstance(value, list) and value and all(type(item) is int and abs(item) < 2**53 for item in value),
+        "FLOAT[]": lambda: isinstance(value, list) and value and all(
+            type(item) in (int, float) and math.isfinite(item) for item in value),
     }
     if not valid[kind]():
         raise ValueError(f"请填写有效的 {kind} 参数：{name}。")
@@ -476,11 +485,17 @@ def _render_launch_yaml(template, environment):
     config = template.config
     scheduler = config["pipeline"].get("scheduler", {})
     settings = scheduler.get("settings", {})
-    if scheduler.get("plugin") == "session-closed-loop" and type(settings.get("max_active_sessions")) is int:
+    if scheduler.get("plugin") == "session-closed-loop":
+        cap = settings.get("max_active_sessions")
         _, bound = _concurrency_bound(settings)
         points = bound if isinstance(bound, list) else [bound]
-        if points and all(type(n) is int for n in points) and max(points) > settings["max_active_sessions"]:
-            raise ValueError(f"活跃会话上限至少应为 {max(points)}。")
+        if points and all(type(n) is int for n in points):
+            if type(cap) is int and max(points) > cap:
+                raise ValueError(f"活跃会话上限至少应为 {max(points)}。")
+            if isinstance(cap, list) and len(cap) == len(points):
+                for index, (limit, concurrency) in enumerate(zip(cap, points), 1):
+                    if type(limit) is int and limit < concurrency:
+                        raise ValueError(f"第 {index} 档活跃会话上限至少应为 {concurrency}。")
     try:
         pipeline = config["pipeline"]
         # Map the Docker mount names to their equivalents on a native workbench.
@@ -518,7 +533,23 @@ def _render_launch_yaml(template, environment):
         raise ValueError("场景参数类型或配置结构无效。") from None
     except ValueError:
         # Plugin validation messages may quote arbitrary config values.
-        raise ValueError("场景参数无效，请检查并发档位、搜索范围及插件设置。") from None
+        raise ValueError("场景参数无效，请检查扫描档位、每档会话数、搜索范围及插件设置。") from None
+    application = config.get("application", {})
+    if not isinstance(application, dict):
+        raise ValueError("application 必须是对象。")
+    if "preparation" in application:
+        from .preparation import ServicePreparation
+        try:
+            preparation = ServicePreparation(application["preparation"], pipeline["executor"],
+                                             base_dir=template.base_dir, seed=config.get("seed", 0))
+        except (TypeError, ValueError, KeyError, AttributeError):
+            raise ValueError("服务预热参数无效，请检查预热条数、并发数和缓存隔离设置。") from None
+        warmup = preparation.cache_settings
+        if warmup and warmup.source != "dataset" and warmup.sessions is not None:
+            parsed = stages["scheduler"].settings
+            counts = parsed.get("sweep", {}).get("session_counts") or [parsed.get("stop", {}).get("session_count")]
+            if any(count is not None and count < warmup.sessions for count in counts):
+                raise ValueError("预热会话数不能超过任何一档正式运行的会话数。")
     if "search" in sweep and sweep["axis"] == "max_concurrency" and "session_count" in scheduler.get("stop", {}):
         minimum = sweep["slo"].get("min_samples", 1) + max(sweep["search"]["max"], scheduler.get("max_active_sessions", 0))
         if scheduler["stop"]["session_count"] < minimum:

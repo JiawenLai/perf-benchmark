@@ -19,6 +19,48 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("keeps dataset registration unknown while its catalog is still loading", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.stubGlobal("fetch", (url: URL) =>
+    url.pathname === "/api/control/datasets"
+      ? pending
+      : Promise.resolve(
+          Response.json({
+            root: "/datasets",
+            writable: true,
+            items: [{ name: "notes" }],
+          }),
+        ),
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/settings?tab=datasets"]}>
+        <Preferences settings={{ control_enabled: true, grafana_url: null }} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  try {
+    expect(await screen.findByText("登记状态未知")).toBeVisible();
+    expect(screen.getByRole("button", { name: "删除 notes" })).toBeEnabled();
+    expect(screen.queryByText("未登记")).toBeNull();
+    finish(Response.json({ root: "/datasets", normalizations: [], items: [] }));
+    expect(await screen.findByText("未登记")).toBeVisible();
+    expect(screen.getByRole("button", { name: "删除 notes" })).toBeEnabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "显示名称" }), {
+      target: { value: "notes" },
+    });
+    expect(screen.getByText("已有同名数据集，请更换名称。")).toBeVisible();
+  } finally {
+    client.clear();
+  }
+});
+
 it("uploads dataset folders with their relative paths and confirms deletion in settings", async () => {
   let items: { name: string }[] = [];
   const requests: Upload[] = [];
