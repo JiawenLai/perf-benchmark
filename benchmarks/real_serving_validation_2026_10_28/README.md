@@ -51,6 +51,23 @@
 
 `preflight` 子命令使用相同参数，仅执行 `/v1/models`、hash、输入数量及环境存在性检查；不发推理请求。正式 `run` 必须使用全新结果目录。失败 case 和缺失 native report 原样保留；超时终止整个进程组并停止矩阵，避免遗留后台请求污染下一个工具。
 
+### 通过推理代理对照 AISBench 指标
+
+如果客户端通过代理发模型请求、vLLM 在另一个端口提供缓存计数器，可以分别指定两个地址。下面的例子假设推理代理监听本机 8000 端口，vLLM 的 Prometheus 端点监听 9000 端口。请按实际部署替换地址、模型和缓存状态。
+
+```bash
+.venv/bin/python benchmarks/real_serving_validation_2026_10_28/compare.py run \
+  --tools ours --engine vllm --workloads random --concurrencies 1 --repetitions 1 \
+  --base-url http://127.0.0.1:8000/v1 --model ACTUAL_SERVED_MODEL_ID \
+  --tokenizer /absolute/path/to/remote-tokenizer-copy \
+  --inputs .scratch/real-serving-2026-10-28/inputs-thinking-off \
+  --output .scratch/real-serving-2026-10-28/vllm-aisbench-reference \
+  --cache-policy 'ACTUAL_OBSERVED_CACHE_CONFIGURATION_AND_STATE' \
+  --aisbench-reference --prefix-cache-metrics-url http://127.0.0.1:9000/metrics
+```
+
+两个选项可以独立使用，都只对 `ours`（perf-benchmark）生效。加上 `--aisbench-reference` 后，每个 Trial 的结果会额外保存 `aisbench_total` 和 `aisbench_stable` 两个统计窗口，跨工具对比仍取 `overall`。加上 `--prefix-cache-metrics-url` 后，perf-benchmark 从给定地址读取前缀缓存计数器，模型发现和推理请求继续走 `--base-url`。监控地址应是完整的 HTTP(S) URL，不含凭据、查询参数或片段。
+
 ## 读取结果
 
 离线 `finalize.py` 后审必须显式提供 `--source-patch` 指向本轮实际测试过的源码快照，不从引擎名猜测。原七工具与修正后的双工具补充使用不同快照，不能把旧 SGLang/vLLM 开跑文件借用为新补充来源。

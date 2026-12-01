@@ -29,6 +29,7 @@ sys.path.insert(0, str(REPO / "benchmarks"))
 from cross_tool_compare import ROOTS, TOOLS as ORIGINAL_TOOLS  # noqa: E402 - standalone benchmark entrypoint
 from cross_tool_analyze import canonical  # noqa: E402
 from cross_tool_runners.normalize_clients import normalize  # noqa: E402
+from cross_tool_runners.ours import prefix_cache_target_settings  # noqa: E402
 
 TOOLS = (*ORIGINAL_TOOLS, "sglang")
 
@@ -138,8 +139,13 @@ def command(tool: str, args, directory: Path, prompts: Path) -> list[str]:
                 str(REPO / "benchmarks/cross_tool_runners/vllm.py"),
                 "--source-root", str(ROOTS[tool]), *common,
                 "--output-dir", str(directory), "--requests", str(args.requests)]
+    options = []
+    if args.aisbench_reference:
+        options.append("--aisbench-reference")
+    if args.prefix_cache_metrics_url is not None:
+        options.extend(["--prefix-cache-metrics-url", args.prefix_cache_metrics_url])
     return [str(REPO / ".venv/bin/python"), str(REPO / "benchmarks/cross_tool_runners/ours.py"),
-            *common, "--output-dir", str(directory), "--requests", str(args.requests), "--stream",
+            *common, *options, "--output-dir", str(directory), "--requests", str(args.requests), "--stream",
             "--timeout", str(args.timeout)]
 
 
@@ -152,6 +158,13 @@ def environment(base_url: str) -> dict:
     result.update(HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
                   TOKENIZERS_PARALLELISM="false", NO_COLOR="1", PYTHONDONTWRITEBYTECODE="1")
     return result
+
+
+def _perf_benchmark_options(args) -> dict:
+    return {
+        "perf_benchmark_aisbench_reference": args.aisbench_reference,
+        "perf_benchmark_prefix_cache_metrics_url": args.prefix_cache_metrics_url,
+    }
 
 
 def preflight(args) -> dict:
@@ -176,7 +189,7 @@ def preflight(args) -> dict:
     if missing:
         raise FileNotFoundError("missing client environments: " + ", ".join(missing))
     return {"models": models, "models_url": models_url, "http_proxy_bypassed": True,
-            "workload_manifest_sha256": digest(args.inputs / "manifest.json")}
+            "workload_manifest_sha256": digest(args.inputs / "manifest.json"), **_perf_benchmark_options(args)}
 
 
 def _integrity_gap(name: str, integrity: object, counts: dict) -> str | None:
@@ -282,6 +295,7 @@ def run(args) -> None:
         "reasoning_effort": args.reasoning_effort,
         "chat_template_kwargs": {"enable_thinking": False},
         "cache_policy": args.cache_policy,
+        **_perf_benchmark_options(args),
         "ordering": "serial cases; reverse tool order on the second repetition",
         "observation": "disabled for perf-benchmark; validate monitoring in separate runs",
         "vllm_bench_probe": "official benchmark may issue one readiness probe before its measured requests",
@@ -367,6 +381,14 @@ def run(args) -> None:
     write(args.output / "report.json", report)
 
 
+def _metrics_url(value: str) -> str:
+    try:
+        prefix_cache_target_settings(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected an absolute HTTP(S) URL without credentials, query or fragment") from None
+    return value
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -381,6 +403,10 @@ def main() -> None:
         entry = sub.add_parser(action)
         entry.add_argument("--engine", choices=("sglang", "vllm"), required=True)
         entry.add_argument("--base-url", required=True)
+        entry.add_argument("--aisbench-reference", action="store_true",
+                           help="Compute AISBench reference metrics in perf-benchmark cases")
+        entry.add_argument("--prefix-cache-metrics-url", type=_metrics_url,
+                           help="Prometheus URL for prefix-cache counters in perf-benchmark cases")
         entry.add_argument("--model", required=True)
         entry.add_argument("--tokenizer", type=Path, required=True)
         entry.add_argument("--inputs", type=Path, required=True)

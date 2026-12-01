@@ -4,11 +4,12 @@ import asyncio
 import json
 from pathlib import Path
 from statistics import fmean
+import sys
 
 from aiohttp import web
 import pytest
 
-from benchmarks.cross_tool_runners.ours import extract_results, prepare_ours
+from benchmarks.cross_tool_runners.ours import extract_results, main, prepare_ours
 from benchmarks.cross_tool_runners.verify_ours import verify
 from perf_benchmark.app.config import load_config
 from perf_benchmark.app.main import execute_config
@@ -41,6 +42,50 @@ def test_ours_runner_preserves_explicit_reasoning_effort(tmp_path, tokenizer_pat
     assert config["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {
         "temperature": 0, "reasoning_effort": "none",
     }
+
+
+@pytest.mark.parametrize("reference", [False, True])
+@pytest.mark.parametrize("monitor", [False, True])
+def test_ours_cli_configures_reference_and_monitor_independently(
+    tmp_path, tokenizer_path, monkeypatch, reference, monitor,
+):
+    output = tmp_path / "run"
+    metrics_url = "https://metrics.example:9443/worker/metrics"
+    argv = [
+        "ours", "--base-url", "http://inference.example:8000/v1", "--tokenizer",
+        str(tokenizer_path), "--output-dir", str(output), "--requests", "1", "--prepare-only",
+        "--reasoning-effort", "none", "--disable-thinking",
+    ]
+    if reference:
+        argv.append("--aisbench-reference")
+    if monitor:
+        argv.extend(["--prefix-cache-metrics-url", metrics_url])
+    monkeypatch.setattr(sys, "argv", argv)
+    main()
+    config = json.loads((output / "Run.yaml").read_text())
+    executor = config["pipeline"]["executor"]["settings"]
+    assert executor["base_url"] == "http://inference.example:8000"
+    assert config["pipeline"]["metrics"]["settings"] == ({"aisbench": True} if reference else {})
+    assert executor.get("aisbench_tokenizer_path") == (str(tokenizer_path.resolve()) if reference else None)
+    if monitor:
+        assert config["application"]["prefix_cache"]["targets"] == [{"name": "backend", "url": metrics_url}]
+    else:
+        assert "prefix_cache" not in config.get("application", {})
+    assert config["hooks"]["events"]["trial.before_start"] == [{
+        "hook": "request-parameters", "settings": {"parameters": {
+            "temperature": 0, "reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": False},
+        }},
+    }]
+
+
+@pytest.mark.parametrize("invalid_url", ["", "/metrics", "https://token@example/metrics", "http://example/?token=x"])
+def test_invalid_monitor_url_preserves_runner_artifacts(tmp_path, tokenizer_path, invalid_url):
+    fixture = tmp_path / "fixture.jsonl"
+    fixture.write_text("previous fixture")
+    with pytest.raises(ValueError, match="target URL"):
+        prepare_ours(tmp_path, "http://inference.example", tokenizer_path, prefix_cache_metrics_url=invalid_url)
+    assert fixture.read_text() == "previous fixture"
+    assert not (tmp_path / "Run.yaml").exists()
 
 
 def test_ours_runner_preserves_distinct_prompts_and_generation_bound(tmp_path, tokenizer_path):

@@ -62,6 +62,14 @@ def _write_json(path: Path, value: Any) -> None:
     )
 
 
+def prefix_cache_target_settings(url: str) -> dict:
+    from perf_benchmark.integrations.prefix_cache_observation import PrefixCacheSettings
+
+    settings = {"targets": [{"name": "backend", "url": url}]}
+    PrefixCacheSettings.parse(settings)
+    return settings
+
+
 def prepare_ours(
     output_dir: Path,
     base_url: str,
@@ -76,6 +84,8 @@ def prepare_ours(
     prompts: Sequence[str] | None = None,
     reasoning_effort: str | None = None,
     disable_thinking: bool = False,
+    aisbench_reference: bool = False,
+    prefix_cache_metrics_url: str | None = None,
 ) -> list[str]:
     """Write a native Run YAML for the shared fixed request fixture."""
     if min(request_count, concurrency, completion_tokens) < 1:
@@ -92,6 +102,7 @@ def prepare_ours(
         request_prompts = tuple(prompts)
     if reasoning_effort is not None and not reasoning_effort:
         raise ValueError("reasoning effort must be non-empty when provided")
+    prefix_cache = None if prefix_cache_metrics_url is None else prefix_cache_target_settings(prefix_cache_metrics_url)
     output_dir = output_dir.resolve()
     tokenizer = tokenizer.resolve(strict=True)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -136,6 +147,11 @@ def prepare_ours(
             "exporter": {},
         },
     }
+    if aisbench_reference:
+        config["pipeline"]["metrics"]["settings"]["aisbench"] = True
+        config["pipeline"]["executor"]["settings"]["aisbench_tokenizer_path"] = str(tokenizer)
+    if prefix_cache is not None:
+        config["application"] = {"prefix_cache": prefix_cache}
     parameters = {"temperature": 0}
     if reasoning_effort is not None:
         parameters["reasoning_effort"] = reasoning_effort
@@ -312,6 +328,10 @@ def main() -> None:
                               help="JSON array containing exactly requests prompt strings")
     parser.add_argument("--reasoning-effort", help="Explicit service reasoning effort")
     parser.add_argument("--disable-thinking", action="store_true")
+    parser.add_argument("--aisbench-reference", action="store_true",
+                        help="Publish AISBench total and stable metrics using the workload tokenizer")
+    parser.add_argument("--prefix-cache-metrics-url",
+                        help="Engine Prometheus URL for prefix-cache measurements")
     parser.add_argument("--stream", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--timeout", type=float, default=240)
     parser.add_argument("--prepare-only", action="store_true")
@@ -328,7 +348,9 @@ def main() -> None:
                            concurrency=args.concurrency, stream=args.stream,
                            completion_tokens=args.completion_tokens, model=args.model,
                            prompt=args.prompt, prompts=prompts,
-                           reasoning_effort=args.reasoning_effort, disable_thinking=args.disable_thinking)
+                           reasoning_effort=args.reasoning_effort, disable_thinking=args.disable_thinking,
+                           aisbench_reference=args.aisbench_reference,
+                           prefix_cache_metrics_url=args.prefix_cache_metrics_url)
     if args.prepare_only:
         print(json.dumps(command))
         return
