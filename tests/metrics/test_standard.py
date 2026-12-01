@@ -68,6 +68,7 @@ def _fact(
     ("settings", "message"),
     [
         ({"unknown": True}, "unknown standard metrics setting"),
+        ({"aisbench": True}, "unknown standard metrics setting: aisbench"),
         ({"steady": {"unknown": 1}}, "unknown metrics steady setting"),
         ({"memory_limit": "512"}, "memory_limit"),
         ({"gpu_count": 0}, "positive integer"),

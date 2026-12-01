@@ -1,7 +1,7 @@
 use crate::transport::Pool;
 use crate::{
     now,
-    sse::{FrameLayout, Framer},
+    sse::Framer,
     types::{Command, Outcome},
     DecodeError, Decoder,
 };
@@ -80,7 +80,6 @@ impl Http {
             fail(&mut out, "transport", "TimeoutError", true);
             out.completed_ns = Some(now());
             out.quality = decoder.take_capture().map(|capture| capture.finish(false));
-            out.response_frames = decoder.take_response_frames();
             let _ = result.send(out);
             return;
         }
@@ -277,7 +276,7 @@ impl Http {
                 out.completed_ns = Some(now());
                 return;
             }
-            let mut framer = Framer::with_layouts(cmd.stream && decoder.tracks_frame_layouts());
+            let mut framer = Framer::default();
             let mut json = Vec::new();
             let mut last = None;
             'reading: loop {
@@ -321,7 +320,7 @@ impl Http {
                             break 'reading;
                         }
                     };
-                    match decoder.feed_received(event.as_bytes(), true, at, framer.layout()) {
+                    match decoder.feed(event.as_bytes(), true) {
                         Ok(frame) => {
                             if frame.output_components != 0 {
                                 let row = [at, frame.delta_chars.max(0), frame.output_components];
@@ -355,12 +354,9 @@ impl Http {
                     }
                 }
             }
-            let completed = last.unwrap_or_else(now);
-            out.completed_ns = Some(completed);
+            out.completed_ns = Some(last.unwrap_or_else(now));
             if !cmd.stream && out.error_origin != Some("transport") {
-                decode_error = decoder
-                    .feed_received(&json, false, completed, FrameLayout::SingleData)
-                    .err();
+                decode_error = decoder.feed(&json, false).err();
             }
         };
         enum End {
@@ -400,7 +396,6 @@ impl Http {
             out.completed_ns = Some(now());
         }
         let (content, finish_error) = decoder.finish(out.status);
-        out.response_frames = decoder.take_response_frames();
         out.output_chars = content.chars;
         out.usage = content.usage;
         out.output_kind = if content.kind.is_empty() {

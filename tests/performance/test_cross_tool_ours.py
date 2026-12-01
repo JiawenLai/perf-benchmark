@@ -44,11 +44,8 @@ def test_ours_runner_preserves_explicit_reasoning_effort(tmp_path, tokenizer_pat
     }
 
 
-@pytest.mark.parametrize("reference", [False, True])
 @pytest.mark.parametrize("monitor", [False, True])
-def test_ours_cli_configures_reference_and_monitor_independently(
-    tmp_path, tokenizer_path, monkeypatch, reference, monitor,
-):
+def test_ours_cli_configures_prefix_cache_monitor(tmp_path, tokenizer_path, monkeypatch, monitor):
     output = tmp_path / "run"
     metrics_url = "https://metrics.example:9443/worker/metrics"
     argv = [
@@ -56,8 +53,6 @@ def test_ours_cli_configures_reference_and_monitor_independently(
         str(tokenizer_path), "--output-dir", str(output), "--requests", "1", "--prepare-only",
         "--reasoning-effort", "none", "--disable-thinking",
     ]
-    if reference:
-        argv.append("--aisbench-reference")
     if monitor:
         argv.extend(["--prefix-cache-metrics-url", metrics_url])
     monkeypatch.setattr(sys, "argv", argv)
@@ -65,8 +60,6 @@ def test_ours_cli_configures_reference_and_monitor_independently(
     config = json.loads((output / "Run.yaml").read_text())
     executor = config["pipeline"]["executor"]["settings"]
     assert executor["base_url"] == "http://inference.example:8000"
-    assert config["pipeline"]["metrics"]["settings"] == ({"aisbench": True} if reference else {})
-    assert executor.get("aisbench_tokenizer_path") == (str(tokenizer_path.resolve()) if reference else None)
     if monitor:
         assert config["application"]["prefix_cache"]["targets"] == [{"name": "backend", "url": metrics_url}]
     else:

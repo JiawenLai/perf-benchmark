@@ -56,7 +56,6 @@ class SnapshotCatalog:
 class ExecutorContext:
     cancellation: CancellationToken
     quality_capture: QualityCapture | None = None
-    capture_response_frames: bool = False
     snapshots: SnapshotCatalog | None = None
 
 

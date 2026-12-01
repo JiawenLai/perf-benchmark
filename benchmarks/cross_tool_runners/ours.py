@@ -84,7 +84,6 @@ def prepare_ours(
     prompts: Sequence[str] | None = None,
     reasoning_effort: str | None = None,
     disable_thinking: bool = False,
-    aisbench_reference: bool = False,
     prefix_cache_metrics_url: str | None = None,
 ) -> list[str]:
     """Write a native Run YAML for the shared fixed request fixture."""
@@ -147,9 +146,6 @@ def prepare_ours(
             "exporter": {},
         },
     }
-    if aisbench_reference:
-        config["pipeline"]["metrics"]["settings"]["aisbench"] = True
-        config["pipeline"]["executor"]["settings"]["aisbench_tokenizer_path"] = str(tokenizer)
     if prefix_cache is not None:
         config["application"] = {"prefix_cache": prefix_cache}
     parameters = {"temperature": 0}
@@ -328,8 +324,6 @@ def main() -> None:
                               help="JSON array containing exactly requests prompt strings")
     parser.add_argument("--reasoning-effort", help="Explicit service reasoning effort")
     parser.add_argument("--disable-thinking", action="store_true")
-    parser.add_argument("--aisbench-reference", action="store_true",
-                        help="Publish AISBench total and stable metrics using the workload tokenizer")
     parser.add_argument("--prefix-cache-metrics-url",
                         help="Engine Prometheus URL for prefix-cache measurements")
     parser.add_argument("--stream", action=argparse.BooleanOptionalAction, default=True)
@@ -349,7 +343,6 @@ def main() -> None:
                            completion_tokens=args.completion_tokens, model=args.model,
                            prompt=args.prompt, prompts=prompts,
                            reasoning_effort=args.reasoning_effort, disable_thinking=args.disable_thinking,
-                           aisbench_reference=args.aisbench_reference,
                            prefix_cache_metrics_url=args.prefix_cache_metrics_url)
     if args.prepare_only:
         print(json.dumps(command))

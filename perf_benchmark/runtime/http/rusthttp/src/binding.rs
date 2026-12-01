@@ -1,7 +1,7 @@
 use crate::{
     body::Body,
     http::Http,
-    types::{Command, FrameTokenCount, Outcome},
+    types::{Command, Outcome},
     Decoder,
 };
 use pyo3::{
@@ -485,20 +485,6 @@ impl OutputSamples {
     }
 }
 
-impl<'py> IntoPyObject<'py> for FrameTokenCount {
-    type Target = PyAny;
-    type Output = Bound<'py, PyAny>;
-    type Error = PyErr;
-
-    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
-        match self {
-            Self::Null => Ok(py.None().into_bound(py)),
-            Self::Count(n) => n.into_bound_py_any(py),
-            Self::Invalid => "invalid".into_bound_py_any(py),
-        }
-    }
-}
-
 // Convert each terminal result once; no other Attempt needs to finish first.
 fn result_into_py(py: Python<'_>, value: Outcome) -> PyResult<Py<PyAny>> {
     static TYPE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
@@ -520,14 +506,6 @@ fn result_into_py(py: Python<'_>, value: Outcome) -> PyResult<Py<PyAny>> {
             capture.body.map(|body| Py::new(py, body)).transpose()?,
             Some(capture.complete),
             capture.reason,
-        ),
-        None => (None, None, None),
-    };
-    let (response_frame_ns, response_frame_usage, prediction) = match value.response_frames {
-        Some(frames) => (
-            Some(PyTuple::new(py, frames.received_ns)?),
-            frames.usage,
-            frames.prediction,
         ),
         None => (None, None, None),
     };
@@ -561,9 +539,6 @@ fn result_into_py(py: Python<'_>, value: Outcome) -> PyResult<Py<PyAny>> {
         quality_body.into_py_any(py)?,
         quality_complete.into_py_any(py)?,
         quality_reason.into_py_any(py)?,
-        response_frame_ns.into_py_any(py)?,
-        response_frame_usage.into_py_any(py)?,
-        prediction.into_py_any(py)?,
     ];
     class.call1(py, PyTuple::new(py, fields)?)
 }

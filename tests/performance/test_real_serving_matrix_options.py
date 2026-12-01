@@ -26,7 +26,7 @@ def _matrix_argv(action, tmp_path, options):
 
 @pytest.mark.parametrize(("action", "enabled"), [("run", True), ("run", False), ("preflight", True)])
 def test_real_matrix_routes_perf_benchmark_options(tmp_path, monkeypatch, action, enabled):
-    options = ["--aisbench-reference", "--prefix-cache-metrics-url", METRICS_URL] if enabled else []
+    options = ["--prefix-cache-metrics-url", METRICS_URL] if enabled else []
     monkeypatch.setattr(sys, "argv", _matrix_argv(action, tmp_path, options))
     monkeypatch.setattr(matrix, "REPO", tmp_path)
     for directory in (".venv", *(f"{tool}-env" for tool in matrix.TOOLS)):
@@ -61,13 +61,10 @@ def test_real_matrix_routes_perf_benchmark_options(tmp_path, monkeypatch, action
             argv = case["argv"]
             assert argv[argv.index("--base-url") + 1] == INFERENCE_URL
             if enabled and case["tool"] == "ours":
-                assert "--aisbench-reference" in argv
                 assert argv[argv.index("--prefix-cache-metrics-url") + 1] == METRICS_URL
             else:
-                assert "--aisbench-reference" not in argv
                 assert "--prefix-cache-metrics-url" not in argv
     for record in records:
-        assert record["perf_benchmark_aisbench_reference"] is enabled
         assert record["perf_benchmark_prefix_cache_metrics_url"] == (METRICS_URL if enabled else None)
 
 

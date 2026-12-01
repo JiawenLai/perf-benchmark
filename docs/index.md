@@ -16,7 +16,7 @@
 - [指标与测量](site/metrics.md)
   - [指标计算公式](site/metric-formulas.md)
   - [统计值计算公式](site/statistic-formulas.md)
-  - [AISBench 与 AgentX 指标公式](site/metric-profiles.md)
+  - [AgentX 回放指标公式](site/metric-profiles.md)
 - [Plugin 契约](plugin-runtime.md)
 - [完整指标说明](serving-benchmark-metrics.md)
 

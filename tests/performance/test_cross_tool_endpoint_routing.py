@@ -44,7 +44,7 @@ async def test_runner_routes_chat_and_reads_prefix_counters(tmp_path, tokenizer_
             "ours.py", "--base-url", str(proxy.make_url("/v1")), "--tokenizer", str(tokenizer_path),
             "--output-dir", str(output), "--requests", "4", "--concurrency", "1",
             "--prefix-cache-metrics-url", str(prefill.make_url("/metrics")),
-            "--aisbench-reference", "--prepare-only",
+            "--prepare-only",
         ])
         ours.main()
         command = json.loads(capsys.readouterr().out)
@@ -60,6 +60,3 @@ async def test_runner_routes_chat_and_reads_prefix_counters(tmp_path, tokenizer_
     overall = reader.metric_points(run.id, window="overall", **scope)
     for name, expected in (("query_tokens", 20), ("hit_tokens", 8), ("hit_rate", 0.4)):
         assert overall[f"prefix_cache_{name}"]["statistics"]["value"] == expected
-    for window, expected in (("aisbench_total", 4), ("aisbench_stable", 3)):
-        points = reader.metric_points(run.id, window=window, **scope)
-        assert points["Success Requests"]["statistics"]["value"] == expected

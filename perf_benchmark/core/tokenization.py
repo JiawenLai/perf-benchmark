@@ -32,29 +32,6 @@ def tokenizer_assets(path, *, base_dir=Path(".")):
     return {"path": str(path), "files": files}
 
 
-def load_local_tokenizer(path: Path, *, generic_fallback: bool = False):
-    """Load local assets without remote code. Optionally try the generic fast tokenizer."""
-    # Only the inference-backend advisory is irrelevant for tokenizer-only use.
-    logger = logging.getLogger("transformers")
-
-    def tokenizer_only(record):
-        return not record.getMessage().startswith("None of PyTorch, TensorFlow >= 2.0, or Flax have been found.")
-
-    logger.addFilter(tokenizer_only)
-    try:
-        from transformers import AutoTokenizer
-    finally:
-        logger.removeFilter(tokenizer_only)
-    options = {"local_files_only": True, "trust_remote_code": False}
-    try:
-        return AutoTokenizer.from_pretrained(path, use_fast=True, **options)
-    except Exception:
-        if not generic_fallback:
-            raise
-        from transformers import PreTrainedTokenizerFast
-        return PreTrainedTokenizerFast.from_pretrained(path, **options)
-
-
 class ModelTokenizer:
     def __init__(self, path, *, base_dir=Path("."), template_options=None):
         self.path = resolve_tokenizer_path(path, base_dir=base_dir)
@@ -63,7 +40,17 @@ class ModelTokenizer:
             raise ValueError("template_options supports only boolean add_generation_prompt/enable_thinking")
         self.options.setdefault("add_generation_prompt", True)
 
-        self._tokenizer = load_local_tokenizer(self.path)
+        # Only the inference-backend advisory is irrelevant for tokenizer-only use.
+        logger = logging.getLogger("transformers")
+        def tokenizer_only(record):
+            return not record.getMessage().startswith("None of PyTorch, TensorFlow >= 2.0, or Flax have been found.")
+        logger.addFilter(tokenizer_only)
+        try:
+            from transformers import AutoTokenizer
+        finally:
+            logger.removeFilter(tokenizer_only)
+        self._tokenizer = AutoTokenizer.from_pretrained(
+            self.path, local_files_only=True, trust_remote_code=False, use_fast=True,)
         if not self._tokenizer.is_fast:
             raise ValueError("a fast Transformers tokenizer is required")
 

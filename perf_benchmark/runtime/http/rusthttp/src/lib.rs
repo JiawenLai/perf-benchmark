@@ -8,7 +8,7 @@ mod transport;
 pub mod types;
 pub use body::inspect_immutable_bytes;
 use std::collections::BTreeMap;
-pub use types::{Command, ResponseFrames};
+pub use types::Command;
 
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
@@ -54,21 +54,6 @@ pub trait Decoder: Send {
         None
     }
     fn feed(&mut self, data: &[u8], streaming: bool) -> Result<DecodedFrame, DecodeError>;
-    fn tracks_frame_layouts(&self) -> bool {
-        false
-    }
-    fn feed_received(
-        &mut self,
-        data: &[u8],
-        streaming: bool,
-        _received_ns: i64,
-        _layout: sse::FrameLayout,
-    ) -> Result<DecodedFrame, DecodeError> {
-        self.feed(data, streaming)
-    }
-    fn take_response_frames(&mut self) -> Option<Box<ResponseFrames>> {
-        None
-    }
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>);
 }
 #[cfg(unix)]

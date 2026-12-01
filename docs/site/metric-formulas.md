@@ -179,4 +179,4 @@
 | E2EL SLO 可判定请求数 `slo_determined_e2el` | `requests` | 数值 · `失败请求数 + 有 E2E 的成功请求数` | E2EL 单项分母。 |
 | E2EL SLO 上限 `goodput_slo_e2el_ms` | `ms` | 数值 · `配置的 E2EL 上限` | 用于核对本次规则。 |
 
-[独立 SLO 计算实现](../../perf_benchmark/plugins/metrics/standard/goodput.py) · [可选 AISBench 与 AgentX 口径](metric-profiles.md)
+[独立 SLO 计算实现](../../perf_benchmark/plugins/metrics/standard/goodput.py) · [AgentX 回放指标公式](metric-profiles.md)

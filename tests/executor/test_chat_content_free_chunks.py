@@ -64,10 +64,10 @@ def _usage_chunk(n_tokens):
 _DONE = b"data: [DONE]\n\n"
 
 
-async def _execute(chunks, *, retain=False, capture_frames=False, capture_text=False, stream=True, plan=None):
+async def _execute(chunks, *, retain=False):
     async def complete(request):
         await request.read()
-        response = web.StreamResponse(headers={"Content-Type": "text/event-stream" if stream else "application/json"})
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         await response.write(b"".join(chunks))
         return response
@@ -75,109 +75,33 @@ async def _execute(chunks, *, retain=False, capture_frames=False, capture_text=F
     app = web.Application()
     app.router.add_post("/", complete)
     async with TestServer(app) as server:
-        native = _native.create_trial("openai-chat", capture_response_frames=capture_frames,
-                                      capture_response_text=capture_text)
+        native = _native.create_trial("openai-chat")
         try:
             return await _request(native, dict(
                 url=str(server.make_url("/")), method="POST", connection_scope="trial",
-                body_length=0, stream=stream, timeout=2, retain=retain,
-                plan=plan or {},
+                body_length=0, stream=True, timeout=2, retain=retain,
             ))
         finally:
             await native.close()
 
 
-@pytest.mark.parametrize(("chunks", "count"), [
-    ([b"data: malformed\n\n"], 0),
-    ([_role_chunk(), b"data: malformed\n\n"], 1),
-    ([_role_chunk(), _sse({"error": {"message": "private"}})], 2),
-])
-async def test_frame_capture_keeps_received_json_before_protocol_failure(chunks, count):
-    value = await _execute(chunks, capture_frames=True)
-    assert value.status == "failed"
-    assert value.error == "ProtocolError"
-    assert len(value.response_frame_ns) == count
-    assert all(value.started_ns <= at <= value.completed_ns for at in value.response_frame_ns)
-    assert len(value.samples) == 0
-
-
-async def test_frame_capture_stops_on_the_content_trigger_after_the_role_frame():
-    value = await _execute(
-        [_role_chunk(), _token_chunk(0), _token_chunk(1), _usage_chunk(2), _DONE],
-        capture_frames=True, plan={"after_outputs": 1},
-    )
-    assert value.status == "cancelled"
-    assert len(value.samples) == 1
-    assert len(value.response_frame_ns) == 2
-    assert value.response_frame_ns[-1] == value.samples[0][0] == value.trigger_ns
-
-
-@pytest.mark.parametrize(("updates", "expected_last", "expected_merged"), [
+@pytest.mark.parametrize(("updates", "expected"), [
     ([{"prompt_tokens": 8, "completion_tokens": 3}, {"prompt_tokens": 5}, {}],
-     {"prompt_tokens": 5}, {"prompt_tokens": 5, "completion_tokens": 3}),
-    ([{}, None], None, {}),
-    ([{"prompt_tokens": 4}, {"unrelated": "private"}], {}, {"prompt_tokens": 4}),
+     {"prompt_tokens": 5, "completion_tokens": 3}),
+    ([{}, None], {}),
+    ([{"prompt_tokens": 4}, {"unrelated": "private"}], {"prompt_tokens": 4}),
     ([{"completion_tokens": 3}, {"prompt_tokens": 0, "completion_tokens": None}],
-     {"prompt_tokens": 0, "completion_tokens": None}, {"prompt_tokens": 0, "completion_tokens": 3}),
-    ([{"prompt_tokens": "PRIVATE_COUNT", "completion_tokens": -1}],
-     {"prompt_tokens": "invalid", "completion_tokens": "invalid"}, {}),
-    ([{"prompt_tokens": 2**63, "completion_tokens": 7}],
-     {"prompt_tokens": "invalid", "completion_tokens": 7}, {"completion_tokens": 7}),
-    ([{"prompt_tokens": 1.5, "completion_tokens": False}],
-     {"prompt_tokens": "invalid", "completion_tokens": "invalid"}, {}),
-    ([{"prompt_tokens": True, "completion_tokens": None}],
-     {"prompt_tokens": "invalid", "completion_tokens": None}, {}),
+     {"prompt_tokens": 0, "completion_tokens": 3}),
+    ([{"prompt_tokens": "PRIVATE_COUNT", "completion_tokens": -1}], {}),
+    ([{"prompt_tokens": 2**63, "completion_tokens": 7}], {"completion_tokens": 7}),
+    ([{"prompt_tokens": 1.5, "completion_tokens": False}], {}),
     ([{"prompt_tokens": 2**63 - 1, "completion_tokens": 0}],
-     {"prompt_tokens": 2**63 - 1, "completion_tokens": 0}, {"prompt_tokens": 2**63 - 1, "completion_tokens": 0}),
+     {"prompt_tokens": 2**63 - 1, "completion_tokens": 0}),
 ])
-async def test_frame_capture_preserves_fields_of_the_last_nonempty_usage(updates, expected_last, expected_merged):
-    result = await _execute([
-        _token_chunk(0), *[_sse({"usage": usage}) for usage in updates], _DONE,
-    ], capture_frames=True)
+async def test_chat_merges_valid_usage_fields_across_chunks(updates, expected):
+    result = await _execute([_token_chunk(0), *[_sse({"usage": usage}) for usage in updates], _DONE])
     assert result.status == "succeeded"
-    assert result.usage == expected_merged
-    assert result.response_frame_usage == expected_last
-
-
-async def test_frame_capture_skips_whole_id_and_comment_prefixed_groups():
-    result = await _execute([
-        b"id: one\r\n" + _role_chunk(),
-        _token_chunk(0),
-        _sse({"usage": {"prompt_tokens": 4, "completion_tokens": 1}}),
-        b"  : trace\n" + _sse({"usage": {"prompt_tokens": 80}}),
-        b"id: two\n" + _token_chunk(1),
-        _DONE,
-    ], capture_frames=True)
-    assert result.status == "succeeded"
-    assert len(result.samples) == 2
-    assert result.usage == {"prompt_tokens": 80, "completion_tokens": 1}
-    assert len(result.response_frame_ns) == 2
-    assert result.response_frame_usage == {"prompt_tokens": 4, "completion_tokens": 1}
-
-
-@pytest.mark.parametrize("prefix", [b"event: message\n", b"data:\n\n"])
-async def test_frame_capture_detects_unrepresentable_groups_accepted_by_standard_chat(prefix):
-    result = await _execute([prefix + _token_chunk(0), _DONE], capture_frames=True)
-    assert result.status == "succeeded"
-    assert len(result.samples) == 1
-    assert result.response_frame_ns is None
-    assert result.response_frame_usage is None
-
-
-@pytest.mark.parametrize("stream", [True, False])
-@pytest.mark.parametrize("capture_text", [True, False])
-async def test_optional_prediction_keeps_all_choices_and_reasoning_separate(stream, capture_text):
-    key = "delta" if stream else "message"
-    payload = {"choices": [
-        {key: {"reasoning_content": "思", "reasoning": "ignored", "content": "答"}},
-        {key: {"reasoning_content": "", "reasoning": "考", "content": "案"}},
-    ]}
-    chunks = ([b"id: skipped\n" + _chunk({"content": "ignored"}), _sse(payload), _DONE]
-              if stream else [json.dumps(payload).encode()])
-    result = await _execute(chunks, capture_frames=True, capture_text=capture_text, stream=stream)
-    assert result.status == "succeeded"
-    assert result.response_frame_prediction == (("思考", "答案") if capture_text else None)
-    assert result.continuation is None
+    assert result.usage == expected
 
 
 def _assert_itl(value, n_tokens):

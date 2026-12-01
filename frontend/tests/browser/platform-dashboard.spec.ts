@@ -372,7 +372,7 @@ test("the local docs site keeps its navigation and search on the workbench origi
   await expect(page.locator("main")).toContainText(
     `SQLite schema 为 ${schemaVersion}`,
   );
-  await expect(page.locator("main")).toContainText("aisbench_stable");
+  await expect(page.locator("main")).toContainText("steady_occupancy");
   await page.getByRole("link", { name: "可观测性指南" }).click();
   const images = page.locator("main figure img");
   await expect(images).toHaveCount(3);
@@ -421,7 +421,7 @@ test("Platform dashboard docs explain metrics and statistics by metric code", as
     "x(ceil(0.90 × n))",
   );
   await sidebar
-    .getByRole("link", { name: "AISBench 与 AgentX 指标公式" })
+    .getByRole("link", { name: "AgentX 回放指标公式" })
     .click();
   await expect(
     article.getByRole("row", { name: /agentx_request_itl/ }),
@@ -443,12 +443,10 @@ test("local docs render the master navigation and keep Markdown headings linkabl
   const toc = page.getByRole("navigation", { name: "本页目录" });
   const result = toc.getByRole("link", { name: "5. 查看结果", exact: true });
   await expect(result).toBeVisible();
-  const subsection = "在同一次 Chat 压测中查看 AISBench 口径";
+  const subsection = "对比两次压测结果";
   const anchor = toc.getByRole("link", { name: subsection, exact: true });
   const href = await anchor.getAttribute("href");
-  expect(decodeURIComponent(href!)).toBe(
-    "#在同一次-chat-压测中查看-aisbench-口径",
-  );
+  expect(decodeURIComponent(href!)).toBe("#对比两次压测结果");
   await anchor.click();
   expect(new URL(page.url()).hash).toBe(href);
   await expect(anchor).toHaveAttribute("aria-current", "location");

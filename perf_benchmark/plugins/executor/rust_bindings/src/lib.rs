@@ -34,26 +34,12 @@ fn first_turn_prefix_offset(
 }
 
 #[pyfunction]
-#[pyo3(signature = (protocol, *, quality_budget=None, capture_response_frames=false, capture_response_text=false))]
+#[pyo3(signature = (protocol, *, quality_budget=None))]
 fn create_trial(
     protocol: &str,
     quality_budget: Option<perf_rusthttp::quality::QualityBudget>,
-    capture_response_frames: bool,
-    capture_response_text: bool,
 ) -> PyResult<NativeTrial> {
-    if capture_response_text && !capture_response_frames {
-        return Err(pyo3::exceptions::PyValueError::new_err(
-            "response text capture requires response frames",
-        ));
-    }
     let factory = match protocol {
-        "openai-chat" if capture_response_text => perf_openai_chat::create_with_response_text,
-        "openai-chat" if capture_response_frames => perf_openai_chat::create_with_response_frames,
-        _ if capture_response_frames => {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "response frame timing requires openai-chat",
-            ))
-        }
         "openai-chat" => perf_openai_chat::create,
         "openai-completions" => perf_openai_completions::create,
         "openai-responses" => perf_openai_responses::create,

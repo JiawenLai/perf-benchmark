@@ -100,7 +100,7 @@ def read_native_tables(source: Path) -> dict:
 
 
 def read_aisbench_profile(reader, run_id: str, trial_id: str, *, tokenizer_gaps=None) -> dict:
-    """Read every native field. Explicitly audit unavailable tokenizer cells when requested."""
+    """Read archived perf-benchmark reference windows with their recorded availability."""
     scope = {"scope": "trial", "scope_id": trial_id}
     windows = {w["window"]: w for w in reader.metric_windows(run_id, **scope)}
     extra = {w for w in windows if w.startswith("aisbench_")} - {"aisbench_total", "aisbench_stable"}

@@ -57,7 +57,6 @@ class MetricCapability:
 class MetricsCapabilities:
     metrics: tuple[MetricCapability, ...]
     windows: tuple[str, ...]
-    requires_response_frames: bool = False
 
 
 class MetricsPlugin(Protocol):

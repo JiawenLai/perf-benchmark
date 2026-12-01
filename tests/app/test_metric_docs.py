@@ -1,12 +1,7 @@
 import json
 from pathlib import Path
 
-from perf_benchmark.plugins.metrics.standard import agentx, aisbench
-from perf_benchmark.plugins.metrics.standard.aisbench.calculator import (
-    COMMON_UNITS,
-    REQUEST_UNITS,
-    STATISTICS,
-)
+from perf_benchmark.plugins.metrics.standard import agentx
 from perf_benchmark.plugins.metrics.standard.catalog import METRIC_CATALOG
 from perf_benchmark.plugins.metrics.standard.distributions import REPETITION_STATISTICS
 from perf_benchmark.plugins.metrics.standard.goodput import serving_goodput_points
@@ -64,17 +59,12 @@ def test_docs_cover_all_report_statistics_and_windows():
         assert windows[code][1][0] == LABELS["windows"][code], code
 
     sources = (DOCS / "metric-profiles.md").read_text(encoding="utf-8")
-    assert aisbench.FORMULA_VERSION in sources
     assert agentx.FORMULA_VERSION in sources
     profiles = formula_rows(sources)
-    units = {**REQUEST_UNITS, **COMMON_UNITS, **{m.name: m.unit for m in agentx.METRICS}}
+    units = {metric.name: metric.unit for metric in agentx.METRICS}
     for code, unit in units.items():
         label, (documented_unit, formula, explanation) = profiles[code]
         assert label == LABELS["metrics"][code], code
         assert documented_unit == f"`{unit}`", code
         assert formula and explanation, code
-    for code in (*STATISTICS, "N", "value"):
-        assert profiles[code][0] == LABELS["statistics"][code], code
-    for code in aisbench.WINDOWS:
-        assert profiles[code][0] == LABELS["windows"][code], code
     assert f'{LABELS["windows"][agentx.WINDOW]}（`{agentx.WINDOW}`）' in sources

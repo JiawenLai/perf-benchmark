@@ -34,6 +34,11 @@ def test_invalid_settings_fail_before_runtime(protocol, cls, kind, change):
         protocol.validate({**BASE, **change})
 
 
+def test_openai_chat_rejects_aisbench_tokenizer_setting():
+    with pytest.raises(ValueError, match="unknown openai-chat settings: aisbench_tokenizer_path"):
+        openai_chat.validate({**BASE, "aisbench_tokenizer_path": "/local/tokenizer"})
+
+
 @pytest.mark.parametrize('protocol,cls,kind', PROTOCOLS[1:], ids=[p[2] for p in PROTOCOLS[1:]])
 @pytest.mark.parametrize('change', [
     {'base_url': 'http://user:secret@localhost'}, {'base_url': 'http://localhost?secret=x'},

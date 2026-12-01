@@ -289,9 +289,6 @@ def _render_trial(
         )
         for item in windows if not item["window"].startswith("timeline:")
     }
-    for item in windows:
-        if item["window"] in {"aisbench_total", "aisbench_stable"}:
-            _render_aisbench(console, item, matrix.pop(item["window"]))
     names = dict.fromkeys(name for points in matrix.values() for name in points)
     distributions = tuple(
         name
@@ -317,37 +314,6 @@ def _render_trial(
         matrix,
     )
     _render_window_diagnostics(console, run_id, trial["trial_id"], results, matrix)
-
-
-def _render_aisbench(console, window, metrics):
-    title = "AISBench " + window["window"].removeprefix("aisbench_")
-    if window["availability"] != "available":
-        console.print(Text(f"{title}: {window['unavailable_reason']}"))
-        return
-    # The calculator already applied the reference's display rounding. The
-    # ordinary formatter would truncate fractional concurrency and token counts.
-    for label, columns in (("summary", ("value",)),
-                           ("distributions", ("Average", "Min", "Max", "Median", "P75", "P90", "P99", "N"))):
-        table = Table("Metric", "Unit", *(name.title() if name == "value" else name for name in columns),
-                      title=f"{title} · {label}")
-        for name, record in metrics.items():
-            stats = record["statistics"]
-            if ("value" in stats) != (columns == ("value",)):
-                continue
-            if record["availability"] != "available":
-                table.add_row(name, record["unit"], record["unavailable_reason"])
-                continue
-            cells = []
-            for key in columns:
-                value = stats.get(key)
-                if value is None:
-                    cells.append(record["statistic_metadata"][key]["unavailable_reason"] if key in stats else "—")
-                elif int(value) == value:
-                    cells.append(str(int(value)))
-                else:
-                    cells.append(str(value))
-            table.add_row(name, record["unit"], *cells)
-        console.print(table)
 
 
 _HEADLINE = (

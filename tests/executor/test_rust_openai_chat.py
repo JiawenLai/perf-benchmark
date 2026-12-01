@@ -17,8 +17,7 @@ from tests.runtime.native_support import Events, command, request as _request
 
 
 @pytest.mark.parametrize("stream", [True, False])
-@pytest.mark.parametrize("capture_frames", [False, True])
-async def test_rust_extension_runs_real_http_and_preserves_native_timestamps(trial_context, stream, capture_frames):
+async def test_rust_extension_runs_real_http_and_preserves_native_timestamps(trial_context, stream):
     received = []
     async def complete(request):
         received.append(await request.json())
@@ -43,9 +42,7 @@ async def test_rust_extension_runs_real_http_and_preserves_native_timestamps(tri
         turn = Turn(id="turn", request_payload_ref=payload, requested_output_tokens=2)
         session = Session(id="session", turns=[turn])
         plugin = OpenAIChatExecutor(validate({"base_url": str(server.make_url("")), "model": "test", "stream": stream}))
-        runtime = await plugin.create_runtime(
-            ExecutorTrial("trial"), ExecutorContext(ctx.cancellation, capture_response_frames=capture_frames)
-        )
+        runtime = await plugin.create_runtime(ExecutorTrial("trial"), ExecutorContext(ctx.cancellation))
         before = perf_counter_ns()
         try:
             await runtime.prepare()
@@ -65,22 +62,6 @@ async def test_rust_extension_runs_real_http_and_preserves_native_timestamps(tri
     assert received[0]["messages"] == [{"role": "user", "content": "hi"}]
     assert runtime.native.closed
     assert runtime.native.active_count == 0
-    frames = result.trace.response_frame_ns
-    if capture_frames:
-        assert result.trace.response_frame_usage == {"completion_tokens": 2}
-        with pytest.raises(TypeError):
-            result.trace.response_frame_usage["completion_tokens"] = 99
-    else:
-        assert result.trace.response_frame_usage is None
-    if capture_frames and stream:
-        role, content, usage = frames
-        assert result.request.started_ns <= role <= content == usage <= result.request.response_completed_ns
-        assert content == result.request.first_output_ns == result.request.last_output_ns
-    elif capture_frames:
-        assert frames == (result.request.response_completed_ns,)
-        assert result.request.first_output_ns is None
-    else:
-        assert frames is None
     if stream:
         # Native storage survives Trial/body cleanup and exposes no mutation API.
         samples = result.trace.samples

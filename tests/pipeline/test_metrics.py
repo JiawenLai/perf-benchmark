@@ -125,14 +125,6 @@ def trial_fact(trial: Trial) -> TrialFact:
     )
 
 
-@pytest.mark.parametrize("counts", [
-    {"completion_tokens": "private"}, {"completion_tokens": "invalid"}, {"other": 1}, {"prompt_tokens": -1},
-])
-def test_retokenized_snapshot_accepts_only_nonnegative_token_counts(counts):
-    with pytest.raises(ValueError):
-        ResponseTrace("turn", (), response_frame_retokenized=counts)
-
-
 async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts(stage_context):
     backend, batches = Backend(), []
     main_thread = get_ident()
@@ -142,21 +134,13 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
         batches.append(batch)
 
     original = turn()
-    last_usage = {"prompt_tokens": 4, "completion_tokens": None}
-    token_counts = {"completion_tokens": 3}
-    trace = ResponseTrace(original.id, ((3, 1, 1), (4, 1, 1)), 2,
-                          response_frame_ns=(2, 3, 4, 5), response_frame_usage=last_usage,
-                          response_frame_retokenized=token_counts)
-    last_usage["prompt_tokens"] = 999
-    token_counts["completion_tokens"] = 999
+    trace = ResponseTrace(original.id, ((3, 1, 1), (4, 1, 1)), 2)
     result = AttemptResult(
         original.id,
         1,
         status="failed",
         error="transport failure",
         request=RequestMeasurements(attempts=1, started_ns=10, response_completed_ns=20),
-        trace=ResponseTrace(original.id, (), 1, response_frame_ns=(12,),
-                            response_frame_usage={"completion_tokens": "invalid"}),
         usage={"completion_tokens": 1},
         scenario_passed=True,
         plan=AttemptPlan(),
@@ -209,15 +193,6 @@ async def test_plugin_computes_only_metrics_and_runtime_preserves_isolated_facts
         assert len(batch.sessions) == 1
         fact = backend.facts[1]
         assert fact.response_samples is trace.samples
-        assert fact.response_frame_ns == (2, 3, 4, 5)
-        assert fact.response_frame_usage == {"prompt_tokens": 4, "completion_tokens": None}
-        assert fact.response_frame_retokenized == {"completion_tokens": 3}
-        with pytest.raises(TypeError):
-            fact.response_frame_usage["prompt_tokens"] = 6
-        with pytest.raises(TypeError):
-            fact.response_frame_retokenized["completion_tokens"] = 4
-        assert backend.facts[0].response_frame_ns == (12,)
-        assert backend.facts[0].response_frame_usage == {"completion_tokens": "invalid"}
         with pytest.raises(FrozenInstanceError):
             fact.status = "failed"
         with pytest.raises(TypeError):

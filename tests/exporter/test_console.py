@@ -309,33 +309,6 @@ async def test_console_reads_and_renders_plugin_metrics_off_event_loop(stage_con
     assert "123" in output.getvalue()
 
 
-async def test_console_preserves_aisbench_display_precision_and_unavailable_stage(stage_context):
-    class ParityReader(Reader):
-        def metric_windows(self, run_id, *, scope, scope_id):
-            return (*super().metric_windows(run_id, scope=scope, scope_id=scope_id),
-                    {"window": "aisbench_total", "availability": "available", "unavailable_reason": None,
-                     "start_ns": 1, "end_ns": 10, "duration_s": 9e-9},
-                    {"window": "aisbench_stable", "availability": "unavailable",
-                     "unavailable_reason": "stable_stage_not_found",
-                     "start_ns": None, "end_ns": None, "duration_s": None})
-
-        def metric_points(self, run_id, *, scope, scope_id, window, names=None):
-            if window == "aisbench_total":
-                return {"Concurrency": _point("requests", {"value": 1.2345}),
-                        "InputTokens": _point("tokens", {"P75": 7.75, "N": 4})}
-            if window == "aisbench_stable":
-                return {}
-            return super().metric_points(run_id, scope=scope, scope_id=scope_id, window=window, names=names)
-
-    output = StringIO()
-    await ConsoleExporter({}, console=Console(file=output, width=180)).export(
-        "run", ParityReader(), stage_context("exporter"),
-    )
-    text = output.getvalue()
-    for expected in ("AISBench", "InputTokens", "1.2345", "7.75", "stable_stage_not_found"):
-        assert expected in text
-
-
 def _capacity_trial(trial_id, rate, completed):
     return {
         "trial_id": trial_id,

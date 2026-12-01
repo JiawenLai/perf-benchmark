@@ -4,7 +4,7 @@
 
 - [指标计算公式](metric-formulas.md)列出标准指标和 Serving Goodput 的公式、单位及可用条件。
 - [统计值计算公式](statistic-formulas.md)解释均值、分位数、样本数、截尾、加权和跨轮重复统计。
-- [AISBench 与 AgentX 指标公式](metric-profiles.md)给出可选报表的单独口径。
+- [AgentX 回放指标公式](metric-profiles.md)列出回放场景正式测量时段的指标。
 
 ## 测量契约与结果格式
 
@@ -45,6 +45,4 @@
 
 逐请求延迟和终态计数通常按发送时刻选样，需求速率按调度事件选样，吞吐通常按完成时刻选样。每个指标的计算表标明具体选样时钟。工作台图表以毫秒显示延迟，以百分比显示比例。正式结果使用各指标各自的单位，例如 TTFT 与 E2E 为 `s`、TPOT 与 ITL 为 `ms`、达标比例为 `ratio`。
 
-`openai-chat` 可设置 `pipeline.metrics.settings.aisbench: true`，额外输出 `aisbench_total` 与 `aisbench_stable`。参考报表使用首末 JSON 数据帧的时钟，分别保留自己的统计范围和分词来源。
-
-详见[窗口实现](../../perf_benchmark/plugins/metrics/standard/windows.py)、[完整指标说明与工具对照](../serving-benchmark-metrics.md)和[AISBench 报表设置](../user-guide.md#在同一次-chat-压测中查看-aisbench-口径)。
+详见[窗口实现](../../perf_benchmark/plugins/metrics/standard/windows.py)和[完整指标说明与工具对照](../serving-benchmark-metrics.md)。

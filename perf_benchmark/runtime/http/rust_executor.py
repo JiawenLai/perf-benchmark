@@ -5,7 +5,6 @@ import asyncio
 from dataclasses import asdict
 from time import perf_counter_ns
 
-from perf_benchmark.core.models import freeze_snapshot
 from perf_benchmark.pipeline.contracts.executor import AttemptResult
 from perf_benchmark.pipeline.results.measurement import ResponseTrace
 from perf_benchmark.pipeline.resources import finish_task
@@ -13,13 +12,10 @@ from perf_benchmark.runtime.http.request import RequestRuntime
 
 
 class RustHttpExecutorRuntime(RequestRuntime):
-    def __init__(self, plugin, settings, cancellation, protocol: str, quality_capture=None, *,
-                 capture_response_frames: bool = False, capture_response_text: bool = False):
+    def __init__(self, plugin, settings, cancellation, protocol: str, quality_capture=None):
         super().__init__(plugin, settings, cancellation)
         self.protocol = protocol
         self.quality_capture = quality_capture
-        self.capture_response_frames = capture_response_frames
-        self.capture_response_text = capture_response_text
         self.cancellation = cancellation
         self.native = None
         self._background = set()
@@ -36,11 +32,8 @@ class RustHttpExecutorRuntime(RequestRuntime):
             at = _native.now()
             if not before <= at <= perf_counter_ns():
                 raise RuntimeError("Rust and Python do not share the same monotonic clock")
-        self.native = _native.create_trial(
-            self.protocol, capture_response_frames=self.capture_response_frames,
-            capture_response_text=self.capture_response_text,
-            quality_budget=self.quality_capture.native_budget if self.quality_capture is not None else None,
-        )
+        self.native = (_native.create_trial(self.protocol) if self.quality_capture is None
+            else _native.create_trial(self.protocol, quality_budget=self.quality_capture.native_budget))
 
     async def _prepare(self, value, spec):
         from perf_benchmark import _native
@@ -110,6 +103,7 @@ class RustHttpExecutorRuntime(RequestRuntime):
             result.continuation_valid = value.continuation_valid
             continuation = value.continuation
             result.continuation_payload = continuation
+            result.trace = ResponseTrace(result.turn_id, value.samples, result.attempt)
             for key in ("trigger_ns", "decision_ns", "applied_ns"):
                 setattr(result, key, getattr(value, key))
             request = result.request
@@ -121,10 +115,9 @@ class RustHttpExecutorRuntime(RequestRuntime):
             request.response_error = value.response_error
             request.response_error_code = value.response_error_code
             request.output_kind = value.output_kind
-            samples = value.samples
-            if samples:
-                request.first_output_ns, request.last_output_ns = samples[0][0], samples[-1][0]
-                request.output_event_count = len(samples)
+            if result.trace.samples:
+                request.first_output_ns, request.last_output_ns = result.trace.samples[0][0], result.trace.samples[-1][0]
+                request.output_event_count = len(result.trace.samples)
             if result.error_origin == "client" and signal.reason is not None:
                 result.error, result.error_origin = signal.reason, signal.origin
                 result.trigger_ns, result.decision_ns = signal.trigger_ns, signal.decision_ns
@@ -138,21 +131,6 @@ class RustHttpExecutorRuntime(RequestRuntime):
                     reason=value.quality_reason or ("no_text" if value.quality_complete is None else None),
                 )
                 result.quality_captured = True
-            frame_ns = frame_usage = counts = None
-            if self.capture_response_frames:
-                frame_ns, frame_usage = value.response_frame_ns, value.response_frame_usage
-            if self.capture_response_text:
-                frame_usage = freeze_snapshot(frame_usage)
-                tokenizing = asyncio.create_task(self._retokenize_response(
-                    prepared, value.response_frame_prediction, usage=frame_usage, status=result.status,
-                ))
-                try:
-                    counts = await finish_task(tokenizing)
-                except asyncio.CancelledError:
-                    # The response clocks are final. Join the reader before releasing its body.
-                    cancelled = True
-                    counts = tokenizing.result()
-            result.trace = ResponseTrace(result.turn_id, samples, result.attempt, frame_ns, frame_usage, counts)
             return result
         except Exception:
             # Settlement is what drops active_count. Join it before the failure
@@ -177,9 +155,6 @@ class RustHttpExecutorRuntime(RequestRuntime):
         except BaseException:
             handle.cancel()
             raise
-
-    async def _retokenize_response(self, prepared, prediction, *, usage, status):
-        raise NotImplementedError("response text capture requires a protocol tokenizer")
 
     def _track(self, task):
         self._background.add(task)

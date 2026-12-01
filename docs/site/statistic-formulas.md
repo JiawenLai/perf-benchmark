@@ -69,4 +69,4 @@
 | `repetition_failed` | `repetitions` | 数值 · `repetition_expected − repetition_valid` | 预期数中未通过或未执行的轮次。 |
 | `repetition_qualified` | `boolean` | 数值 · `实际轮数和合格轮数都等于预期时为 1，否则为 0` | 比较点的重复资格。 |
 
-[跨轮计算实现](../../perf_benchmark/plugins/metrics/standard/distributions.py) · [AISBench 与 AgentX 的统计项](metric-profiles.md)
+[跨轮计算实现](../../perf_benchmark/plugins/metrics/standard/distributions.py) · [AgentX 回放指标公式](metric-profiles.md)

@@ -312,7 +312,6 @@ class Coordinator:
                 scheduler = cast(SchedulerPlugin, await stages.start("scheduler"))
                 executor_context = ExecutorContext(
                     ctx.cancellation, ctx.quality_capture,
-                    capture_response_frames=metrics_plugin.describe().requires_response_frames,
                     snapshots=await asyncio.to_thread(corpus.snapshot_catalog),
                 )
                 trials = TrialController(run, corpus, executor, metrics, sink, ctx, executor_context, preparation)
