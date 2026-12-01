@@ -14,6 +14,7 @@ from perf_benchmark.pipeline.contracts.saver import SaverPlugin
 from perf_benchmark.plugins import create_registry
 from .projections import PAGE_SIZE, TERMINAL, UNSPECIFIED_RUN_FAILURE, choice, integer, registration_failure, run_view
 from .queries import query_run
+from ..launch_record import PUBLIC_LAUNCH_FILE
 from ..task_records import managed_directory
 from ..task_stop import view_record as read_record
 from perf_benchmark.plugins.saver.sqlite.archive import expires_at
@@ -173,7 +174,8 @@ class ResultsService:
             if run_id in self.catalog.locations:
                 reader = self.catalog.reader(run_id)
             elif operation == "run":
-                return {"items": [{**_pending_view(record), "log_available": _available(directory / "task.log")}]}
+                return {"items": [{**_pending_view(record), "log_available": _available(directory / "task.log"),
+                                   "launch_available": _available(directory / PUBLIC_LAUNCH_FILE)}]}
             else:
                 raise web.HTTPConflict(text="任务尚无正式结果")
         result = query_run(reader, run_id, operation, query)
@@ -186,6 +188,7 @@ class ResultsService:
                        or (archive.is_dir() and not (archive / "details").exists()))
             report = directory / "report.html"
             row.update(report_available=_available(report), log_available=_available(directory / "task.log"),
+                       launch_available=_available(directory / PUBLIC_LAUNCH_FILE),
                        detail_state="expired" if expired else "available", detail_expires_at=expiry)
         return result
 

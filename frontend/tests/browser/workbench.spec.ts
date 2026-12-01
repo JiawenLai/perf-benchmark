@@ -1672,6 +1672,33 @@ test("subpath deployment starts an actual CLI child, opens its stable task ID an
   ).toBe("cancelled");
   await jobRow.getByRole("link").click();
   await expect(page.locator(".desk-title .state")).toContainText("已停止");
+  await page.getByRole("link", { name: "测试结果", exact: true }).click();
+  for (const name of ["轮次分析", "图表总览", "指标统计", "测试记录"]) {
+    await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
+  }
+  await page.getByRole("tab", { name: "测试记录", exact: true }).click();
+  const record = page.getByRole("region", { name: "任务配置与结果导出" });
+  await record.getByText("预览本次启动参数").click();
+  const yaml = record.getByLabel("启动 YAML 内容");
+  await expect(yaml).toContainText("model: fixture");
+  await expect(yaml).not.toContainText("base_url");
+  for (const [name, file, content] of [
+    ["下载启动 YAML", "launch.yaml", "model: fixture"],
+    ["下载轮次指标 CSV", "trial-metrics.csv", "公式版本"],
+    ["下载 HTML 报告", "report.html", "initializeReport();"],
+  ]) {
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      record.getByRole("link", { name, exact: true }).click(),
+    ]);
+    expect(download.suggestedFilename()).toBe(file);
+    expect(await readFile((await download.path())!, "utf8")).toContain(content);
+  }
+  await page.goBack();
+  await expect(page.getByRole("tab", { name: "轮次分析" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
 });
 
 test("five-minute multi-chart scene refresh remains bounded, pauses when hidden and stops at terminal", async ({

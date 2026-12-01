@@ -46,6 +46,7 @@ import "../run-desk.css";
 import "../workbench-analysis.css";
 import RunScene from "../RunScene";
 import RunStages from "../RunStages";
+import RunDownloads from "../RunDownloads";
 import PerformanceOverview, { hasRunOverview } from "../PerformanceOverview";
 import ResultSummary from "../ResultSummary";
 import PrefixCacheEvidence, {
@@ -630,6 +631,7 @@ export default function Run({
           ))}
         {row && resultSection === "details" && (
           <Panel title="详细统计与测试信息">
+            <RunDownloads key={id} id={id} row={row} />
             {(["statistics", "evidence", "stages", "groups"] as const).map(
               (op) => (
                 <details
@@ -774,6 +776,9 @@ export default function Run({
                 : "首次结果写入后，本页将自动显示测试进度。"}
           </p>
           {failureLog}
+          {row.launch_available === true && (
+            <RunDownloads key={id} id={id} row={row} />
+          )}
           <ErrorMessage error={run.error} />
         </section>
       </div>

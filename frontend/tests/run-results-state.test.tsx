@@ -939,3 +939,46 @@ describe("managed task lifecycle", () => {
     },
   );
 });
+
+describe("task downloads", () => {
+  it("exports every trial from the existing record tab and loads public YAML only on demand", async () => {
+    const preview = vi.fn(() =>
+      reply({ text: "seed: 2048", truncated: false }),
+    );
+    backend({
+      run: () =>
+        reply({ items: [{ ...RUN.items[0], launch_available: true }] }),
+      "launch.yaml": preview,
+    });
+    page("/runs/run/results?result_view=details&trial=trial-1");
+    const section = await screen.findByRole("region", {
+      name: "任务配置与结果导出",
+    });
+    expect(
+      within(section).getByRole("link", { name: "下载轮次指标 CSV" }),
+    ).toHaveAttribute("href", "api/runs/run/trial-metrics.csv");
+    expect(
+      within(section).getByRole("link", { name: "下载 HTML 报告" }),
+    ).toHaveAttribute("href", "api/runs/run/report.html");
+    expect(
+      within(section).getByRole("link", { name: "下载启动 YAML" }),
+    ).toHaveAttribute("href", "api/runs/run/launch.yaml");
+    expect(preview).not.toHaveBeenCalled();
+    fireEvent.click(within(section).getByText("预览本次启动参数"));
+    expect(await within(section).findByText("seed: 2048")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "轮次分析" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "图表总览" })).toBeInTheDocument();
+  });
+
+  it("hides unfinished downloads and explains missing launch records", async () => {
+    backend({
+      run: () => reply({ items: [{ ...RUN.items[0], status: "running" }] }),
+    });
+    page("/runs/run/results?result_view=details");
+    const section = await screen.findByRole("region", {
+      name: "任务配置与结果导出",
+    });
+    expect(within(section).queryByRole("link")).not.toBeInTheDocument();
+    expect(section).toHaveTextContent("此任务没有保存启动 YAML");
+  });
+});

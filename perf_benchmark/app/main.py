@@ -158,7 +158,7 @@ def _task_lease(task_id, task_name, database):
         if any(entry.name.startswith("results.sqlite") or entry.name in outputs for entry in directory.iterdir()):
             raise ValueError("managed output paths must be unused at launch")
         with watch_request(directory):
-            yield
+            yield record
 
 
 def _bind_outputs(config, database, *, managed):
@@ -177,7 +177,7 @@ def _bind_outputs(config, database, *, managed):
 
 async def run_config(path: Path, output_database: Path | None = None, *, tui=False,
                      prometheus_url="http://127.0.0.1:9090", goodput=None, task_id=None, task_name=None) -> int:
-    with _task_lease(task_id, task_name, output_database):
+    with _task_lease(task_id, task_name, output_database) as registration:
         try:
             config, base_dir = load_config(path)
             if task_id is not None and path == output_database.parent / ".launch.yaml":
@@ -186,16 +186,19 @@ async def run_config(path: Path, output_database: Path | None = None, *, tui=Fal
             if task_id is not None and path == output_database.parent / ".launch.yaml":
                 path.unlink(missing_ok=True)
         apply_goodput_flag(config, goodput)
+        if task_id is not None:
+            config["name"] = task_name
+        if output_database is not None:
+            _bind_outputs(config, output_database, managed=task_id is not None)
+        if registration is not None:
+            from .launch_record import save_launch_record
+            await asyncio.to_thread(save_launch_record, output_database.parent, config, registration)
         if "generate_dataset" in config:
             if task_id is None:
                 raise ValueError("此场景通过网页生成数据集。命令行可使用 dataset generate 后再运行压测。")
             from .workbench_prefix import prepare
             from .workbench_presets import WORK
             await asyncio.to_thread(prepare, config, output_database.resolve().parent, WORK / "tokenizer")
-        if task_id is not None:
-            config["name"] = task_name
-        if output_database is not None:
-            _bind_outputs(config, output_database, managed=task_id is not None)
         return await _run(config, base_dir, tui, prometheus_url, task_id)
 
 

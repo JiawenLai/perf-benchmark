@@ -3,6 +3,8 @@
 from aiohttp import web
 import asyncio
 from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import orjson
 from .service import SERVICE, ResultsService
 
@@ -95,20 +97,36 @@ async def task_access(request, handler):
 
 
 async def artifact(request):
+    from ..launch_record import PUBLIC_LAUNCH_FILE
     from ..task_records import managed_directory, open_artifact_readonly, read_diagnostic_tail
     service = request.app[SERVICE]
-    directory = managed_directory(service.catalog.root, request.match_info["run_id"])
+    run_id = request.match_info["run_id"]
+    directory = managed_directory(service.catalog.root, run_id)
     filename = request.match_info["filename"]
-    if not directory or (directory / filename).is_symlink():
+    stored_name = PUBLIC_LAUNCH_FILE if filename == "launch.yaml" else filename
+    if directory and (directory / stored_name).is_symlink():
         raise web.HTTPNotFound()
-    try:
-        stream = open(directory / filename, "rb", opener=open_artifact_readonly)
-    except FileNotFoundError:
-        raise web.HTTPNotFound() from None
-    with stream:
+    with ExitStack() as files:
+        stream = None
+        if directory and filename != "trial-metrics.csv":
+            try:
+                stream = files.enter_context(open(directory / stored_name, "rb", opener=open_artifact_readonly))
+            except FileNotFoundError:
+                pass
+        if stream is None:
+            if filename not in {"report.html", "trial-metrics.csv"}:
+                raise web.HTTPNotFound()
+            from .downloads import write_download
+            temp = Path(files.enter_context(TemporaryDirectory())) / filename
+            await service.read(lambda: write_download(service.catalog, run_id, temp, directory))
+            stream = files.enter_context(temp.open("rb"))
         if filename == "task.log" and request.query.get("preview") == "tail":
             return web.json_response(await service.read(lambda: read_diagnostic_tail(stream)))
-        content_type = "text/html" if filename == "report.html" else "text/plain"
+        if filename == "launch.yaml" and request.query.get("preview") == "1":
+            size = 262144
+            data = await asyncio.to_thread(stream.read, size + 1)
+            return web.json_response({"text": data[:size].decode("utf-8", errors="replace"), "truncated": len(data) > size})
+        content_type = {"report.html": "text/html", "launch.yaml": "application/yaml", "trial-metrics.csv": "text/csv"}.get(filename, "text/plain")
         response = web.StreamResponse(headers={"Content-Type": content_type + "; charset=utf-8",
             "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
         await response.prepare(request)
@@ -133,7 +151,7 @@ def create_app(root, *, config_root=None, prometheus_url="http://127.0.0.1:9090"
     app.router.add_get("/health", health)
     app.router.add_get("/api/runs", endpoint)
     app.router.add_get("/api/runs/{run_id}", endpoint)
-    app.router.add_get(r"/api/runs/{run_id}/{filename:report\.html|task\.log}", artifact)
+    app.router.add_get(r"/api/runs/{run_id}/{filename:report\.html|task\.log|launch\.yaml|trial-metrics\.csv}", artifact)
     add_routes(app, prometheus_url, tempo_url)
     app.router.add_get("/api/runs/{run_id}/{operation}", endpoint)
     return app

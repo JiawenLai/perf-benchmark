@@ -347,3 +347,13 @@
   color: var(--wb-muted);
   text-align: center;
 }
+
+.run-download-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.run-downloads pre {
+  max-height: 22rem;
+  overflow: auto;
+}
