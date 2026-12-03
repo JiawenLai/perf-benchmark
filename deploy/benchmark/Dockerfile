@@ -34,18 +34,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
     && rm -rf /var/lib/apt/lists/*
 ENV PATH="/opt/venv/bin:/usr/local/cargo/bin:$PATH" \
     UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0 \
+    UV_HTTP_TIMEOUT=180 \
     CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
 WORKDIR /opt/perf-benchmark
 COPY pyproject.toml uv.lock README.md ./
 COPY .build/benchmark-hub ./.build/benchmark-hub
 COPY scripts/check-benchmark-hub.py ./scripts/check-benchmark-hub.py
 RUN python3 scripts/check-benchmark-hub.py
+# Cache third-party downloads across builds. The application wheel is rebuilt
+# after copying the current source and frontend, outside this cache.
+RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
+    uv sync --locked --no-dev --extra observation --extra production-traces \
+    --group gpu-deploy --no-install-project
 COPY perf_benchmark ./perf_benchmark
 COPY --from=frontend /build/perf_benchmark/app/workbench ./perf_benchmark/app/workbench
 COPY deploy/benchmark/aarch64-cargo-config.toml /tmp/aarch64-cargo-config.toml
 RUN if [ "$(uname -m)" = aarch64 ]; then printf '\n' >> /usr/local/cargo/config.toml; cat /tmp/aarch64-cargo-config.toml >> /usr/local/cargo/config.toml; fi \
-    && uv sync --locked --no-dev --extra observation --extra production-traces \
-    --group gpu-deploy --no-editable
+    && uv pip install --python /opt/venv/bin/python --no-deps .
 COPY deploy/benchmark/sve-probe.c /tmp/sve-probe.c
 RUN if [ "$(uname -m)" = aarch64 ]; then gcc -O2 -o /opt/sve-probe /tmp/sve-probe.c; \
     else printf '#!/bin/sh\nexit 0\n' > /opt/sve-probe; fi \

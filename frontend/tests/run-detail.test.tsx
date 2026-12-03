@@ -28,6 +28,7 @@ function app(extra = "", range = "&from=100&to=300") {
               {
                 name: "测试一",
                 status: "succeeded",
+                monitoring_target_kinds: ["engines"],
                 run_url: "/d/perf-run?var-run=run",
                 start_ms: 100,
                 end_ms: 400,

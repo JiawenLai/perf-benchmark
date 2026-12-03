@@ -35,15 +35,13 @@ bash scripts/smoke-first-run.sh
 
 `uv sync` 在仓库根目录构建 Rust 扩展，并按根目录 `rust-toolchain.toml` 使用 Rust 1.87.0。Mock 首跑使用已提交的 tokenizer fixture，不需要下载模型 tokenizer。脚本要求最后一行 JSON 的 `status` 为 `succeeded`。
 
-**Path B** 在本机构建并启动 `deploy/benchmark`。需要 Engine 与 Compose v2；宿主机不必安装 Python、uv 或 Rust。运行列表不依赖 Observation：
+**Path B** 使用 Docker Engine 和 Compose v2 在本机构建工作台和观测服务。先准备[锁定的 benchmark-hub wheel](docs/benchmark-hub.md)，然后启动默认部署。
 
 ```bash
-cp deploy/.env.example deploy/.env
-bash deploy/benchmark/deploy.sh up
-bash deploy/benchmark/deploy.sh smoke
+bash deploy/deploy.sh
 ```
 
-`up` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。linux/arm64 使用 Rust `target-cpu=generic`。构建结束时核对 `perf_benchmark._native` 的 ELF 与容器架构一致。aarch64 上只有 `sve-probe` 的 `cntb` 失败才设置 `OPENSSL_armcap=0`，请求计时不使用该库。`smoke` 把 LongBench mock 写到 `/work/results`。打开 `http://127.0.0.1:8088/` 默认进入 `#/dashboard`。任务中心 `http://127.0.0.1:8088/#/runs` 的列表中应有 `02-sweep-single-longbench`。这条路径不启动 Observation。容器里直接跑场景脚本会写到 `examples/scenarios/debug/`，页面列表仍为空。验收数字在 `#/runs`，不在 `/grafana/`，也不在 `#/dashboard` 的流程示意图上。需要同页诊断时再执行 `bash deploy/observation/deploy.sh up`（minimal：Grafana、Prometheus、Tempo、Alloy）。日志和 Profile 用 `up full`。细节见手册[第 7 节](docs/user-guide.md#7-完整-docker-部署)。
+打开 `http://127.0.0.1:8088/#/control`，选择内置场景并填写模型服务和负载。运行后进入「资源诊断」可看客户端 CPU、内存，并打开本次 Run 的 Grafana 看板。推理引擎和 GPU/NPU 曲线分别使用场景中的 Metrics 和 Exporter 地址。Grafana 首次登录账号为 `admin`，未指定初始密码时脚本将随机密码保存到 `deploy/.env.grafana-password`。正式结果在任务中心 `http://127.0.0.1:8088/#/runs`。构建、独立部署和 smoke 验证见[用户手册第 7 节](docs/user-guide.md#7-完整-docker-部署)。
 
 同一入口的 `/benchmarks` 可以选择 Perf 或 Eval。Eval 浏览器地址
 `EVAL_BENCHMARK_PUBLIC_URL` 默认为 `http://127.0.0.1:5001/`；Compose 探测地址

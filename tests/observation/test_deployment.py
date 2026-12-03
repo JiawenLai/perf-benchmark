@@ -692,14 +692,16 @@ def test_grafana_container_rejects_missing_or_example_password_before_initializa
     assert result.returncode == 2 and "GF_SECURITY_ADMIN_PASSWORD" in result.stderr
 
 
-def test_observation_image_includes_the_password_check():
+def test_image_build_contexts_keep_the_password_validator_and_exclude_local_secrets():
     observation = DEPLOY / "observation"
     assert "!grafana-password.sh" in (observation / ".dockerignore").read_text().splitlines()
     assert any("grafana-password.sh" in line.split() and line.endswith(" /opt/observation/")
                for line in (observation / "Dockerfile").read_text().splitlines() if line.startswith("COPY "))
+    rules = (ROOT / ".dockerignore").read_text().splitlines()
+    assert rules.index("deploy/.env*") > rules.index("!deploy/")
 
 
-@pytest.mark.parametrize("grafana", ["on", "off"])
+@pytest.mark.parametrize("grafana", [None, "on", "off"])
 @pytest.mark.parametrize("public_url", [None, "https://bench.example.org/"])
 def test_one_command_docker_start_wires_private_ports_and_trace(tmp_path, combined_deployment, grafana, public_url):
     deploy = combined_deployment
@@ -720,8 +722,10 @@ def test_one_command_docker_start_wires_private_ports_and_trace(tmp_path, combin
            "DOCKER_LOG": str(log), "DEPLOY_ENV_FILE": str(config)}
     env.pop("GRAFANA_ADMIN_PASSWORD", None)
     env.pop("WORKBENCH_PUBLIC_URL", None)
+    env.pop("WORKBENCH_GRAFANA", None)
+    grafana_args = ["--grafana", grafana] if grafana else []
     completed = subprocess.run(
-        ["bash", str(deploy / "deploy.sh"), "--port", "18091", "--grafana", grafana,
+        ["bash", str(deploy / "deploy.sh"), "--port", "18091", *grafana_args,
          "--trace-mode", "observe", "--trace-sample-rate", "0.25"],
         env=env, check=False, capture_output=True, text=True, timeout=10)
     assert completed.returncode == 0, completed.stderr
@@ -731,11 +735,22 @@ def test_one_command_docker_start_wires_private_ports_and_trace(tmp_path, combin
     assert any("compose.full.yaml" in line and "compose.private.yaml up -d --build --wait" in line
                for line in commands)
     url = public_url.rstrip("/") if public_url else "http://127.0.0.1:18091"
-    enabled = "true" if grafana == "on" else "false"
-    grafana_url = url + "/grafana" if grafana == "on" else ""
+    enabled = "false" if grafana == "off" else "true"
+    grafana_url = "" if grafana == "off" else url + "/grafana"
     assert all(line.endswith(f"| 18091 | {url} | {enabled} | {grafana_url} | observe | 0.25")
                for line in commands)
-    assert ("/grafana/" in completed.stdout) == (grafana == "on")
+    assert ("/grafana/" in completed.stdout) == (grafana != "off")
+    password_file = deploy / ".env.grafana-password"
+    if grafana is None:
+        password = password_file.read_text().strip()
+        assert len(password) >= 32 and password_file.stat().st_mode & 0o077 == 0
+        assert password not in completed.stdout + completed.stderr
+        again = subprocess.run(["bash", str(deploy / "deploy.sh")], env=env,
+                               capture_output=True, text=True, check=True)
+        assert password_file.read_text().strip() == password
+        assert password not in again.stdout + again.stderr
+    else:
+        assert not password_file.exists()
 
 
 def test_minimal_and_full_docs_keep_sqlite_as_the_official_result():

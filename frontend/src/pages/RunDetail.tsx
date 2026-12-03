@@ -37,6 +37,14 @@ const SECTIONS = [
 ] as const;
 const PANELS: Record<string, number> = { logs: 95, profiling: 96 };
 
+function defaultResourceSection(kinds: unknown) {
+  if (Array.isArray(kinds)) {
+    if (kinds.includes("engines")) return "service";
+    if (kinds.includes("gpu") || kinds.includes("shared_gpu")) return "gpu";
+  }
+  return "client";
+}
+
 export default function RunDetail({
   kind,
   settings,
@@ -79,7 +87,8 @@ export default function RunDetail({
     setParams(next, { state: location.state });
   };
   const section =
-    SECTIONS.find(([key]) => key === query.section)?.[0] || "service";
+    SECTIONS.find(([key]) => key === query.section)?.[0] ??
+    defaultResourceSection(row?.monitoring_target_kinds);
   const nativeGroup =
     !query.source &&
     (section === "service" || section === "gpu" || section === "client")

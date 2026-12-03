@@ -333,7 +333,12 @@ async def test_clean_workbench_serves_archived_templates_after_restart(workspace
             assert listing["configs"] == expected
             for name, path in originals.items():
                 response = await client.get("/api/control/template", params={"name": name})
-                assert response.status == 200 and await response.read() == path.read_bytes()
+                template = await response.read()
+                assert response.status == 200 and template == path.read_bytes()
+                observation = yaml.safe_load(template)["observation"]
+                assert observation["enabled"] is True
+                assert (observation["host"], observation["advertise_host"], observation["discovery_dir"]) == (
+                    "0.0.0.0", "results", "/work/targets")
                 preview = await (await client.get("/api/control/config", params={"name": name})).json()
                 assert preview["fields"] == presets.preview_fields(presets.read_template(path))
             if not startup:

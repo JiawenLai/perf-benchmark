@@ -167,6 +167,7 @@ function app(
           {
             name: "Run",
             status: "running",
+            monitoring_target_kinds: ["engines"],
             ...runTimes,
             run_url: "/d/perf-run?var-run=run&var-trial=%24__all&from=1&to=now",
             trend_status: expired
@@ -360,6 +361,32 @@ function openRange() {
 }
 
 describe("desk diagnostics and detail routes", () => {
+  it.each([
+    { kinds: [], group: "client" },
+    { kinds: ["gpu"], group: "gpu" },
+    { kinds: ["shared_gpu"], group: "gpu" },
+  ])(
+    "opens the $group chart when the Run has targets $kinds",
+    async ({ kinds, group }) => {
+      const run = {
+        start_ms: 0,
+        end_ms: 900000,
+        monitoring_target_kinds: kinds,
+      };
+      const view = app("/runs/run/diagnostics", false, false, run);
+      await screen.findAllByRole("img", {
+        name: new RegExp(group + "核心指标"),
+      });
+      const requests = view.fetch.mock.calls.filter(([url]) =>
+        url.pathname.endsWith("/monitor"),
+      );
+      expect(requests.map(([url]) => url.searchParams.get("group"))).toEqual([
+        group,
+      ]);
+      expect(dashboardUrl().searchParams.get("var-run")).toBe("run");
+    },
+  );
+
   it("requests the selected NPU and shows all three native gauges", async () => {
     const labels = { instance: "ascend-node:8082", id: "1", vdie_id: "uuid-1" };
     const gauges = [

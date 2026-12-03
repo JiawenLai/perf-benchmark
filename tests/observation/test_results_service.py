@@ -448,6 +448,8 @@ async def test_targets_lists_shared_gpu_by_id_alongside_existing_endpoints(store
             {"kind": "engines", **engine},
             {"kind": "gpu", "scope": "shared_device", "gpu_target_id": "lab.dcgm"},
         ]
+        detail = await (await client.get(f"/api/runs/{run.id}")).json()
+        assert set(detail["items"][0]["monitoring_target_kinds"]) == {"engines", "shared_gpu"}
 
 
 @pytest.mark.parametrize(("scenario", "expected", "observed"), [

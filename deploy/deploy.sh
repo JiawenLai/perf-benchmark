@@ -6,24 +6,41 @@ usage() {
 Usage: bash deploy/deploy.sh [OPTIONS]
 
   --port PORT                  Local Workbench port (default 8088)
-  --grafana on|off             Start Grafana under /grafana/ (default off)
+  --grafana on|off             Start Grafana under /grafana/ (default on)
   --trace-mode MODE            benchmark, observe or debug (default benchmark)
   --trace-sample-rate RATE     Decimal from 0 to 1 (default 0.01)
   --help                       Show this help
 
-Set GRAFANA_ADMIN_PASSWORD to enable Grafana. The script reads deploy/.env
-or the trusted shell file at DEPLOY_ENV_FILE before applying CLI options.
+Set GRAFANA_ADMIN_PASSWORD to supply the initial password. Otherwise the first
+start saves a private random password in deploy/.env.grafana-password.
+The script reads deploy/.env or DEPLOY_ENV_FILE before applying CLI options.
 EOF
 }
 
 fail() { printf '%s\n' "$1" >&2; exit 2; }
+
+initial_grafana_password() (
+  set -e
+  local path=$1 candidate
+  if [[ ! -e $path ]]; then
+    umask 077
+    candidate=$(mktemp "$path.XXXXXXXX")
+    trap 'rm -f "$candidate"' EXIT
+    od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]' > "$candidate"
+    printf '\n' >> "$candidate"
+    # Publish only a complete password. Concurrent starts reuse the same file.
+    ln "$candidate" "$path" 2>/dev/null || [[ -f $path ]] || fail "Cannot create $path"
+  fi
+  [[ -f $path && ! -L $path ]] || fail "Expected a regular password file at $path"
+  cat "$path"
+)
 
 base=$(cd "$(dirname "$0")" && pwd)
 source "$base/observation/grafana-password.sh"
 load_deploy_env "${DEPLOY_ENV_FILE:-$base/.env}"
 
 port=${WORKBENCH_PORT:-8088}
-grafana=${WORKBENCH_GRAFANA:-off}
+grafana=${WORKBENCH_GRAFANA:-on}
 trace_mode=${PERF_WORKBENCH_TRACE_MODE:-benchmark}
 sample_rate=${PERF_WORKBENCH_TRACE_SAMPLE_RATE:-0.01}
 while [[ $# -gt 0 ]]; do
@@ -55,6 +72,12 @@ export WORKBENCH_PUBLIC_URL=${WORKBENCH_PUBLIC_URL%/}
 export PERF_WORKBENCH_TRACE_MODE="$trace_mode" PERF_WORKBENCH_TRACE_SAMPLE_RATE="$sample_rate"
 case "$grafana" in
   on)
+    if [[ -z ${GRAFANA_ADMIN_PASSWORD+x} ]]; then
+      password_file="$base/.env.grafana-password"
+      GRAFANA_ADMIN_PASSWORD=$(initial_grafana_password "$password_file")
+      export GRAFANA_ADMIN_PASSWORD
+      printf 'Grafana initial password file: %s\n' "$password_file"
+    fi
     require_grafana_password "${GRAFANA_ADMIN_PASSWORD-}" GRAFANA_ADMIN_PASSWORD
     export OBSERVATION_GRAFANA_ENABLED=true
     export WORKBENCH_GRAFANA_URL="$WORKBENCH_PUBLIC_URL/grafana"

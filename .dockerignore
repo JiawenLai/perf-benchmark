@@ -40,6 +40,7 @@ frontend/playwright-report/
 deploy/gpu/*.deb
 deploy/gpu/*.yaml
 !deploy/gpu/remote.example.yaml
+deploy/.env*
 examples/scenarios/debug/
 examples/observation/logs/
 examples/observation/results/

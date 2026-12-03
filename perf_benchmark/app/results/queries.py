@@ -83,9 +83,11 @@ def query_run(reader, run_id, operation, query):
         return {"items": items, "scope": "run_lifecycle", "overlapping": True, "observed_at_ms": time_ns() // 1_000_000,
                 "state": "recorded" if timings is not None else "not_recorded"}
     if operation == "run":
-        return {"items": [{**run_view(run), "trace_mode": observation.get("settings", {}).get("trace_mode", "benchmark"),
-                           "trace_export": observation.get("settings", {}).get("trace_export", True),
-                           "observation_enabled": observation.get("settings", {}).get("enabled", False),
+        settings = observation.get("settings", {})
+        return {"items": [{**run_view(run), "trace_mode": settings.get("trace_mode", "benchmark"),
+                           "trace_export": settings.get("trace_export", True),
+                           "observation_enabled": settings.get("enabled", False),
+                           "monitoring_target_kinds": [kind for kind, targets in settings.get("targets", {}).items() if targets],
                            "response_quality_enabled": measurements.get("response_quality", {}).get("enabled") is True,
                            "clock": {key: str(value) for key, value in observation.get("clock", {}).items()}}]}
     if operation == "trials":

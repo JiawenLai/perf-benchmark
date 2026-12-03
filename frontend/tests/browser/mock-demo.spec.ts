@@ -392,7 +392,7 @@ for (const width of [1440]) {
       if (route.endsWith("/diagnostics")) {
         await expect(page.locator("iframe")).toHaveCount(0);
         await expect(
-          page.getByRole("region", { name: "推理服务监控", exact: true }),
+          page.getByRole("region", { name: "工具自身监控", exact: true }),
         ).toBeVisible();
         const [grafana] = await Promise.all([
           page.waitForEvent("popup"),

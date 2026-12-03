@@ -2,7 +2,7 @@
 
 第一次使用请先按 [部署、使用与操作手册](../docs/user-guide.md) 选择本地首跑或 Docker 路径。本文是 Docker 运维细节，不再承担新用户导航。
 
-对内分发是两条，与[用户手册](../docs/user-guide.md#对内分发)一致。**Path A** 是仓库根目录的源码 + `uv sync --extra observation` / `uv run`。**Path B** 是本文的 `deploy/benchmark` 本地 `build` / `up`，不推送镜像。不发布公共 PyPI 包或 deb；同批次离线 wheelhouse 的准备见[共用总首页打包](../docs/benchmark-hub.md)。镜像在构建时于容器内编译扩展。升级时仍走同一条路径并重跑：Path A 再执行 `uv sync --extra observation`；Path B 结束活跃测试后执行 `bash deploy/benchmark/deploy.sh up`，脚本不删除数据卷。Path A 构建失败时按手册检查 rustup 与 Rust 1.87.0。Path B 的宿主机不需要 Cargo；失败后重跑 `bash deploy/benchmark/deploy.sh build` 或 `up`。
+对内分发是两条，与[用户手册](../docs/user-guide.md#对内分发)一致。**Path A** 是仓库根目录的源码 + `uv sync --extra observation` / `uv run`。**Path B** 是使用 `bash deploy/deploy.sh` 本地构建并启动完整工作台，不推送镜像。不发布公共 PyPI 包或 deb；同批次离线 wheelhouse 的准备见[共用总首页打包](../docs/benchmark-hub.md)。镜像在构建时于容器内编译扩展。升级时仍走同一条路径并重跑：Path A 再执行 `uv sync --extra observation`；Path B 结束活跃测试后执行 `bash deploy/deploy.sh`，脚本不删除数据卷。Path A 构建失败时按手册检查 rustup 与 Rust 1.87.0。Path B 的宿主机不需要 Cargo；失败后重跑 `bash deploy/benchmark/deploy.sh build` 或 `up`。
 
 Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchmark 工具、结果查询与网页压测和 Nginx 工作台入口各一个容器。浏览器从工作台同页切换“测试结果”和 “监控与排查”。GPU 服务器使用 Docker 或 nerdctl，可填写 SSH 配置自动远程部署，见 [GPU 部署](gpu/README.md)。
 
@@ -12,18 +12,18 @@ Observation 与 perf-benchmark 分别部署：Observation 一个容器，Benchma
 
 ## 一键构建并启动
 
-先准备 [锁定的 benchmark-hub wheel](../docs/benchmark-hub.md)。开启 Grafana 时，通过环境变量 `GRAFANA_ADMIN_PASSWORD` 传入管理员密码，或在 `deploy/.env` 中设置。环境变量优先，空值和旧版示例密码都会使启动失败。关闭 Grafana 时无需提供密码。用 `DEPLOY_ENV_FILE` 可以指定另一份部署配置。
+先准备[锁定的 benchmark-hub wheel](../docs/benchmark-hub.md)。默认入口一起启动工作台、采集服务和 Grafana。首次部署若未指定 `GRAFANA_ADMIN_PASSWORD`，脚本生成随机密码，保存在仅部署用户可读写的 `deploy/.env.grafana-password`，后续启动复用它。也可通过环境变量或 `deploy/.env` 设置初始密码，环境变量优先。显式空值和示例密码会在启动前报错。已有 Grafana 数据卷沿用其中的登录凭据。
 
 ```bash
-bash deploy/deploy.sh --port 18088 --grafana on --trace-mode observe --trace-sample-rate 1
+bash deploy/deploy.sh
 ```
 
-脚本从 Dockerfile 构建 Benchmark 和 Observation，启动容器并等待健康检查通过。工作台使用 `http://127.0.0.1:18088/`，Grafana 看板使用 `http://127.0.0.1:18088/grafana/`。两个页面共享所选端口，采集器和各观测后端走 Docker 内网。
+脚本从仓库 Dockerfile 构建 Benchmark 和 Observation，等待容器健康后返回。打开 `http://127.0.0.1:8088/#/control` 运行内置场景，在「资源诊断」点击「打开完整 Grafana 看板」可查看该 Run 及所选 Trial。两个页面共享 `8088` 端口，采集器和各观测后端使用 Docker 内网。
 
 | 参数 | 默认值 | 作用 |
 | --- | --- | --- |
 | `--port` | `8088` | 本机页面端口 |
-| `--grafana` | `off` | `on` 启动 Grafana，`off` 时仍可在工作台使用资源诊断和 Trace |
+| `--grafana` | `on` | `off` 关闭 Grafana，工作台继续提供原生资源诊断 |
 | `--trace-mode` | `benchmark` | `benchmark` 关闭请求 Trace，`observe` 采集请求 Trace，`debug` 开启详细诊断 |
 | `--trace-sample-rate` | `0.01` | 新建工作台任务的抽样比例，`1` 表示全量 |
 
@@ -75,6 +75,7 @@ minimal 或 full 启动后，在工作台切换到 “监控与排查”，首�
 `deploy/benchmark/deploy.sh` 用 `uname -m` 选择 `linux/arm64` 或 `linux/amd64`，并覆盖本次命令的 `DOCKER_DEFAULT_PLATFORM`。Compose 文件里的 `platform` 使用同一个值。不需要 `docker buildx` 才能做这次单架构构建。若 Compose 提示 Bake 需要 buildx，它会退回默认构建器，构建仍继续。linux/arm64 使用 Rust 的 `target-cpu=generic`，不传 `target-cpu=native`。构建最后检查 `perf_benchmark._native` 是当前容器的 ELF，再导入 Paramiko、SciPy 和 Pillow。
 Apple Silicon 的 Linux 虚拟机有时会宣告 SVE/SVE2，但执行 `cntb` 会收到 SIGILL。镜像里的 `sve-probe` 只在 aarch64 且 HWCAP 带有 SVE 或 SVE2 时执行这条指令；指令故障才设置 `OPENSSL_armcap=0`，让 Paramiko 依赖的 OpenSSL 跳过 ARM 分派。没有这些能力位、探测成功，或架构不是 aarch64 时不设置该变量。这不改变请求计时。
 镜像安装锁文件中的项目、Observation、生产 Trace 和 GPU 远程部署依赖，安装 release 扩展；运行测试时不编译或下载 Rust 依赖。
+BuildKit 会在构建机缓存已下载的第三方依赖，网络中断后可重新执行同一条部署命令。工作台和原生扩展随当前源码重新打包。
 构建阶段安装 Git，用于读取锁文件中固定 revision 的 datasets 依赖；Git 不进入运行镜像。首次构建需要访问 GitHub、PyPI 和 crates.io。系统代理已开启不代表构建进程已使用代理；需要代理时，为 `docker build` 传入 `--build-arg HTTP_PROXY=... --build-arg HTTPS_PROXY=...`，地址须能从容器访问。
 示例位于 `/opt/perf-benchmark/examples`，构建上下文中的本地 `repository/` 会复制到
 `/opt/perf-benchmark/repository`；GPU 远程部署脚本位于 `/opt/perf-benchmark/deploy/gpu`。

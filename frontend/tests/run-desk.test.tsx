@@ -104,6 +104,7 @@ function desk({
             start_ms: 100,
             end_ms: status === "running" ? null : 200,
             run_url: "/d/perf-run?var-run=run&from=100&to=200",
+            monitoring_target_kinds: ["engines"],
             trend_status: "available",
           },
         ],
