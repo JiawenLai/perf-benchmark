@@ -361,6 +361,8 @@ gpu:
 
 ## 推理引擎接入与验证界限
 
+查看 vLLM / vLLM-Ascend 的 CPU KV 卸载用量时，在 Run 的 Grafana 看板展开「2.2 · KV 卸载」。原生 CPU 池、LMCache 本地内存与共享存储的指标口径见 [KV 卸载](grafana-metric-access.md#kv-卸载)。
+
 DCGM 基础 GPU 遥测的 Docker/nerdctl 部署见 [GPU 部署](../deploy/gpu/README.md)。这是实时远程 GPU 观测路径。
 CUDA kernel 诊断不经过工作台或 Grafana：由环境所有者使用 `nsys` 独立采集，并在 Nsight Systems 中查看原始时间线。平台不提供 Nsight 采集脚本、Loki 摘要导入或 Nsight 面板。`up full` 里的 Loki 仍只接收日志。
 

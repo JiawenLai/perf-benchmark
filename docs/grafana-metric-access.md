@@ -22,6 +22,26 @@ Grafana 面向技术观测，与前端六指标 mean/P90 的简洁默认值独�
 
 正式分布表默认启用 n、eligible_n、AM、std、P1/P5/P10/P50/P90/P95/P99、min/max；均值页默认全部指标，保留 AM/TM/HM/TWM 的各自可用性。Trial 使用稳定 ID，避免单 Trial 响应隐藏名称后身份为空。
 
+### KV 卸载
+
+在 Run 看板展开 **2.2 · KV 卸载**，用「服务实例」选择对应的推理进程或存储服务。排查请求结束后内存持续增长时，先看 CPU 池里还有多少 KV，再对照同一时段推理机上 worker 的 RSS/PSS 或容器内存。「压测客户端」行的 RSS 属于发压进程。缓存池预分配、保留可复用块，都可能使两条曲线变化不同。DCGM 的显存和 Ascend NPU Exporter 的 HBM 只能提供设备侧对照。
+
+| Connector 或后端 | 看板能读到什么 | 来源与范围 |
+| --- | --- | --- |
+| vLLM / vLLM-Ascend `OffloadingConnector` | CPU KV 驻留字节、驻留占比、活跃占比、读写 B/s | 引擎 `/metrics`。驻留包含可淘汰的热块，活跃占比只统计暂不可淘汰的块。Ascend 的 CPU 与分层 offload 复用上游管理器，能看到哪些指标取决于所用 vLLM 版本。[CPU 池计数](https://github.com/vllm-project/vllm/blob/main/vllm/v1/kv_offload/cpu/manager.py) · [Ascend 适配](https://github.com/vllm-project/vllm-ascend/blob/main/vllm_ascend/distributed/kv_transfer/kv_pool/kv_offload/native/npu.py) |
+| `SimpleCPUOffloadConnector` | 锁定块数、等待写入完成的块数 | 引擎 `/metrics`。可淘汰的热块不计入锁定块；CPU、磁盘后端都可导出这组指标。仅凭块数无法求出全部 CPU 驻留字节。[上游指标定义](https://docs.vllm.ai/en/v0.34.0/usage/metrics/#simple-cpu-offload-connector-metrics) |
+| 进程内 LMCache（如 `LMCacheConnectorV1`） | `lmcache:local_cache_usage` 给出本地缓存已分配字节。磁盘和远端各有一条曲线 | 启用 LMCache 指标的 vLLM `/metrics`，按上报的 worker 区分。[分配器实现](https://github.com/LMCache/LMCache/blob/v0.3.9/lmcache/v1/memory_management.py) · [LMCache 引擎指标](https://docs.lmcache.ai/production/observability/vllm_endpoint.html) |
+| `LMCacheMPConnector`（含 LMCache-Ascend 多进程模式） | `lmcache_mp_l1_memory_usage_bytes` 给出每个 L1 的用量，`backend="dram"` 对应 DRAM | 单独注册 **LMCache Server** 的监控地址。多 L1 按 `l1_tag`、`backend` 读取；未标后端的旧序列只能解释为 L1 用量。[多 L1 指标](https://docs.lmcache.ai/mp/multi_l1.html) · [Ascend 对接](https://github.com/LMCache/LMCache-Ascend) |
+| Mooncake Store（含使用 Mooncake 后端的 `AscendStoreConnector`） | `master_allocated_bytes` 与 `master_total_capacity_bytes`；AscendStore 引擎另有延迟释放块数 | 共享内存段的已分配字节和容量来自 **Mooncake master** 的 `/metrics`，覆盖其全部客户端。引擎侧的延迟释放块属于设备。[Mooncake 实现](https://github.com/kvcache-ai/Mooncake/blob/main/mooncake-store/src/master_metric_manager.cpp) · [AscendStore 指标](https://github.com/vllm-project/vllm-ascend/blob/main/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/metrics.py) |
+| `UCMConnector` + YuanRong | `ucm:yuanrong_dram_used_bytes` 与 `ucm:yuanrong_dram_capacity_bytes` | 由 UCM 从 YuanRong 资源日志上报共享 DRAM。看板要求同一报告进程为 leader 且已读到资源快照；需核对 `ucm:yuanrong_resource_log_last_update_timestamp_seconds` 是否持续更新。其他 UCM 后端有各自的指标。[资源日志采样实现](https://github.com/ModelEngine-Group/unified-cache-management/blob/develop/ucm/store/yuanrongstore/resource_reporter.py) · [UCM 指标定义](https://ucm.readthedocs.io/en/v0.9.1/user-guide/observability/metrics-reference/) |
+| NIXL、Mooncake 点对点传输 | 直方图累计字节取 `rate`，得到传输 B/s | 引擎 `/metrics`。传输量可判断拷贝是否仍在进行；计算池中还剩多少 KV 需要额外的驻留指标。[NIXL 实现](https://github.com/vllm-project/vllm/blob/main/vllm/distributed/kv_transfer/kv_connector/v1/nixl/stats.py) · [Mooncake 实现](https://github.com/vllm-project/vllm-ascend/blob/main/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/stats.py) |
+
+原生 CPU 驻留字节的计算是 `vllm:kv_offload_cpu_cache_resident_perc × cpu_kv_cache_size_bytes`。后者是 `vllm:kv_offload_config_info` 的**标签**，该指标的样本值恒为 1。每个 PromQL 求值时刻按同一 Run、实例、模型和引擎匹配，保留 rank 等来源标签。只取单层 CPU 池或分层的 `0:primary`，Grafana 把容量标签转成数值再相乘。结果是已占用槽位的字节数，包含待写入块和块对齐开销。比如 4 GiB 的池驻留 25%，图上是 1 GiB。仅有旧版 `usage_perc`、缺容量或配置冲突时，驻留字节留空。已上报的零值会显示为 0。[vLLM 容量实现](https://github.com/vllm-project/vllm/blob/main/vllm/v1/kv_offload/cpu/common.py)
+
+部分 Ascend 版本只能画活跃占比。例如校验过的上游提交 `65ada0c` 已定义读写活跃占比，尚无 `resident_perc`。部署时以所选版本实际导出的序列为准。[该版本的 CPU 指标](https://github.com/vllm-project/vllm/blob/65ada0c40e18d1100deee9c3deb351326a309e82/vllm/v1/kv_offload/cpu/common.py)
+
+`MultiConnector` 走子 connector 实际导出的指标。每条序列保留来源，共享池从两个实例可见时也不相加。把推理实例加入 `observation.targets.engines`。使用 Mooncake Store 或独立 LMCache Server 时，将其监控地址作为另一个 target 注册，并在看板选择该实例。[MultiConnector 实现](https://github.com/vllm-project/vllm/blob/main/vllm/distributed/kv_transfer/kv_connector/v1/multi_connector.py)
+
 ### 多实例与多 GPU
 
 服务实例、GPU 来源、GPU 编号支持 All 或多选；Trial 当前支持 All 或单个 Trial。服务查询保留实例、模型、engine/DP rank 等原生标签，不合并不同桶边界的 Histogram，也不平均实例分位数。完成原因、forward overlap 和请求状态在图例中区分。

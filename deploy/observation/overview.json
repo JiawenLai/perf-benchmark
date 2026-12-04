@@ -7299,7 +7299,7 @@
     },
     {
       "id": 18,
-      "title": "KV cache 使用率",
+      "title": "设备 KV cache 使用率",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -7307,7 +7307,7 @@
         "w": 12,
         "h": 8
       },
-      "description": "",
+      "description": "vLLM 和 SGLang 在 GPU / NPU 上的 KV 占用比例。CPU 卸载见第 2.2 行。",
       "fieldConfig": {
         "defaults": {
           "noValue": "无可用数据",
@@ -11702,87 +11702,13 @@
           ]
         },
         {
-          "id": 49,
-          "title": "LMCache · 本地 / 远端容量",
-          "type": "timeseries",
-          "gridPos": {
-            "x": 0,
-            "y": 207,
-            "w": 12,
-            "h": 8
-          },
-          "description": "",
-          "fieldConfig": {
-            "defaults": {
-              "noValue": "无可用数据",
-              "unit": "bytes",
-              "min": 0,
-              "custom": {
-                "drawStyle": "line",
-                "lineInterpolation": "linear",
-                "lineWidth": 1,
-                "fillOpacity": 5,
-                "spanNulls": false,
-                "showPoints": "never"
-              }
-            },
-            "overrides": []
-          },
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "targets": [
-            {
-              "refId": "A",
-              "expr": "lmcache:local_cache_usage{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
-              "legendFormat": "lmcache:local_cache_usage {{instance}} · {{model_name}} · {{engine}} {{engine_index}} {{worker_id}} · {{tp_rank}} {{dp_rank}} · {{mode}} {{category}}",
-              "range": true,
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              }
-            },
-            {
-              "refId": "B",
-              "expr": "lmcache:remote_cache_usage{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
-              "legendFormat": "lmcache:remote_cache_usage {{instance}} · {{model_name}} · {{engine}} {{engine_index}} {{worker_id}} · {{tp_rank}} {{dp_rank}} · {{mode}} {{category}}",
-              "range": true,
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              }
-            },
-            {
-              "refId": "C",
-              "expr": "lmcache:local_storage_usage{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
-              "legendFormat": "lmcache:local_storage_usage {{instance}} · {{model_name}} · {{engine}} {{engine_index}} {{worker_id}} · {{tp_rank}} {{dp_rank}} · {{mode}} {{category}}",
-              "range": true,
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              }
-            }
-          ],
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom"
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "none"
-            }
-          }
-        },
-        {
           "id": 50,
           "title": "LMCache · 远端 I/O",
           "type": "timeseries",
           "gridPos": {
-            "x": 12,
+            "x": 0,
             "y": 207,
-            "w": 12,
+            "w": 24,
             "h": 8
           },
           "description": "各实例 / rank 保留独立标签。计数器速率包含该资源上的其他业务。",
@@ -11938,13 +11864,503 @@
       ]
     },
     {
+      "id": 207,
+      "type": "row",
+      "title": "2.2 · KV 卸载 · CPU 驻留、共享内存池与传输",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 111,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "id": 208,
+          "title": "原生 CPU 卸载池 · KV 驻留字节",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 112,
+            "w": 12,
+            "h": 8
+          },
+          "description": "同一引擎的驻留比例 × CPU 主层容量，包含块对齐开销。已占用的槽位包括可淘汰的热块和等待写入的块。图例显示所选时间段最后一次有效采样的字节数。",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "min": 0,
+              "noValue": "无可用数据",
+              "custom": {
+                "spanNulls": false,
+                "showPoints": "auto",
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "vllm:kv_offload_cpu_cache_resident_perc{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\",tier=~\"|0:primary\"}\n* ignoring (tier, cpu_num_chunks, cpu_blocks_per_chunk, cpu_kv_cache_size_tokens, cpu_kv_cache_size_bytes) group_left (cpu_kv_cache_size_bytes)\n(\n  vllm:kv_offload_config_info{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\",tier=~\"|0:primary\",cpu_kv_cache_size_bytes=~\"[0-9]+\"}\n  and ignoring (tier, cpu_num_chunks, cpu_blocks_per_chunk, cpu_kv_cache_size_tokens, cpu_kv_cache_size_bytes)\n  (count without (tier, cpu_num_chunks, cpu_blocks_per_chunk, cpu_kv_cache_size_tokens, cpu_kv_cache_size_bytes) (\n    vllm:kv_offload_config_info{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\",tier=~\"|0:primary\",cpu_kv_cache_size_bytes=~\"[0-9]+\"}\n  ) == 1)\n)",
+              "legendFormat": "",
+              "range": true,
+              "format": "table",
+              "instant": false
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "transformations": [
+            {
+              "id": "convertFieldType",
+              "options": {
+                "conversions": [
+                  {
+                    "targetField": "cpu_kv_cache_size_bytes",
+                    "destinationType": "number"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "calculateField",
+              "options": {
+                "mode": "binary",
+                "binary": {
+                  "left": "Value",
+                  "operator": "*",
+                  "right": "cpu_kv_cache_size_bytes"
+                },
+                "alias": "驻留字节"
+              }
+            },
+            {
+              "id": "filterFieldsByName",
+              "options": {
+                "exclude": {
+                  "names": [
+                    "Value",
+                    "cpu_kv_cache_size_bytes",
+                    "benchmark_run_id",
+                    "observer_replay",
+                    "job"
+                  ]
+                }
+              }
+            },
+            {
+              "id": "prepareTimeSeries",
+              "options": {
+                "format": "multi"
+              }
+            }
+          ]
+        },
+        {
+          "id": 209,
+          "title": "原生 CPU 卸载池 · 驻留与活跃占比",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 112,
+            "w": 12,
+            "h": 8
+          },
+          "description": "驻留包含可复用的热块。活跃占比统计传输等操作占用、暂不可淘汰的块。两条曲线由各版本实际导出的 gauge 决定。",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "min": 0,
+              "noValue": "无可用数据",
+              "custom": {
+                "spanNulls": false,
+                "showPoints": "auto",
+                "lineWidth": 2
+              },
+              "max": 1
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "vllm:kv_offload_cpu_cache_resident_perc{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\",tier=~\"|0:primary\"}",
+              "legendFormat": "驻留 · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            },
+            {
+              "refId": "B",
+              "expr": "vllm:kv_offload_cpu_cache_usage_perc{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\",tier=~\"|0:primary\"}",
+              "legendFormat": "活跃 · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 49,
+          "title": "LMCache · 缓存与存储用量",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 120,
+            "w": 12,
+            "h": 8
+          },
+          "description": "进程内模式按 worker 上报本地缓存、磁盘与远端用量。MP 模式从独立 LMCache Server 采集 L1 字节，按 l1_tag 和 backend 区分。backend=dram 对应 DRAM。",
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "无可用数据",
+              "unit": "bytes",
+              "min": 0,
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 5,
+                "spanNulls": false,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "lmcache:local_cache_usage{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
+              "legendFormat": "本地内存 · {{instance}} · {{model_name}} {{engine}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "lmcache:remote_cache_usage{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
+              "legendFormat": "远端缓存 · {{instance}} · {{model_name}} {{engine}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "C",
+              "expr": "lmcache:local_storage_usage{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
+              "legendFormat": "本地存储 · {{instance}} · {{model_name}} {{engine}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "D",
+              "expr": "lmcache_mp_l1_memory_usage_bytes{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
+              "legendFormat": "MP L1 · {{instance}} · {{l1_tag}} {{backend}}",
+              "range": true
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          }
+        },
+        {
+          "id": 210,
+          "title": "Mooncake Store · 共享内存池",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 120,
+            "w": 12,
+            "h": 8
+          },
+          "description": "采集 Mooncake master 的 /metrics。已分配和总容量覆盖该 master 管理的所有内存段，可能包含其他模型和服务。",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "min": 0,
+              "noValue": "无可用数据",
+              "custom": {
+                "spanNulls": false,
+                "showPoints": "auto",
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "master_allocated_bytes{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
+              "legendFormat": "已分配 · {{instance}}",
+              "range": true
+            },
+            {
+              "refId": "B",
+              "expr": "master_total_capacity_bytes{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
+              "legendFormat": "容量 · {{instance}}",
+              "range": true
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 211,
+          "title": "UCM / YuanRong · 共享 DRAM",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 128,
+            "w": 12,
+            "h": 8
+          },
+          "description": "使用同一报告进程最近一次有效的 YuanRong 资源日志快照。多实例可共享该内存池，时间戳可在 Explore 查询。",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "min": 0,
+              "noValue": "无可用数据",
+              "custom": {
+                "spanNulls": false,
+                "showPoints": "auto",
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "ucm:yuanrong_dram_used_bytes{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"} and (ucm:yuanrong_resource_log_reporter_leader{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"} == 1) and (ucm:yuanrong_resource_log_last_update_timestamp_seconds{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"} > 0)",
+              "legendFormat": "已用 DRAM · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            },
+            {
+              "refId": "B",
+              "expr": "ucm:yuanrong_dram_capacity_bytes{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"} and (ucm:yuanrong_resource_log_reporter_leader{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"} == 1) and (ucm:yuanrong_resource_log_last_update_timestamp_seconds{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"} > 0)",
+              "legendFormat": "DRAM 容量 · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 212,
+          "title": "SimpleCPU / AscendStore · 活跃与待释放块",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 128,
+            "w": 12,
+            "h": 8
+          },
+          "description": "SimpleCPU 分别上报活跃锁定块和等待写入完成的块，CPU 或磁盘后端均可上报。AscendStore 上报延迟释放的设备 KV 块。单位为块。",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "noValue": "无可用数据",
+              "custom": {
+                "spanNulls": false,
+                "showPoints": "auto",
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "vllm:simple_kv_offload_used_blocks{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
+              "legendFormat": "SimpleCPU 锁定 · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            },
+            {
+              "refId": "B",
+              "expr": "vllm:simple_kv_offload_pending_store_blocks{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
+              "legendFormat": "SimpleCPU 待写入完成 · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            },
+            {
+              "refId": "C",
+              "expr": "vllm:ascend_store_delayed_release_blocks{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}",
+              "legendFormat": "AscendStore 待释放 · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 213,
+          "title": "KV 传输 · 每秒字节",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 136,
+            "w": 24,
+            "h": 8
+          },
+          "description": "原生 connector 的 load/store 字节计数器与 NIXL、Mooncake 点对点传输直方图的字节总和按时间取速率。可配合块占用曲线观察读写活动。",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "Bps",
+              "min": 0,
+              "noValue": "无可用数据",
+              "custom": {
+                "spanNulls": false,
+                "showPoints": "auto",
+                "lineWidth": 2
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "rate(vllm:kv_offload_store_bytes_total{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}[$__rate_interval])",
+              "legendFormat": "原生写入 · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            },
+            {
+              "refId": "B",
+              "expr": "rate(vllm:kv_offload_load_bytes_total{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}[$__rate_interval])",
+              "legendFormat": "原生读回 · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            },
+            {
+              "refId": "C",
+              "expr": "rate(vllm:nixl_bytes_transferred_sum{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}[$__rate_interval])",
+              "legendFormat": "NIXL 传输 · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            },
+            {
+              "refId": "D",
+              "expr": "rate(vllm:mooncake_bytes_transferred_sum{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance=~\"${instance}\"}[$__rate_interval])",
+              "legendFormat": "Mooncake P2P 传输 · {{instance}} · {{model_name}} {{engine}} {{engine_index}} {{worker_id}} {{tp_rank}} {{dp_rank}}",
+              "range": true
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": 108,
       "type": "row",
       "title": "3 · GPU 与互联 · 按来源实例 + GPU 编号区分",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 111,
+        "y": 112,
         "w": 24,
         "h": 1
       },
@@ -11956,7 +12372,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 112,
+        "y": 113,
         "w": 12,
         "h": 8
       },
@@ -12010,7 +12426,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 112,
+        "y": 113,
         "w": 12,
         "h": 8
       },
@@ -12064,7 +12480,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 120,
+        "y": 121,
         "w": 12,
         "h": 8
       },
@@ -12128,7 +12544,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 120,
+        "y": 121,
         "w": 12,
         "h": 8
       },
@@ -12192,7 +12608,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 128,
+        "y": 129,
         "w": 12,
         "h": 8
       },
@@ -12256,7 +12672,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 128,
+        "y": 129,
         "w": 12,
         "h": 8
       },
@@ -12310,7 +12726,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 136,
+        "y": 137,
         "w": 24,
         "h": 8
       },
@@ -12365,7 +12781,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 144,
+        "y": 145,
         "w": 24,
         "h": 1
       },
@@ -12376,7 +12792,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 145,
+            "y": 146,
             "w": 12,
             "h": 8
           },
@@ -12430,7 +12846,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 145,
+            "y": 146,
             "w": 12,
             "h": 8
           },
@@ -12484,7 +12900,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 153,
+            "y": 154,
             "w": 24,
             "h": 8
           },
@@ -12541,7 +12957,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 145,
+        "y": 146,
         "w": 24,
         "h": 1
       },
@@ -12553,7 +12969,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 146,
+        "y": 147,
         "w": 12,
         "h": 8
       },
@@ -12607,7 +13023,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 146,
+        "y": 147,
         "w": 12,
         "h": 8
       },
@@ -12661,7 +13077,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 154,
+        "y": 155,
         "w": 12,
         "h": 8
       },
@@ -12715,7 +13131,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 154,
+        "y": 155,
         "w": 12,
         "h": 8
       },
@@ -12769,7 +13185,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 162,
+        "y": 163,
         "w": 12,
         "h": 8
       },
@@ -12823,7 +13239,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 162,
+        "y": 163,
         "w": 12,
         "h": 8
       },
@@ -12878,7 +13294,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 170,
+        "y": 171,
         "w": 24,
         "h": 1
       },
@@ -12889,7 +13305,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 171,
+            "y": 172,
             "w": 24,
             "h": 10
           },
@@ -13074,7 +13490,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 181,
+            "y": 182,
             "w": 24,
             "h": 10
           },
@@ -13213,7 +13629,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 191,
+            "y": 192,
             "w": 12,
             "h": 8
           },
@@ -13267,7 +13683,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 191,
+            "y": 192,
             "w": 12,
             "h": 8
           },
@@ -13321,7 +13737,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 199,
+            "y": 200,
             "w": 12,
             "h": 8
           },
@@ -13375,7 +13791,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 199,
+            "y": 200,
             "w": 12,
             "h": 8
           },
@@ -13429,7 +13845,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 207,
+            "y": 208,
             "w": 12,
             "h": 8
           },
@@ -13483,7 +13899,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 207,
+            "y": 208,
             "w": 12,
             "h": 8
           },
@@ -13541,7 +13957,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 215,
+            "y": 216,
             "w": 12,
             "h": 8
           },
@@ -13571,7 +13987,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 215,
+            "y": 216,
             "w": 12,
             "h": 8
           },
@@ -13601,7 +14017,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 223,
+            "y": 224,
             "w": 24,
             "h": 8
           },
@@ -13631,7 +14047,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 231,
+            "y": 232,
             "w": 24,
             "h": 8
           },
@@ -13662,7 +14078,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 239,
+            "y": 240,
             "w": 24,
             "h": 8
           },
@@ -13695,7 +14111,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 172,
+            "y": 173,
             "w": 24,
             "h": 3
           },
@@ -13727,7 +14143,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 175,
+            "y": 176,
             "w": 24,
             "h": 3
           },
@@ -13759,7 +14175,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 178,
+            "y": 179,
             "w": 24,
             "h": 3
           },
@@ -13788,7 +14204,7 @@
           "title": "Trace 时间线 · 采样与当前页",
           "gridPos": {
             "x": 0,
-            "y": 181,
+            "y": 182,
             "w": 24,
             "h": 3
           },
@@ -13893,7 +14309,7 @@
           "title": "请求时间线 · 首输出等待 + ITL（客户端）",
           "gridPos": {
             "x": 0,
-            "y": 184,
+            "y": 185,
             "w": 24,
             "h": 12
           },
@@ -14085,7 +14501,7 @@
           "type": "volkovlabs-table-panel",
           "gridPos": {
             "x": 0,
-            "y": 196,
+            "y": 197,
             "w": 24,
             "h": 12
           },
@@ -14982,7 +15398,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 171,
+        "y": 172,
         "w": 24,
         "h": 1
       }
@@ -14994,7 +15410,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 172,
+        "y": 173,
         "w": 24,
         "h": 1
       },
@@ -15007,7 +15423,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 173,
+            "y": 174,
             "w": 18,
             "h": 3
           },
@@ -15039,7 +15455,7 @@
           "transparent": true,
           "gridPos": {
             "x": 18,
-            "y": 173,
+            "y": 174,
             "w": 6,
             "h": 3
           },
@@ -15068,7 +15484,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 176,
+            "y": 177,
             "w": 24,
             "h": 5
           },
@@ -15254,7 +15670,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 181,
+            "y": 182,
             "w": 24,
             "h": 8
           },
@@ -15373,7 +15789,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 189,
+            "y": 190,
             "w": 24,
             "h": 8
           },
@@ -15462,7 +15878,7 @@
           "type": "volkovlabs-table-panel",
           "gridPos": {
             "x": 0,
-            "y": 197,
+            "y": 198,
             "w": 24,
             "h": 10
           },
@@ -16478,7 +16894,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 207,
+            "y": 208,
             "w": 24,
             "h": 8
           },
@@ -16605,7 +17021,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 215,
+            "y": 216,
             "w": 24,
             "h": 8
           },
@@ -16714,7 +17130,7 @@
           "title": "所选请求 · 输出采样覆盖",
           "gridPos": {
             "x": 0,
-            "y": 223,
+            "y": 224,
             "w": 24,
             "h": 7
           },
@@ -17021,7 +17437,7 @@
           "title": "所选请求 · 逐次输出时间与间隔",
           "gridPos": {
             "x": 0,
-            "y": 230,
+            "y": 231,
             "w": 24,
             "h": 10
           },
@@ -17149,7 +17565,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 240,
+            "y": 241,
             "w": 24,
             "h": 8
           },
@@ -17184,7 +17600,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 248,
+            "y": 249,
             "w": 24,
             "h": 5
           },
@@ -17288,7 +17704,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 173,
+        "y": 174,
         "w": 24,
         "h": 1
       },
@@ -17299,7 +17715,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 174,
+            "y": 175,
             "w": 24,
             "h": 9
           },
@@ -17436,7 +17852,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 183,
+            "y": 184,
             "w": 24,
             "h": 9
           },
@@ -17567,7 +17983,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 192,
+            "y": 193,
             "w": 24,
             "h": 5
           },

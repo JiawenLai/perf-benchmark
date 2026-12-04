@@ -27,6 +27,69 @@ def _panels(items):
         yield from _panels(item.get("panels", ()))
 
 
+def test_kv_offload_panels_keep_storage_scope_units_and_missing_data():
+    dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
+    row = next(panel for panel in dashboard["panels"] if "KV 卸载" in panel["title"])
+    targets = {}
+    for panel in row["panels"]:
+        for target in panel["targets"]:
+            expr = target["expr"]
+            selectors = re.findall(r"\{([^{}]*)\}", expr.replace("${instance}", "selected"))
+            assert selectors
+            for selector in selectors:
+                assert 'benchmark_run_id="$run"' in selector and 'observer_replay="0"' in selector
+                assert 'job="inference"' in selector and 'instance=~"selected"' in selector
+            assert "vector(0)" not in expr and "sum(" not in expr
+            for metric in re.findall(r"([a-z][a-z0-9_:]+)\{benchmark_run_id", expr):
+                targets.setdefault(metric, []).append((panel, expr))
+
+    def unit(metric):
+        panel, _ = targets[metric][0]
+        return panel["fieldConfig"]["defaults"]["unit"]
+
+    for metric in ("lmcache:local_cache_usage", "lmcache_mp_l1_memory_usage_bytes",
+                   "master_allocated_bytes", "ucm:yuanrong_dram_used_bytes"):
+        assert unit(metric) == "bytes"
+    mp_panel, _ = targets["lmcache_mp_l1_memory_usage_bytes"][0]
+    mp_target = next(t for t in mp_panel["targets"] if "lmcache_mp_l1_memory_usage_bytes" in t["expr"])
+    assert "{{l1_tag}}" in mp_target["legendFormat"] and "{{backend}}" in mp_target["legendFormat"]
+    assert len({targets[name][0][0]["id"] for name in (
+        "lmcache:local_cache_usage", "master_allocated_bytes", "ucm:yuanrong_dram_used_bytes",
+    )}) == 3
+    for metric in ("vllm:simple_kv_offload_used_blocks", "vllm:simple_kv_offload_pending_store_blocks",
+                   "vllm:ascend_store_delayed_release_blocks"):
+        assert unit(metric) == "short"
+    for metric in ("vllm:nixl_bytes_transferred_sum", "vllm:mooncake_bytes_transferred_sum",
+                   "vllm:kv_offload_store_bytes_total", "vllm:kv_offload_load_bytes_total"):
+        panel, expr = targets[metric][0]
+        assert expr.startswith("rate(") and panel["fieldConfig"]["defaults"]["unit"] == "Bps"
+    assert unit("vllm:kv_offload_cpu_cache_usage_perc") == "percentunit"
+
+
+def test_native_cpu_residency_uses_matching_primary_capacity_and_row_wise_bytes():
+    dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
+    panel, target = next((p, t) for p in _panels(dashboard["panels"]) for t in p.get("targets", ())
+                         if "vllm:kv_offload_config_info{" in t.get("expr", ""))
+    expr = target["expr"]
+    assert "vllm:kv_offload_cpu_cache_resident_perc{" in expr
+    assert "vllm:kv_offload_cpu_cache_usage_perc{" not in expr
+    assert 'tier=~"|0:primary"' in expr and 'cpu_kv_cache_size_bytes=~"[0-9]+"' in expr
+    assert "group_left (cpu_kv_cache_size_bytes)" in expr
+    assert "count without" in expr and "== 1" in expr
+    config_labels = {"tier", "cpu_num_chunks", "cpu_blocks_per_chunk",
+                     "cpu_kv_cache_size_tokens", "cpu_kv_cache_size_bytes"}
+    for names in re.findall(r"(?:ignoring|without)\s*\(([^)]+)\)", expr):
+        assert {name.strip() for name in names.split(",")} == config_labels
+    assert target["format"] == "table"
+    transforms = {step["id"]: step["options"] for step in panel["transformations"]}
+    assert transforms["convertFieldType"]["conversions"] == [
+        {"targetField": "cpu_kv_cache_size_bytes", "destinationType": "number"},
+    ]
+    calculation = transforms["calculateField"]
+    assert calculation["mode"] == "binary"
+    assert calculation["binary"] == {"left": "Value", "operator": "*", "right": "cpu_kv_cache_size_bytes"}
+
+
 def test_formal_trends_show_all_published_metrics_and_supported_statistics():
     dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
     statistics = next(item for item in dashboard["templating"]["list"] if item["name"] == "statistics")
@@ -252,10 +315,9 @@ def test_overview_quality_tables_use_distinct_formal_routes_and_bounded_details(
 
 def test_access_table_tracks_catalog_statistics_and_units():
     document = (Path(__file__).parents[2] / "docs/grafana-metric-access.md").read_text()
+    catalog = next(table for table in document.split("\n\n") if table.startswith("| 指标 | 支持统计项 | 正式单位 |"))
     entries = {}
-    for line in document.splitlines():
-        if not line.startswith("| `"):
-            continue
+    for line in catalog.splitlines()[2:]:
         cells = [cell.strip().strip("`") for cell in line.split("|")[1:-1]]
         entries[cells[0]] = (cells[1], cells[2])
     assert entries == {
