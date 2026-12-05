@@ -264,7 +264,8 @@ test("Platform dashboard docs preserve the workbench subpath", async ({
   const example = page.getByRole("region", { name: "可运行场景 YAML" });
   const yaml = example.getByRole("region", { name: "场景 YAML" });
   await expect(yaml).toContainText('base_url: "<| STR |>"');
-  await expect(yaml).toContainText("plugin: gsm8k");
+  await expect(yaml).toContainText("group: dataset");
+  await expect(yaml).toContainText("gsm8k");
   await expect(
     example.getByRole("button", { name: "导入场景" }),
   ).toBeDisabled();
@@ -272,7 +273,7 @@ test("Platform dashboard docs preserve the workbench subpath", async ({
   const downloaded = page.waitForEvent("download");
   await example.getByRole("link", { name: "下载 YAML" }).click();
   const download = await downloaded;
-  expect(download.suggestedFilename()).toBe("dataset-gsm8k.yaml");
+  expect(download.suggestedFilename()).toBe("01-fixed-concurrency.yaml");
   expect(await readFile(await download.path(), "utf8")).toBe(
     await yaml.textContent(),
   );
@@ -420,9 +421,7 @@ test("Platform dashboard docs explain metrics and statistics by metric code", as
   await expect(article.getByRole("row", { name: /^p90 / })).toContainText(
     "x(ceil(0.90 × n))",
   );
-  await sidebar
-    .getByRole("link", { name: "AgentX 回放指标公式" })
-    .click();
+  await sidebar.getByRole("link", { name: "AgentX 回放指标公式" }).click();
   await expect(
     article.getByRole("row", { name: /agentx_request_itl/ }),
   ).toContainText("(O − 1)");
@@ -496,10 +495,10 @@ test("Platform dashboard dataset docs keep a single desktop table of contents", 
 test("local dataset docs import the previewed YAML and select the saved scenario", async ({
   page,
 }) => {
-  await page.goto("/control-test/docs?dataset=gsm8k");
+  await page.goto("/control-test/docs?dataset=openai-responses");
   const example = page.getByRole("region", { name: "可运行场景 YAML" });
   const yaml = example.getByRole("region", { name: "场景 YAML" });
-  await expect(yaml).toContainText("plugin: gsm8k");
+  await expect(yaml).toContainText("plugin: openai-responses");
   const upload = page.waitForResponse((response) =>
     response.url().endsWith("/control-test/api/control/upload"),
   );
@@ -507,15 +506,19 @@ test("local dataset docs import the previewed YAML and select the saved scenario
   const response = await upload;
   expect(response.ok()).toBe(true);
   expect(response.request().postDataJSON()).toEqual({
-    name: "dataset-gsm8k.yaml",
+    name: "dataset-openai-responses.yaml",
     content: await yaml.textContent(),
   });
-  await expect(page).toHaveURL(/\/control-test\/docs\?dataset=gsm8k$/);
+  await expect(page).toHaveURL(
+    /\/control-test\/docs\?dataset=openai-responses$/,
+  );
   await example.getByRole("link", { name: "使用此场景" }).click();
   await expect(page).toHaveURL(
-    /\/control-test\/#\/control\?config=dataset-gsm8k\.yaml$/,
+    /\/control-test\/#\/control\?config=dataset-openai-responses\.yaml$/,
   );
-  await expect(page.getByLabel("测试配置")).toHaveValue("dataset-gsm8k.yaml");
+  await expect(page.getByLabel("测试方法")).toHaveValue(
+    "dataset-openai-responses.yaml",
+  );
   await expect(page.getByLabel("服务地址")).toBeVisible();
   await expect(page.getByLabel("模型名称")).toBeVisible();
   await expect(page.getByLabel("数据集路径")).toBeVisible();
@@ -524,8 +527,8 @@ test("local dataset docs import the previewed YAML and select the saved scenario
 test("local dataset docs show the original YAML and open a modified workbench preset", async ({
   page,
 }) => {
-  const filename = "05-open-loop-multiturn-sharegpt.yaml";
-  const name = "preset:05-open-loop-multiturn-sharegpt";
+  const filename = "03-request-rate.yaml";
+  const name = "preset:03-request-rate";
   const update = "/control-test/api/control/update-scenario";
   const original = await page.request.get(
     "/control-test/api/control/template",
@@ -557,10 +560,12 @@ test("local dataset docs show the original YAML and open a modified workbench pr
       example.getByRole("button", { name: "导入场景" }),
     ).toBeEnabled();
     await example.getByRole("link", { name: "打开工作台场景" }).click();
-    const config = page.getByLabel("测试配置");
+    const config = page.getByLabel("测试方法");
     await expect(config).toHaveValue(name);
     await expect(config.locator("option:checked")).toHaveText(editedTitle);
-    await expect(page.getByLabel("数据集路径")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "前往数据集管理" }),
+    ).toBeVisible();
     expect(uploads).toEqual([]);
   } finally {
     expect(
@@ -578,7 +583,7 @@ test("local dataset docs can import the original YAML when a preset has been rem
   );
   await page.goto("/control-test/docs?dataset=sharegpt");
   const example = page.getByRole("region", { name: "可运行场景 YAML" });
-  const filename = "05-open-loop-multiturn-sharegpt.yaml";
+  const filename = "03-request-rate.yaml";
   await example.getByLabel("内置场景").selectOption(filename);
   const yaml = example.getByRole("region", { name: "场景 YAML" });
   await expect(yaml).toContainText("plugin: session-open-loop");
@@ -594,7 +599,7 @@ test("local dataset docs can import the original YAML when a preset has been rem
   });
   await page.unroute(catalog);
   await example.getByRole("link", { name: "使用此场景" }).click();
-  await expect(page.getByLabel("测试配置")).toHaveValue(`dataset-${filename}`);
+  await expect(page.getByLabel("测试方法")).toHaveValue(`dataset-${filename}`);
 });
 
 test("local dataset docs render upstream Markdown on demand without leaving the page", async ({

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Link,
   useLocation,
@@ -14,10 +14,7 @@ import {
 import { api, ApiError, text, type Settings } from "../api";
 import { Panel } from "../components";
 import ControlPreview, { type ConfigSummary } from "../ControlPreview";
-import DatasetField, {
-  readDataset,
-  type DatasetSelection,
-} from "../DatasetField";
+import DatasetField, { type DatasetSelection } from "../DatasetField";
 import PresetFields, {
   readPreset,
   type PresetParameters,
@@ -48,11 +45,22 @@ type ControlAction = {
     config: string;
     parameters?: PresetParameters;
     dataset?: DatasetSelection;
+    options?: Record<string, string>;
   };
   target: string;
 };
 
 const CONTROL_ACTION_KEY = ["control-action"] as const;
+const methodGroups = {
+  dataset: "使用已有数据集",
+  generated: "生成测试数据",
+  custom: "自定义场景",
+};
+type ConfigCatalog = {
+  configs: string[];
+  titles?: Record<string, string>;
+  groups?: Record<string, NonNullable<ConfigSummary["group"]>>;
+};
 
 function ControlError({ error }: { error: Error | null }) {
   if (!error) return null;
@@ -77,18 +85,11 @@ export default function Control({ settings }: { settings?: Settings }) {
   const config = params.get("config") || "";
   const location = useLocation();
   const navigate = useNavigate();
-  const scope = useRef({ config, path: location.pathname, version: 0 });
+  const route = location.pathname + location.search;
+  const scope = useRef({ route, version: 0 });
   // Abandon this visit's follow-up even if the user later returns to the same config.
-  if (
-    scope.current.config !== config ||
-    scope.current.path !== location.pathname
-  ) {
-    scope.current = {
-      config,
-      path: location.pathname,
-      version: scope.current.version + 1,
-    };
-  }
+  if (scope.current.route !== route)
+    scope.current = { route, version: scope.current.version + 1 };
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -97,8 +98,17 @@ export default function Control({ settings }: { settings?: Settings }) {
     };
   }, []);
   const startScope = useRef<number | null>(null);
+  // Keep shared inputs mounted while the server resolves the new option set.
+  const [changing, setChanging] = useState<{
+    scope: string;
+    summary: ConfigSummary;
+    values: Record<string, string>;
+  }>();
   function selectConfig(value: string) {
+    setChanging(undefined);
     const next = new URLSearchParams(params);
+    for (const key of ["dataset", "revision", "source", "options"])
+      next.delete(key);
     if (value) next.set("config", value);
     else next.delete("config");
     setParams(next, { state: location.state });
@@ -108,20 +118,101 @@ export default function Control({ settings }: { settings?: Settings }) {
   const enabled = !!settings?.control_enabled;
   const configs = useQuery({
     queryKey: ["api", "/api/control/configs"],
-    queryFn: ({ signal }) =>
-      api<{ configs: string[]; titles?: Record<string, string> }>(
-        "/api/control/configs",
-        signal,
-      ),
+    queryFn: ({ signal }) => api<ConfigCatalog>("/api/control/configs", signal),
     enabled,
   });
-  const previewPath =
+  const basePath =
     "/api/control/config?" + new URLSearchParams({ name: config });
-  const preview = useQuery({
-    queryKey: ["api", previewPath],
-    queryFn: ({ signal }) => api<ConfigSummary>(previewPath, signal),
+  const base = useQuery({
+    queryKey: ["api", basePath],
+    queryFn: ({ signal }) => api<ConfigSummary>(basePath, signal),
     enabled: enabled && !!config,
   });
+  const group = base.data?.group ?? configs.data?.groups?.[config];
+  const catalog = base.data?.dataset;
+  const item = catalog?.fixed
+    ? catalog.items[0]
+    : catalog?.items.find(
+        (entry) =>
+          entry.id === params.get("dataset") &&
+          entry.revision === params.get("revision"),
+      );
+  const source =
+    item?.sources.find((entry) => entry.id === params.get("source"))?.id ??
+    item?.default_source;
+  const selection = useMemo(
+    () =>
+      item && source
+        ? { id: item.id, revision: item.revision, source }
+        : undefined,
+    [item, source],
+  );
+  function selectDataset(selected?: DatasetSelection) {
+    const next = new URLSearchParams(params);
+    if (
+      selected?.id !== selection?.id ||
+      selected?.revision !== selection?.revision
+    ) {
+      setChanging(undefined);
+      next.delete("options");
+    }
+    for (const key of ["dataset", "revision", "source"]) next.delete(key);
+    if (selected) {
+      next.set("dataset", selected.id);
+      next.set("revision", selected.revision);
+      next.set("source", selected.source);
+    }
+    setParams(next, { replace: true, state: location.state });
+  }
+  const encodedOptions = params.get("options");
+  const variantParams = new URLSearchParams({ name: config });
+  if (group === "dataset" && selection) {
+    variantParams.set("dataset", selection.id);
+    variantParams.set("revision", selection.revision);
+  }
+  if (group && encodedOptions) variantParams.set("options", encodedOptions);
+  const variantPath = "/api/control/config?" + variantParams;
+  const needsVariant =
+    group === "dataset"
+      ? !!selection
+      : group === "generated" && !!encodedOptions;
+  const variant = useQuery({
+    queryKey: ["api", variantPath],
+    queryFn: ({ signal }) => api<ConfigSummary>(variantPath, signal),
+    enabled: enabled && !!config && !!base.data && needsVariant,
+  });
+  const preview = needsVariant ? variant : base;
+  const fieldScope = JSON.stringify([
+    config,
+    selection?.id,
+    selection?.revision,
+  ]);
+  const pending =
+    fieldScope === changing?.scope && !preview.data ? changing : undefined;
+  const summary = preview.data ?? pending?.summary;
+  const options = useMemo(
+    () =>
+      summary?.controls &&
+      Object.fromEntries(
+        Object.entries(summary.controls).map(([key, control]) => [
+          key,
+          control.value,
+        ]),
+      ),
+    [summary?.controls],
+  );
+  const modelContext = useMemo(
+    () => (group ? { dataset: selection, options } : undefined),
+    [group, selection, options],
+  );
+  function selectOption(key: string, value: string) {
+    if (!summary) return;
+    const values = { ...options, ...pending?.values, [key]: value };
+    setChanging({ scope: fieldScope, summary, values });
+    const next = new URLSearchParams(params);
+    next.set("options", JSON.stringify(values));
+    setParams(next, { replace: true, state: location.state });
+  }
   const action = useMutation({
     mutationKey: CONTROL_ACTION_KEY,
     retry: false,
@@ -181,7 +272,14 @@ export default function Control({ settings }: { settings?: Settings }) {
     startScope.current = scope.current.version;
     action.mutate(request);
   }
-  const summaryReady = !!preview.data && !preview.error && !preview.isFetching;
+  const needsDataset = group === "dataset" || !!catalog;
+  const summaryReady =
+    !!preview.data &&
+    !base.error &&
+    !base.isFetching &&
+    !preview.error &&
+    !preview.isFetching &&
+    (!needsDataset || !!selection);
   const acceptedId =
     action.isSuccess && typeof action.data.id === "string"
       ? action.data.id
@@ -229,7 +327,7 @@ export default function Control({ settings }: { settings?: Settings }) {
           </div>
           <div className="control-layout">
             <Panel
-              title="选择测试配置"
+              title="选择测试方法"
               aside={
                 <span
                   className="control-config-state"
@@ -237,15 +335,17 @@ export default function Control({ settings }: { settings?: Settings }) {
                 >
                   {!config
                     ? "等待选择"
-                    : preview.isFetching
+                    : base.isFetching || preview.isFetching
                       ? "正在读取"
-                      : preview.error
+                      : base.error || preview.error
                         ? "配置不可用"
-                        : preview.data?.fields
-                          ? "可填写参数"
-                          : summaryReady
-                            ? "摘要就绪"
-                            : "等待读取"}
+                        : needsDataset && !selection
+                          ? "等待选择数据集"
+                          : preview.data?.fields
+                            ? "可填写参数"
+                            : summaryReady
+                              ? "摘要就绪"
+                              : "等待读取"}
                 </span>
               }
             >
@@ -262,9 +362,8 @@ export default function Control({ settings }: { settings?: Settings }) {
                   if (
                     actionPending ||
                     !config ||
-                    !preview.data ||
-                    preview.error ||
-                    preview.isFetching
+                    !summaryReady ||
+                    !preview.data
                   )
                     return;
                   const fields = preview.data.fields;
@@ -272,57 +371,102 @@ export default function Control({ settings }: { settings?: Settings }) {
                     ? readPreset(e.currentTarget, fields)
                     : undefined;
                   if (parameters === null) return;
-                  const dataset = preview.data.dataset
-                    ? readDataset(e.currentTarget, preview.data.dataset)
-                    : undefined;
-                  if (dataset === null) return;
                   submitAction({
-                    body: { config, parameters, dataset },
+                    body: { config, parameters, dataset: selection, options },
                     target: configs.data?.titles?.[config] ?? config,
                   });
                 }}
               >
                 <label>
-                  测试配置
+                  测试方法
                   <select
                     required
                     value={config}
                     onChange={(e) => selectConfig(e.target.value)}
                   >
-                    <option value="">请选择测试配置</option>
+                    <option value="">请选择测试方法</option>
                     {config && !configs.data?.configs.includes(config) && (
                       <option value={config}>{config}</option>
                     )}
-                    {configs.data?.configs.map((c) => (
-                      <option key={c} value={c}>
-                        {configs.data?.titles?.[c] ?? c}
-                      </option>
-                    ))}
+                    {Object.entries(methodGroups).map(([group, title]) => {
+                      const names = configs.data?.configs.filter(
+                        (name) =>
+                          (configs.data?.groups?.[name] ?? "custom") === group,
+                      );
+                      return names?.length ? (
+                        <optgroup label={title} key={group}>
+                          {names.map((name) => (
+                            <option key={name} value={name}>
+                              {configs.data?.titles?.[name] ?? name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ) : null;
+                    })}
                   </select>
                 </label>
-                {config && <ControlError error={preview.error} />}
-                {config && preview.isPending && (
+                {config && <ControlError error={base.error ?? preview.error} />}
+                {config && (base.error || preview.error) && (
+                  <div className="method-recovery">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void (base.error ? base : preview).refetch()
+                      }
+                    >
+                      重新读取
+                    </button>
+                    {encodedOptions && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = new URLSearchParams(params);
+                          next.delete("options");
+                          setParams(next, {
+                            replace: true,
+                            state: location.state,
+                          });
+                        }}
+                      >
+                        恢复默认选项
+                      </button>
+                    )}
+                  </div>
+                )}
+                {config && catalog && (
+                  <DatasetField
+                    key={config}
+                    preview={catalog}
+                    selection={selection}
+                    onChange={selectDataset}
+                  />
+                )}
+                {config && (base.isPending || preview.isPending) && (
                   <p role="status" className="muted">
-                    正在读取配置摘要…
+                    正在读取测试参数…
                   </p>
                 )}
-                {config && preview.data?.fields && !preview.error && (
-                  <>
-                    <PresetFields
-                      key={config}
-                      config={config}
-                      fields={preview.data.fields}
-                      dataset={
-                        preview.data.dataset && (
-                          <DatasetField preview={preview.data.dataset} />
-                        )
-                      }
-                    />
-                    {preview.data.items.length > 0 && (
-                      <ControlPreview summary={preview.data} />
-                    )}
-                  </>
-                )}
+                {config &&
+                  summary?.fields &&
+                  (group !== "dataset" || selection) && (
+                    <>
+                      <PresetFields
+                        key={fieldScope}
+                        config={config}
+                        fields={summary.fields}
+                        controls={summary.controls}
+                        onOptionChange={selectOption}
+                        pendingOptions={pending?.values}
+                        context={modelContext}
+                        ready={!!preview.data && !preview.error}
+                      />
+                      {preview.data &&
+                        !preview.error &&
+                        preview.data.items.length > 0 && (
+                          <ControlPreview summary={preview.data} />
+                        )}
+                    </>
+                  )}
                 {config &&
                   preview.data &&
                   !preview.data.fields &&
@@ -337,14 +481,7 @@ export default function Control({ settings }: { settings?: Settings }) {
                   </p>
                   <button
                     className="primary"
-                    disabled={
-                      actionPending ||
-                      !config ||
-                      !preview.data ||
-                      preview.data.dataset?.items.length === 0 ||
-                      !!preview.error ||
-                      preview.isFetching
-                    }
+                    disabled={actionPending || !config || !summaryReady}
                   >
                     {actionPending ? "正在启动…" : "启动测试"}
                   </button>

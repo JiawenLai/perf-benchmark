@@ -17,27 +17,38 @@ type Scenario = {
   preset?: string;
 };
 
+let bundledMethods: Promise<(Scenario & { accepts: string[] })[]> | undefined;
+
+function methods() {
+  bundledMethods ??= import("yaml").then(({ parse }) =>
+    Object.entries(presets).flatMap(([path, yaml]) => {
+      const config = parse(yaml);
+      if (config.workbench?.group !== "dataset") return [];
+      const filename = path.slice(path.lastIndexOf("/") + 1);
+      return [
+        {
+          name: config.name,
+          filename,
+          yaml,
+          preset: `preset:${filename.slice(0, -5)}`,
+          accepts: config.workbench.dataset.accepts,
+        },
+      ];
+    }),
+  );
+  return bundledMethods;
+}
+
 export async function loadDatasetScenarios(
   id: string,
   dataset: Dataset,
 ): Promise<Scenario[]> {
-  const { isMap, parseDocument, Scalar } = await import("yaml");
-  const builtIn = Object.entries(presets).flatMap(([path, yaml]) => {
-    const document = parseDocument(yaml);
-    if (document.getIn(["pipeline", "normalization", "plugin"]) !== id)
-      return [];
-    const filename = path.slice(path.lastIndexOf("/") + 1);
-    return [
-      {
-        filename,
-        name: String(document.get("name")),
-        preset: `preset:${filename.slice(0, -5)}`,
-        yaml,
-      },
-    ];
-  });
+  const builtIn = (await methods()).filter((method) =>
+    method.accepts.includes(id),
+  );
   if (builtIn.length) return builtIn;
 
+  const { isMap, parseDocument, Scalar } = await import("yaml");
   const source = await loadBundledSource(dataset.example);
   if (source === null) throw new Error(`缺少示例 ${dataset.example}`);
   const document = parseDocument(source);

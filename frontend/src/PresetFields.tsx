@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
+import type { DatasetSelection } from "./DatasetField";
 import {
   monitorLabels,
   readMonitorTargets,
@@ -9,6 +10,19 @@ import {
 
 type Choice = { value: string; label: string; description?: string };
 type ModelDiscovery = { baseUrl?: string; apiKey?: string };
+type MethodContext = {
+  options?: Record<string, string>;
+  dataset?: DatasetSelection;
+};
+export type MethodControls = Record<
+  string,
+  {
+    label: string;
+    value: string;
+    options: readonly Choice[];
+    advanced?: boolean;
+  }
+>;
 
 export type PresetParameters = Record<
   string,
@@ -20,6 +34,7 @@ export type PresetFieldsSchema = Record<
     kind: "STR" | "STR[]" | "INT" | "FLOAT" | "INT[]" | "FLOAT[]" | "BOOL";
     hint: string;
     required: boolean;
+    advanced?: boolean;
     inspector?: boolean;
     secret?: boolean;
     default?: number | string | boolean;
@@ -414,7 +429,7 @@ export function SearchablePicker({
         autoComplete="off"
         spellCheck={false}
         required={required}
-        value={displayedChoice?.label ?? value}
+        value={query ?? displayedChoice?.label ?? value}
         data-choice-value={displayedChoice?.value}
         onFocus={(event) => {
           event.currentTarget.select();
@@ -501,10 +516,10 @@ function SweepPreview({
   inputs: Record<string, string>;
   fields: PresetFieldsSchema;
 }) {
-  const parts = (key: string) =>
-    inputs[key]?.trim()
-      ? inputs[key].split(/[,，]/).map((value) => value.trim())
-      : [];
+  const parts = (key: string) => {
+    const value = inputs[key] ?? String(fields[key]?.default ?? "");
+    return value.trim() ? value.split(/[,，]/).map((part) => part.trim()) : [];
+  };
   const { pairedWith, sweepAxis } = paired[0][1];
   const points =
     typeof pairedWith === "string" ? parts(pairedWith) : (pairedWith ?? []);
@@ -556,39 +571,59 @@ function SweepPreview({
 export default function PresetFields({
   fields,
   config,
-  dataset,
+  controls,
+  onOptionChange,
+  pendingOptions,
+  context,
+  ready = true,
 }: {
   fields: PresetFieldsSchema;
   config?: string;
-  dataset?: React.ReactNode;
+  controls?: MethodControls;
+  onOptionChange?: (key: string, value: string) => void;
+  pendingOptions?: Record<string, string>;
+  context?: MethodContext;
+  ready?: boolean;
 }) {
   const entries = Object.entries(fields);
   const [monitorTargets] = useState(readMonitorTargets);
-  const discovery = entries.find(([, field]) => field.modelDiscovery)?.[1]
-    .modelDiscovery;
+  const modelField = entries.find(([, field]) => field.modelDiscovery);
+  const discovery = modelField?.[1].modelDiscovery;
   const baseField = discovery?.baseUrl;
   const keyField = discovery?.apiKey;
-  const keyRequired = keyField ? fields[keyField].required : false;
+  const keyRequired = keyField ? fields[keyField]?.required : false;
   const [connection, setConnection] = useState<Record<string, string>>({});
   const base = baseField ? (connection[baseField] ?? "") : "";
   const key = keyField ? (connection[keyField] ?? "") : "";
   const [catalog, setCatalog] = useState<{
+    context?: MethodContext;
     models: string[];
     message: string;
   }>();
-  const [model, setModel] = useState<{ value: string; fromList: boolean }>();
+  const [model, setModel] = useState<{
+    field: string;
+    value: string;
+    fromList: boolean;
+  }>();
   const [tokenizers, setTokenizers] = useState<
     Record<string, { modelId: string; value: string }>
   >({});
   const [datasetPaths, setDatasetPaths] = useState<Record<string, string>>({});
   const [scanInputs, setScanInputs] = useState<Record<string, string>>({});
   const paired = entries.filter(([, field]) => field.pairedWith !== undefined);
-  const models = catalog?.models ?? [];
-  const modelValue = model?.value ?? (models.length === 1 ? models[0] : "");
+  const activeCatalog = catalog?.context === context ? catalog : undefined;
+  const models = activeCatalog?.models ?? [];
+  const modelValue =
+    model && model.field === modelField?.[0]
+      ? model.value
+      : models.length === 1
+        ? models[0]
+        : "";
   const modelId = modelValue.trim();
 
   useEffect(() => {
     if (
+      !ready ||
       !config ||
       !discovery ||
       (baseField && !validServiceUrl(base)) ||
@@ -597,17 +632,19 @@ export default function PresetFields({
       return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      setCatalog({ models: [], message: "正在获取模型…" });
+      setCatalog({ models: [], message: "正在获取模型…", context });
       const parameters: Record<string, string> = {};
       if (baseField) parameters[baseField] = base;
       if (keyField) parameters[keyField] = key;
       void api<{ models: string[] }>("/api/control/models", controller.signal, {
         config,
         parameters,
+        ...context,
       })
         .then(({ models }) => {
           if (!controller.signal.aborted)
             setCatalog({
+              context,
               models,
               message: models.length
                 ? `找到 ${models.length} 个模型`
@@ -617,6 +654,7 @@ export default function PresetFields({
         .catch((error: unknown) => {
           if (!controller.signal.aborted)
             setCatalog({
+              context,
               models: [],
               message:
                 error instanceof ApiError
@@ -629,312 +667,378 @@ export default function PresetFields({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [config, discovery, baseField, keyField, keyRequired, base, key]);
+  }, [
+    ready,
+    config,
+    context,
+    discovery,
+    baseField,
+    keyField,
+    keyRequired,
+    base,
+    key,
+  ]);
 
-  return (
-    <div
-      className="preset-fields"
-      onChange={(e) => {
-        const target = e.target;
-        if (
-          target instanceof HTMLInputElement &&
-          paired.some(
-            ([key, field]) =>
-              key === target.name || field.pairedWith === target.name,
-          )
-        ) {
-          setScanInputs((previous) => ({
-            ...previous,
-            [target.name]: target.value,
-          }));
-        }
-        if (
-          target instanceof HTMLInputElement &&
-          (target.name === baseField || target.name === keyField)
-        ) {
-          const value =
-            target.name === baseField ? target.value.trim() : target.value;
-          if ((connection[target.name] ?? "") !== value) {
-            setConnection({ ...connection, [target.name]: value });
-            setCatalog(undefined);
-            setModel((previous) => (previous?.fromList ? undefined : previous));
-          }
-        }
-        for (const input of e.currentTarget.querySelectorAll<PresetControl>(
-          "input:invalid, select:invalid, textarea:invalid",
-        ))
-          input.setCustomValidity("");
-      }}
-    >
-      {fieldGroups.map((title) => {
-        const group = entries.filter(
-          ([key]) => fieldGroup(key, fields[key]) === title,
-        );
-        const datasetGroup = title === "服务与数据" ? dataset : undefined;
-        if (!group.length && !datasetGroup) return null;
-        const monitoring = title === "服务监控";
-        const fieldset = (
-          <fieldset key={title} aria-label={monitoring ? title : undefined}>
-            {!monitoring && <legend>{title}</legend>}
-            {datasetGroup}
-            {group.map(
-              ([
-                key,
-                {
-                  kind,
-                  hint,
-                  required,
-                  choices,
-                  options,
-                  pattern,
-                  picker,
-                  modelDiscovery,
-                  default: defaultValue,
-                },
-              ]) => {
-                const field = leaf(key);
-                const label = fieldLabel(key, fields);
-                const id = "preset-" + key;
-                const override = tokenizers[key];
-                const manualTokenizer =
-                  override?.modelId === modelId ? override.value : undefined;
-                const dataset = picker === "dataset";
-                const matchingTokenizer = dataset
-                  ? undefined
-                  : choices?.find(
-                      (choice) =>
-                        choice.value !== "." && choice.value === modelId,
-                    );
-                return (
-                  <div key={key}>
-                    <div className="preset-field-label">
-                      <label htmlFor={id}>{label}</label>
-                      <small id={id + "-requirement"}>
-                        {required ? "必填" : "选填"}
-                      </small>
-                    </div>
-                    {modelDiscovery && config ? (
-                      <>
-                        <SearchablePicker
-                          id={id}
-                          name={key}
-                          required={required}
-                          choices={models.map((model) => ({
-                            value: model,
-                            label: model,
-                          }))}
-                          listLabel="可用模型"
-                          placeholder={hint}
-                          value={modelValue}
-                          allowCustom
-                          onValueChange={(value, fromList) =>
-                            setModel({ value, fromList })
-                          }
-                        />
-                        <small id={id + "-hint"} role="status">
-                          {catalog?.message}
-                        </small>
-                      </>
-                    ) : choices ? (
-                      <>
-                        <SearchablePicker
-                          id={id}
-                          name={key}
-                          required={required}
-                          choices={choices}
-                          value={
-                            dataset
-                              ? (datasetPaths[key] ?? "")
-                              : (manualTokenizer ??
-                                matchingTokenizer?.value ??
-                                "")
-                          }
-                          onValueChange={(value) =>
-                            dataset
-                              ? setDatasetPaths((previous) => ({
-                                  ...previous,
-                                  [key]: value,
-                                }))
-                              : setTokenizers((previous) => ({
-                                  ...previous,
-                                  [key]: { modelId, value },
-                                }))
-                          }
-                          listLabel={dataset ? "可用数据集" : "可用 Tokenizer"}
-                          allowCustom={dataset}
-                          showChoiceLabel={dataset}
-                          noMatches={
-                            dataset
-                              ? "没有匹配的数据集，可手动填写路径。"
-                              : undefined
-                          }
-                          placeholder={
-                            dataset
-                              ? "搜索数据集或手动填写路径"
-                              : choices.length
-                                ? "搜索并选择 Tokenizer"
-                                : "暂无可用的 Tokenizer"
-                          }
-                        />
-                        <small id={id + "-hint"}>{hint}</small>
-                        {choices.length === 0 && (
-                          <a
-                            href={
-                              dataset
-                                ? "#/settings?tab=datasets"
-                                : "#/settings?tab=tokenizers"
-                            }
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {dataset ? "打开数据集管理" : "打开 Tokenizer 管理"}
-                            （新标签页）
-                          </a>
-                        )}
-                        {!dataset &&
-                          modelId &&
-                          manualTokenizer === undefined && (
-                            <small role="status">
-                              {matchingTokenizer
-                                ? "已按模型 ID 自动选择，可以更改。"
-                                : required
-                                  ? "没有与该模型 ID 匹配的 Tokenizer，请手动选择。"
-                                  : "没有与该模型 ID 匹配的 Tokenizer，需要分词时请手动选择。"}
-                            </small>
-                          )}
-                      </>
-                    ) : monitoring || kind === "STR[]" ? (
-                      <textarea
-                        id={id}
-                        name={key}
-                        defaultValue={
-                          monitoring
-                            ? monitorTargets[key] || undefined
-                            : undefined
-                        }
-                        rows={2}
-                        placeholder={hint}
-                        required={required}
-                        aria-describedby={id + "-requirement"}
-                        spellCheck={false}
-                      />
-                    ) : kind === "BOOL" ? (
-                      <select
-                        id={id}
-                        name={key}
-                        defaultValue={String(defaultValue ?? "")}
-                        required={required}
-                        aria-describedby={
-                          id +
-                          "-requirement" +
-                          (options && hint ? " " + id + "-hint" : "")
-                        }
-                      >
-                        {defaultValue === undefined && (
-                          <option value="" disabled={required}>
-                            {options
-                              ? required
-                                ? "请选择"
-                                : "沿用原设置"
-                              : hint || "请选择"}
-                          </option>
-                        )}
-                        {(
-                          options ?? [
-                            { value: true, label: "是" },
-                            { value: false, label: "否" },
-                          ]
-                        ).map((option) => (
-                          <option
-                            key={String(option.value)}
-                            value={String(option.value)}
-                          >
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        id={id}
-                        name={key}
-                        defaultValue={
-                          defaultValue === undefined
-                            ? undefined
-                            : String(defaultValue)
-                        }
-                        placeholder={hint}
-                        required={required}
-                        aria-describedby={
-                          id + "-requirement" + (hint ? " " + id + "-hint" : "")
-                        }
-                        type={
-                          fields[key].secret || key === secretField
-                            ? "password"
-                            : kind === "INT" || kind === "FLOAT"
-                              ? "number"
-                              : field === "base_url" ||
-                                  (fields[key].inspector && field === "url")
-                                ? "url"
-                                : "text"
-                        }
-                        step={
-                          kind === "INT"
-                            ? "1"
-                            : kind === "FLOAT"
-                              ? "any"
-                              : undefined
-                        }
-                        autoComplete={
-                          fields[key].secret || key === secretField
-                            ? "off"
-                            : undefined
-                        }
-                        pattern={
-                          pattern ??
-                          (kind === "INT[]"
-                            ? "\\s*(?:\\+|-)?[0-9]+(\\s*[,，]\\s*(?:\\+|-)?[0-9]+)*\\s*"
-                            : undefined)
-                        }
-                      />
-                    )}
-                    {!modelDiscovery &&
-                      !choices &&
-                      !monitoring &&
-                      kind !== "STR[]" &&
-                      (kind !== "BOOL" || options) &&
-                      hint && <small id={id + "-hint"}>{hint}</small>}
-                  </div>
-                );
+  function handleChange(e: React.FormEvent<HTMLDivElement>) {
+    const target = e.target;
+    if (
+      target instanceof HTMLInputElement &&
+      (target.name === baseField || target.name === keyField)
+    ) {
+      const value =
+        target.name === baseField ? target.value.trim() : target.value;
+      if ((connection[target.name] ?? "") !== value) {
+        setConnection({ ...connection, [target.name]: value });
+        setCatalog(undefined);
+        setModel((previous) => (previous?.fromList ? undefined : previous));
+      }
+    }
+    for (const input of e.currentTarget.querySelectorAll<PresetControl>(
+      "input:invalid, select:invalid, textarea:invalid",
+    ))
+      input.setCustomValidity("");
+  }
+
+  const renderGroups = (advanced: boolean) =>
+    fieldGroups.map((title) => {
+      const group = entries.filter(
+        ([key, field]) =>
+          fieldGroup(key, field) === title &&
+          Boolean(field.advanced && !field.required) === advanced,
+      );
+      if (!group.length) return null;
+      const monitoring = title === "服务监控";
+      const fieldset = (
+        <fieldset key={title} aria-label={monitoring ? title : undefined}>
+          {(!monitoring || advanced) && <legend>{title}</legend>}
+          {group.map(
+            ([
+              key,
+              {
+                kind,
+                hint,
+                required,
+                choices,
+                options,
+                pattern,
+                picker,
+                modelDiscovery,
+                default: defaultValue,
               },
-            )}
-            {title === "场景参数" && paired.length > 0 && (
+            ]) => {
+              const field = leaf(key);
+              const label = fieldLabel(key, fields);
+              const id = "preset-" + key;
+              const override = tokenizers[key];
+              const manualTokenizer =
+                override?.modelId === modelId ? override.value : undefined;
+              const dataset = picker === "dataset";
+              const matchingTokenizer = dataset
+                ? undefined
+                : choices?.find(
+                    (choice) =>
+                      choice.value !== "." && choice.value === modelId,
+                  );
+              return (
+                <div key={key + ":" + kind}>
+                  <div className="preset-field-label">
+                    <label htmlFor={id}>{label}</label>
+                    <small
+                      id={id + "-requirement"}
+                      hidden={
+                        !required && defaultValue !== undefined && !advanced
+                      }
+                    >
+                      {required ? "必填" : "选填"}
+                    </small>
+                  </div>
+                  {modelDiscovery && config ? (
+                    <>
+                      <SearchablePicker
+                        id={id}
+                        name={key}
+                        required={required}
+                        choices={models.map((model) => ({
+                          value: model,
+                          label: model,
+                        }))}
+                        listLabel="可用模型"
+                        placeholder={hint}
+                        value={modelValue}
+                        allowCustom
+                        onValueChange={(value, fromList) =>
+                          setModel({ field: key, value, fromList })
+                        }
+                      />
+                      <small id={id + "-hint"} role="status">
+                        {activeCatalog?.message}
+                      </small>
+                    </>
+                  ) : choices ? (
+                    <>
+                      <SearchablePicker
+                        id={id}
+                        name={key}
+                        required={required}
+                        choices={choices}
+                        value={
+                          dataset
+                            ? (datasetPaths[key] ?? "")
+                            : (manualTokenizer ??
+                              matchingTokenizer?.value ??
+                              "")
+                        }
+                        onValueChange={(value) =>
+                          dataset
+                            ? setDatasetPaths((previous) => ({
+                                ...previous,
+                                [key]: value,
+                              }))
+                            : setTokenizers((previous) => ({
+                                ...previous,
+                                [key]: { modelId, value },
+                              }))
+                        }
+                        listLabel={dataset ? "可用数据集" : "可用 Tokenizer"}
+                        allowCustom={dataset}
+                        showChoiceLabel={dataset}
+                        noMatches={
+                          dataset
+                            ? "没有匹配的数据集，可手动填写路径。"
+                            : undefined
+                        }
+                        placeholder={
+                          dataset
+                            ? "搜索数据集或手动填写路径"
+                            : choices.length
+                              ? "搜索并选择 Tokenizer"
+                              : "暂无可用的 Tokenizer"
+                        }
+                      />
+                      <small id={id + "-hint"}>{hint}</small>
+                      {choices.length === 0 && (
+                        <a
+                          href={
+                            dataset
+                              ? "#/settings?tab=datasets"
+                              : "#/settings?tab=tokenizers"
+                          }
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {dataset ? "打开数据集管理" : "打开 Tokenizer 管理"}
+                          （新标签页）
+                        </a>
+                      )}
+                      {!dataset && modelId && manualTokenizer === undefined && (
+                        <small role="status">
+                          {matchingTokenizer
+                            ? "已按模型 ID 自动选择，可以更改。"
+                            : required
+                              ? "没有与该模型 ID 匹配的 Tokenizer，请手动选择。"
+                              : "没有与该模型 ID 匹配的 Tokenizer，需要分词时请手动选择。"}
+                        </small>
+                      )}
+                    </>
+                  ) : monitoring || kind === "STR[]" ? (
+                    <textarea
+                      id={id}
+                      name={key}
+                      defaultValue={
+                        monitoring
+                          ? monitorTargets[key] || undefined
+                          : undefined
+                      }
+                      rows={2}
+                      placeholder={hint}
+                      required={required}
+                      aria-describedby={id + "-requirement"}
+                      spellCheck={false}
+                    />
+                  ) : kind === "BOOL" ? (
+                    <select
+                      id={id}
+                      name={key}
+                      defaultValue={String(defaultValue ?? "")}
+                      required={required}
+                      aria-describedby={
+                        id +
+                        "-requirement" +
+                        (options && hint ? " " + id + "-hint" : "")
+                      }
+                    >
+                      {defaultValue === undefined && (
+                        <option value="" disabled={required}>
+                          {options
+                            ? required
+                              ? "请选择"
+                              : "沿用原设置"
+                            : hint || "请选择"}
+                        </option>
+                      )}
+                      {(
+                        options ?? [
+                          { value: true, label: "是" },
+                          { value: false, label: "否" },
+                        ]
+                      ).map((option) => (
+                        <option
+                          key={String(option.value)}
+                          value={String(option.value)}
+                        >
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id={id}
+                      name={key}
+                      {...(kind === "INT[]" || kind === "FLOAT[]"
+                        ? {
+                            value:
+                              scanInputs[key] ?? String(defaultValue ?? ""),
+                            onChange: (event) => {
+                              const value = event.currentTarget.value;
+                              setScanInputs((previous) => ({
+                                ...previous,
+                                [key]: value,
+                              }));
+                            },
+                          }
+                        : {
+                            defaultValue:
+                              defaultValue === undefined
+                                ? undefined
+                                : String(defaultValue),
+                          })}
+                      placeholder={context ? undefined : hint}
+                      required={required}
+                      aria-describedby={
+                        id + "-requirement" + (hint ? " " + id + "-hint" : "")
+                      }
+                      type={
+                        fields[key].secret || key === secretField
+                          ? "password"
+                          : kind === "INT" || kind === "FLOAT"
+                            ? "number"
+                            : field === "base_url" ||
+                                (fields[key].inspector && field === "url")
+                              ? "url"
+                              : "text"
+                      }
+                      step={
+                        kind === "INT"
+                          ? "1"
+                          : kind === "FLOAT"
+                            ? "any"
+                            : undefined
+                      }
+                      autoComplete={
+                        fields[key].secret || key === secretField
+                          ? "off"
+                          : undefined
+                      }
+                      pattern={
+                        pattern ??
+                        (kind === "INT[]"
+                          ? "\\s*(?:\\+|-)?[0-9]+(\\s*[,，]\\s*(?:\\+|-)?[0-9]+)*\\s*"
+                          : undefined)
+                      }
+                    />
+                  )}
+                  {!modelDiscovery &&
+                    !choices &&
+                    !monitoring &&
+                    kind !== "STR[]" &&
+                    (kind !== "BOOL" || options) &&
+                    hint && <small id={id + "-hint"}>{hint}</small>}
+                </div>
+              );
+            },
+          )}
+          {title === "场景参数" &&
+            group.some(([, field]) => field.pairedWith !== undefined) && (
               <SweepPreview
                 paired={paired}
                 inputs={scanInputs}
                 fields={fields}
               />
             )}
-          </fieldset>
-        );
-        if (!monitoring) return fieldset;
-        const required = group.some(([, field]) => field.required);
-        return (
-          <details
-            key={title}
-            open={
-              required ||
-              group.some(([key]) => monitorTargets[key]) ||
-              undefined
-            }
-            onInvalidCapture={(event) => {
-              event.currentTarget.open = true;
-            }}
-          >
-            <summary>{required ? title : "服务监控（选填）"}</summary>
-            {fieldset}
-          </details>
-        );
-      })}
+        </fieldset>
+      );
+      if (!monitoring || advanced) return fieldset;
+      const required = group.some(([, field]) => field.required);
+      return (
+        <details
+          key={title}
+          open={
+            required || group.some(([key]) => monitorTargets[key]) || undefined
+          }
+          onInvalidCapture={(event) => {
+            event.currentTarget.open = true;
+          }}
+        >
+          <summary>{required ? title : "服务监控（选填）"}</summary>
+          {fieldset}
+        </details>
+      );
+    });
+
+  const choices = Object.entries(controls ?? {}).filter(
+    ([, control]) => control.options.length > 1,
+  );
+  function renderControls(advanced: boolean) {
+    const visible = choices.filter(
+      ([, control]) => Boolean(control.advanced) === advanced,
+    );
+    if (!visible.length) return null;
+    return (
+      <fieldset
+        className="method-controls"
+        aria-label={advanced ? "高级选项" : "测试选项"}
+      >
+        {visible.map(([key, control]) => (
+          <label key={key}>
+            {control.label}
+            <select
+              value={pendingOptions?.[key] ?? control.value}
+              onChange={(event) => onOptionChange?.(key, event.target.value)}
+            >
+              {control.options.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </fieldset>
+    );
+  }
+  const hasAdvanced =
+    entries.some(([, field]) => field.advanced && !field.required) ||
+    choices.some(([, control]) => control.advanced);
+  return (
+    <div className="preset-fields" onChange={handleChange} aria-busy={!ready}>
+      {renderControls(false)}
+      <div className="preset-field-groups" hidden={!ready}>
+        {renderGroups(false)}
+      </div>
+      {hasAdvanced && (
+        <details
+          className="method-advanced"
+          onInvalidCapture={(event) => {
+            event.currentTarget.open = true;
+          }}
+        >
+          <summary>高级参数</summary>
+          {renderControls(true)}
+          <div className="preset-field-groups" hidden={!ready}>
+            {renderGroups(true)}
+          </div>
+        </details>
+      )}
     </div>
   );
 }

@@ -147,7 +147,7 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   # Responses 输出预算用 max_output_tokens；Embeddings 用 dimensions；Rerank 用 top_n。
   # fixed 数据集要求原输出目标和 ignore_eos=true；natural Chat 不接受 ignore_eos=true。
   # Chat 原题统一最多输出 1K：max_tokens: 1024，ignore_eos: false；固定输出 1K 改为 true，需服务支持。
-  # 网页「开始测试」的同一配置见 examples/workbench/14-catalog-single-turn.yaml；CLI 使用实际整数和布尔值。
+  # 网页「开始测试」选任一已有数据集方法，选数据集，再选「统一设置」。完整模板见 workbench/01-fixed-concurrency.yaml。
   # 五种 Executor 均禁止用户直接设置 cache_salt；cache_isolation 是 Executor 设置。
   # run.before_start：只可改 name/metadata；trial.before_start：只可改 name/metadata/request_parameters。
   # before_start 的 mode 默认 inline；其余事件默认且必须 background，后台修改返回值不影响执行。
@@ -973,8 +973,8 @@ pipeline:
 # 路径相对配方文件；生成与画像不向模型服务发送请求，不替代正式压测。
 #
 # 8.1 定长公共前缀：perf-benchmark dataset generate RECIPE --output DIRECTORY
-# 从网页生成并压测：完整工作台模板见 workbench/13-generated-prefix.yaml。
-# 网页模板 13 预填输入 4K、固定输出 1K，shared_prefix_ratio 可留空（默认无共享前缀）。
+# 网页「随机单轮」默认 4K 输入、1K 固定输出，见 workbench/05-random-single.yaml。
+# 需要复用缓存时选择「共享前缀预热」，设置精确前缀长度与组数，见 workbench/07-shared-prefix-warmup.yaml。
 # CLI 配方直接填 input: 4096 和 output_tokens: 1024。其他配方可改用下列 shared_prefix_tokens 或 target_prefix_hit_rate。
 # model: {path: /models/target, context_tokens: 32768}
 # mode: tokenid                         # 必填；单轮合成采样 ID。其他模式见后续小节。
@@ -1024,6 +1024,10 @@ pipeline:
 # tokenid 的 input/output_tokens 不接受分布；文本解码再编码的实际 token 数可能不同，服务 usage 仍权威。
 #
 # 8.3 Chat 多轮合成：mode=random | seed | profile
+# 网页模板 workbench/06-random-multiturn.yaml 使用同一个离线随机生成器。会话数 sessions、轮数 turns、
+# 首轮完整输入 first_input_tokens、后续每轮增量 input_growth_tokens 和每轮输出 output_tokens 生成下面的 lengths 计划。
+# 第 n 轮完整输入 = 首轮完整输入 + (n - 1) × 增量，包含历史提示、模拟回复及 Chat 模板。
+# 可选 system_prompt 和 user_prompt 会计入输入长度。运行前检查目标 tokenizer 和上下文预算。
 # model: {path: /models/target, context_tokens: 32768, template_options: {enable_thinking: false}}
 # mode: random
 # sessions: 160                         # 必填正整数；会话数，不是总 Turn 数。

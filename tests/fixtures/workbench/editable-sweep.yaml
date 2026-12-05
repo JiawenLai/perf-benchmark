@@ -1,0 +1,47 @@
+name: 自定义并发扫描
+seed: "<| INT? |>"
+hooks:
+  events:
+    trial.before_start:
+      - hook: request-parameters
+        mode: inline
+        settings:
+          parameters:
+            max_tokens: "<| TOKENS? |>"
+            ignore_eos: "<| BOOL? |>"
+observation:
+  enabled: true
+  host: 0.0.0.0
+  advertise_host: results
+  discovery_dir: /work/targets
+  sample_rate: 0.01
+  otlp_endpoint: http://observation:4318/v1/traces
+  targets:
+    engines: "<| STR? |>"
+    gpu: "<| STR[]? |>"
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: json, split: train, data_files: "<| STR |>"}
+  normalization:
+    plugin: openqa
+    settings:
+      tokenizer_path: "<| STR? |>"
+  selector: {plugin: all}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: "<| STR |>"
+      model: "<| STR? |>"
+      timeout_seconds: 120
+      api_key: "<| STR? |>"
+      stream: true
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      sweep: {axis: max_concurrency, values: "<| INT[] |>"}
+      stop: {session_count: "<| INT[] |>"}
+      on_exhausted: cycle
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: custom.sqlite}}
+  exporter: {plugins: [{plugin: html}]}

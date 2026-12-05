@@ -113,8 +113,8 @@ test("Menu settings uploads consecutive validated YAML files into the launch cat
     .getByRole("region", { name: "功能入口", exact: true })
     .getByRole("link", { name: "开始测试", exact: true })
     .click();
-  await page.getByRole("combobox", { name: "测试配置" }).selectOption(name);
-  await expect(page.getByRole("combobox", { name: "测试配置" })).toHaveValue(
+  await page.getByRole("combobox", { name: "测试方法" }).selectOption(name);
+  await expect(page.getByRole("combobox", { name: "测试方法" })).toHaveValue(
     name,
   );
   await expect(

@@ -1,0 +1,47 @@
+name: 随机单轮
+workbench: {group: generated}
+seed: &seed {$field: "<| INT?=2026 |>", label: 随机种子, advanced: true}
+generate_dataset:
+  mode: tokenid
+  tokenize_prompt: true
+  model:
+    path: {$field: "<| STR |>", label: Tokenizer}  # 选择被测服务使用的本地 tokenizer。
+    context_tokens: {$field: "<| TOKENS?=32K |>", label: 模型上下文长度, advanced: true}
+  sessions: &sessions {$field: "<| INT?=32 |>", label: 会话数}
+  input: {$field: "<| TOKENS?=4K |>", label: 每条输入长度}
+  output_tokens: {$field: "<| TOKENS?=1K |>", label: 每条输出长度}
+  output_policy: fixed
+  seed: *seed
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: /work/targets
+  advertise_host: results
+  targets:
+    engines: {$field: "<| STR? |>", label: 推理引擎 Metrics URL, advanced: true}
+    gpu: {$field: "<| STR[]? |>", label: GPU / NPU Metrics URL, advanced: true}
+  otlp_endpoint: http://observation:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: parquet, split: train, data_files: generated-prefix/data.parquet}
+  normalization: {plugin: tokenize-prompt}
+  selector: {plugin: all}
+  executor:
+    plugin: openai-completions
+    settings:
+      base_url: {$field: "<| STR |>", label: 服务地址}  # 服务需支持 /v1/completions 和整数 token ID。
+      model: {$field: "<| STR? |>", label: 模型}  # 留空时从 /v1/models 获取。
+      api_key: {$field: "<| STR? |>", label: API Key, advanced: true}
+      stream: true
+      cache_isolation: none
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: {$field: "<| INT?=4 |>", label: 并发数}
+      stop: {session_count: *sessions}
+      on_exhausted: error
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/random-single.sqlite}}
+  exporter: {plugins: [{plugin: html}]}

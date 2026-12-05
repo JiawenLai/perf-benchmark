@@ -1,5 +1,5 @@
 import { cacheWarmupSourceLabel } from "./labels";
-import type { PresetFieldsSchema } from "./PresetFields";
+import type { MethodControls, PresetFieldsSchema } from "./PresetFields";
 import type { DatasetPreview } from "./DatasetField";
 
 const LABELS: Record<string, string> = {
@@ -35,7 +35,9 @@ const LABELS: Record<string, string> = {
 };
 export interface ConfigSummary {
   config: string;
+  group?: "dataset" | "generated";
   fields?: PresetFieldsSchema;
+  controls?: MethodControls;
   dataset?: DatasetPreview;
   items: { field: string; value: string | number | null }[];
 }
@@ -48,7 +50,7 @@ export default function ControlPreview({
     <dl>
       {summary.items.map(({ field, value }) => (
         <div key={field}>
-          <dt>{LABELS[field]}</dt>
+          <dt>{LABELS[field] ?? field}</dt>
           <dd>
             {value === null
               ? "未指定或不可展示"

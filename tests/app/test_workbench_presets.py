@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -11,11 +12,18 @@ from aiohttp.test_utils import TestClient, TestServer
 from perf_benchmark.app import workbench_presets as presets
 from perf_benchmark.app.control import RunControl
 from perf_benchmark.app.results import create_app
+from perf_benchmark.app.workbench_dataset_catalog import DatasetCatalog
 
 DIRECTORY = Path("examples/workbench")
-TEMPLATES = sorted(DIRECTORY.glob("*.yaml"))
-PREFIX_TEMPLATE = DIRECTORY / "13-generated-prefix.yaml"
-REQUEST_PARAMETERS = "/hooks/events/trial.before_start/0/settings/parameters/"
+METHOD_NAMES = (
+    "01-fixed-concurrency", "02-concurrency-sweep", "03-request-rate", "04-slo-search",
+    "05-random-single", "06-random-multiturn", "07-shared-prefix-warmup",
+)
+TEMPLATES = [DIRECTORY / f"{name}.yaml" for name in METHOD_NAMES]
+FIXED_TEMPLATE, SWEEP_TEMPLATE, RATE_TEMPLATE, SEARCH_TEMPLATE, RANDOM_TEMPLATE, _, WARMUP_TEMPLATE = TEMPLATES
+CUSTOM_TEMPLATE = Path(__file__).resolve().parents[1] / "fixtures" / "workbench" / "editable-sweep.yaml"
+INSPECT = {"inspection": "enabled"}
+FIRST_TURNS = {"stop": "count", "warmup": "first_turns"}
 ANSWERS = dict(base_url="http://inference:8000", model="chat", api_key="", data_files="requests.jsonl",
                engines="https://inference:9443/prom/metrics", gpu=["http://gpu-a:9400/metrics", "http://[::1]:8082/metrics"],
                values=[1, 2, 4], min=2, max=4, max_concurrency=4, max_active_sessions=4,
@@ -32,6 +40,50 @@ def workspace(tmp_path, monkeypatch):
     (tmp_path / "datasets/requests.jsonl").write_text("{}\n")
     shutil.copytree(Path("examples/scenarios/fixtures/tokenizer"), tmp_path / "tokenizer")
     return tmp_path
+
+
+def published_custom(workspace):
+    path = workspace / CUSTOM_TEMPLATE.name
+    shutil.copyfile(CUSTOM_TEMPLATE, path)
+    return path.name
+
+
+def registered(workspace, adapter, *, config_root=None):
+    catalog = DatasetCatalog(config_root or workspace, workspace / "datasets")
+    directory = workspace / "datasets" / adapter
+    directory.mkdir()
+    row = {
+        "openqa": {"question": "2 + 2?", "chatgpt_answers": ["4"]},
+        "sharegpt": {"id": "dialogue", "conversations": [
+            {"from": "human", "value": "2 + 2?"}, {"from": "gpt", "value": "4"},
+        ]},
+        "openai-messages": {"id": "turn-1", "token_name": "dialogue", "created": 1,
+                            "messages": [{"role": "user", "content": "2 + 2?"}]},
+    }[adapter]
+    (directory / "rows.jsonl").write_text(json.dumps(row) + "\n")
+    item = catalog.save({
+        "asset": adapter, "display_name": adapter, "normalization": {"plugin": adapter},
+        "default_source": "test", "sources": {"test": {"dataset": "json", "split": "train", "data_files": "rows.jsonl"}},
+    })
+    return catalog, {"id": item["id"], "revision": item["revision"]}
+
+
+def custom_with_active_cap(workspace):
+    config = yaml.safe_load(CUSTOM_TEMPLATE.read_text())
+    scheduler = config["pipeline"]["scheduler"]
+    scheduler["plugin"] = "session-closed-loop"
+    scheduler["settings"]["max_active_sessions"] = "<| INT[] |>"
+    path = workspace / "session-sweep.yaml"
+    path.write_text(yaml.safe_dump(config))
+    return presets.read_template(path)
+
+
+def custom_prefix_field(workspace, field, marker):
+    config = yaml.safe_load(RANDOM_TEMPLATE.read_text())
+    config["generate_dataset"][field] = f"<| {marker} |>"
+    path = workspace / "prefix.yaml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
+    return presets.read_template(path)
 
 
 def inputs(fields):
@@ -120,10 +172,11 @@ def inspector_inputs(fields, judge_key):
 
 
 async def test_inspector_form_cannot_bind_the_target_key(workspace):
-    template = presets.read_template(DIRECTORY / "19-response-inspector.yaml")
+    template = presets.read_template(FIXED_TEMPLATE, adapter="openqa", options=INSPECT)
+    catalog, selection = registered(workspace, "openqa")
     values = inspector_inputs(template.fields, "${" + presets.KEY_ENV + "}")
     with pytest.raises(ValueError, match="Inspector") as error:
-        await presets.launch_yaml(template, values)
+        await presets.launch_yaml(template, values, catalog=catalog, selection=selection)
     assert "target-secret" not in str(error.value)
 
 
@@ -131,19 +184,21 @@ async def test_inspector_form_cannot_bind_the_target_key(workspace):
     (True, "inspector-secret"), (False, "inspector-secret"), (False, "${FIXTURE_JUDGE_KEY}"),
 ])
 async def test_inspector_form_secret_uses_independent_child_env(workspace, reverse, judge_key):
-    source = (DIRECTORY / "19-response-inspector.yaml").read_text()
+    source = FIXED_TEMPLATE.read_text()
     config = yaml.safe_load(source)
-    plugins = config["pipeline"]["exporter"]["plugins"]
+    patch = config["workbench"]["controls"]["inspection"]["options"]["enabled"]["apply"]
+    plugins = patch["pipeline"]["exporter"]["plugins"]
     if reverse:
         plugins.reverse()
     path = workspace / "inspect.yaml"
-    RunControl(workspace, workspace).upload(path.name, yaml.safe_dump(config))
-    template = presets.read_template(path)
+    RunControl(workspace, workspace).upload(path.name, yaml.safe_dump(config, sort_keys=False))
+    catalog, selection = registered(workspace, "openqa")
+    template = presets.read_template(path, adapter="openqa", options=INSPECT)
     values = inspector_inputs(template.fields, judge_key)
     secret = next(key for key, spec in template.fields.items() if spec.get("secret"))
     index = 0 if reverse else 1
     assert secret == f"/pipeline/exporter/plugins/{index}/settings/apikey"
-    rendered, env = await presets.launch_yaml(template, values)
+    rendered, env = await presets.launch_yaml(template, values, catalog=catalog, selection=selection)
     expected_env = {presets.KEY_ENV: "target-secret"}
     reference = judge_key
     if judge_key == "inspector-secret":
@@ -160,15 +215,15 @@ async def test_inspector_form_secret_uses_independent_child_env(workspace, rever
 
 
 def test_inspector_form_rejects_aliased_secret(workspace):
-    source = (DIRECTORY / "19-response-inspector.yaml").read_text().replace(
+    source = FIXED_TEMPLATE.read_text().replace(
         'apikey: "<| STR |>"', 'apikey: &key "<| STR |>"')
     path = workspace / "alias.yaml"
     path.write_text(source + "metadata: {leak: *key}\n")
     with pytest.raises(ValueError, match="Inspector API Key"):
-        presets.read_template(path)
+        presets.read_template(path, adapter="openqa", options=INSPECT)
 
 
-@pytest.mark.parametrize("path", [TEMPLATES[0], PREFIX_TEMPLATE])
+@pytest.mark.parametrize("path", [CUSTOM_TEMPLATE, RANDOM_TEMPLATE])
 @pytest.mark.parametrize("seed", [None, 0, 2048])
 async def test_seed_form_default_and_override_reach_native_config(workspace, synthetic_tokenizer_path, path, seed):
     template = presets.read_template(path)
@@ -176,7 +231,7 @@ async def test_seed_form_default_and_override_reach_native_config(workspace, syn
     field = fields["/seed"]
     assert field["kind"] == "INT" and not field["required"] and field["default"] == 2026
     params = inputs(template.fields)
-    if path == PREFIX_TEMPLATE:
+    if path == RANDOM_TEMPLATE:
         shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
         params["/generate_dataset/model/path"] = "fixture"
     del params["/seed"]
@@ -185,17 +240,17 @@ async def test_seed_form_default_and_override_reach_native_config(workspace, syn
     launch, _ = await presets.launch_yaml(template, params)
     config = yaml.safe_load(launch)
     assert config["seed"] == (2026 if seed is None else seed)
-    if path == PREFIX_TEMPLATE:
+    if path == RANDOM_TEMPLATE:
         assert "/generate_dataset/seed" not in fields
         assert config["generate_dataset"]["seed"] == config["seed"]
 
 
-async def test_aisbench_prefix_template_builds_a_single_warmup_and_formal_point(workspace, synthetic_tokenizer_path):
+async def test_shared_prefix_recipe_builds_a_single_warmup_and_formal_point(workspace, synthetic_tokenizer_path):
     from perf_benchmark.app.cache_warmup import CacheWarmupSettings
     from perf_benchmark.corpus.synthetic import tokenid_prefix_plan
 
     shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
-    template = presets.read_template(DIRECTORY / "15-aisbench-prefix-warmup.yaml")
+    template = presets.read_template(WARMUP_TEMPLATE)
     parameters = inputs({key: field for key, field in template.fields.items()
                          if field["required"] or key == presets.MODEL}) | {
         "/generate_dataset/model/path": "fixture",
@@ -216,14 +271,16 @@ async def test_aisbench_prefix_template_builds_a_single_warmup_and_formal_point(
 
 
 async def test_first_turn_warmup_cannot_exceed_formal_session_count_on_start(workspace):
-    name = "preset:18-multiturn-first-turn-warmup"
-    path = DIRECTORY / "18-multiturn-first-turn-warmup.yaml"
-    fields = presets.read_template(path).fields
+    name = f"preset:{FIXED_TEMPLATE.stem}"
+    _, selection = registered(workspace, "openai-messages")
+    fields = presets.read_template(FIXED_TEMPLATE, adapter="openai-messages", options=FIRST_TURNS).fields
     parameters = inputs({key: field for key, field in fields.items() if field["required"]}) | {
         presets.MODEL: "mock", presets.SCHEDULER + "stop/session_count": 1,
         "/application/preparation/cache_warmup/sessions": 2}
     async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
-        response = await client.post("/api/control/start", json={"config": name, "parameters": parameters})
+        response = await client.post("/api/control/start", json={
+            "config": name, "parameters": parameters, "dataset": selection, "options": FIRST_TURNS,
+        })
         assert response.status == 400
         assert "预热会话数不能超过" in await response.text()
     assert not list(workspace.glob("runs/run-*"))
@@ -236,7 +293,7 @@ async def test_workbench_previews_model_ids_without_creating_task(workspace):
 
     target = web.Application()
     target.router.add_get("/gateway/v1/models", models)
-    scene = f"preset:{TEMPLATES[0].stem}"
+    scene = published_custom(workspace)
     async with TestServer(target) as server:
         async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
             result = await client.post("/api/control/models", json={
@@ -277,7 +334,7 @@ async def test_web_start_discovers_a_single_model_before_creating_task(workspace
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     target = web.Application()
     target.router.add_get("/gateway/v1/models", list_models)
-    scenario = f"preset:{TEMPLATES[0].stem}"
+    scenario = published_custom(workspace)
     async with TestServer(target) as server:
         async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
             preview = await (await client.get("/api/control/config", params={"name": scenario})).json()
@@ -317,7 +374,7 @@ async def test_workbench_lists_dataset_groups_and_refreshes_deployment_path(work
         path.write_text("{}\n")
     (root / "outside").symlink_to(workspace, target_is_directory=True)
     (root / "openqa" / "linked.jsonl").symlink_to(root / "requests.jsonl")
-    scene = f"preset:{TEMPLATES[0].stem}"
+    scene = published_custom(workspace)
     async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
         response = await client.get("/api/control/config", params={"name": scene})
         field = (await response.json())["fields"][presets.DATASET]
@@ -334,7 +391,7 @@ async def test_workbench_lists_dataset_groups_and_refreshes_deployment_path(work
         (root / "added/rows.jsonl").write_text("{}\n")
         response = await client.get("/api/control/config", params={"name": scene})
         assert (await response.json())["fields"][presets.DATASET]["choices"][0]["label"] == "added"
-    template = presets.read_template(TEMPLATES[0])
+    template = presets.read_template(CUSTOM_TEMPLATE)
     effective, _ = await presets.launch_yaml(template, inputs(template.fields) | {presets.DATASET: "split/train"})
     settings = yaml.safe_load(effective)["pipeline"]["loader"]["settings"]
     assert settings["data_files"] == str(root / "split/train")
@@ -348,7 +405,7 @@ async def test_workbench_previews_saved_datasets_for_the_configured_split(worksp
         (directory / split).mkdir(parents=True)
         (directory / "dataset_dict.json").write_text(f'{{"splits":["{split}"]}}')
         (directory / split / "state.json").write_text("{}")
-    config = yaml.safe_load(TEMPLATES[0].read_text())
+    config = yaml.safe_load(CUSTOM_TEMPLATE.read_text())
     settings = config["pipeline"]["loader"]["settings"]
     settings.pop("data_files")
     settings.update(dataset="<| STR |>", split="test")
@@ -367,7 +424,7 @@ async def test_workbench_rejects_a_dataset_directory_with_files_linked_outside_t
     external = workspace / "outside.jsonl"
     external.write_text("{}\n")
     (path / "link.jsonl").symlink_to(external)
-    template = presets.read_template(TEMPLATES[0])
+    template = presets.read_template(CUSTOM_TEMPLATE)
     with pytest.raises(ValueError, match="数据集已挂载"):
         await presets.launch_yaml(template, inputs(template.fields) | {presets.DATASET: "unsafe"})
 
@@ -380,7 +437,7 @@ async def test_workbench_lists_offline_tokenizers_and_picks_up_new_model_directo
     (root / ".staging").mkdir()
     (root / ".staging" / "tokenizer.json").write_text("{}")
     (root / "outside").symlink_to(Path("examples/scenarios/fixtures/tokenizer").resolve())
-    scene = f"preset:{TEMPLATES[0].stem}"
+    scene = published_custom(workspace)
     async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
         response = await client.get("/api/control/config", params={"name": scene})
         field = (await response.json())["fields"][presets.TOKENIZER]
@@ -395,21 +452,21 @@ async def test_workbench_lists_offline_tokenizers_and_picks_up_new_model_directo
         assert (await response.json())["fields"][presets.TOKENIZER]["choices"][-1] == {
             "value": "zai-org/GLM-5.3", "label": "zai-org/GLM-5.3",
         }
-        response = await client.get("/api/control/config", params={"name": f"preset:{PREFIX_TEMPLATE.stem}"})
+        response = await client.get("/api/control/config", params={"name": f"preset:{RANDOM_TEMPLATE.stem}"})
         assert (await response.json())["fields"]["/generate_dataset/model/path"]["choices"][-1]["value"] == "zai-org/GLM-5.3"
-    template = presets.read_template(TEMPLATES[0])
+    template = presets.read_template(CUSTOM_TEMPLATE)
     effective, _ = await presets.launch_yaml(template, inputs(template.fields) | {presets.TOKENIZER: "Qwen/Qwen3.6-27B"})
     assert yaml.safe_load(effective)["pipeline"]["normalization"]["settings"]["tokenizer_path"] == str(bundle)
 
 
-async def test_normal_workbench_template_can_omit_tokenizer_but_generated_prefix_cannot(workspace):
-    template = presets.read_template(TEMPLATES[0])
+async def test_custom_chat_template_allows_omitted_tokenizer_and_random_recipe_requires_one(workspace):
+    template = presets.read_template(CUSTOM_TEMPLATE)
     parameters = inputs(template.fields)
     del parameters[presets.TOKENIZER]
     effective, _ = await presets.launch_yaml(template, parameters)
     assert "tokenizer_path" not in yaml.safe_load(effective)["pipeline"]["normalization"]["settings"]
 
-    prefix = presets.read_template(PREFIX_TEMPLATE)
+    prefix = presets.read_template(RANDOM_TEMPLATE)
     parameters = inputs(prefix.fields)
     del parameters["/generate_dataset/model/path"]
     with pytest.raises(ValueError, match="请选择 Tokenizer"):
@@ -418,7 +475,7 @@ async def test_normal_workbench_template_can_omit_tokenizer_but_generated_prefix
 
 def test_custom_template_keeps_fixed_values_and_required_markers(workspace):
     custom = workspace / "custom.yaml"
-    source = TEMPLATES[0].read_text()
+    source = CUSTOM_TEMPLATE.read_text()
     custom.write_text(source.replace('tokenizer_path: "<| STR? |>"', "tokenizer_path: /work/tokenizer"))
     assert presets.TOKENIZER not in presets.preview_fields(presets.read_template(custom))
 
@@ -436,11 +493,11 @@ async def test_start_explains_unusable_tokenizer_before_creating_task(workspace,
     tokenizer.mkdir()
     if asset is not None:
         (tokenizer / "tokenizer.json").write_text(asset)
-    preset = TEMPLATES[0]
-    fields = presets.read_template(preset).fields
+    preset = published_custom(workspace)
+    fields = presets.read_template(workspace / preset).fields
     async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
         response = await client.post("/api/control/start", json={
-            "config": f"preset:{preset.stem}",
+            "config": preset,
             "parameters": inputs(fields),
         })
         assert response.status == 400
@@ -454,6 +511,7 @@ async def test_clean_workbench_serves_archived_templates_after_restart(workspace
     configs = workspace / "user-configs"
     configs.mkdir()
     originals = {f"preset:{p.stem}": p for p in TEMPLATES}
+    _, selection = registered(workspace, "openqa", config_root=configs)
     for startup in range(2):
         async with TestClient(TestServer(create_app(workspace, config_root=configs))) as client:
             listing = await (await client.get("/api/control/configs")).json()
@@ -468,57 +526,56 @@ async def test_clean_workbench_serves_archived_templates_after_restart(workspace
                 assert (observation["host"], observation["advertise_host"], observation["discovery_dir"]) == (
                     "0.0.0.0", "results", "/work/targets")
                 preview = await (await client.get("/api/control/config", params={"name": name})).json()
-                assert preview["fields"] == presets.preview_fields(presets.read_template(path))
+                if path in TEMPLATES[:4]:
+                    assert preview["fields"] == {} and preview["controls"] == {}
+                    preview = await (await client.get("/api/control/config", params={
+                        "name": name, "dataset": selection["id"], "revision": selection["revision"],
+                    })).json()
+                    expected_form = presets.read_template(path, adapter="openqa")
+                else:
+                    expected_form = presets.read_template(path)
+                assert preview["fields"] == presets.preview_fields(expected_form)
                 assert preview["fields"]["/seed"]["default"] == 2026, name
             if not startup:
-                assert not list(configs.iterdir())
-                content = TEMPLATES[0].read_text().replace("并发扫描", "我的扫描")
+                assert not list(configs.glob("*.yaml"))
+                content = SWEEP_TEMPLATE.read_text().replace("name: 并发扫描", "name: 我的扫描")
                 upload = await client.post("/api/control/upload", json={"name": "mine.yaml", "content": content})
                 assert upload.status == 200
     assert (configs / "mine.yaml").read_text() == content
 
 
-@pytest.mark.parametrize("path", [p for p in TEMPLATES if (Path("examples/scenarios") / p.name).is_file()], ids=lambda p: p.stem)
-async def test_typed_templates_bind_and_preserve_load_policy(path, workspace):
+@pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.stem)
+def test_bundled_methods_use_a_registered_dataset_or_generate_one(path):
     template = presets.read_template(path)
-    assert all(f["hint"] for f in template.fields.values())
-    assert {key for key, field in template.fields.items() if not field["required"]} == {
-        presets.API_KEY, presets.MODEL, presets.TOKENIZER, "/observation/targets/engines", "/observation/targets/gpu", "/seed",
-        REQUEST_PARAMETERS + "ignore_eos", REQUEST_PARAMETERS + "max_tokens"}
+    if path in TEMPLATES[:4]:
+        assert template.group == "dataset"
+        assert "openqa" in template.dataset_policy["accepts"]
+        assert presets.DATASET not in template.fields and presets.SAVED_DATASET not in template.fields
+    else:
+        assert template.group == "generated" and template.dataset_policy is None
+        assert "/generate_dataset/model/path" in template.fields
+    assert "/seed" in template.fields
     assert template.fields["/observation/targets/gpu"]["kind"] == "STR[]"
-    answers = inputs(template.fields)
-    del answers[presets.API_KEY]
-    text, env = await presets.launch_yaml(template, answers)
-    assert not env and "<|" not in text
+
+
+async def test_user_sweep_keeps_request_parameters_and_all_monitor_targets(workspace):
+    template = presets.read_template(CUSTOM_TEMPLATE)
+    text, env = await presets.launch_yaml(template, inputs(template.fields))
     config = yaml.safe_load(text)
+    assert not env and "<|" not in text
     assert config["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {
         "ignore_eos": False, "max_tokens": 256,
     }
     assert config["observation"]["targets"] == {
-        "engines": [{"address": "inference:9443", "scheme": "https", "metrics_path": "/prom/metrics", "service_name": "inference"}],
+        "engines": [{"address": "inference:9443", "scheme": "https", "metrics_path": "/prom/metrics",
+                     "service_name": "inference"}],
         "gpu": [{"address": address, "scheme": "http", "metrics_path": "/metrics", "service_name": "gpu-exporter"}
                 for address in ("gpu-a:9400", "[::1]:8082")],
     }
     pipeline = config["pipeline"]
-    original = yaml.safe_load((Path("examples/scenarios") / path.name).read_text())["pipeline"]
     assert pipeline["normalization"]["settings"]["tokenizer_path"] == str(workspace / "tokenizer")
     assert pipeline["loader"]["settings"]["data_files"] == str(workspace / "datasets/requests.jsonl")
-    assert pipeline["executor"]["settings"]["connection_scope"] == original["executor"]["settings"]["connection_scope"]
     assert pipeline["exporter"]["plugins"] == [{"plugin": "html"}]
-    scheduler = pipeline["scheduler"]["settings"]
-    expected = original["scheduler"]["settings"]
-    for key in answers:
-        if key.startswith("/pipeline/scheduler/settings/"):
-            parts = key.split("/")[4:]
-            group = expected
-            for part in parts[:-1]:
-                group = group[part]
-            group[parts[-1]] = answers[key]
-    if "search" in expected.get("sweep", {}):
-        expected["sweep"]["search"]["initial"] = 2
-        assert scheduler["sweep"]["slo"]["min_samples"] == 100
-        assert scheduler["stop"] == {"session_count": 128}
-    assert scheduler == expected
 
 
 @pytest.mark.parametrize("supplied,expected", [({}, (4096, 1024)), ({"input": "2k", "output_tokens": "320"}, (2048, 320))])
@@ -527,7 +584,7 @@ async def test_synthetic_template_token_lengths_reach_generated_rows(workspace, 
     from perf_benchmark.app.workbench_prefix import prepare
 
     shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
-    template = presets.read_template(PREFIX_TEMPLATE)
+    template = presets.read_template(RANDOM_TEMPLATE)
     params = {**inputs({k: f for k, f in template.fields.items() if f["required"]}), presets.MODEL: "chat",
               "/generate_dataset/model/path": "fixture", "/generate_dataset/sessions": 2}
     input_field = presets.preview_fields(template)["/generate_dataset/input"]
@@ -542,7 +599,7 @@ async def test_synthetic_template_token_lengths_reach_generated_rows(workspace, 
 
 @pytest.mark.parametrize("bad", [0, -3, True, 1.5, "2KB", "0K", "2.2K", "9007199254740991K"])
 def test_invalid_token_lengths_are_rejected_by_the_template_binder(bad):
-    template = presets.read_template(PREFIX_TEMPLATE)
+    template = presets.read_template(RANDOM_TEMPLATE)
     with pytest.raises(ValueError, match="Token 数"):
         presets._bind_parameters(template, {"/generate_dataset/input": bad}, partial=True)
 
@@ -577,9 +634,9 @@ async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
     async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
         catalog = await (await client.get("/api/control/configs")).json()
         assert catalog["configs"] == [f"preset:{path.stem}" for path in TEMPLATES]
-        name = catalog["configs"][0]
+        name = published_custom(workspace)
         response = await client.get("/api/control/template", params={"name": name})
-        assert await response.text() == TEMPLATES[0].read_text()
+        assert await response.text() == CUSTOM_TEMPLATE.read_text()
         source = (await response.text()).replace("stream: true", 'stream: "<| BOOL |>" # 是否流式输出')
         upload = await client.post("/api/control/upload", json={"name": "custom.yaml", "content": source})
         assert upload.status == 200, await upload.text()
@@ -630,7 +687,7 @@ async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
         {"address": "model:443", "scheme": "https", "metrics_path": "/内部authorization检查", "service_name": "inference"}]}),
 ])
 async def test_optional_monitoring_groups(workspace, group, endpoint, expected):
-    template = presets.read_template(TEMPLATES[0])
+    template = presets.read_template(CUSTOM_TEMPLATE)
     params = inputs({k: v for k, v in template.fields.items() if v["required"]})
     rendered, _ = await presets.launch_yaml(template, params | {presets.MODEL: "chat", f"/observation/targets/{group}": endpoint})
     assert yaml.safe_load(rendered)["observation"]["targets"] == expected
@@ -638,7 +695,7 @@ async def test_optional_monitoring_groups(workspace, group, endpoint, expected):
 
 @pytest.mark.parametrize("address", ["https://model/ſk-example000", "https://model/authorızation/metrics"])
 async def test_monitor_targets_reject_credential_markers_in_paths(workspace, address):
-    template = presets.read_template(TEMPLATES[0])
+    template = presets.read_template(CUSTOM_TEMPLATE)
     params = inputs({k: v for k, v in template.fields.items() if v["required"]})
     with pytest.raises(ValueError, match="不可包含凭据"):
         await presets.launch_yaml(template, params | {"/observation/targets/engines": address})
@@ -655,7 +712,7 @@ async def test_native_workbench_keeps_observer_loopback_with_optional_trace(work
     else:
         monkeypatch.delenv("PERF_WORKBENCH_TRACE_MODE", raising=False)
         monkeypatch.delenv("PERF_WORKBENCH_TRACE_SAMPLE_RATE", raising=False)
-    template = presets.read_template(TEMPLATES[0])
+    template = presets.read_template(CUSTOM_TEMPLATE)
     params = inputs({key: field for key, field in template.fields.items() if field["required"]})
     rendered, _ = await presets.launch_yaml(template, params | {presets.MODEL: "chat"})
     observation = yaml.safe_load(rendered)["observation"]
@@ -669,7 +726,7 @@ async def test_native_workbench_keeps_observer_loopback_with_optional_trace(work
 
 async def test_session_counts_validate_against_fixed_template_points(workspace):
     path = workspace / "fixed-points.yaml"
-    path.write_text(TEMPLATES[0].read_text().replace('values: "<| INT[] |>"', "values: [4, 2]"))
+    path.write_text(CUSTOM_TEMPLATE.read_text().replace('values: "<| INT[] |>"', "values: [4, 2]"))
     template = presets.read_template(path)
     count = presets.SCHEDULER + "stop/session_count"
     assert template.fields[count]["pairedWith"] == [4, 2]
@@ -680,15 +737,17 @@ async def test_session_counts_validate_against_fixed_template_points(workspace):
     assert yaml.safe_load(text)["pipeline"]["scheduler"]["settings"]["stop"] == {"session_count": [40, 20]}
 
 
-@pytest.mark.parametrize("path", sorted(DIRECTORY.glob("*-request-rate-sweep-*.yaml")), ids=lambda p: p.stem)
-async def test_rate_sweep_fields_bind_decimal_rates_and_point_counts(path, workspace):
-    template = presets.read_template(path)
+@pytest.mark.parametrize("adapter", ["openqa", "sharegpt"])
+async def test_rate_sweep_fields_bind_decimal_rates_and_point_counts(adapter, workspace):
+    catalog, selection = registered(workspace, adapter)
+    options = {"rate_mode": "sweep", "stop": "count", "tier_count": "per_tier", "arrival": "poisson"}
+    template = presets.read_template(RATE_TEMPLATE, adapter=adapter, options=options)
     rates, counts = (presets.SCHEDULER + key for key in ("sweep/values", "stop/session_count"))
     fields = presets.preview_fields(template)
     assert fields[rates]["sweepAxis"] == fields[counts]["sweepAxis"] == "request_rate"
     assert fields[rates]["kind"] == "FLOAT[]" and fields[counts]["pairedWith"] == rates
     params = inputs(fields) | {rates: [2.5, 0.25], counts: [8, 4], "/seed": 0}
-    launch, _ = await presets.launch_yaml(template, params)
+    launch, _ = await presets.launch_yaml(template, params, catalog=catalog, selection=selection)
     config = yaml.safe_load(launch)
     settings = config["pipeline"]["scheduler"]["settings"]
     assert settings["sweep"] == {"axis": "request_rate", "values": [2.5, 0.25]}
@@ -698,12 +757,13 @@ async def test_rate_sweep_fields_bind_decimal_rates_and_point_counts(path, works
     for change in ({rates: [0.25, False]}, {rates: [0.25, float("inf")]}, {rates: [0.0, 5.5]},
                    {rates: [2, 2.0]}, {counts: [8]}, {counts: [8, 0]}):
         with pytest.raises(ValueError):
-            await presets.launch_yaml(presets.read_template(path), params | change)
+            template = presets.read_template(RATE_TEMPLATE, adapter=adapter, options=options)
+            await presets.launch_yaml(template, params | change, catalog=catalog, selection=selection)
 
 
 async def test_custom_int_default_survives_aliases_and_blank_input(workspace):
     path = workspace / "defaults.yaml"
-    path.write_text(TEMPLATES[0].read_text().replace('seed: "<| INT? |>"', 'seed: &myseed "<| INT?=2048 |>"')
+    path.write_text(CUSTOM_TEMPLATE.read_text().replace('seed: "<| INT? |>"', 'seed: &myseed "<| INT?=2048 |>"')
                     + "\nmetadata: {copied_seed: *myseed}\n")
     for supplied, expected in ((None, 2048), (0, 0), (-34, -34)):
         template = presets.read_template(path)
@@ -715,7 +775,7 @@ async def test_custom_int_default_survives_aliases_and_blank_input(workspace):
 
 @pytest.mark.parametrize("cap", [8, [2, 8]])
 async def test_multi_turn_cap_accepts_shared_or_per_point_values(workspace, cap):
-    template = presets.read_template(TEMPLATES[2])
+    template = custom_with_active_cap(workspace)
     key = presets.SCHEDULER + "max_active_sessions"
     assert template.fields[key]["allowScalar"]
     params = inputs(template.fields) | {key: cap, presets.SCHEDULER + "sweep/values": [2, 8],
@@ -726,12 +786,16 @@ async def test_multi_turn_cap_accepts_shared_or_per_point_values(workspace, cap)
 
 @pytest.mark.parametrize("cap", ['"<| INT[] |>"', "[2, 3]"])
 def test_rate_sweep_rejects_active_cap_list_before_showing_form(workspace, cap):
-    from perf_benchmark.app.control import RunControl
-
-    source = (DIRECTORY / "17-request-rate-sweep-sharegpt.yaml").read_text().replace(
-        "      max_pending_sessions: 256", f"      max_pending_sessions: 256\n      max_active_sessions: {cap}")
+    config = yaml.safe_load(CUSTOM_TEMPLATE.read_text())
+    config["pipeline"]["scheduler"] = {
+        "plugin": "session-open-loop",
+        "settings": {
+            "session_rate": 2, "max_active_sessions": yaml.safe_load(cap), "max_pending_sessions": 256,
+            "max_pending_requests": 256, "sweep": {"axis": "request_rate", "values": "<| FLOAT[] |>"},
+        },
+    }
     with pytest.raises(ValueError, match="活跃会话上限列表"):
-        RunControl(workspace, workspace).upload("custom.yaml", source)
+        RunControl(workspace, workspace).upload("custom.yaml", yaml.safe_dump(config))
     assert not (workspace / "custom.yaml").exists()
 
 
@@ -740,7 +804,7 @@ def test_rate_sweep_rejects_active_cap_list_before_showing_form(workspace, cap):
 async def test_trace_policy_is_independent_of_discovery_directory(workspace, monkeypatch, directory, mode, enabled):
     monkeypatch.setenv("PERF_WORKBENCH_TRACE_MODE", "observe")
     monkeypatch.setenv("PERF_WORKBENCH_TRACE_SAMPLE_RATE", "0.5")
-    template = presets.read_template(TEMPLATES[0])
+    template = presets.read_template(CUSTOM_TEMPLATE)
     obs = template.config["observation"]
     obs.pop("discovery_dir")
     if directory:
@@ -760,12 +824,12 @@ async def test_warmup_budget_rejected_before_dataset_generation(workspace, synth
     from perf_benchmark.app.control import RunControl
 
     shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
-    template = presets.read_template(DIRECTORY / "15-aisbench-prefix-warmup.yaml")
+    template = presets.read_template(WARMUP_TEMPLATE)
     params = inputs({key: field for key, field in template.fields.items() if field["required"] or key == presets.MODEL})
     params.update({"/generate_dataset/model/path": "fixture", "/generate_dataset/prefix_groups": 1,
                    "/generate_dataset/sessions": 4, "/application/preparation/cache_warmup/repeats": 10001})
     with pytest.raises(ValueError, match="预热总请求上限"):
-        await RunControl(workspace, workspace).start("preset:15-aisbench-prefix-warmup", params)
+        await RunControl(workspace, workspace).start(f"preset:{WARMUP_TEMPLATE.stem}", params)
     assert not list(workspace.glob("runs/run-*"))
     template.config["application"]["preparation"]["cache_warmup"]["request_limit"] = 2
     params.update({"/generate_dataset/prefix_groups": 2, "/application/preparation/cache_warmup/repeats": 2})
@@ -775,16 +839,17 @@ async def test_warmup_budget_rejected_before_dataset_generation(workspace, synth
 
 
 async def test_first_turns_budget_uses_all_selected_inputs(workspace):
-    template = presets.read_template(DIRECTORY / "18-multiturn-first-turn-warmup.yaml")
+    catalog, selection = registered(workspace, "openai-messages")
+    template = presets.read_template(FIXED_TEMPLATE, adapter="openai-messages", options=FIRST_TURNS)
     template.config["application"]["preparation"]["cache_warmup"].update(repeats=2, request_limit=3)
     params = inputs({key: field for key, field in template.fields.items() if field["required"] or key == presets.MODEL})
     params.update({"/application/preparation/cache_warmup/sessions": 2, presets.SCHEDULER + "stop/session_count": 2})
     with pytest.raises(ValueError, match="预热总请求上限"):
-        await presets.launch_yaml(template, params)
+        await presets.launch_yaml(template, params, catalog=catalog, selection=selection)
 
 
 async def test_downloaded_preset_with_aliased_scheduler_settings_uploads(workspace):
-    name = "preset:15-aisbench-prefix-warmup"
+    name = f"preset:{WARMUP_TEMPLATE.stem}"
     async with TestClient(TestServer(create_app(workspace, config_root=workspace))) as client:
         source = await (await client.get("/api/control/template", params={"name": name})).text()
         response = await client.post("/api/control/upload", json={"name": "reused.yaml", "content": source})
@@ -794,14 +859,15 @@ async def test_downloaded_preset_with_aliased_scheduler_settings_uploads(workspa
 
 
 async def test_reject_undersampled_search(workspace):
-    path = next(DIRECTORY.glob("09-*"))
-    template = presets.read_template(path)
+    catalog, selection = registered(workspace, "openqa")
+    template = presets.read_template(SEARCH_TEMPLATE, adapter="openqa")
+    params = {presets.BASE_URL: "http://inference:8000", presets.MODEL: "fixture", presets.SCHEDULER + "sweep/search/max": 32}
     with pytest.raises(ValueError, match="至少需要 132 个会话"):
-        await presets.launch_yaml(template, inputs(template.fields) | {"/pipeline/scheduler/settings/sweep/search/max": 32})
+        await presets.launch_yaml(template, params, catalog=catalog, selection=selection)
 
 
 async def test_multi_turn_cap_rejected_before_launch(workspace):
-    template = presets.read_template(TEMPLATES[2])
+    template = custom_with_active_cap(workspace)
     cap = presets.SCHEDULER + "max_active_sessions"
     assert template.fields[cap]["minimumFrom"] == presets.SCHEDULER + "sweep/values"
     assert template.fields[cap]["pairedWith"] == presets.SCHEDULER + "sweep/values"
@@ -824,10 +890,7 @@ async def test_prefix_task_generates_exact_ids(workspace, field, marker, value):
     root = workspace / "tokenizer"
     tokenizer = Tokenizer(WordLevel({"[UNK]": 0, "one": 1, "two": 2}, unk_token="[UNK]"))
     PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="[UNK]").save_pretrained(root)
-    path = workspace / "prefix.yaml"
-    path.write_text(PREFIX_TEMPLATE.read_text().replace(
-        'shared_prefix_ratio: "<| FLOAT? |>"', f'{field}: "<| {marker} |>"'))
-    template = presets.read_template(path)
+    template = custom_prefix_field(workspace, field, marker)
     key = "/generate_dataset/" + field
     assert template.fields[key]["kind"] == marker
     params = inputs({k: v for k, v in template.fields.items() if k != key}) | {key: value}
@@ -849,14 +912,14 @@ async def test_prefix_task_generates_exact_ids(workspace, field, marker, value):
 
 @pytest.mark.parametrize("ratio", [-0.5, 1.1, "50%", {"shared_prefix_tokens": 10}])
 async def test_invalid_prefix_ratio_rejected_before_registration(workspace, ratio):
-    template = presets.read_template(PREFIX_TEMPLATE)
+    template = custom_prefix_field(workspace, "shared_prefix_ratio", "FLOAT")
     with pytest.raises(ValueError):
         await presets.launch_yaml(template, inputs(template.fields) | {"/generate_dataset/shared_prefix_ratio": ratio})
     assert not (workspace / "runs").exists()
 
 
 async def test_aliases_lists_and_comments_bind_by_location(workspace):
-    source = TEMPLATES[0].read_text() + '''
+    source = CUSTOM_TEMPLATE.read_text() + '''
 metadata:
   groups:
   - factor: &factor "<| FLOAT |>"  # 系数 # 可以为零
@@ -883,7 +946,7 @@ metadata:
     ('timeout_seconds: 120', 'timeout_seconds: &shared "<| STR |>"'),
 ])
 def test_unknown_marker_and_aliased_secret_rejected(workspace, change):
-    source = TEMPLATES[0].read_text().replace(*change)
+    source = CUSTOM_TEMPLATE.read_text().replace(*change)
     if "&shared" in source:
         source = source.replace('api_key: "<| STR? |>"', 'api_key: *shared')
     path = workspace / "invalid.yaml"
@@ -893,7 +956,7 @@ def test_unknown_marker_and_aliased_secret_rejected(workspace, change):
 
 
 async def test_optional_omissions_preserve_false_zero_and_list_positions(workspace):
-    source = TEMPLATES[0].read_text() + """
+    source = CUSTOM_TEMPLATE.read_text() + """
 metadata:
   flags: ["<| STR? |>", keep, "<| INT? |>", "<| BOOL? |>"]
   factor: &factor "<| FLOAT? |>"
@@ -943,6 +1006,6 @@ copy: *shared
 @pytest.mark.parametrize("name", ["empty.jsonl", "wrong.mp3"])
 async def test_unusable_local_dataset_is_rejected_before_launch(workspace, name):
     (workspace / "datasets" / name).write_text("" if name == "empty.jsonl" else "data")
-    template = presets.read_template(TEMPLATES[0])
+    template = presets.read_template(CUSTOM_TEMPLATE)
     with pytest.raises(ValueError, match="数据集路径、文件格式"):
         await presets.launch_yaml(template, inputs(template.fields) | {presets.DATASET: name})

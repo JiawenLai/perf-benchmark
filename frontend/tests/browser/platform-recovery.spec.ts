@@ -63,7 +63,7 @@ test("Platform recovery reconnects settings after a service failure without star
   unavailable = false;
   await page.getByRole("button", { name: "重新连接服务", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  const configs = page.getByRole("combobox", { name: "测试配置", exact: true });
+  const configs = page.getByRole("combobox", { name: "测试方法", exact: true });
   await expect(configs).toBeVisible();
   await configs.selectOption("run.yaml");
   await expect(page.getByRole("region", { name: "配置摘要" })).toBeVisible();

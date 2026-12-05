@@ -12,66 +12,24 @@
 
 下载后可修改固定值，再通过工作台上传。模板内的占位字段在启动页填写。
 
-### 单轮 OpenQA · 并发扫描
+### 已有数据集
 
-[01-sweep-single-openqa.yaml](../../examples/workbench/01-sweep-single-openqa.yaml "预览 YAML")
+先选方法，再从已登记的数据集中选一份。默认保留原题和输出预算。选择「统一设置」可为每条请求设置输出长度。
 
-### 单轮 LongBench · 并发扫描
+| 测试方法 | 适用场景 |
+| --- | --- |
+| [固定并发](../../examples/workbench/01-fixed-concurrency.yaml "预览 YAML") | 保持指定并发，跑完数据或按会话数、时长结束。可选连接复用、取消、失败重试，多轮数据可启用首轮预热。 |
+| [并发扫描](../../examples/workbench/02-concurrency-sweep.yaml "预览 YAML") | 顺序比较多个并发档位，支持按档设置会话数及 Pareto 比较。 |
+| [请求速率测试](../../examples/workbench/03-request-rate.yaml "预览 YAML") | 按固定请求速率或多个速率档位发压。多轮可分别控制每秒到达的会话和请求。 |
+| [SLO 容量搜索](../../examples/workbench/04-slo-search.yaml "预览 YAML") | 给出并发上限和延迟目标，自动寻找满足条件的并发。 |
 
-[02-sweep-single-longbench.yaml](../../examples/workbench/02-sweep-single-longbench.yaml "预览 YAML")
+### 生成数据
 
-### 多轮 ShareGPT · 并发扫描
-
-[03-sweep-multiturn-sharegpt.yaml](../../examples/workbench/03-sweep-multiturn-sharegpt.yaml "预览 YAML")
-
-### 单轮 OpenQA · 固定请求速率
-
-[04-open-loop-single-openqa.yaml](../../examples/workbench/04-open-loop-single-openqa.yaml "预览 YAML")
-
-### 多轮 ShareGPT · 固定会话与请求速率
-
-[05-open-loop-multiturn-sharegpt.yaml](../../examples/workbench/05-open-loop-multiturn-sharegpt.yaml "预览 YAML")
-
-### 多轮 SWE · 固定并发（20 分钟）
-
-[06-fixed-multiturn-swe-20min.yaml](../../examples/workbench/06-fixed-multiturn-swe-20min.yaml "预览 YAML")
-
-### 单轮 OpenQA · 短连接稳定性（7 天，含请求取消）
-
-[07-soak-7day-short.yaml](../../examples/workbench/07-soak-7day-short.yaml "预览 YAML")
-
-### 单轮 OpenQA · 长连接稳定性（7 天，含请求取消）
-
-[08-soak-7day-long.yaml](../../examples/workbench/08-soak-7day-long.yaml "预览 YAML")
-
-### 单轮 OpenQA · 自适应 SLO 搜索
-
-[09-slo-search-single-openqa.yaml](../../examples/workbench/09-slo-search-single-openqa.yaml "预览 YAML")
-
-### 单轮 LongBench · 自适应 SLO 搜索
-
-[10-slo-search-single-longbench.yaml](../../examples/workbench/10-slo-search-single-longbench.yaml "预览 YAML")
-
-### 多轮 ShareGPT · 自适应 SLO 搜索
-
-[11-slo-search-multiturn-sharegpt.yaml](../../examples/workbench/11-slo-search-multiturn-sharegpt.yaml "预览 YAML")
-
-### 单轮 OpenQA · Pareto 对比
-
-[12-sweep-values-pareto.yaml](../../examples/workbench/12-sweep-values-pareto.yaml "预览 YAML")
-
-### 单轮合成 · 生成前缀数据并压测
-
-填写模型服务、tokenizer 目录、生成条数、输入和输出长度、并发。共享输入比例填 0 到 1，例如 0.5 表示一半。启动后工作台先生成数据，再向模型发送 token ID。
-
-[13-generated-prefix.yaml](../../examples/workbench/13-generated-prefix.yaml "预览 YAML")
-
-### 登记数据集、速率扫描与缓存预热
-
-- 单轮问答从已登记的数据集中选择，输入并发档位和每档会话数。[通用并发扫描](../../examples/workbench/14-catalog-single-turn.yaml "预览 YAML")
-- 256K 前缀场景可设置候选会话数、单个前缀的预热次数和预热并发。[AISBench 前缀预热](../../examples/workbench/15-aisbench-prefix-warmup.yaml "预览 YAML")
-- 请求速率档位支持小数，每档可分别填写会话数。多轮场景还可设置会话的到达速率。[单轮 OpenQA 速率扫描](../../examples/workbench/16-request-rate-sweep-openqa.yaml "预览 YAML")、[多轮 ShareGPT 速率扫描](../../examples/workbench/17-request-rate-sweep-sharegpt.yaml "预览 YAML")
-- 从录制的编码对话中选前 N 个会话，各预热第一轮，然后正式回放。[多轮编码对话首轮预热](../../examples/workbench/18-multiturn-first-turn-warmup.yaml "预览 YAML")
+| 配方 | 输入 |
+| --- | --- |
+| [随机单轮](../../examples/workbench/05-random-single.yaml "预览 YAML") | 精确指定每条请求的输入与输出，例如 4K 输入、1K 输出。 |
+| [随机多轮对话](../../examples/workbench/06-random-multiturn.yaml "预览 YAML") | 指定会话数、轮数、首轮完整输入、后续每轮的输入增量和输出预算。可填写系统和用户提示。 |
+| [共享前缀预热](../../examples/workbench/07-shared-prefix-warmup.yaml "预览 YAML") | 指定输入、共享前缀长度和组数，先预热缓存，再运行正式请求。 |
 
 ## 单轮命令行样例
 

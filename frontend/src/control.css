@@ -64,6 +64,52 @@
 .preset-fields {
   gap: 20px;
 }
+.control-start-form > .dataset-selection {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-block: 16px;
+  border-block: 1px solid var(--cobalt-rule);
+}
+.dataset-selection .searchable-picker input {
+  width: 100%;
+}
+.dataset-selection-help,
+.method-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+}
+.dataset-selection-help {
+  color: var(--cobalt-muted);
+}
+.preset-field-groups:not([hidden]) {
+  display: grid;
+  gap: 20px;
+}
+.preset-field-groups:empty {
+  display: none;
+}
+.preset-fields .method-controls {
+  padding: 12px 16px;
+  border-radius: 6px;
+  background: var(--cobalt-paper-2);
+}
+.method-controls label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.method-advanced {
+  padding: 12px 16px;
+  border: 1px solid var(--cobalt-rule);
+  border-radius: 6px;
+}
+.method-advanced .method-controls {
+  margin-bottom: 16px;
+}
 .preset-fields fieldset {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   align-items: start;
@@ -71,6 +117,19 @@
   border: 0;
   padding: 0;
   margin: 0;
+}
+.preset-field-groups fieldset {
+  grid-template-columns: repeat(3, minmax(0, 28rem));
+}
+@media (max-width: 960px) {
+  .preset-field-groups fieldset {
+    grid-template-columns: repeat(2, minmax(0, 28rem));
+  }
+}
+@media (max-width: 640px) {
+  .preset-field-groups fieldset {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .preset-fields legend {
   font-weight: 600;

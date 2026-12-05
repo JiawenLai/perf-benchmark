@@ -108,10 +108,15 @@ export default function DatasetScenario({
         )}
       </div>
       <p>
-        <code>pipeline.normalization.plugin</code> 填 <code>{id}</code>。
-        {installed
-          ? "预览显示内置模板。启动页读取工作台中保存的场景。"
-          : "导入后在启动页填写标记字段。"}
+        {preset ? (
+          <>
+            在数据集管理中用 <code>{id}</code> 登记资源，启动时选择这份数据。
+          </>
+        ) : (
+          <>
+            示例使用 <code>{id}</code> 适配器，导入后在启动页填写标记字段。
+          </>
+        )}
       </p>
       {scenarios.length > 1 && (
         <label className="doc-scenario-select">

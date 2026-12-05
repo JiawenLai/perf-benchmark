@@ -1,0 +1,12 @@
+name: 选择本地 JSON 文件
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: json, split: train, data_files: "<| STR |>"}
+  normalization: {plugin: openqa, settings: {tokenizer_path: "<| STR? |>"}}
+  selector: {plugin: all}
+  executor: {plugin: openai-chat, settings: {base_url: "<| STR |>", model: fixture}}
+  scheduler: {plugin: turn-closed-loop, settings: {max_concurrency: 1}}
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/files.sqlite}}
+  exporter: {}

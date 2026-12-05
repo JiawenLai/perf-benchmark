@@ -1629,7 +1629,7 @@ test("subpath deployment starts an actual CLI child, opens its stable task ID an
 }) => {
   await page.goto("/control-test/#/control");
   await page
-    .getByRole("combobox", { name: "测试配置" })
+    .getByRole("combobox", { name: "测试方法" })
     .selectOption("run.yaml");
   const accepted = page.waitForResponse(
     (response) =>
@@ -1846,50 +1846,135 @@ test("five-minute multi-chart scene refresh remains bounded, pauses when hidden 
   await cdp.detach();
 });
 
-test("subpath deployment opens the selected scenario and previews the actual sweep and warmup settings", async ({
+test("subpath deployment resolves a method against a registered dataset and switches to generated multi-turn traffic", async ({
   page,
-}) => {
-  await page.goto("/control-test/#/settings?tab=scenarios");
-  await page
-    .getByRole("searchbox", { name: "搜索场景" })
-    .fill("16-request-rate-sweep");
-  await page.getByRole("link", { name: "查看启动表单" }).click();
-  const picker = page.getByRole("combobox", { name: "测试配置" });
-  await expect(picker).toHaveValue("preset:16-request-rate-sweep-openqa");
-  await page.getByLabel("请求速率档位（req/s）").fill("0.5,2");
-  await page.getByLabel("每个速率档位测试的数据条数").fill("10,40");
-  await expect(page.getByRole("row", { name: "0.5 10" })).toBeVisible();
-  await expect(page.getByRole("row", { name: "2 40" })).toBeVisible();
-  await picker.selectOption("preset:15-aisbench-prefix-warmup");
-  await expect(page.getByRole("group", { name: "预热" })).toBeVisible();
-  await expect(page.getByLabel("随机种子")).toHaveValue("2048");
-  await expect(page.getByLabel("预热并发上限")).toHaveValue("2");
-  await expect(page.getByRole("table", { name: "扫描档位预览" })).toHaveCount(
-    0,
-  );
-  await page.getByText("场景固定参数", { exact: true }).click();
-  await expect(page.getByText("262144", { exact: true })).toBeVisible();
-  await picker.selectOption("preset:18-multiturn-first-turn-warmup");
-  await expect(page.getByLabel("预热会话数", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("正式会话数")).toBeVisible();
-  await expect(page.getByRole("group", { name: "生成数据" })).toHaveCount(0);
-  await page.getByRole("link", { name: "返回场景管理" }).click();
-  await expect(
-    page.locator('.scenario-list [aria-pressed="true"]'),
-  ).toContainText("单轮 OpenQA");
-  await expect(page.locator(".yaml-filename")).toContainText(
-    "16-request-rate-sweep",
-  );
+}, testInfo) => {
+  const assets = "/control-test/api/control/assets/datasets";
+  const asset = "method-test-" + Date.now();
+  const upload = await page.request.post(assets + "/upload", {
+    multipart: {
+      manifest: JSON.stringify({ name: asset, files: ["rows.jsonl"] }),
+      files: {
+        name: "rows.jsonl",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from(
+          '{"id":"one","question":"hello","chatgpt_answers":["world"],"human_answers":[]}\n',
+        ),
+      },
+    },
+  });
+  expect(upload.ok(), await upload.text()).toBe(true);
+  try {
+    const saved = await page.request.post(
+      "/control-test/api/control/datasets/save",
+      {
+        data: {
+          asset,
+          display_name: "浏览器问答集",
+          normalization: { plugin: "openqa", settings: {} },
+          default_source: "train",
+          sources: {
+            train: {
+              dataset: "json",
+              data_files: "rows.jsonl",
+              split: "train",
+            },
+          },
+        },
+      },
+    );
+    expect(saved.ok(), await saved.text()).toBe(true);
+    await page.goto("/control-test/#/settings?tab=scenarios");
+    await page
+      .getByRole("searchbox", { name: "搜索场景" })
+      .fill("02-concurrency-sweep");
+    await page.getByRole("link", { name: "查看启动表单" }).click();
+    const method = page.getByRole("combobox", { name: "测试方法" });
+    await expect(method).toHaveValue("preset:02-concurrency-sweep");
+    const dataset = page.getByRole("combobox", { name: "数据集", exact: true });
+    await expect(page.getByLabel("并发档位", { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "启动测试", exact: true }),
+    ).toBeDisabled();
+    await dataset.fill("浏览器问答集");
+    await dataset.press("ArrowDown");
+    await dataset.press("Enter");
+    const points = page.getByLabel("并发档位", { exact: true });
+    await points.fill("2,8");
+    await page.getByLabel("结束条件").selectOption({ label: "各档分别填写" });
+    await page.getByLabel("各档会话数").fill("10,40");
+    await expect(page.getByRole("row", { name: "2 10" })).toBeVisible();
+    await expect(page.getByRole("row", { name: "8 40" })).toBeVisible();
+    await page
+      .getByRole("combobox", { name: "输出长度", exact: true })
+      .selectOption({ label: "统一设置" });
+    await expect(page.getByLabel("每条输出长度")).toHaveValue("1K");
+    await expect(points).toHaveValue("2,8");
+    await expect(dataset).toHaveValue("浏览器问答集");
+    await page.screenshot({
+      path: testInfo.outputPath("method-dataset.png"),
+      fullPage: true,
+    });
+    await method.selectOption("preset:06-random-multiturn");
+    await expect(dataset).toHaveCount(0);
+    await expect(page.getByLabel("首轮完整输入长度")).toHaveValue("4K");
+    await expect(page.getByLabel("后续每轮输入增量")).toHaveValue("2K");
+    const generated = page
+      .getByRole("group", { name: "生成数据", exact: true })
+      .first();
+    const rowSizes = () =>
+      generated.locator(":scope > div").evaluateAll((fields) => {
+        const rows = new Map<number, number>();
+        for (const field of fields) {
+          const top = Math.round(field.getBoundingClientRect().top);
+          rows.set(top, (rows.get(top) ?? 0) + 1);
+        }
+        return [...rows.values()];
+      });
+    expect(await rowSizes()).toEqual([3, 3]);
+    const width = await page
+      .getByLabel("并发会话数")
+      .evaluate((field) => field.getBoundingClientRect().width);
+    expect(width).toBeLessThan(500);
+    await page.screenshot({
+      path: testInfo.outputPath("generated-desktop.png"),
+      fullPage: true,
+    });
+    await expect(page.getByLabel("随机种子")).toBeHidden();
+    await page.getByText("高级参数", { exact: true }).click();
+    await expect(page.getByLabel("随机种子")).toHaveValue("2026");
+    await page.getByText("高级参数", { exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await rowSizes()).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+    await page.screenshot({
+      path: testInfo.outputPath("generated-mobile.png"),
+      fullPage: true,
+    });
+    await page.getByRole("link", { name: "返回场景管理" }).click();
+    await expect(page.locator(".yaml-filename")).toContainText(
+      "02-concurrency-sweep",
+    );
+  } finally {
+    const deleted = await page.request.post(assets + "/delete", {
+      data: { name: asset },
+    });
+    expect(deleted.ok(), await deleted.text()).toBe(true);
+  }
 });
 
 test("subpath deployment manages custom scenarios only in settings", async ({
   page,
 }, testInfo) => {
   const base = "/control-test/#";
-  await page.goto(base + "/control?config=preset%3A01-sweep-single-openqa");
-  const configs = page.getByRole("combobox", { name: "测试配置" });
+  await page.goto(base + "/control?config=preset%3A05-random-single");
+  const configs = page.getByRole("combobox", { name: "测试方法" });
   await expect(configs).toBeVisible();
-  await expect(page.getByLabel("并发档位", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("每条输入长度", { exact: true })).toBeVisible();
   const initialPresetCount = await configs
     .locator('option[value^="preset:"]')
     .count();
@@ -1903,20 +1988,18 @@ test("subpath deployment manages custom scenarios only in settings", async ({
   await page.goto(base + "/settings?tab=scenarios");
   const name = "qa-场景模板.yaml";
   const preset = await page.request.get(
-    "/control-test/api/control/template?name=preset%3A01-sweep-single-openqa",
+    "/control-test/api/control/template?name=preset%3A05-random-single",
   );
   expect(preset.ok()).toBeTruthy();
   const content = await preset.text();
   const builtin = page
     .locator(".scenario-list li")
-    .filter({ hasText: "单轮 OpenQA · 并发扫描" });
+    .filter({ hasText: "随机单轮" });
   const [builtinDownload] = await Promise.all([
     page.waitForEvent("download"),
     builtin.getByRole("link", { name: /下载.*场景模板/ }).click(),
   ]);
-  expect(builtinDownload.suggestedFilename()).toBe(
-    "01-sweep-single-openqa.yaml",
-  );
+  expect(builtinDownload.suggestedFilename()).toBe("05-random-single.yaml");
   expect(await readFile(await builtinDownload.path(), "utf8")).toBe(content);
   const file = (data: string) => ({
     name,
@@ -1935,7 +2018,7 @@ test("subpath deployment manages custom scenarios only in settings", async ({
   const yaml = pane.getByRole("textbox", { name: "编辑 YAML" });
   await expect(yaml).toHaveValue(content);
   const revised = content.replace(
-    'model: "<| STR? |>"',
+    'model: {$field: "<| STR? |>", label: 模型}',
     'model: "managed-model"',
   );
   expect(revised).not.toBe(content);
@@ -1953,10 +2036,10 @@ test("subpath deployment manages custom scenarios only in settings", async ({
     fullPage: true,
   });
   await page.goto(base + "/control");
-  const picker = page.getByRole("combobox", { name: "测试配置" });
+  const picker = page.getByRole("combobox", { name: "测试方法" });
   await picker.selectOption(name);
-  await expect(page.getByLabel("并发档位", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("模型名称", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("每条输入长度", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("模型", { exact: true })).toHaveCount(0);
   await page.goto(base + "/settings?tab=scenarios");
   await scene.getByRole("button").click();
   await pane.getByRole("button", { name: "删除", exact: true }).click();

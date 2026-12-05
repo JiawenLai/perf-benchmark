@@ -1,0 +1,126 @@
+name: SLO 容量搜索
+seed: {$field: "<| INT?=2026 |>", label: 随机种子, advanced: true}
+logging: {level: INFO, stream: stderr}
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: /work/targets
+  advertise_host: results
+  targets:
+    engines: {$field: "<| STR? |>", label: 推理引擎监控地址, advanced: true}
+    gpu: {$field: "<| STR[]? |>", label: GPU / NPU 监控地址, advanced: true}
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://observation:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {batch_rows: 128, cache_dir: /work/cache/datasets}
+  normalization:
+    settings:
+      tokenizer_path: "<| STR? |>"  # 原文需要计算 Token 数时，选择与模型匹配的分词器。
+  selector: {plugin: all}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: "<| STR |>"
+      model: "<| STR? |>"  # 留空时从 /v1/models 获取。
+      api_key: {$field: "<| STR? |>", label: API Key, advanced: true}
+      stream: true
+      timeout_seconds: 120
+      connection_scope: session
+      cache_isolation: none
+      max_tokens: 256  # 样本没有提供输出预算时使用。
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      repetitions: 1
+      sweep:
+        axis: max_concurrency
+        search:
+          min: &minimum {$field: "<| INT?=1 |>", label: 起始并发数, advanced: true}
+          initial: *minimum
+          max: &maximum {$field: "<| INT?=16 |>", label: 并发上限}
+          resolution: 1
+          max_trials: 20
+          timeout_s: 14400
+        validity:
+          min_duration_s: 30
+          max_scheduler_lag_ms: 20
+          load_tolerance_ratio: 0.1
+        slo:
+          window: overall
+          min_samples: {$field: "<| INT?=100 |>", label: 最少有效样本数, advanced: true}
+          rules:
+            - {metric: ttft, statistic: p90, op: le, value: {$field: "<| FLOAT?=10 |>", label: 首 Token 延迟 P90 上限（秒）}}
+            - {metric: tpot, statistic: am, op: le, value: {$field: "<| FLOAT?=30 |>", label: 平均 TPOT 上限（毫秒）}}
+      stop:
+        session_count: {$field: "<| INT?=128 |>", label: 每档会话数, advanced: true}  # 至少为最少有效样本数加并发上限。
+      on_exhausted: cycle
+  metrics: {plugin: standard, settings: {memory_limit: 512MB}}
+  saver: {plugin: sqlite, settings: {path: results/04-slo-search.sqlite}}
+  exporter: {plugins: [{plugin: html}]}
+workbench:
+  group: dataset
+  dataset:
+    accepts: [
+      openqa, gsm8k, longbench_v1, sharegpt, openai-messages, mooncake_hf,
+      agenttrove, aimo_validation_aime, arena_hard, aya, belebele, bfcl, bigcodebench,
+      chinese_r1, codefeedback, codeforces, cruxeval, ds1000, frames, global_mmlu,
+      helpsteer3, hermes_fc, hotpot_qa, ifeval, instructcoder, livecodebench,
+      longalpaca, longbench_v2, longwriter, math_500, mbpp, mmlu_pro, multihop_rag,
+      nemotron_agentic, numinamath_cot, opencode_instruct, opencodereasoning,
+      openr1_math, openthoughts, pubmedqa, qasper, swebench_verified, terminalbench_traj,
+      toolace, toucan, wildbench,
+    ]
+    normalization_defaults:
+      longbench_v1: {output_tokens: 1024}
+  controls:
+    replay:
+      label: 回放方式
+      advanced: true
+      options:
+        dialogue:
+          label: 保留多轮会话
+          adapters: [openai-messages, sharegpt]
+          apply:
+            pipeline:
+              normalization: {settings: {multi_turn: true}}
+              scheduler:
+                plugin: session-closed-loop
+                settings: {max_active_sessions: *maximum}
+        single:
+          label: 每条记录发一次（ShareGPT 取首轮）
+          exclude_adapters: [mooncake_hf]
+        native:
+          label: 按会话 ID 保留轮次
+          adapters: [mooncake_hf, openqa]
+          apply:
+            pipeline:
+              scheduler:
+                plugin: session-closed-loop
+                settings: {max_active_sessions: *maximum}
+    output:
+      label: 输出长度
+      options:
+        dataset: {label: 沿用数据集}
+        uniform:
+          label: 统一设置
+          apply:
+            hooks:
+              events:
+                trial.before_start:
+                  - hook: request-parameters
+                    mode: inline
+                    settings:
+                      parameters:
+                        max_tokens: &output_length {$field: "<| TOKENS?=1K |>", label: 每条输出长度}  # 例如 1K 或者 1024，应用到每条请求。
+                        ignore_eos: {$field: "<| BOOL?=false |>", label: 输出方式, options: {false: 最多输出, true: 固定输出}}  # 固定输出需要服务支持忽略结束标记。
+            workbench:
+              dataset:
+                normalization_defaults:
+                  longbench_v1: {output_tokens: *output_length}

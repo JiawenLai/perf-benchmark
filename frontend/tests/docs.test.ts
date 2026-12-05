@@ -76,19 +76,20 @@ test("every workbench example keeps the dataset adapter and declares its launch 
     expect(scenarios.length, id).toBeGreaterThan(0);
     for (const example of scenarios) {
       const config = parse(example.yaml);
-      expect(config.pipeline.normalization.plugin).toBe(id);
-      if (config.generate_dataset) {
-        expect(config.pipeline.loader.settings.data_files).toBe(
-          "generated-prefix/data.parquet",
-        );
+      expect(config.generate_dataset).toBeUndefined();
+      expect(config.pipeline.executor.settings.base_url).toBe("<| STR |>");
+      expect(config.pipeline.executor.settings.model).toBe("<| STR? |>");
+      expect(config.seed.$field ?? config.seed).toMatch(
+        /^<\| INT\?(?:=2026)? \|>$/,
+      );
+      if (example.preset) {
+        expect(config.workbench.group).toBe("dataset");
+        expect(config.workbench.dataset.accepts).toContain(id);
+        expect(config.pipeline.normalization.plugin).toBeUndefined();
       } else {
+        expect(config.pipeline.normalization.plugin).toBe(id);
         expect(example.yaml).toMatch(/data_files: "<\| STR \|>"\s+#/);
-      }
-      expect(example.yaml).toMatch(/base_url: "<\| STR \|>"\s+#/);
-      expect(example.yaml).toMatch(/model: "<\| STR\? \|>"\s+#/);
-      expect(example.yaml).toMatch(/api_key: "<\| STR\? \|>"\s+#/);
-      expect(config.seed).toMatch(/^<\| INT\?(?:=2026)? \|>$/);
-      if (!example.preset) {
+        expect(config.pipeline.executor.settings.api_key).toBe("<| STR? |>");
         expect(example.filename).toBe(`dataset-${id}.yaml`);
         expect(example.yaml.includes('tokenizer_path: "<| STR')).toBe(
           !dataset.prepareTrace,
@@ -108,18 +109,16 @@ test("dataset pages reuse every installed scenario that targets their adapter", 
   for (const [path, yaml] of Object.entries(presets)) {
     const filename = path.split("/").at(-1)!;
     const config = parse(yaml);
-    const id = config.pipeline.normalization.plugin;
-    if (id === undefined) {
-      expect(config.workbench?.dataset).toBeDefined();
-      continue;
+    if (config.workbench.group === "generated") continue;
+    for (const id of config.workbench.dataset.accepts) {
+      expect(datasets).toHaveProperty(id);
+      expect(await loadDatasetScenarios(id, datasets[id])).toContainEqual(
+        expect.objectContaining({
+          preset: `preset:${filename.slice(0, -5)}`,
+          yaml,
+        }),
+      );
     }
-    expect(datasets).toHaveProperty(id);
-    expect(await loadDatasetScenarios(id, datasets[id])).toContainEqual(
-      expect.objectContaining({
-        preset: `preset:${filename.slice(0, -5)}`,
-        yaml,
-      }),
-    );
   }
 });
 

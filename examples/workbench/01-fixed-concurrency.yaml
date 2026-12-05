@@ -1,0 +1,216 @@
+name: 固定并发
+seed: {$field: "<| INT?=2026 |>", label: 随机种子, advanced: true}
+logging: {level: INFO, stream: stderr}
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: /work/targets
+  advertise_host: results
+  targets:
+    engines: {$field: "<| STR? |>", label: 推理引擎监控地址, advanced: true}
+    gpu: {$field: "<| STR[]? |>", label: GPU / NPU 监控地址, advanced: true}
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://observation:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {batch_rows: 128, cache_dir: /work/cache/datasets}
+  normalization:
+    settings:
+      tokenizer_path: "<| STR? |>"  # 原文需要计算 Token 数时，选择与模型匹配的分词器。
+  selector: {plugin: all}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: "<| STR |>"
+      model: "<| STR? |>"  # 留空时从 /v1/models 获取。
+      api_key: {$field: "<| STR? |>", label: API Key, advanced: true}
+      stream: true
+      timeout_seconds: 120
+      connection_scope: session
+      cache_isolation: none
+      max_tokens: 256  # 样本没有提供输出预算时使用。
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: &concurrency {$field: "<| INT?=8 |>", label: 请求并发数}
+  metrics: {plugin: standard, settings: {memory_limit: 512MB}}
+  saver: {plugin: sqlite, settings: {path: results/01-fixed-concurrency.sqlite}}
+  exporter: {plugins: [{plugin: html}]}
+workbench:
+  group: dataset
+  dataset:
+    accepts: [
+      openqa, gsm8k, longbench_v1, sharegpt, openai-messages, mooncake_hf,
+      agenttrove, aimo_validation_aime, arena_hard, aya, belebele, bfcl, bigcodebench,
+      chinese_r1, codefeedback, codeforces, cruxeval, ds1000, frames, global_mmlu,
+      helpsteer3, hermes_fc, hotpot_qa, ifeval, instructcoder, livecodebench,
+      longalpaca, longbench_v2, longwriter, math_500, mbpp, mmlu_pro, multihop_rag,
+      nemotron_agentic, numinamath_cot, opencode_instruct, opencodereasoning,
+      openr1_math, openthoughts, pubmedqa, qasper, swebench_verified, terminalbench_traj,
+      toolace, toucan, wildbench,
+    ]
+    normalization_defaults:
+      longbench_v1: {output_tokens: 1024}
+  controls:
+    replay:
+      label: 回放方式
+      advanced: true
+      options:
+        dialogue:
+          label: 保留多轮会话
+          adapters: [openai-messages, sharegpt]
+          apply:
+            pipeline:
+              normalization: {settings: {multi_turn: true}}
+              scheduler:
+                plugin: session-closed-loop
+                settings: {max_active_sessions: *concurrency}
+        single:
+          label: 每条记录发一次（ShareGPT 取首轮）
+          exclude_adapters: [mooncake_hf]
+        native:
+          label: 按会话 ID 保留轮次
+          adapters: [mooncake_hf, openqa]
+          apply:
+            pipeline:
+              scheduler:
+                plugin: session-closed-loop
+                settings: {max_active_sessions: *concurrency}
+    stop:
+      label: 结束条件
+      options:
+        once: {label: 跑完数据集一遍}
+        count:
+          label: 指定会话数
+          apply:
+            pipeline:
+              scheduler:
+                settings:
+                  stop: {session_count: {$field: "<| INT?=100 |>", label: 会话数}}
+                  on_exhausted: cycle
+        duration:
+          label: 指定时长
+          apply:
+            pipeline:
+              scheduler:
+                settings:
+                  stop:
+                    duration_s: {$field: "<| DURATION?=20m |>", label: 运行时长}  # 例如 20m、7d。
+                  on_exhausted: cycle
+    output:
+      label: 输出长度
+      options:
+        dataset: {label: 沿用数据集}
+        uniform:
+          label: 统一设置
+          apply:
+            hooks:
+              events:
+                trial.before_start:
+                  - hook: request-parameters
+                    mode: inline
+                    settings:
+                      parameters:
+                        max_tokens: &output_length {$field: "<| TOKENS?=1K |>", label: 每条输出长度}  # 例如 1K 或者 1024，应用到每条请求。
+                        ignore_eos: {$field: "<| BOOL?=false |>", label: 输出方式, options: {false: 最多输出, true: 固定输出}}  # 固定输出需要服务支持忽略结束标记。
+            workbench:
+              dataset:
+                normalization_defaults:
+                  longbench_v1: {output_tokens: *output_length}
+    warmup:
+      label: 首轮缓存预热
+      when: {replay: [dialogue, native]}
+      advanced: true
+      options:
+        none: {label: 关闭}
+        first_turns:
+          label: 启用（独占 vLLM，需支持 cache_salt）
+          apply:
+            application:
+              preparation:
+                adapter: vllm
+                exclusive: true
+                warmup_requests: 0
+                timeout_seconds: 1800
+                cache_warmup:
+                  source: first_turns
+                  sessions: {$field: "<| INT?=1 |>", label: 预热会话数}  # 每段只预热首轮，正式测试仍从首轮开始。
+            pipeline:
+              executor: {settings: {cache_isolation: salt, timeout_seconds: 600}}
+    connection:
+      label: 连接复用
+      advanced: true
+      options:
+        session: {label: 同一会话复用}
+        request:
+          label: 每次请求新建
+          apply: {pipeline: {executor: {settings: {connection_scope: request}}}}
+        trial:
+          label: 整个轮次复用
+          apply: {pipeline: {executor: {settings: {connection_scope: trial}}}}
+    cancellation:
+      label: 请求取消
+      advanced: true
+      options:
+        none: {label: 关闭}
+        enabled:
+          label: 按概率取消
+          apply:
+            pipeline:
+              scheduler:
+                settings:
+                  cancel:
+                    model: constant
+                    probability: {$field: "<| FLOAT?=0.1 |>", label: 取消概率（0 至 1）}
+                    after_outputs:
+                      min: {$field: "<| INT?=3 |>", label: 最早在第几个输出事件取消}
+                      max: {$field: "<| INT?=8 |>", label: 最晚在第几个输出事件取消}
+    retry:
+      label: 失败重试
+      advanced: true
+      options:
+        none: {label: 关闭}
+        enabled:
+          label: 重试失败请求
+          apply:
+            pipeline:
+              scheduler:
+                settings:
+                  retry:
+                    model: constant
+                    on_status: [failed]
+                    probability: 1
+                    max_attempts: {$field: "<| INT?=3 |>", label: 最多尝试次数}
+                    delay_s: {$field: "<| FLOAT?=0.5 |>", label: 重试间隔（秒）}
+    inspection:
+      label: Response Inspector
+      advanced: true
+      options:
+        none: {label: 关闭}
+        enabled:
+          label: 接收网关响应副本并评判
+          apply:
+            observation: {trace_mode: observe, trace_export: false}
+            pipeline:
+              saver:
+                settings:
+                  body_store:
+                    enabled: true
+                    path: /work/results/response-bodies
+                    gateway_port: {$field: "<| INT?=18082 |>", label: 接收网关副本的本机端口}
+              exporter:
+                plugins:
+                  - plugin: html
+                  - plugin: response-inspector
+                    settings:
+                      url: {$field: "<| STR |>", label: 评判服务 Chat Completions 地址}
+                      modelid: {$field: "<| STR |>", label: 评判模型 ID}
+                      apikey: "<| STR |>"  # 评判服务的密钥或环境变量引用。
+                      confidence: {$field: "<| FLOAT?=0.8 |>", label: 自动判定置信度（0 至 1）}
+                      delete_after_inspection: {$field: "<| BOOL?=false |>", label: 自动判定后清理正文}

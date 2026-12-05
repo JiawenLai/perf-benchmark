@@ -172,7 +172,7 @@ test("changing the config before acceptance leaves the user in their selected co
   await page.goto("/#/control?config=run.yaml");
   await page.getByRole("button", { name: "启动测试", exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
-  const config = page.getByRole("combobox", { name: "测试配置" });
+  const config = page.getByRole("combobox", { name: "测试方法" });
   await config.selectOption("other.yaml");
   await config.focus();
   response.resolve();

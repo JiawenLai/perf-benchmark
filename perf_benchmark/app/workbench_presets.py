@@ -14,7 +14,9 @@ import yaml
 
 from .redaction import contains_secret
 from . import workbench_assets, workbench_datasets
-from .workbench_form_fields import DEFAULT_SCENARIO_SEED, MARKERS, RESERVED, template_field, token_count
+from .workbench_form_fields import DEFAULT_SCENARIO_SEED, MARKERS, RESERVED, duration_seconds, template_field, token_count
+from .workbench_methods import option_patches, resolve_method
+from .task_records import scenario_header
 from .workbench_dataset_fields import registration_fields
 from .workbench_dataset_catalog import LOADER, LOADER_OPTIONS, valid_id
 from perf_benchmark.core.errors import PluginNotFound
@@ -93,6 +95,20 @@ def _source_inspector_keys(root):
             for node in _source_field_values(settings, "apikey")]
 
 
+def _check_option_service_key(patch):
+    settings = {patch}
+    for field in ("pipeline", "executor", "settings"):
+        settings = _source_field_values(settings, field)
+    for credential in _source_field_values(settings, "api_key"):
+        markers = (_source_field_values((credential,), "$field")
+                   if isinstance(credential, yaml.MappingNode) else {credential})
+        if len(markers) != 1:
+            raise ValueError("测试方法的 API Key 必须使用表单占位符。")
+        marker = next(iter(markers))
+        if marker.tag != "tag:yaml.org,2002:str" or marker.value not in ("<| STR |>", "<| STR? |>"):
+            raise ValueError("测试方法的 API Key 必须使用表单占位符。")
+
+
 def _check_inspector_keys(config, keys):
     try:
         target_keys = config["pipeline"]["executor"]["settings"]["api_keys"]
@@ -119,15 +135,22 @@ def _load_shared_scenario(content, *, parse_error):
             if root is None:
                 return None, None
             # Construction flattens merge nodes and keeps only the final value in each dict.
-            keys = _source_inspector_keys(root)
+            _source_field_values((root,), "workbench")
+            patches = list(option_patches(root).values())
+            keys = [key for node in (root, *patches) for key in _source_inspector_keys(node)]
+            for node in patches:
+                _check_option_service_key(node)
             config = loader.construct_document(root)
+            patch_configs = [loader.construct_document(patch) for patch in patches]
         finally:
             loader.dispose()
     except (yaml.YAMLError, ValueError, RecursionError, TypeError, LookupError, OverflowError, AttributeError):
         # PyYAML's marked errors and scalar conversion errors can contain raw source values.
         raise ValueError(parse_error) from None
-    keys.extend(settings.get("apikey") for _, settings in inspector_settings(config))
-    _check_inspector_keys(config, keys)
+    for item in (config, *patch_configs):
+        keys.extend(settings.get("apikey") for _, settings in inspector_settings(item))
+    for item in (config, *patch_configs):
+        _check_inspector_keys(item, keys)
     return root, config
 
 
@@ -155,6 +178,8 @@ class Template:
     model_field: str | None = None
     dataset_policy: dict | None = None
     dataset_binding: dict | None = None
+    group: str | None = None
+    controls: dict | None = None
 
 
 BUNDLED_TEMPLATES = Path(__file__).resolve().with_name("scenario_templates")
@@ -164,8 +189,8 @@ def catalog(directory=None):
     directory = Path(directory) if directory else BUNDLED_TEMPLATES
     entries = {}
     for path in sorted(directory.glob("*.yaml")):
-        config = yaml.safe_load(path.read_text(encoding="utf-8"))
-        entries[f"preset:{path.stem}"] = (config["name"], path)
+        title, group = scenario_header(path)
+        entries[f"preset:{path.stem}"] = (title, path, group)
     return entries
 
 
@@ -219,13 +244,14 @@ def _dataset_policy(config):
     return policy
 
 
-def read_template(path):
+def read_template(path, *, adapter=None, options=None, strict=True):
     """The composer gives source marks for comments and identity for scalar aliases."""
     source = path.read_text(encoding="utf-8")
     may_be_form = any(marker in source for marker in ("<|", "\\", "$field", "generate_dataset", "workbench"))
     root, config = _load_shared_scenario(
         source, parse_error="无法读取场景模板。" if may_be_form else "cannot read config summary",
     )
+    root, config, group, controls = resolve_method(root, config, adapter, options, strict=strict)
     if not may_be_form:
         return None
     fields, nodes, containers = {}, {}, set()
@@ -333,12 +359,15 @@ def read_template(path):
         if points_field is not None:
             fields[points_field]["sweepAxis"] = sweep["axis"]
         for setting in ("stop/session_count", "max_active_sessions"):
-            field = fields.get(locations.get(SCHEDULER + setting))
-            if field and field["kind"] == "INT[]":
+            field_key = locations.get(SCHEDULER + setting)
+            field = fields.get(field_key)
+            if field and field_key != points_field and field["kind"] == "INT[]":
                 field.update(sweepAxis=sweep["axis"], pairedWith=points_field or sweep["values"])
     if cap and scheduler.get("plugin") == "session-closed-loop":
         endpoint, bound = _concurrency_bound(settings)
-        cap["minimumFrom"] = locations.get(SCHEDULER + endpoint, bound)
+        bound_field = locations.get(SCHEDULER + endpoint, bound)
+        if cap_key != bound_field:
+            cap["minimumFrom"] = bound_field
     model_field = None
     if executor_config.get("plugin") in _MODEL_CATALOG_PLUGINS:
         model_field = next((key for key, places in bindings.items() if fields[key]["kind"] == "STR"
@@ -352,12 +381,18 @@ def read_template(path):
                     elif pointer == API_KEY:
                         connection_fields["apiKey"] = name
             fields[model_field].update(hint="搜索或手动填写模型名称", modelDiscovery=connection_fields)
-    return Template(path.resolve().parent, config, fields, bindings, model_field, dataset_policy)
+    return Template(path.resolve().parent, config, fields, bindings, model_field, dataset_policy,
+                    group=group, controls=controls)
 
 
 def preview_fields(template):
-    fields = {key: {**field, "kind": "STR"} if field["kind"] == "TOKENS" else field
-              for key, field in template.fields.items()}
+    fields = {}
+    for key, field in template.fields.items():
+        if field["kind"] in {"TOKENS", "DURATION"}:
+            field = {**field, "kind": "STR"}
+        elif isinstance(field.get("default"), list):
+            field = {**field, "default": ", ".join(map(str, field["default"]))}
+        fields[key] = field
     loader = template.config["pipeline"].get("loader", {})
     settings = loader.get("settings", {}) if isinstance(loader, dict) else {}
     if not isinstance(settings, dict):
@@ -437,6 +472,8 @@ def _monitor_targets(endpoints, service):
 def _validate(name, kind, value):
     if kind == "TOKENS":
         value, kind = token_count(value), "INT"
+    if kind == "DURATION":
+        value, kind = duration_seconds(value), "FLOAT"
     valid = {
         "STR": lambda: isinstance(value, str) and value.strip() and "\x00" not in value,
         "INT": lambda: type(value) is int and abs(value) < 2**53,

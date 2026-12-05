@@ -268,13 +268,16 @@ class RunControl:
 
     def configs(self):
         try:
-            titles = {}
-            for name, (title, _) in self.presets.items():
+            titles, groups = {}, {}
+            for name, (title, _, group) in self.presets.items():
                 override = self.preset_override(name)
-                if not override.exists():
-                    titles[name] = title
-                elif override.stat().st_size:
-                    titles[name] = task_records.scenario_title(override)
+                if override.exists():
+                    if not override.stat().st_size:
+                        continue
+                    title, group = task_records.scenario_header(override)
+                titles[name] = title
+                if group:
+                    groups[name] = group
             paths = [path for path in self.config_root.rglob("*")
                      if path.suffix in {".yaml", ".yml"} and path.is_file()
                      and not any(part.startswith(".") for part in path.relative_to(self.config_root).parts)
@@ -282,7 +285,10 @@ class RunControl:
         except OSError:
             raise ValueError("config root is not readable") from None
         names = [*titles, *sorted(str(path.relative_to(self.config_root)) for path in paths)]
-        return {"configs": names, "titles": titles} if self.presets else {"configs": names}
+        listing = {"configs": names, "titles": titles} if self.presets else {"configs": names}
+        if groups:
+            listing["groups"] = groups
+        return listing
 
     def config_path(self, name):
         if not isinstance(name, str) or not name or "\x00" in name:
@@ -334,7 +340,7 @@ class RunControl:
                 or name.startswith("preset:")):
             raise ValueError("请选择已有的自定义场景。")
         path = self.config_path(name)
-        if path != self.config_root / name or any(path == source.resolve() for _, source in self.presets.values()):
+        if path != self.config_root / name or any(path == source.resolve() for _, source, _ in self.presets.values()):
             raise ValueError("仅可修改或删除自定义场景文件。")
         return path
 
@@ -425,10 +431,39 @@ class RunControl:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
-    async def start(self, name, parameters=None, dataset=None):
+    def _template(self, path, dataset, options, *, strict=True):
+        selected = self.datasets.selected(dataset)
+        adapter = selected["normalization"]["plugin"] if selected else None
+        template = workbench_presets.read_template(path, adapter=adapter, options=options, strict=strict)
+        if dataset is not None and (template is None or template.dataset_policy is None):
+            raise ValueError("该场景已自行配置数据来源。")
+        if selected and not self.datasets.compatible(selected, template.dataset_policy):
+            raise ValueError("该模板与所选数据集的 Normalization 不兼容。")
+        return template
+
+    def preview(self, name, dataset, options):
+        from .control_config import config_summary, summary_items
+
+        path = self.config_path(name)
+        try:
+            template = self._template(path, dataset, options, strict=False)
+        except (OSError, UnicodeError):
+            raise ValueError("cannot read config summary") from None
+        if not template or not (template.fields or template.dataset_policy or template.group):
+            return {"config": name, **config_summary(path)}
+        waiting = template.group == "dataset" and dataset is None
+        result = {"config": name, "items": [] if waiting else summary_items(template.config, fixed_only=True),
+                  "fields": {} if waiting else workbench_presets.preview_fields(template)}
+        if template.group:
+            result.update(group=template.group, controls={} if waiting else template.controls)
+        if template.dataset_policy is not None:
+            result["dataset"] = self.datasets.preview(template.dataset_policy)
+        return result
+
+    async def start(self, name, parameters=None, dataset=None, options=None):
         path = self.config_path(name)
         base = self.presets[name][1].parent if name in self.presets else path.parent
-        template = await asyncio.to_thread(workbench_presets.read_template, path)
+        template = await asyncio.to_thread(self._template, path, dataset, options)
         effective_yaml = environment = None
         if template:
             template.base_dir = base
@@ -707,25 +742,16 @@ async def endpoint(request):
     action = request.match_info["action"]
     if request.method == "GET":
         if action == "config":
-            from .control_config import config_summary, summary_items
-
-            if set(request.query) != {"name"} or not request.query["name"]:
+            query = request.query
+            if (not query.get("name") or set(query) - {"name", "dataset", "revision", "options"}
+                    or ("dataset" in query) != ("revision" in query)):
                 raise ValueError("config summary requires config filename")
-            def preview():
-                name = request.query["name"]
-                path = control.config_path(name)
-                try:
-                    template = workbench_presets.read_template(path)
-                except (OSError, UnicodeError):
-                    raise ValueError("cannot read config summary") from None
-                if template and (template.fields or template.dataset_policy is not None):
-                    preview = {"config": name, "items": summary_items(template.config, fixed_only=True),
-                               "fields": workbench_presets.preview_fields(template)}
-                    if template.dataset_policy is not None:
-                        preview["dataset"] = control.datasets.preview(template.dataset_policy)
-                    return preview
-                return {"config": name, **config_summary(path)}
-            value = await asyncio.to_thread(preview)
+            dataset = {"id": query["dataset"], "revision": query["revision"]} if "dataset" in query else None
+            try:
+                options = orjson.loads(query["options"]) if "options" in query else None
+            except orjson.JSONDecodeError:
+                raise ValueError("场景选项无效。") from None
+            value = await asyncio.to_thread(control.preview, query["name"], dataset, options)
         elif action == "template":
             name = request.query.get("name", "")
             if name.startswith("preset:") and name not in control.presets:
@@ -763,18 +789,19 @@ async def endpoint(request):
             await asyncio.to_thread(control.remove_scenario, value["name"], value.get("revision"))
             value = {"removed": True}
         elif action == "models":
-            if (not isinstance(value, dict) or set(value) != {"config", "parameters"}
+            if (not isinstance(value, dict) or set(value) - {"options", "dataset"} != {"config", "parameters"}
                     or not isinstance(value["config"], str)):
                 raise ValueError("模型发现需要场景和连接参数。")
             path = control.config_path(value["config"])
-            template = await asyncio.to_thread(workbench_presets.read_template, path)
+            template = await asyncio.to_thread(control._template, path, value.get("dataset"), value.get("options"))
             value = {"models": await workbench_presets.preview_models(template, value["parameters"])}
         elif action == "start":
-            if (not isinstance(value, dict) or set(value) - {"config", "parameters", "dataset"}
+            if (not isinstance(value, dict) or set(value) - {"config", "parameters", "dataset", "options"}
                     or not isinstance(value.get("config"), str)):
                 raise ValueError("start requires config filename")
             async with control.asset_lock():
-                value = {"id": await control.start(value["config"], value.get("parameters"), value.get("dataset"))}
+                value = {"id": await control.start(value["config"], value.get("parameters"),
+                                                   value.get("dataset"), value.get("options"))}
             await asyncio.to_thread(request.app[SERVICE].catalog.invalidate)
         elif action == "delete":
             from .task_retention import delete_task, TaskBusyError

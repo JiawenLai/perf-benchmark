@@ -94,7 +94,7 @@ test("Design upgrade launch preview and two actual cancelled CLI Runs keep forma
       const start = page.getByRole("button", { name: "启动测试", exact: true });
       await expect(start).toBeDisabled();
       await page
-        .getByRole("combobox", { name: "测试配置" })
+        .getByRole("combobox", { name: "测试方法" })
         .selectOption("run.yaml");
       const preview = page.getByRole("region", { name: "配置摘要" });
       await expect(preview).toContainText("fixture");

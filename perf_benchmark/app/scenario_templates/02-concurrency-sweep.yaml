@@ -1,0 +1,162 @@
+name: 并发扫描
+seed: {$field: "<| INT?=2026 |>", label: 随机种子, advanced: true}
+logging: {level: INFO, stream: stderr}
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: /work/targets
+  advertise_host: results
+  targets:
+    engines: {$field: "<| STR? |>", label: 推理引擎监控地址, advanced: true}
+    gpu: {$field: "<| STR[]? |>", label: GPU / NPU 监控地址, advanced: true}
+  poll_seconds: 2
+  page_size: 500
+  sample_rate: 0.01
+  slow_seconds: 10
+  slow_spans_per_second: 20
+  otlp_endpoint: http://observation:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {batch_rows: 128, cache_dir: /work/cache/datasets}
+  normalization:
+    settings:
+      tokenizer_path: "<| STR? |>"  # 原文需要计算 Token 数时，选择与模型匹配的分词器。
+  selector: {plugin: all}
+  executor:
+    plugin: openai-chat
+    settings:
+      base_url: "<| STR |>"
+      model: "<| STR? |>"  # 留空时从 /v1/models 获取。
+      api_key: {$field: "<| STR? |>", label: API Key, advanced: true}
+      stream: true
+      timeout_seconds: 120
+      connection_scope: session
+      cache_isolation: none
+      max_tokens: 256  # 样本没有提供输出预算时使用。
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      repetitions: 1
+      sweep:
+        axis: max_concurrency
+        values: &concurrency {$field: "<| INT[]?=1,2,4,8 |>", label: 并发档位}
+        slo:
+          window: overall
+          min_samples: 5
+          rules:
+            - {metric: ttft, statistic: p99, op: le, value: {$field: "<| FLOAT?=1 |>", label: 首 Token 延迟 P99 上限（秒）, advanced: true}}
+            - {metric: tpot, statistic: am, op: le, value: {$field: "<| FLOAT?=50 |>", label: 平均 TPOT 上限（毫秒）, advanced: true}}
+            - {metric: e2e, statistic: p99, op: le, value: {$field: "<| FLOAT?=5 |>", label: 端到端延迟 P99 上限（秒）, advanced: true}}
+            - {metric: success_rate, statistic: value, op: ge, value: {$field: "<| FLOAT?=0.99 |>", label: 成功率下限（0 至 1）, advanced: true}}
+  metrics: {plugin: standard, settings: {memory_limit: 512MB}}
+  saver: {plugin: sqlite, settings: {path: results/02-concurrency-sweep.sqlite}}
+  exporter: {plugins: [{plugin: html}]}
+workbench:
+  group: dataset
+  dataset:
+    accepts: [
+      openqa, gsm8k, longbench_v1, sharegpt, openai-messages, mooncake_hf,
+      agenttrove, aimo_validation_aime, arena_hard, aya, belebele, bfcl, bigcodebench,
+      chinese_r1, codefeedback, codeforces, cruxeval, ds1000, frames, global_mmlu,
+      helpsteer3, hermes_fc, hotpot_qa, ifeval, instructcoder, livecodebench,
+      longalpaca, longbench_v2, longwriter, math_500, mbpp, mmlu_pro, multihop_rag,
+      nemotron_agentic, numinamath_cot, opencode_instruct, opencodereasoning,
+      openr1_math, openthoughts, pubmedqa, qasper, swebench_verified, terminalbench_traj,
+      toolace, toucan, wildbench,
+    ]
+    normalization_defaults:
+      longbench_v1: {output_tokens: 1024}
+  controls:
+    replay:
+      label: 回放方式
+      advanced: true
+      options:
+        dialogue:
+          label: 保留多轮会话
+          adapters: [openai-messages, sharegpt]
+          apply:
+            pipeline:
+              normalization: {settings: {multi_turn: true}}
+              scheduler:
+                plugin: session-closed-loop
+                settings: {max_active_sessions: *concurrency}
+        single:
+          label: 每条记录发一次（ShareGPT 取首轮）
+          exclude_adapters: [mooncake_hf]
+        native:
+          label: 按会话 ID 保留轮次
+          adapters: [mooncake_hf, openqa]
+          apply:
+            pipeline:
+              scheduler:
+                plugin: session-closed-loop
+                settings: {max_active_sessions: *concurrency}
+    stop:
+      label: 结束条件
+      options:
+        count:
+          label: 各档相同会话数
+          apply:
+            pipeline:
+              scheduler:
+                settings:
+                  stop: {session_count: {$field: "<| INT?=100 |>", label: 每档会话数}}
+                  on_exhausted: cycle
+        per_tier:
+          label: 各档分别填写
+          apply:
+            pipeline:
+              scheduler:
+                settings:
+                  stop: {session_count: {$field: "<| INT[] |>", label: 各档会话数}}  # 每个档位对应一个正整数，例如 100,200,400。
+                  on_exhausted: cycle
+        once: {label: 跑完数据集一遍}
+        duration:
+          label: 指定时长
+          apply:
+            pipeline:
+              scheduler:
+                settings:
+                  stop:
+                    duration_s: {$field: "<| DURATION?=20m |>", label: 运行时长}  # 例如 20m、7d。
+                  on_exhausted: cycle
+    output:
+      label: 输出长度
+      options:
+        dataset: {label: 沿用数据集}
+        uniform:
+          label: 统一设置
+          apply:
+            hooks:
+              events:
+                trial.before_start:
+                  - hook: request-parameters
+                    mode: inline
+                    settings:
+                      parameters:
+                        max_tokens: &output_length {$field: "<| TOKENS?=1K |>", label: 每条输出长度}  # 例如 1K 或者 1024，应用到每条请求。
+                        ignore_eos: {$field: "<| BOOL?=false |>", label: 输出方式, options: {false: 最多输出, true: 固定输出}}  # 固定输出需要服务支持忽略结束标记。
+            workbench:
+              dataset:
+                normalization_defaults:
+                  longbench_v1: {output_tokens: *output_length}
+    pareto:
+      label: Pareto 对比条件
+      advanced: true
+      options:
+        none: {label: 关闭}
+        enabled:
+          label: 填写 GPU 与推测解码条件
+          apply:
+            application:
+              conditions:
+                gpu_count: {$field: "<| INT |>", label: GPU 数量}
+                deployment: {$field: "<| STR? |>", label: 部署标识}
+            pipeline:
+              scheduler:
+                settings:
+                  sweep:
+                    nextn: {$field: "<| INT?=1 |>", label: 推测步长（nextn）}
+                    acceptance_rate: {$field: "<| FLOAT?=1 |>", label: 接受率（大于 0 至 1）}

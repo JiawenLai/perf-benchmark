@@ -104,7 +104,7 @@ test("Secondary workflow: configuration survives reload, upload stays in setting
   page,
 }) => {
   await page.goto("/#/control");
-  const config = page.getByRole("combobox", { name: "测试配置", exact: true });
+  const config = page.getByRole("combobox", { name: "测试方法", exact: true });
   await config.selectOption("01-快速完成.yaml");
   await expect(
     page.getByRole("button", { name: "启动测试", exact: true }),

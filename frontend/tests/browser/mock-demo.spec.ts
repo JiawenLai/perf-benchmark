@@ -642,7 +642,7 @@ test("Mock demo: actual local start, completion, cancellation and failure", asyn
     ["03-模拟服务失败.yaml", "failed"],
   ]) {
     await page.goto("/#/control");
-    await page.getByRole("combobox", { name: "测试配置" }).selectOption(config);
+    await page.getByRole("combobox", { name: "测试方法" }).selectOption(config);
     await page.getByRole("button", { name: "启动测试", exact: true }).click();
     await expect(page).toHaveURL(/#\/runs\/[^/?]+(?:\?.*)?$/, {
       timeout: 40_000,

@@ -7,6 +7,7 @@ import os
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import yaml
 
@@ -16,14 +17,16 @@ from benchmarks.query_reader_optimization import inventory
 from perf_benchmark.app.results import create_app
 
 
-def control_fixture(port):
+def control_fixture(port, stack):
     """An actual CLI child with a local waiting model; outside frozen results."""
     from tokenizers import Tokenizer
     from tokenizers.models import WordLevel
     from tokenizers.pre_tokenizers import Whitespace
 
-    temporary = TemporaryDirectory(prefix='workbench-control-browser-')
-    root = Path(temporary.name)
+    from perf_benchmark.app import workbench_presets
+
+    root = Path(stack.enter_context(TemporaryDirectory(prefix='workbench-control-browser-'))).resolve()
+    stack.enter_context(patch.object(workbench_presets, 'WORK', root))
     tokenizer = Tokenizer(WordLevel({'[UNK]': 0}, unk_token='[UNK]'))
     tokenizer.pre_tokenizer = Whitespace()
     tokenizer_root = root / 'tokenizer'
@@ -63,13 +66,9 @@ def control_fixture(port):
     async def shutdown(app):
         release.set()
 
-    async def cleanup(app):
-        temporary.cleanup()
-
     app.router.add_post('/v1/chat/completions', completion)
     app.router.add_get('/fixture-state', state)
     app.on_shutdown.append(shutdown)
-    app.on_cleanup.append(cleanup)
     return app
 
 
@@ -115,7 +114,7 @@ def main():
             root, grafana_url=os.environ.get("GRAFANA_TEST_URL", "http://127.0.0.1:3000")
         )
         app.add_subapp("/tools/", create_app(root))
-        app.add_subapp("/control-test/", control_fixture(args.port))
+        app.add_subapp("/control-test/", control_fixture(args.port, stack))
         web.run_app(
             app, host="127.0.0.1", port=args.port, access_log=None, handler_cancellation=True
         )

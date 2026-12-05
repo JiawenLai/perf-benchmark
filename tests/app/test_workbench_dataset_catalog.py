@@ -16,7 +16,8 @@ from perf_benchmark.app.results import create_app
 from perf_benchmark.plugins import create_registry
 
 
-SCENE = Path("examples/workbench/01-sweep-single-openqa.yaml")
+SCENE = Path("examples/workbench/02-concurrency-sweep.yaml")
+SWEEP_OUTPUT = {"stop": "per_tier", "output": "uniform"}
 CATALOG = "/api/control/datasets"
 PREVIEW = "/api/control/config"
 START = "/api/control/start"
@@ -53,10 +54,9 @@ def registration(asset="qa", plugin="openqa"):
 
 
 def scenario(configs, name, policy):
-    config = yaml.safe_load(SCENE.read_text())
+    config = presets.read_template(SCENE, adapter="openqa", options={"stop": "per_tier"}).config
     config["workbench"] = {"dataset": policy}
     config["pipeline"]["loader"]["settings"] = {"batch_rows": 16}
-    del config["pipeline"]["normalization"]["plugin"]
     (configs / name).write_text(yaml.safe_dump(config))
 
 
@@ -171,9 +171,9 @@ async def test_launch_form_sets_each_request_budget_and_keeps_registered_questio
     body = registration(plugin=plugin)
     body["normalization"]["settings"] = data_settings
     item = await save(client, body)
-    name = "preset:14-catalog-single-turn"
-    path = SCENE.with_name("14-catalog-single-turn.yaml")
-    fields = (await (await client.get(PREVIEW, params={"name": name})).json())["fields"]
+    query = {"name": "preset:02-concurrency-sweep", "dataset": item["id"], "revision": item["revision"],
+             "options": json.dumps(SWEEP_OUTPUT)}
+    fields = (await (await client.get(PREVIEW, params=query)).json())["fields"]
     prefix = "/hooks/events/trial.before_start/0/settings/parameters/"
     assert fields[prefix + "max_tokens"]["default"] == "1K"
     assert fields[prefix + "ignore_eos"]["options"] == [
@@ -184,7 +184,8 @@ async def test_launch_form_sets_each_request_budget_and_keeps_registered_questio
     if length is not None:
         params.update({prefix + "max_tokens": length, prefix + "ignore_eos": fixed})
     selection = {"id": item["id"], "revision": item["revision"]}
-    text, _ = await presets.launch_yaml(presets.read_template(path), params, catalog=client.server.app[CONTROL].datasets, selection=selection)
+    template = presets.read_template(SCENE, adapter=plugin, options=SWEEP_OUTPUT)
+    text, _ = await presets.launch_yaml(template, params, catalog=client.server.app[CONTROL].datasets, selection=selection)
     config = yaml.safe_load(text)
     effective = {"2K": 2048, "1k": 1024, None: 1024, 512: 512}[length]
     assert config["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {
@@ -362,11 +363,11 @@ async def test_registered_dataset_runs_the_real_cli_and_reads_only_the_selected_
     model = web.Application()
     model.router.add_post("/v1/chat/completions", completion)
     async with TestServer(model) as service:
-        scene = yaml.safe_load(Path("examples/workbench/14-catalog-single-turn.yaml").read_text())
+        scene = yaml.safe_load(SCENE.read_text())
         scene["observation"] = {"enabled": False}
         scene["pipeline"]["executor"]["settings"]["stream"] = False
         scene["pipeline"]["saver"]["settings"]["path"] = str(root / "unused.sqlite")
-        content = yaml.safe_dump(scene)
+        content = yaml.safe_dump(scene, sort_keys=False)
         result = await client.post("/api/control/upload", json={"name": "managed.yaml", "content": content})
         assert result.status == 200, await result.text()
         prefix = "/hooks/events/trial.before_start/0/settings/parameters/"
@@ -374,7 +375,8 @@ async def test_registered_dataset_runs_the_real_cli_and_reads_only_the_selected_
                   prefix + "max_tokens": "1K", prefix + "ignore_eos": fixed,
                   presets.SCHEDULER + "sweep/values": [1], presets.SCHEDULER + "stop/session_count": [2]}
         selection = {"id": registered["id"], "revision": registered["revision"], "source": "test"}
-        response = await client.post(START, json={"config": "managed.yaml", "parameters": params, "dataset": selection})
+        response = await client.post(START, json={"config": "managed.yaml", "parameters": params,
+                                                "dataset": selection, "options": SWEEP_OUTPUT})
         assert response.status == 200, await response.text()
         identifier = (await response.json())["id"]
         directory = root / "runs" / identifier

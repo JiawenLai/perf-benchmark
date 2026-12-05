@@ -226,6 +226,15 @@ class DatasetCatalog:
             raise web.HTTPConflict(text="数据集登记已修改，请刷新场景后重新选择。")
         return item
 
+    def selected(self, selection):
+        """Resolve a versioned selection before evaluating adapter-dependent controls."""
+        if selection is None:
+            return None
+        _object(selection, {"id", "revision", "source"}, "数据集选择")
+        if "id" not in selection:
+            return None  # A fixed-data template supplies its own ID at bind time.
+        return self._registered(self.items(), selection["id"], selection.get("revision"))
+
     def delete(self, request):
         _object(request, {"id", "revision"}, "删除数据集登记")
         item = self._registered(self.items(), request.get("id"), request.get("revision"))
@@ -240,7 +249,7 @@ class DatasetCatalog:
     def preview(self, policy):
         choices = []
         for item in self.items():
-            if not self._compatible(item, policy):
+            if not self.compatible(item, policy):
                 continue
             fixed_source = policy.get("source")
             scopes = item["sources"]
@@ -273,7 +282,7 @@ class DatasetCatalog:
         return {"fixed": "fixed" in policy, "items": choices}
 
     @staticmethod
-    def _compatible(item, policy):
+    def compatible(item, policy):
         return (item["id"] == policy.get("fixed") if "fixed" in policy
                 else item["normalization"]["plugin"] in policy["accepts"])
 
@@ -289,7 +298,7 @@ class DatasetCatalog:
             raise ValueError("请从列表中选择已登记的数据集。")
         _object(selection, {"id", "revision", "source"}, "数据集选择")
         item = self._registered(items, selection.get("id", fixed), selection.get("revision"))
-        if not self._compatible(item, policy):
+        if not self.compatible(item, policy):
             raise ValueError("该模板与所选数据集的 Normalization 不兼容。")
         fixed_source = policy.get("source")
         scope = selection.get("source", fixed_source or item["default_source"])

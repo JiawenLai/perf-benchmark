@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 import { Link } from "react-router-dom";
 import { SearchablePicker } from "./PresetFields";
 
@@ -14,41 +14,18 @@ type DatasetChoice = {
 export type DatasetPreview = { fixed: boolean; items: DatasetChoice[] };
 export type DatasetSelection = { id: string; revision: string; source: string };
 
-export function readDataset(form: HTMLFormElement, preview: DatasetPreview) {
-  const input = form.elements.namedItem(
-    "managed_dataset",
-  ) as HTMLInputElement | null;
-  const item = preview.fixed
-    ? preview.items[0]
-    : preview.items.find(({ id }) => input?.dataset.choiceValue === id);
-  if (!item) {
-    input?.setCustomValidity("请从列表中选择已登记的数据集。");
-    input?.reportValidity();
-    return null;
-  }
-  const scope = form.elements.namedItem(
-    "dataset_source",
-  ) as HTMLSelectElement | null;
-  return {
-    id: item.id,
-    revision: item.revision,
-    source: scope?.value || item.default_source,
-  };
-}
-
-export default function DatasetField({ preview }: { preview: DatasetPreview }) {
+export default function DatasetField({
+  preview,
+  selection,
+  onChange,
+}: {
+  preview: DatasetPreview;
+  selection?: DatasetSelection;
+  onChange: (selection?: DatasetSelection) => void;
+}) {
   const id = useId();
-  const [value, setValue] = useState("");
-  const [scope, setScope] = useState({ dataset: "", source: "" });
-  const item = preview.fixed
-    ? preview.items[0]
-    : preview.items.find((choice) => choice.id === value);
-  const source =
-    item?.sources.find(
-      (entry) =>
-        entry.id ===
-        (scope.dataset === item.id ? scope.source : item.default_source),
-    ) ?? item?.sources.find((entry) => entry.id === item.default_source);
+  const item = preview.items.find((choice) => choice.id === selection?.id);
+  const source = item?.sources.find((entry) => entry.id === selection?.source);
 
   if (!preview.items.length)
     return (
@@ -57,7 +34,7 @@ export default function DatasetField({ preview }: { preview: DatasetPreview }) {
         <p className="muted">
           {preview.fixed
             ? "固定的数据集或读取范围不可用。"
-            : "暂无与该场景兼容的登记数据集。"}
+            : "暂无适用于此测试方法的已登记数据集。"}
         </p>
         <Link to="/settings?tab=datasets">前往数据集管理</Link>
       </div>
@@ -89,14 +66,29 @@ export default function DatasetField({ preview }: { preview: DatasetPreview }) {
           required
           listLabel="已登记数据集"
           placeholder="搜索并选择数据集"
-          value={value}
-          onValueChange={(next) => {
-            setValue(next);
-            setScope({ dataset: "", source: "" });
+          value={selection?.id ?? ""}
+          onValueChange={(next, fromList) => {
+            const choice =
+              fromList && preview.items.find((entry) => entry.id === next);
+            if (choice) {
+              onChange({
+                id: choice.id,
+                revision: choice.revision,
+                source: choice.default_source,
+              });
+            } else if (selection) {
+              onChange(undefined);
+            }
           }}
           showChoiceLabel
           noMatches="没有匹配的数据集。"
         />
+      )}
+      {!item && (
+        <p className="dataset-selection-help" id={id + "-hint"}>
+          选择已登记的数据集后填写参数。
+          <Link to="/settings?tab=datasets">前往数据集管理</Link>
+        </p>
       )}
       {item && source && (
         <div className="dataset-selection-source" id={id + "-hint"}>
@@ -107,7 +99,11 @@ export default function DatasetField({ preview }: { preview: DatasetPreview }) {
                 name="dataset_source"
                 value={source.id}
                 onChange={(event) =>
-                  setScope({ dataset: item.id, source: event.target.value })
+                  onChange({
+                    id: item.id,
+                    revision: item.revision,
+                    source: event.target.value,
+                  })
                 }
               >
                 {item.sources.map(({ id }) => (

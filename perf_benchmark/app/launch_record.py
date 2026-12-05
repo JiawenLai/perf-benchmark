@@ -76,7 +76,8 @@ _SCHEMA = {
     "seed": _number,
     "dataset_binding": _fields(identifiers="id revision source"),
     "generate_dataset": {
-        **_fields(numbers="seed sessions input output_tokens prefix_groups shared_prefix_tokens shared_prefix_ratio "
+        **_fields(numbers="seed sessions turns first_input_tokens input_growth_tokens input output_tokens "
+                          "prefix_groups shared_prefix_tokens shared_prefix_ratio "
                           "target_prefix_hit_rate block_size dp_size", identifiers="mode output_policy", flags="tokenize_prompt"),
         "model": _fields(numbers="context_tokens"),
     },

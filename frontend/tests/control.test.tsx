@@ -230,6 +230,40 @@ it("validates each session cap against its own concurrency", () => {
   expect(readPreset(form, fields)).toEqual({ [points]: [2, 8], [cap]: [2, 8] });
 });
 
+it("pairs newly enabled per-tier counts with the displayed sweep values, including edits made before enabling them", () => {
+  const points = "/pipeline/scheduler/settings/sweep/values";
+  const counts = "/pipeline/scheduler/settings/stop/session_count";
+  const sweep = {
+    [points]: {
+      kind: "INT[]",
+      hint: "",
+      required: false,
+      default: "1,4",
+      sweepAxis: "max_concurrency",
+    },
+  } as const;
+  const withCounts = {
+    ...sweep,
+    [counts]: {
+      kind: "INT[]",
+      hint: "",
+      required: true,
+      default: "10,40",
+      pairedWith: points,
+    },
+  } as const;
+  const page = render(<PresetFields fields={withCounts} />);
+  expect(screen.getByRole("row", { name: "1 10" })).toBeVisible();
+  expect(screen.getByRole("row", { name: "4 40" })).toBeVisible();
+  page.rerender(<PresetFields fields={sweep} />);
+  fireEvent.change(screen.getByLabelText("并发档位"), {
+    target: { value: "2,8" },
+  });
+  page.rerender(<PresetFields fields={withCounts} />);
+  expect(screen.getByRole("row", { name: "2 10" })).toBeVisible();
+  expect(screen.getByRole("row", { name: "8 40" })).toBeVisible();
+});
+
 it("shows the backend dataset directory and submits the path behind a selected name", () => {
   const key = "/pipeline/loader/settings/data_files";
   const fields = {
@@ -443,7 +477,7 @@ it("posts the selected YAML without loading or displaying task history", async (
   expect(
     fetch.mock.calls.some(([url]) => url.pathname === "/api/control/jobs"),
   ).toBe(false);
-  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试方法" }), {
     target: { value: "nested/run.yaml" },
   });
   await screen.findByText("preview-model");
@@ -499,7 +533,7 @@ it("selects a registered dataset by name and submits its ID, version, and select
         : undefined,
   );
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试方法" }), {
     target: { value: "nested/run.yaml" },
   });
   const picker = await screen.findByRole("combobox", { name: "数据集" });
@@ -526,6 +560,243 @@ it("selects a registered dataset by name and submits its ID, version, and select
       dataset: { id: dataset.id, revision: dataset.revision, source: "test" },
     }),
   );
+});
+
+function registration(id: string, name: string) {
+  return {
+    id,
+    display_name: name,
+    revision: "rev-" + id,
+    normalization: "openqa",
+    default_source: "train",
+    sources: [
+      { id: "train", split: "train", paths: [id + ".jsonl"], recursive: false },
+    ],
+  };
+}
+
+it("selects a method and compatible registration before resolving its options and submitting only the active parameters", async () => {
+  const name = "flexible.yaml";
+  const dataset = { fixed: false, items: [registration("qa", "离线问答")] };
+  const modes = [
+    { value: "count", label: "按数量" },
+    { value: "duration", label: "按时长" },
+  ];
+  function variant(mode: string) {
+    const count = mode === "count";
+    return Response.json({
+      config: name,
+      group: "dataset",
+      dataset,
+      items: [],
+      controls: {
+        stop: { label: "停止条件", value: mode, options: modes },
+        ...(count
+          ? {
+              rounds: {
+                label: "轮次策略",
+                value: "once",
+                advanced: true,
+                options: [
+                  { value: "once", label: "单轮" },
+                  { value: "repeat", label: "重复" },
+                ],
+              },
+            }
+          : {}),
+      },
+      fields: {
+        "/target": { kind: "STR", label: "测试目标", hint: "", required: true },
+        "/model": {
+          kind: "STR",
+          label: "模型名称",
+          hint: "",
+          required: false,
+          modelDiscovery: { baseUrl: "/target" },
+        },
+        [count ? "/count" : "/duration"]: {
+          kind: "STR",
+          label: count ? "测试条数" : "持续时间",
+          default: count ? "10" : "20m",
+          hint: "",
+          required: true,
+        },
+        "/detail": {
+          kind: "STR",
+          label: "附加标记",
+          hint: "",
+          required: false,
+          advanced: true,
+        },
+      },
+    });
+  }
+  let finish!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) => {
+      if (url.pathname === "/api/control/models")
+        return Response.json({ models: ["model-a", "model-b"] });
+      if (url.pathname === "/api/control/configs")
+        return Response.json({
+          configs: [name, "synthetic.yaml", "custom.yaml"],
+          titles: { [name]: "固定并发", "synthetic.yaml": "随机对话" },
+          groups: { [name]: "dataset", "synthetic.yaml": "generated" },
+        });
+      if (url.pathname !== "/api/control/config") return;
+      if (!url.searchParams.has("dataset"))
+        return Response.json({
+          config: name,
+          group: "dataset",
+          dataset,
+          items: [],
+          fields: {},
+          controls: {},
+        });
+      if (
+        url.searchParams.get("dataset") !== "qa" ||
+        url.searchParams.get("revision") !== "rev-qa"
+      )
+        return new Response("wrong registration", { status: 400 });
+      const mode = JSON.parse(url.searchParams.get("options") ?? "{}").stop;
+      return mode === "duration" ? delayed : variant("count");
+    },
+  );
+  const method = screen.getByRole("combobox", { name: "测试方法" });
+  await screen.findByRole("option", { name: "固定并发" });
+  expect(
+    screen.getByRole("group", { name: "使用已有数据集" }),
+  ).toContainElement(screen.getByRole("option", { name: "固定并发" }));
+  expect(screen.getByRole("group", { name: "生成测试数据" })).toContainElement(
+    screen.getByRole("option", { name: "随机对话" }),
+  );
+  expect(screen.getByRole("group", { name: "自定义场景" })).toContainElement(
+    screen.getByRole("option", { name: "custom.yaml" }),
+  );
+  fireEvent.change(method, { target: { value: name } });
+  const picker = await screen.findByRole("combobox", { name: "数据集" });
+  const start = screen.getByRole("button", { name: "启动测试" });
+  expect(start).toBeDisabled();
+  expect(screen.getByRole("link", { name: /数据集管理/ })).toHaveAttribute(
+    "href",
+    "#/settings?tab=datasets",
+  );
+  expect(screen.queryByLabelText("测试目标")).toBeNull();
+  fireEvent.focus(picker);
+  fireEvent.keyDown(picker, { key: "ArrowDown" });
+  fireEvent.keyDown(picker, { key: "Enter" });
+  const target = await screen.findByLabelText("测试目标");
+  fireEvent.change(target, { target: { value: "http://my-model" } });
+  await screen.findByText("找到 2 个模型");
+  expect(posted(fetch, "/api/control/models")).toEqual({
+    config: name,
+    dataset: { id: "qa", revision: "rev-qa", source: "train" },
+    options: { stop: "count", rounds: "once" },
+    parameters: { "/target": "http://my-model" },
+  });
+  fireEvent.focus(screen.getByRole("combobox", { name: "模型名称" }));
+  fireEvent.click(screen.getByRole("option", { name: "model-b" }));
+  const advanced = screen.getByText("高级参数", { selector: "summary" });
+  expect(advanced.parentElement).not.toHaveAttribute("open");
+  expect(advanced.parentElement).toContainElement(
+    screen.getByLabelText("附加标记"),
+  );
+  expect(advanced.parentElement).toContainElement(
+    screen.getByLabelText("轮次策略"),
+  );
+  fireEvent.change(screen.getByLabelText("停止条件"), {
+    target: { value: "duration" },
+  });
+  expect(start).toBeDisabled();
+  fireEvent.submit(start.closest("form")!);
+  expect(
+    fetch.mock.calls.some(([url]) => url.pathname === "/api/control/start"),
+  ).toBe(false);
+  await act(async () => {
+    finish(variant("duration"));
+  });
+  expect(await screen.findByLabelText("持续时间")).toHaveValue("20m");
+  expect(screen.queryByLabelText("测试条数")).toBeNull();
+  expect(screen.queryByLabelText("轮次策略")).toBeNull();
+  expect(screen.getByLabelText("测试目标")).toHaveValue("http://my-model");
+  expect(screen.getByRole("combobox", { name: "模型名称" })).toHaveValue(
+    "model-b",
+  );
+  expect(picker).toHaveValue("离线问答");
+  fireEvent.click(start);
+  await waitFor(() =>
+    expect(posted(fetch, "/api/control/start")).toEqual({
+      config: name,
+      dataset: { id: "qa", revision: "rev-qa", source: "train" },
+      options: { stop: "duration" },
+      parameters: {
+        "/target": "http://my-model",
+        "/duration": "20m",
+        "/model": "model-b",
+      },
+    }),
+  );
+});
+
+it("discards a late registration preview and clears launch fields when the selected registration is edited", async () => {
+  const name = "custom-dataset-method.yaml";
+  const dataset = {
+    fixed: false,
+    items: [registration("old", "旧集合"), registration("new", "新集合")],
+  };
+  let settle!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => {
+    settle = resolve;
+  });
+  const summary = (id?: string) =>
+    Response.json({
+      config: name,
+      group: "dataset",
+      dataset,
+      items: [],
+      controls: {},
+      fields: id
+        ? { ["/" + id]: { kind: "STR", required: true, label: id, hint: "" } }
+        : {},
+    });
+  window.location.hash = "#/control?config=" + name;
+  const fetch = renderControl(
+    { control_enabled: true, grafana_url: null },
+    (url) => {
+      if (url.pathname === "/api/control/configs")
+        return Response.json({
+          configs: [name],
+          groups: { [name]: "dataset" },
+        });
+      if (url.pathname !== "/api/control/config") return;
+      const id = url.searchParams.get("dataset");
+      return id === "old" ? delayed : summary(id ?? undefined);
+    },
+  );
+  const picker = await screen.findByRole("combobox", { name: "数据集" });
+  fireEvent.focus(picker);
+  fireEvent.click(screen.getByRole("option", { name: /旧集合/ }));
+  await waitFor(() =>
+    expect(
+      fetch.mock.calls.some(
+        ([url]) => url.searchParams.get("dataset") === "old",
+      ),
+    ).toBe(true),
+  );
+  fireEvent.click(picker);
+  fireEvent.click(screen.getByRole("option", { name: /新集合/ }));
+  expect(await screen.findByLabelText("new")).toBeVisible();
+  await act(async () => {
+    settle(summary("old"));
+  });
+  expect(screen.queryByLabelText("old")).toBeNull();
+  expect(picker).toHaveValue("新集合");
+  fireEvent.change(picker, { target: { value: "尚未选择" } });
+  expect(screen.queryByLabelText("new")).toBeNull();
+  expect(screen.getByRole("button", { name: "启动测试" })).toBeDisabled();
 });
 
 it("matches the selected model to an offline tokenizer while allowing manual overrides", async () => {
@@ -572,7 +843,7 @@ it("matches the selected model to an offline tokenizer while allowing manual ove
     },
   );
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试方法" }), {
     target: { value: "nested/run.yaml" },
   });
   fireEvent.change(await screen.findByLabelText("服务地址"), {
@@ -675,7 +946,7 @@ it("submits edited target and load fields with model discovery when the model is
     },
   );
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试方法" }), {
     target: { value: "nested/run.yaml" },
   });
   fireEvent.change(await screen.findByLabelText("服务地址"), {
@@ -756,7 +1027,7 @@ it("guides scenario management through home and restores configuration from navi
   ).not.toBeInTheDocument();
   expect(screen.queryByLabelText("场景 YAML")).not.toBeInTheDocument();
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试方法" }), {
     target: { value: "nested/run.yaml" },
   });
   await waitFor(() =>
@@ -766,7 +1037,7 @@ it("guides scenario management through home and restores configuration from navi
     window.history.pushState(null, "", "#/control");
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
-  expect(screen.getByRole("combobox", { name: "测试配置" })).toHaveValue("");
+  expect(screen.getByRole("combobox", { name: "测试方法" })).toHaveValue("");
   expect(screen.queryByText("preview-model")).not.toBeInTheDocument();
 });
 
@@ -805,7 +1076,7 @@ it("shows the server reason and does not claim success when start is refused", a
     </QueryClientProvider>,
   );
   await screen.findByRole("option", { name: "run.yaml" });
-  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试方法" }), {
     target: { value: "run.yaml" },
   });
   await screen.findByText("preview-model");
@@ -839,7 +1110,7 @@ it("updates one start notification and blocks duplicate submissions while awaiti
         : undefined,
   );
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试方法" }), {
     target: { value: "nested/run.yaml" },
   });
   await screen.findByText("preview-model");
@@ -889,7 +1160,7 @@ it("uses the newly selected config for an explicit retry after start failure", a
     },
   );
   await screen.findByRole("option", { name: "other.yaml" });
-  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试方法" }), {
     target: { value: "nested/run.yaml" },
   });
   await screen.findByText("preview-model");
@@ -906,7 +1177,7 @@ it("uses the newly selected config for an explicit retry after start failure", a
   expect(vi.mocked(notify.error).mock.calls[0]?.[1]).not.toHaveProperty(
     "action",
   );
-  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试方法" }), {
     target: { value: "other.yaml" },
   });
   await waitFor(() =>
@@ -950,7 +1221,7 @@ it("keeps a pending control submission locked after leaving and remounting the p
     client,
   );
   await screen.findByRole("option", { name: "nested/run.yaml" });
-  fireEvent.change(screen.getByRole("combobox", { name: "测试配置" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "测试方法" }), {
     target: { value: "nested/run.yaml" },
   });
   await screen.findByText("preview-model");

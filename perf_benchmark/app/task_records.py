@@ -62,16 +62,20 @@ def read_record(directory):
     return record
 
 
-def scenario_title(path):
+def scenario_header(path):
     try:
-        scenario = yaml.safe_load(path.read_text(encoding="utf-8")).get("name")
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        scenario = config.get("name")
+        metadata = config.get("workbench")
     except (ValueError, AttributeError, yaml.YAMLError):
         scenario = None  # The child reports invalid YAML against the allocated task.
+        metadata = None
     if not isinstance(scenario, str) or not scenario.strip():
         scenario = path.stem
     if not scenario.isprintable() or contains_secret(scenario):
         scenario = "场景"
-    return scenario
+    group = metadata.get("group") if isinstance(metadata, dict) else None
+    return scenario, group if group in ("dataset", "generated") else None
 
 
 def register(root, config_name, path, open_log, active, dataset=None):
@@ -81,7 +85,7 @@ def register(root, config_name, path, open_log, active, dataset=None):
     runs.mkdir(mode=0o700, exist_ok=True)
     if runs.is_symlink():
         raise ValueError("invalid task root")
-    scenario = scenario_title(path)
+    scenario, _ = scenario_header(path)
     if contains_secret(config_name):
         config_name = "场景"
     with FileLock(runs / ".submit.lock", timeout=10):

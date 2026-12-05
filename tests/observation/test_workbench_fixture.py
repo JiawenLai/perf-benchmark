@@ -10,6 +10,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from perf_benchmark.app import workbench_presets
 from perf_benchmark.app.results import create_app
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver, archive
 
@@ -131,6 +132,7 @@ def test_browser_server_cleans_files_and_restores_clocks(monkeypatch):
     fixture = importlib.import_module("benchmarks.workbench_fixture")
     server = importlib.import_module("benchmarks.workbench_server")
     original_now = archive.utc_now
+    original_work = workbench_presets.WORK
     original_times = {
         module: module.time
         for module in (fixture.projections, fixture.observation, fixture.monitor)
@@ -143,17 +145,20 @@ def test_browser_server_cleans_files_and_restores_clocks(monkeypatch):
 
     def serve(app, **kwargs):
         assert archive.utc_now() == fixture.REFERENCE_NOW
+        assert workbench_presets.WORK == roots[-1].parent
+        assert (workbench_presets.WORK / "configs" / "run.yaml").is_file()
         assert (roots[0] / "browser-fixture.json").is_file()
         reader = SQLiteSaver.open_reader(str(roots[0] / "edges-64" / "results.db"))
         assert reader.request_page("edges-64")["total"] == 64
 
     monkeypatch.setattr(server, "parse_args", lambda: Namespace(browser_fixture=True, port=8089))
     monkeypatch.setattr(server, "create_app", app)
-    monkeypatch.setattr(server, "control_fixture", lambda port: web.Application())
     monkeypatch.setattr(server.web, "run_app", serve)
     server.main()
     assert roots
     assert not roots[0].parent.exists()
+    assert not roots[-1].parent.exists()
+    assert workbench_presets.WORK == original_work
     assert archive.utc_now is original_now
     assert all(module.time is original for module, original in original_times.items())
 
@@ -175,7 +180,6 @@ def test_frozen_server_keeps_real_clock_and_does_not_generate_data(tmp_path, mon
         server, "parse_args", lambda: Namespace(browser_fixture=False, root=tmp_path, port=8089)
     )
     monkeypatch.setattr(server, "create_app", lambda root, **kwargs: web.Application())
-    monkeypatch.setattr(server, "control_fixture", lambda port: web.Application())
     monkeypatch.setattr(server.web, "run_app", serve)
     monkeypatch.setattr(fixture, "browser_fixture_environment", reject_fixture_environment)
     server.main()

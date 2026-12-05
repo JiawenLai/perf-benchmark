@@ -1,0 +1,70 @@
+name: 共享前缀预热
+workbench: {group: generated}
+seed: &seed {$field: "<| INT?=2026 |>", label: 随机种子, advanced: true}
+generate_dataset:
+  mode: tokenid
+  tokenize_prompt: true
+  model:
+    path: {$field: "<| STR |>", label: Tokenizer}  # 选择被测服务使用的本地 tokenizer。
+    context_tokens: {$field: "<| TOKENS?=263168 |>", label: 模型上下文长度, advanced: true}  # 填服务实际支持的上下文上限。
+  sessions: &sessions {$field: "<| INT?=32 |>", label: 正式会话数}
+  input: {$field: "<| TOKENS?=256K |>", label: 每条输入长度}
+  output_tokens: {$field: "<| TOKENS?=1K |>", label: 每条输出长度}
+  shared_prefix_tokens: &prefix {$field: "<| TOKENS?=235929 |>", label: 共享前缀长度}  # 每组用这段前缀预热。默认取 256K 的 90% 向下取整。
+  prefix_groups: &concurrency {$field: "<| INT?=8 |>", label: 正式并发数（前缀组数）}
+  seed: *seed
+  output_policy: fixed
+application:
+  conditions:
+    gpu_count: {$field: "<| INT? |>", label: GPU 数量, advanced: true}  # 按实际使用的卡数填写，用于计算单卡吞吐。
+  preparation:
+    adapter: vllm
+    exclusive: true
+    timeout_seconds: 1800
+    warmup_requests: 0
+    cache_warmup:
+      source: token_prefix
+      tokens: *prefix
+      sessions: {$field: "<| INT? |>", label: 提取前缀的会话数, advanced: true}  # 留空覆盖全部组。填 N 就从前 N 个正式会话提取。
+      max_requests: *concurrency
+      repeats: {$field: "<| INT?=2 |>", label: 每组预热次数, advanced: true}  # 去重后每组前缀连续发送的次数。
+      concurrency: {$field: "<| INT?=2 |>", label: 预热并发数, advanced: true}  # 可填 1 到 32，独立于正式并发。
+hooks:
+  events:
+    trial.before_start:
+      - hook: request-parameters
+        settings: {parameters: {temperature: 0}}
+observation:
+  enabled: true
+  host: 0.0.0.0
+  port: 0
+  discovery_dir: /work/targets
+  advertise_host: results
+  targets:
+    engines: {$field: "<| STR? |>", label: 推理引擎 Metrics URL, advanced: true}
+    gpu: {$field: "<| STR[]? |>", label: GPU / NPU Metrics URL, advanced: true}
+  otlp_endpoint: http://observation:4318/v1/traces
+pipeline:
+  loader:
+    plugin: hf-datasets
+    settings: {dataset: parquet, split: train, data_files: generated-prefix/data.parquet, batch_rows: 8}
+  normalization: {plugin: tokenize-prompt}
+  selector: {plugin: all}
+  executor:
+    plugin: openai-completions
+    settings:
+      base_url: {$field: "<| STR |>", label: 独占 vLLM 服务地址}  # 服务需支持整数 token ID 和 cache_salt。预热请求与正式请求共享首轮缓存。
+      model: {$field: "<| STR? |>", label: 模型}  # 留空时从 /v1/models 获取。
+      api_key: {$field: "<| STR? |>", label: API Key, advanced: true}
+      stream: true
+      cache_isolation: salt
+      timeout_seconds: 600
+  scheduler:
+    plugin: turn-closed-loop
+    settings:
+      max_concurrency: *concurrency
+      stop: {session_count: *sessions}
+      on_exhausted: error
+  metrics: {plugin: standard}
+  saver: {plugin: sqlite, settings: {path: results/shared-prefix-warmup.sqlite}}
+  exporter: {plugins: [{plugin: html}]}

@@ -2,6 +2,7 @@ import asyncio
 from aiohttp import FormData, MultipartWriter
 from aiohttp.test_utils import TestClient, TestServer
 import json
+from pathlib import Path
 from types import SimpleNamespace
 import pytest
 import yaml
@@ -24,6 +25,7 @@ async def catalog(tmp_path, monkeypatch):
     monkeypatch.setattr(workbench_presets, "WORK", tmp_path)
     for directory in ("datasets", "tokenizer"):
         (tmp_path / directory).mkdir()
+    (tmp_path / "file-picker.yaml").write_bytes(Path("tests/fixtures/workbench/assets/file-picker.yaml").read_bytes())
     async with TestClient(TestServer(create_app(tmp_path, config_root=tmp_path))) as client:
         yield client, tmp_path
 
@@ -70,9 +72,10 @@ async def test_asset_upload_catalog_launch_choices_and_delete(catalog, kind, dir
     payload = await (await client.get(url)).json()
     assert payload["root"] == str(workspace / directory)
     assert {row["name"] for row in payload["items"]} == {name}
-    response = await client.get("/api/control/config", params={"name": "preset:01-sweep-single-openqa"})
+    scenario = "file-picker.yaml" if kind == "datasets" else "preset:05-random-single"
+    response = await client.get("/api/control/config", params={"name": scenario})
     fields = (await response.json())["fields"]
-    key = workbench_presets.DATASET if kind == "datasets" else workbench_presets.TOKENIZER
+    key = workbench_presets.DATASET if kind == "datasets" else "/generate_dataset/model/path"
     values = {choice["value"] for choice in fields[key]["choices"]}
     assert values == ({"openqa/train/rows.jsonl", "openqa/test/rows.jsonl"} if kind == "datasets" else {name})
     response = await client.post(url + "/upload", data=_upload(name, files))
@@ -170,8 +173,8 @@ async def test_recursive_scenario_offers_nested_directories_without_mixing_split
                         ("split", ["train/shards/rows.jsonl", "test/shards/rows.jsonl"])):
         response = await client.post(url, data=_upload(name, {path: b"{}\n" for path in paths}))
         assert response.status == 200, await response.text()
-    scene = yaml.safe_load((workbench_presets.BUNDLED_TEMPLATES / "01-sweep-single-openqa.yaml").read_text())
-    ordinary = await client.get("/api/control/config", params={"name": "preset:01-sweep-single-openqa"})
+    scene = yaml.safe_load((workspace / "file-picker.yaml").read_text())
+    ordinary = await client.get("/api/control/config", params={"name": "file-picker.yaml"})
     assert (await ordinary.json())["fields"][workbench_presets.DATASET]["choices"] == []
     scene["pipeline"]["loader"]["settings"]["recursive"] = True
     (workspace / "recursive.yaml").write_text(yaml.safe_dump(scene))
