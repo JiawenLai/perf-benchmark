@@ -65,6 +65,7 @@ function desk({
   deferRun = false,
   observer = false,
   stages = [] as Record<string, unknown>[],
+  liveMetrics = false,
 } = {}) {
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const observers = new Map<IntersectionObserverCallback, Element>();
@@ -119,6 +120,33 @@ function desk({
           load_profile: { mode: "closed_loop", target_concurrency: n },
           resource_limits: {},
         })),
+      };
+    } else if (url.pathname.endsWith("/metrics") && liveMetrics) {
+      const preview =
+        status === "running" &&
+        url.searchParams.get("preview") === "scene" &&
+        url.searchParams.get("window") === "overall" &&
+        url.searchParams.get("trial") === "trial-1";
+      const final = status === "succeeded";
+      const finalValue =
+        url.searchParams.get("window") === "last30s" ? 0.3 : 0.25;
+      body = {
+        preview,
+        state: final ? "final" : "in_progress",
+        items:
+          preview || final
+            ? [
+                {
+                  scope: "trial",
+                  scope_id: "trial-1",
+                  metric: "ttft",
+                  statistic: "p90",
+                  value: final ? finalValue : 0.14,
+                  unit: "s",
+                  availability: "available",
+                },
+              ]
+            : [],
       };
     } else if (url.pathname.endsWith("/metrics")) {
       body = {
@@ -235,6 +263,14 @@ function desk({
     fetch,
     client,
     finishRun: () => finishRun?.(),
+    completeRun: () => {
+      status = "succeeded";
+      client.setQueryData<{ items: Record<string, unknown>[] }>(
+        ["api", "/api/runs/run"],
+        (data) =>
+          data && { items: data.items.map((item) => ({ ...item, status })) },
+      );
+    },
     urls: (operation: string) =>
       fetch.mock.calls
         .map(([url]) => url)
@@ -293,6 +329,62 @@ describe("workbench top Back navigation", () => {
 });
 
 describe("benchmark task page navigation", () => {
+  it("shows the selected Trial's live overview only for the overall scene window", async () => {
+    desk({
+      status: "running",
+      route: "/runs/run?panel=scene&trial=trial-1&from=100&to=200",
+      liveMetrics: true,
+    });
+    const overview = within(
+      await screen.findByRole("region", { name: "关键性能指标" }),
+    );
+    expect(await overview.findByText("140.00")).toBeInTheDocument();
+    expect(overview.getByText("实时预览")).toBeInTheDocument();
+    fireEvent.change(overview.getByRole("combobox", { name: "统计范围" }), {
+      target: { value: "last30s" },
+    });
+    await waitFor(() => expect(overview.queryByText("140.00")).toBeNull());
+    expect(overview.queryByText("实时预览")).toBeNull();
+  });
+
+  it("uses the formal query immediately on returning to a scene after the Run has finished", async () => {
+    const view = desk({
+      status: "running",
+      route: "/runs/run?panel=scene&trial=trial-1",
+      liveMetrics: true,
+    });
+    const scene = await screen.findByRole("region", { name: "现场监控内容" });
+    expect(await within(scene).findByText("实时预览")).toBeInTheDocument();
+    view.client.setQueryData(
+      ["api", "/api/runs/run/metrics?trial=trial-1&window=last30s"],
+      { items: [], state: "in_progress" },
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: "测试结果" }));
+    await screen.findByTestId("result-overview");
+    await act(async () => view.completeRun());
+    view.fetch.mockClear();
+    fireEvent.click(screen.getByRole("link", { name: "压测现场" }));
+
+    const finishedScene = await screen.findByRole("region", {
+      name: "现场监控内容",
+    });
+    expect(within(finishedScene).queryByText("实时预览")).toBeNull();
+    expect(
+      await within(finishedScene).findByText("250.00"),
+    ).toBeInTheDocument();
+    const overview = within(
+      within(finishedScene).getByRole("region", { name: "关键性能指标" }),
+    );
+    fireEvent.change(overview.getByRole("combobox", { name: "统计范围" }), {
+      target: { value: "last30s" },
+    });
+    expect(await overview.findByText("300.00")).toBeInTheDocument();
+    expect(
+      view.urls("metrics").some((url) => url.searchParams.has("preview")),
+    ).toBe(false);
+  });
+
   it("shows a succeeded Scene's recorded stage timings directly and preserves its scope", async () => {
     const route =
       "/runs/run?panel=scene&trial=trial-1&window=last30s&from=100&to=200";

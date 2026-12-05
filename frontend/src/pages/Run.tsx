@@ -250,12 +250,22 @@ export default function Run({
   const chartOverview =
     view === "results" &&
     (resultSection === "charts" || resultSection === "analysis");
+  const finishedScene = view === "scene" && terminal(row?.status);
   const values = useRead(
     path(id, "metrics", {
-      trial: view === "scene" || chartOverview ? undefined : query.trial,
+      trial: chartOverview ? undefined : query.trial,
       window: query.window || "overall",
+      preview:
+        view === "scene" &&
+        query.trial &&
+        !finishedScene &&
+        (!query.window || query.window === "overall")
+          ? "scene"
+          : undefined,
     }),
     hasResults,
+    // A previously selected window may still have a mid-Run formal response.
+    finishedScene ? { staleTime: 0 } : undefined,
   );
   const windows = useRead(
     path(id, "windows", {
@@ -326,7 +336,8 @@ export default function Run({
       resultSection === "details" &&
       !!expanded.statistics,
   );
-  const resultsReady = hasResults && !!trials.data && !!values.data;
+  const trialsReady = hasResults && !!trials.data;
+  const resultsReady = trialsReady && !!values.data;
   const resultLoading = !row ? (
     run.isPending ? (
       <div className="empty" role="status">
@@ -399,7 +410,13 @@ export default function Run({
   );
   const metricControl = (
     <div className="run-metric-controls">
-      <label title="统计范围只影响汇总指标，曲线框选不会重算正式统计。">
+      <label
+        title={
+          values.data?.preview
+            ? "实时预览基于本轮已保存的请求，每次刷新更新。请求吞吐按已观测的请求时段计算。"
+            : "统计范围只影响汇总指标，曲线框选不会重算正式统计。"
+        }
+      >
         统计范围
         <select
           value={query.window || "overall"}
@@ -419,7 +436,12 @@ export default function Run({
           ))}
         </select>
       </label>
-      {values.data?.state != null && <State value={values.data.state} />}
+      {values.data?.state != null && (
+        <State
+          value={values.data.state}
+          label={values.data.preview ? "实时预览" : undefined}
+        />
+      )}
     </div>
   );
   const timeControl = (
@@ -830,7 +852,7 @@ export default function Run({
             </div>
             <section className="desk-main" aria-label="压测主舞台">
               <div id="run-stage-panel" role="region" aria-label="现场监控内容">
-                {!row || !resultsReady ? (
+                {!row || !trialsReady ? (
                   resultLoading
                 ) : (
                   <>

@@ -98,6 +98,82 @@ async def store(tmp_path, stage_context, monkeypatch):
         await sink.close()
 
 
+async def test_scene_overall_uses_committed_turns_until_formal_metrics_exist(store):
+    root, _, sink, run, _ = store
+    trial = Trial(id=f"{run.id}:live", name="Live", run_id=run.id, status="running", started_at=iso(BASE))
+    session = Session(id="live-session", trial_id=trial.id, turns=[])
+    await sink.write_trial(trial)
+    await sink.write_session(session)
+    await sink.flush()
+
+    async with TestClient(TestServer(create_app(root))) as client:
+        url = f"/api/runs/{run.id}/metrics"
+        scene = {"trial": trial.id, "window": "overall", "preview": "scene"}
+
+        async def read(params):
+            response = await client.get(url, params=params)
+            assert response.status == 200
+            return await response.json()
+
+        assert (await read(scene))["items"] == []
+        turns = []
+        for ordinal, (status, start, end, events, values) in enumerate((
+            ("succeeded", 0, 2, 2, (.11, 8, 10, 2)),
+            ("succeeded", 2, 6, 4, (.14, 12, 30, 4)),
+            ("failed", 6, 8, 5, (9, 90, 900, 9)),
+        )):
+            start_ns = MONO + start * 10**9
+            end_ns = MONO + end * 10**9
+            metrics = {
+                name: ScalarMetricRecord(unit, "available", None, "fixture", {statistic: value})
+                for (name, unit, statistic), value in zip(
+                    (("ttft", "s", "value"), ("tpot", "ms", "value"),
+                     ("itl", "ms", "am"), ("e2e", "s", "value")), values,
+                )
+            }
+            turns.append(frozen_record(TurnResultRecord,
+                id=f"live-turn-{ordinal}", session_id=session.id, ordinal=ordinal, status=status,
+                started_at=iso(BASE + start * 1000), finished_at=iso(BASE + end * 1000), error=None,
+                estimated_input_tokens=None, reference_output_tokens=None, requested_output_tokens=None,
+                usage={}, measurements=TurnMeasurements(
+                    LifecycleMeasurements(start_ns, end_ns),
+                    RequestMeasurements(started_ns=start_ns, response_completed_ns=end_ns,
+                                        output_event_count=events, response_mode="stream"), start_ns,
+                ), metrics=metrics, metadata={},
+            ))
+        sink.write_results(ComputedResultBatch(turns=tuple(turns)))
+        await sink.flush()
+
+        preview = await read(scene)
+        assert preview["preview"] is True
+        assert all(row["scope_id"] == trial.id for row in preview["items"])
+        assert {(row["metric"], row["statistic"]): row["value"] for row in preview["items"]} == {
+            ("ttft", "p90"): .14, ("tpot", "am"): 10, ("itl", "am"): 25,
+            ("e2e", "am"): 3, ("workload_rps", "value"): .25,
+        }
+        assert (await read({"trial": trial.id, "window": "overall"}))["items"] == []
+        assert (await read({**scene, "window": "last30s"}))["items"] == []
+
+        await sink.write_metric_points((
+            MetricPoint("trial", trial.id, "overall", "ttft", "p90", .25, "s",
+                        "fixture", "available", None, "transport"),
+        ))
+        assert (await read(scene))["items"] == preview["items"]
+        await sink.write_metric_points(tuple(
+            MetricPoint("trial", trial.id, "overall", name, statistic, value, unit,
+                        "fixture", "available", None, "transport")
+            for name, statistic, value, unit in (
+                ("tpot", "am", 11, "ms"), ("itl", "am", 26, "ms"),
+                ("e2e", "am", 4, "s"), ("workload_rps", "value", .2, "req/s"),
+            )
+        ))
+        final = await read(scene)
+        assert final.get("preview") is not True
+        assert {row["metric"]: row["value"] for row in final["items"]} == {
+            "ttft": .25, "tpot": 11, "itl": 26, "e2e": 4, "workload_rps": .2,
+        }
+
+
 async def test_http_run_catalog_paging_interval_overlap_and_attempt_separation(store):
     root, _, _, run, trial = store
     async with TestClient(TestServer(create_app(root))) as client:

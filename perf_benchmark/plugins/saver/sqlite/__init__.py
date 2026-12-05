@@ -19,7 +19,7 @@ import orjson
 from perf_benchmark.plugins.saver.sqlite.encoding import _json_text, _json_dump, _field_names, _validate_value
 from perf_benchmark.plugins.saver.sqlite.entities import EntityStore, decode_entities, entity_select
 from perf_benchmark.plugins.saver.sqlite.layout import ENTITY_TABLES
-from perf_benchmark.plugins.saver.sqlite.metric_codec import restore_metrics
+from perf_benchmark.plugins.saver.sqlite.metric_codec import restore_metrics, restore_turn_metrics
 from perf_benchmark.plugins.saver.sqlite import summaries
 from perf_benchmark.plugins.saver.sqlite import response_quality
 from perf_benchmark.pipeline.contracts.response_quality import ResponseQualityFact
@@ -509,6 +509,25 @@ class SQLiteResultReader:
 
     def iter_attempt_records(self, run_id):
         yield from self._iter_entities('attempts', run_id)
+
+    def iter_turn_metric_samples(self, run_id, trial_id):
+        """Read one committed snapshot of Turn metrics and their timing/count fields."""
+        from .archive import detail_lease
+        with detail_lease(self.path), closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            for status, offered, started, completed, events, *saved in db.execute("""
+                SELECT u.status, f.offered_ns, f.started_ns, f.response_completed_ns, f.output_event_count,
+                       u.metrics_json, d.payload, a.metrics_json, b.payload
+                FROM trials t
+                JOIN sessions s ON s.trial_id=t.trial_id
+                JOIN turn_keys k ON k.session_key=s.id
+                JOIN turns u ON u.id=k.id
+                JOIN request_facts f ON f.id=u.fact_id
+                JOIN metric_definitions d ON d.id=json_extract(u.metrics_json, '$[0]')
+                LEFT JOIN attempts a ON a.id=u.final_attempt_id
+                LEFT JOIN metric_definitions b ON b.id=json_extract(a.metrics_json, '$[0]')
+                WHERE t.run_id=? AND t.trial_id=?
+                """, (run_id, trial_id)):
+                yield status, offered, started, completed, events, restore_turn_metrics(*saved)
 
     def _iter_entities(self, table, run_id):
         select, source = entity_select(table)

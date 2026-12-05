@@ -3,11 +3,27 @@
 Only structure is shared: every numeric value remains a saved Metrics result.
 """
 from collections import OrderedDict
+from functools import lru_cache
 import math
+
+import orjson
 
 from perf_benchmark.plugins.saver.sqlite.encoding import _json_dump
 
 _LAYOUTS = OrderedDict()
+
+
+@lru_cache(maxsize=128)
+def _layout(payload):
+    return orjson.loads(payload)
+
+
+def restore_turn_metrics(stored, layout, base_stored, base_layout):
+    values = orjson.loads(stored)
+    base = orjson.loads(base_stored) if base_stored is not None else None
+    return restore_metrics(_layout(layout), values[1], removed=values[2],
+                           base_layout=_layout(base_layout) if base else (),
+                           base_values=base[1] if base else ())
 
 
 def encode_metrics(metrics):

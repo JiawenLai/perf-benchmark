@@ -145,14 +145,32 @@ def query_run(reader, run_id, operation, query):
                   if trial is None or row["trial_id"] == trial]
         if trial is None:
             scopes.insert(0, ("run", run_id, run.name, run.status))
+        window = query.get("window", "overall")
+        state = result_state(run.status)
         items = []
-        for scope, identity, name, status in scopes:
+        for scope, identity, name, _ in scopes:
             items.extend({**row, "scope": scope, "scope_id": identity, "name": name,
-                          "state": result_state(run.status)}
+                          "state": state}
                          for row in metric_rows(reader.metric_points(
-                             run_id, scope=scope, scope_id=identity, window=query.get("window", "overall"),
+                             run_id, scope=scope, scope_id=identity, window=window,
                          )))
-        return {"items": items, "state": result_state(run.status), "summary": [result_summary(run.status)]}
+        preview = False
+        if query.get("preview") == "scene" and trial and window == "overall" and state == "in_progress":
+            from perf_benchmark.plugins.metrics.standard.scene import SCENE_METRICS, scene_overview
+
+            formal = {(row["metric"], row["statistic"]) for row in items}
+            if not formal.issuperset(SCENE_METRICS.items()):
+                live = scene_overview(reader.iter_turn_metric_samples(run_id, trial))
+                if live:
+                    # Saver can commit the overall report in several batches. Keep
+                    # the five cards on the same snapshot until all are formal.
+                    preview = True
+                    items = [{**row, "scope": "trial", "scope_id": trial, "name": scopes[0][2], "state": state}
+                             for row in live]
+        result = {"items": items, "state": state, "summary": [result_summary(run.status)]}
+        if preview:
+            result["preview"] = True
+        return result
     if operation == "groups":
         trials = [trial] if trial else [row["trial_id"] for row in reader.trials(run_id)]
         return {"items": [{**{field.name: getattr(row, field.name) for field in fields(row)

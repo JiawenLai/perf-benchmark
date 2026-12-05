@@ -8,6 +8,7 @@ export interface Document {
   page?: number;
   counts?: { active: number; history: number; total: number };
   state?: string;
+  preview?: boolean;
   observed_at_ms?: number;
   phase?: string;
   enabled?: boolean;
@@ -215,7 +216,11 @@ function detailScope(path: unknown) {
     : undefined;
 }
 
-export function useRead(path: string | null, enabled = true) {
+export function useRead(
+  path: string | null,
+  enabled = true,
+  options?: { staleTime: number },
+) {
   const client = useQueryClient();
   const scope = detailScope(path);
   const markerKey = ["detail-unavailable", scope];
@@ -227,6 +232,7 @@ export function useRead(path: string | null, enabled = true) {
   });
   const blocked = scope ? marker.data : null;
   const result = useQuery({
+    ...options,
     queryKey: ["api", path],
     queryFn: async ({ signal }) => {
       try {

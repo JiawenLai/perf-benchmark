@@ -6,6 +6,8 @@
 
 压测现场的「自定义监控曲线」直达设置 → 图表 → 运行监控，可选择指标、统计值、图表类别及行列布局。调整先保留为草稿，保存后仅影响当前浏览器；「使用推荐配置」仍需保存。「运行监控」与「测试结果」独立配置，已有有效偏好继续保留。现场 URL 的临时选择优先于已保存设置，「恢复已保存配置」只清除该 URL 覆盖。
 
+所选轮次的「整个测试时段」在正式汇总提交前显示「实时预览」。TTFT P90、TPOT 均值、ITL 均值和 E2E 均值基于已提交的成功请求，其中 ITL 按实际输出事件间隔数加权。请求吞吐用已提交的成功响应完成数除以已观测时长，时长从最早的请求提交时间（缺失时用请求开始时间）到最近的响应完成时间。正式汇总提交后，卡片切换为正式值。曲线框选只调整趋势的显示时段。
+
 工作台从 `/#/runs` 进入，这是官方结果列表。Grafana 的诊断列表是 `/grafana/d/perf-runs`，只在 Observation 已启动时可用。列表来自结果目录的活动 SQLite 与封存 Parquet 汇总，默认按开始时间倒序，支持名称、Run ID 和状态筛选。点击名称打开该 Run，并携带其实际开始/结束时间；运行中结束时间使用 `now`。从列表切换 Run，或使用带完整时间范围的链接。总览的 Run 名称链接恢复完整 Run 时间范围。
 
 ## 部署与本地启动
@@ -47,7 +49,7 @@ HTTP 参数只接受 Run ID 和固定筛选字段，不接受文件路径或 SQL
 | `/api/runs/{id}` | Run 时间、状态、恢复时间范围链接 |
 | `/api/runs/{id}/trials` | Trial 时间、状态 |
 | `/api/runs/{id}/stages` | 八个 Stage 的 Run 级起止事件、状态与单调时钟耗时；不受 Trial/时间筛选裁切 |
-| `/api/runs/{id}/metrics` | 原有正式指标，`trial` 可选 |
+| `/api/runs/{id}/metrics` | 正式指标，`trial` 可选。压测现场传入 `preview=scene`、`trial` 和 `window=overall`，运行中的轮次缺少正式汇总时返回实时预览 |
 | `/api/runs/{id}/requests` | `trial`、`status`、`turn_id`、`from`/`to` Unix 毫秒、`offset`、`page_size` |
 | `/api/runs/{id}/request-top` | 仅接受 `trial`、`from`/`to`；对完整筛选范围按已保存的最终 Turn E2E 降序取前 5 条 |
 | `/api/runs/{id}/monitor` | 接受 `trial`、`from`/`to` 和可选的 `group`，预览所选范围末五分钟的诊断样本。概览查询全部组，`group=client`、`group=service` 或 `group=gpu` 只查询并返回对应组 |
