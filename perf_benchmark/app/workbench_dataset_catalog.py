@@ -23,7 +23,6 @@ LOADER_OPTIONS = {"batch_rows", "cache_dir"}
 NORMALIZATION_OPTIONS = {"tokenizer_path", "multi_turn", "live_continuation"}
 _SOURCE_KEYS = {"dataset", "split", "data_files", "recursive", "load_kwargs"}
 _ID = re.compile(r"[a-f0-9]{32}")
-_HUB_ID = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
 _SOURCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}")
 _SECRET_KEY = re.compile(r"(?:password|secret|credential|token|api[-_]?keys?|authorization|headers?)", re.I)
 
@@ -89,8 +88,8 @@ def _saved_split(directory, split, *, check):
     return directory
 
 
-def _load_options(builder, options, *, hub):
-    allowed = {"name", "revision", "data_dir"} if hub else {
+def _load_options(builder, options):
+    allowed = {
         "json": {"field", "encoding"}, "csv": {"delimiter", "encoding", "column_names"},
         "text": {"encoding"},
     }.get(builder, set())
@@ -106,8 +105,6 @@ def _load_options(builder, options, *, hub):
             raise ValueError("column_names 需要非空的列名列表。")
         if not isinstance(value, str) or not value or not value.isprintable():
             raise ValueError(f"Loader 的 {key} 需要填写有效文本。")
-        if key == "data_dir":
-            relative_path(value)
 
 
 def _loader_settings(source, entry, *, check):
@@ -116,13 +113,8 @@ def _loader_settings(source, entry, *, check):
     if not all(isinstance(value, str) and value and value.isprintable() for value in (builder, split)):
         raise ValueError("请填写数据来源和 Loader split。")
     params = source.copy()
-    _load_options(builder, params.get("load_kwargs", {}), hub=entry is None)
-    if entry is None:
-        if not _HUB_ID.fullmatch(builder) or any(part in {".", ".."} for part in builder.split("/")):
-            raise ValueError("Hub 数据集 ID 使用 owner/name 格式。")
-        if "data_files" in source or "recursive" in source:
-            raise ValueError("Hub 数据集通过子配置和 split 选择读取范围。")
-    elif suffixes := local_file_suffixes(builder):
+    _load_options(builder, params.get("load_kwargs", {}))
+    if suffixes := local_file_suffixes(builder):
         value = source.get("data_files")
         paths = value if isinstance(value, list) else [value]
         if not paths or any(not isinstance(path, str) for path in paths):
@@ -165,12 +157,13 @@ class DatasetCatalog:
         return sorted(records, key=lambda record: (record["display_name"].casefold(), record["id"]))
 
     def listing(self):
-        return {"root": str(self.data_root), "items": self.items(),
+        local = [item for item in self.items() if isinstance(item["asset"], str)]
+        return {"root": str(self.data_root), "items": local,
                 "normalizations": create_registry().names("normalization")}
 
     def _entry(self, asset):
-        if asset is None:
-            return None
+        if not isinstance(asset, str) or not asset:
+            raise ValueError("请选择要登记的本地数据集资源。")
         if self.data_root.is_symlink() or len(relative_path(asset).parts) != 1:
             raise ValueError("数据集资源必须位于当前部署的数据集目录下。")
         return _local_path(self.data_root, asset)
@@ -203,7 +196,7 @@ class DatasetCatalog:
             if existing["asset"] != asset:
                 raise ValueError("固定的数据集 ID 不能更换资源，请为新资源单独登记。")
         else:
-            if asset is not None and any(item["asset"] == asset for item in items):
+            if any(item["asset"] == asset for item in items):
                 raise web.HTTPConflict(text="该资源已有数据集登记，请编辑已有登记。")
             identifier = uuid4().hex
         record = {"id": identifier, "asset": asset, "display_name": name.strip(),
@@ -300,8 +293,6 @@ class DatasetCatalog:
             raise ValueError("该模板没有这个数据集读取范围。")
         entry = self._entry(item["asset"])
         loader = _loader_settings(item["sources"][scope], entry, check=True)
-        if entry is None and ((template.base_dir / loader["dataset"]).exists() or Path(loader["dataset"]).exists()):
-            raise ValueError("同名本地目录与 Hugging Face 数据集 ID 冲突。")
         pipeline = template.config["pipeline"]
         pipeline["loader"].setdefault("settings", {}).update(loader)
         normalization = pipeline["normalization"]

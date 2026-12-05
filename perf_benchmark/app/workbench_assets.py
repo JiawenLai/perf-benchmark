@@ -15,8 +15,8 @@ from perf_benchmark.plugins.loader.hf_datasets import local_file_suffixes
 MAX_BYTES = 20 * 1024**3
 MAX_FILES = 10000
 CHUNK = 1024 * 1024
-_DATA_SUFFIXES = frozenset().union(*(local_file_suffixes(name)
-                                    for name in ("json", "parquet", "arrow", "csv", "text")))
+_DATA_FORMATS = {suffix: name for name in ("json", "parquet", "arrow", "csv", "text")
+                 for suffix in local_file_suffixes(name)}
 
 
 def _is_tokenizer(files):
@@ -42,14 +42,55 @@ def _dataset_names(root):
         return []
     return sorted(path.name for path in root.iterdir() if not path.name.startswith(".")
                   and not path.is_symlink()
-                  and (path.is_dir() or (path.is_file() and path.suffix.lower() in _DATA_SUFFIXES)))
+                  and (path.is_dir() or (path.is_file() and path.suffix.lower() in _DATA_FORMATS)))
+
+
+def _saved_dataset_item(path, manifest):
+    item = {"name": path.name, "format": "saved"}
+    # Only inspect small local metadata when listing resources. Larger or
+    # unreadable manifests still allow a partition to be entered in the form.
+    if not manifest.is_symlink():
+        try:
+            with manifest.open("rb") as stream:
+                metadata = orjson.loads(stream.read(64 * 1024))
+            splits = metadata.get("splits") if isinstance(metadata, dict) else None
+            if isinstance(splits, list) and splits and all(isinstance(s, str) and s for s in splits):
+                item["partitions"] = splits
+        except (OSError, orjson.JSONDecodeError):
+            pass
+    return item
+
+
+def _dataset_item(path):
+    item = {"name": path.name}
+    file = "."
+    if path.is_dir():
+        manifest = path / "dataset_dict.json"
+        if manifest.is_file():
+            return _saved_dataset_item(path, manifest)
+        if (path / "state.json").is_file() and (path / "dataset_info.json").is_file():
+            return {**item, "format": "saved", "partitions": []}
+        # Uploads wrap even a single file in a directory. Peek at two entries;
+        # listing the catalog must not walk the dataset or read its contents.
+        try:
+            with os.scandir(path) as entries:
+                visible = (entry for entry in entries if not entry.name.startswith("."))
+                first = next(visible, None)
+                if not first or next(visible, None) or not first.is_file(follow_symlinks=False):
+                    return item
+                file = first.name
+        except OSError:
+            return item
+    file_format = _DATA_FORMATS.get((path if file == "." else Path(file)).suffix.lower())
+    return {**item, "file": file, "format": file_format} if file_format else item
 
 
 def catalog(root, kind):
-    names = tokenizer_names(root) if kind == "tokenizers" else _dataset_names(root)
+    items = ([{"name": name} for name in tokenizer_names(root)] if kind == "tokenizers"
+             else [_dataset_item(root / name) for name in _dataset_names(root)])
     writable = not root.is_symlink() and (not root.exists() or root.is_dir())
     writable = writable and os.access(root if root.exists() else root.parent, os.W_OK | os.X_OK)
-    return {"root": str(root), "items": [{"name": name} for name in names], "writable": writable}
+    return {"root": str(root), "items": items, "writable": writable}
 
 
 def relative_path(name):
@@ -80,7 +121,7 @@ def _publish(root, kind, name, staged, files):
     if kind == "tokenizers":
         if not _is_tokenizer({str(file) for file in files if len(file.parts) == 1}):
             raise ValueError("未找到 Tokenizer 文件，请选择完整的 tokenizer 目录。")
-    elif not any(file.suffix.lower() in _DATA_SUFFIXES for file in files):
+    elif not any(file.suffix.lower() in _DATA_FORMATS for file in files):
         raise ValueError("未找到支持的数据集文件。")
     with FileLock(root / ".assets.lock", timeout=10):
         destination = _destination(root, kind, name)

@@ -62,8 +62,7 @@
   overflow-wrap: anywhere;
 }
 @media (max-width: 720px) {
-  .asset-workspace .asset-upload,
-  .dataset-registration-row {
+  .asset-workspace .asset-upload {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -98,71 +97,4 @@
 }
 .asset-row-detail {
   display: block;
-}
-.asset-workspace .dataset-catalog-toolbar {
-  margin: 12px 0 0;
-  justify-content: flex-end;
-}
-.task-action-dialog.dataset-registration-dialog {
-  width: 720px;
-  max-height: 85vh;
-  overflow: auto;
-}
-.dataset-registration-form,
-.dataset-scope,
-.dataset-registration-form label:not(.dataset-check) {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
-.dataset-registration-form {
-  gap: 14px;
-}
-.dataset-registration-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  align-items: end;
-}
-.dataset-registration-form
-  :is(input:not([type="radio"], [type="checkbox"]), select, textarea) {
-  width: 100%;
-  min-width: 0;
-}
-.dataset-registration-form textarea {
-  resize: vertical;
-}
-.dataset-scope {
-  margin: 0;
-  padding: 12px;
-  border: 1px solid var(--cobalt-rule);
-  border-radius: 6px;
-}
-.dataset-registration-heading,
-.dataset-scope-actions {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  justify-content: space-between;
-}
-.dataset-registration-heading h3 {
-  margin: 0;
-  font-size: 16px;
-}
-.dataset-scope-actions {
-  justify-content: flex-start;
-}
-.dataset-check {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-}
-.dataset-registration-form details > label {
-  margin-top: 8px;
-}
-.dataset-registration-footer {
-  justify-content: flex-end;
-}
-.dataset-registration-footer .task-delete-trigger {
-  margin-right: auto;
 }

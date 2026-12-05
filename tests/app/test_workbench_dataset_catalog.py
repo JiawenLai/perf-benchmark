@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -93,6 +94,10 @@ async def test_register_list_edit_and_validate_bounds(workspace):
     assert response.status == 400
     invalid = await client.post(CATALOG + "/save", json=registration("other", "missing-plugin"))
     assert invalid.status == 400
+    secret = registration("other")
+    secret["sources"]["train"]["load_kwargs"] = {"token": "fixture-secret"}
+    rejected = await client.post(CATALOG + "/save", json=secret)
+    assert rejected.status == 400 and "fixture-secret" not in await rejected.text()
 
     response = await client.post(CATALOG + "/delete", json={"id": changed["id"], "revision": changed["revision"]})
     assert response.status == 200
@@ -151,17 +156,41 @@ async def test_failed_registration_removal_restores_asset(workspace, monkeypatch
     assert (await (await client.get(CATALOG)).json())["items"] == [registered]
 
 
-async def test_hub_catalog_preserves_repository_subconfig_and_revision_without_fetching(workspace):
+async def test_registration_requires_a_local_resource(workspace):
+    client, _, _ = workspace
+    body = registration() | {"sources": {"train": {"dataset": "org/fixture", "split": "test"}}}
+    rejected = await client.post(CATALOG + "/save", json=body)
+    assert rejected.status == 400
+    del body["asset"]
+    for request in (body, body | {"asset": None}):
+        rejected = await client.post(CATALOG + "/save", json=request)
+        assert rejected.status == 400
+        assert "本地" in await rejected.text()
+    assert (await (await client.get(CATALOG)).json())["items"] == []
+
+
+async def test_remote_registration_on_disk_is_not_listed_or_bound(workspace):
     client, configs, _ = workspace
-    source = {"dataset": "org/fixture", "split": "test", "load_kwargs": {"name": "en", "revision": "1" * 40}}
-    item = await save(client, registration() | {"asset": None, "sources": {"train": source}})
-    assert item["sources"]["train"] == source
-    scenario(configs, "hub.yaml", {"fixed": item["id"]})
-    preview = (await (await client.get(PREVIEW, params={"name": "hub.yaml"})).json())["dataset"]
-    assert preview["items"][0]["sources"][0]["paths"] == ["org/fixture"]
-    source["load_kwargs"]["token"] = "fixture-secret"
-    rejected = await client.post(CATALOG + "/save", json=registration() | {"asset": None, "sources": {"train": source}})
-    assert rejected.status == 400 and "fixture-secret" not in await rejected.text()
+    local = await save(client, registration())
+    remote = local | {"id": "f" * 32, "asset": None,
+                      "sources": {"train": {"dataset": "org/fixture", "split": "test"}}}
+    path = configs / ".dataset-bindings" / (remote["id"] + ".json")
+    content = json.dumps(remote)
+    path.write_text(content)
+    assert (await (await client.get(CATALOG)).json())["items"] == [local]
+    scenario(configs, "select.yaml", {"accepts": ["openqa"]})
+    choices = await (await client.get(PREVIEW, params={"name": "select.yaml"})).json()
+    assert [item["id"] for item in choices["dataset"]["items"]] == [local["id"]]
+    scenario(configs, "fixed.yaml", {"fixed": remote["id"]})
+    preview = await (await client.get(PREVIEW, params={"name": "fixed.yaml"})).json()
+    assert preview["dataset"]["items"] == []
+    response = await client.post(START, json={"config": "fixed.yaml", "parameters": {
+        presets.BASE_URL: "http://fixture:8000", presets.MODEL: "chat",
+        presets.SCHEDULER + "sweep/values": [1], presets.SCHEDULER + "stop/session_count": [1],
+    }})
+    assert response.status == 400
+    assert "本地" in await response.text()
+    assert path.read_text() == content
 
 
 async def test_managed_selection_and_fixed_template_use_standard_pipeline(workspace, monkeypatch):

@@ -4,6 +4,7 @@ import { api, uploadForm } from "./api";
 import { ErrorMessage } from "./components";
 import { notify } from "./operation-feedback";
 import RegistrationDialog, {
+  type DatasetAsset,
   type DatasetCatalog,
   type DatasetRegistration,
 } from "./DatasetRegistration";
@@ -13,7 +14,7 @@ type Selection = { file: File; path: string };
 type AssetCatalog = {
   root: string;
   writable: boolean;
-  items: { name: string }[];
+  items: DatasetAsset[];
 };
 const INITIAL_TRANSFER = { loaded: 0, total: 0, rate: 0, sent: false };
 
@@ -53,7 +54,7 @@ export default function WorkbenchAssets({
     enabled: enabled && isDataset,
   });
   const [editing, setEditing] = useState<{
-    asset: string | null;
+    asset: string;
     record?: DatasetRegistration;
   }>();
   const client = useQueryClient();
@@ -214,7 +215,7 @@ export default function WorkbenchAssets({
           </label>
           <small className="asset-guidance">
             {isDataset
-              ? "上传后登记 Normalization 插件和读取范围，场景即可选用。"
+              ? "上传后选择数据适配器，即可在兼容的压测场景中选用。"
               : "选择包含 tokenizer.json、tokenizer.model、spiece.model、vocab.txt 或 vocab.json 和 merges.txt 的目录。无需模型权重。"}
           </small>
           <div className="toolbar">
@@ -284,17 +285,6 @@ export default function WorkbenchAssets({
           <ErrorMessage error={upload.error} />
         </form>
       )}
-      {isDataset && catalog.data && (
-        <div className="dataset-catalog-toolbar toolbar">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setEditing({ asset: null })}
-          >
-            登记 Hugging Face
-          </button>
-        </div>
-      )}
       {query.data &&
         (rows.length > 0 ? (
           <div className="table-scroll">
@@ -314,21 +304,26 @@ export default function WorkbenchAssets({
                       {record &&
                         (record.display_name !== asset || !available) && (
                           <small className="asset-row-detail muted">
-                            {asset
-                              ? available
-                                ? asset
-                                : `${asset} · 资源缺失`
-                              : "Hugging Face"}
+                            {available ? asset : `${asset} · 资源缺失`}
                           </small>
                         )}
                     </td>
                     {isDataset && (
                       <td>
-                        {record
-                          ? `${record.normalization.plugin} · ${Object.keys(record.sources).length} 个范围`
-                          : catalog.data
-                            ? "未登记"
-                            : "登记状态未知"}
+                        {record ? (
+                          <>
+                            {record.normalization.plugin}
+                            {Object.keys(record.sources).length > 1 && (
+                              <small className="asset-row-detail muted">
+                                {Object.keys(record.sources).length} 个读取范围
+                              </small>
+                            )}
+                          </>
+                        ) : catalog.data ? (
+                          "未登记"
+                        ) : (
+                          "登记状态未知"
+                        )}
                       </td>
                     )}
                     <td>
@@ -343,7 +338,7 @@ export default function WorkbenchAssets({
                             {record ? "编辑登记" : "登记"}
                           </button>
                         )}
-                        {available && asset && (
+                        {available && (
                           <button
                             type="button"
                             className="task-delete-trigger"
@@ -371,6 +366,7 @@ export default function WorkbenchAssets({
       {editing && catalog.data && (
         <RegistrationDialog
           {...editing}
+          resource={local.find(({ name }) => name === editing.asset)}
           catalog={catalog.data}
           close={() => setEditing(undefined)}
           finish={(message) => {

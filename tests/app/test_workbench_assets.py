@@ -28,6 +28,30 @@ async def catalog(tmp_path, monkeypatch):
         yield client, tmp_path
 
 
+async def test_dataset_catalog_describes_files_and_saved_directories(catalog):
+    client, workspace = catalog
+    root = workspace / "datasets"
+    (root / "sample.JSONL").write_text("{}\n")
+    (root / "uploaded").mkdir()
+    (root / "uploaded" / "questions.tsv").write_text("question\tanswer\n")
+    (root / "mixed.jsonl").mkdir()
+    (root / "mixed.jsonl" / "train.jsonl").touch()
+    (root / "mixed.jsonl" / "test.jsonl").touch()
+    (root / "saved").mkdir()
+    (root / "saved" / "dataset_dict.json").write_text('{"splits":["test"]}')
+    (root / "unsplit").mkdir()
+    for marker in ("state.json", "dataset_info.json"):
+        (root / "unsplit" / marker).write_text("{}")
+    response = await client.get("/api/control/assets/datasets")
+    assert (await response.json())["items"] == [
+        {"name": "mixed.jsonl"},
+        {"name": "sample.JSONL", "file": ".", "format": "json"},
+        {"name": "saved", "format": "saved", "partitions": ["test"]},
+        {"name": "unsplit", "format": "saved", "partitions": []},
+        {"name": "uploaded", "file": "questions.tsv", "format": "csv"},
+    ]
+
+
 @pytest.mark.parametrize(("kind", "directory", "name", "files"), [
     ("datasets", "datasets", "openqa", {
         "train/rows.jsonl": b'{"id":1}\n' * 500,

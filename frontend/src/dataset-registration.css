@@ -1,0 +1,238 @@
+/* Hallmark · theme: Cobalt (by request) · scope: component · signature: source-specific dataset registration */
+/* Critique: show the selected resource and its adapter before exposing reader settings. */
+.task-action-dialog.dataset-registration-dialog {
+  box-sizing: border-box;
+  width: min(34rem, calc(100% - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  overflow: hidden;
+  color: var(--cobalt-ink);
+  background: var(--cobalt-key-face);
+  border: 0;
+  border-radius: var(--radius-card);
+  box-shadow: var(--cobalt-shadow-panel); /* taste-skill-ignore: modal */
+}
+.dataset-registration-dialog[open],
+.dataset-registration-form {
+  display: flex;
+  flex-direction: column;
+}
+.dataset-registration-dialog::backdrop {
+  background: color-mix(in srgb, var(--cobalt-graphite) 36%, transparent);
+}
+.dataset-dialog-header {
+  padding: var(--space-lg) var(--space-lg) var(--space-md);
+}
+.asset-workspace .dataset-dialog-header h2 {
+  font: 600 var(--text-xl)/1.25 var(--cobalt-font-display);
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+}
+.dataset-dialog-header h2:focus {
+  outline: none;
+}
+.dataset-origin {
+  margin: var(--space-xs) 0 0;
+  color: var(--cobalt-muted);
+  font-size: var(--text-sm);
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.dataset-origin svg,
+.dataset-origin-format {
+  flex: none;
+}
+.dataset-origin > span:first-of-type {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dataset-origin-format {
+  margin-inline-start: auto;
+}
+.dataset-registration-form,
+.dataset-dialog-body,
+.dataset-adapter-field,
+.dataset-more-content,
+.dataset-scope,
+.dataset-registration-form label {
+  min-width: 0;
+  min-height: 0;
+}
+.dataset-dialog-body,
+.dataset-more-content,
+.dataset-scope,
+.dataset-adapter-field,
+.dataset-registration-form label:not(.dataset-check) {
+  display: grid;
+}
+.dataset-dialog-body {
+  padding: var(--space-xs) var(--space-lg) var(--space-lg);
+  gap: var(--space-md);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dataset-dialog-body > p {
+  margin: 0;
+}
+.dataset-registration-form label:not(.dataset-check),
+.dataset-adapter-field {
+  align-content: start;
+  gap: var(--space-2xs);
+}
+.dataset-registration-form label {
+  color: var(--cobalt-ink-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.dataset-registration-form small {
+  color: var(--cobalt-muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.dataset-adapter-field small a {
+  white-space: nowrap;
+}
+.dataset-registration-form
+  :is(input:not([type="radio"], [type="checkbox"]), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.dataset-registration-form textarea {
+  resize: vertical;
+}
+.dataset-registration-form .searchable-picker-options {
+  position: relative;
+  inset: auto;
+  margin-top: var(--space-2xs);
+}
+.dataset-registration-form .searchable-picker-options ul {
+  max-height: 10rem;
+}
+.dataset-more {
+  min-width: 0;
+  color: var(--cobalt-ink-2);
+  background: var(--cobalt-paper-2);
+  border-radius: var(--radius-input);
+}
+.dataset-more,
+.dataset-range-name {
+  border: 0;
+  padding: 0;
+}
+.dataset-more > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  color: var(--cobalt-ink-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+.dataset-more > summary::-webkit-details-marker {
+  display: none;
+}
+.dataset-more[open] > summary svg {
+  transform: rotate(90deg);
+}
+.dataset-more summary:hover {
+  color: var(--cobalt-accent-deep);
+}
+.dataset-more > summary:active {
+  background: var(--cobalt-paper-3);
+}
+.dataset-registration-footer button:disabled {
+  cursor: wait;
+}
+.dataset-more summary:focus-visible {
+  outline: 2px solid var(--cobalt-focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-input);
+}
+.dataset-more-content {
+  padding: 0 var(--space-sm) var(--space-md);
+  gap: var(--space-md);
+}
+.dataset-more:not([open]) > .dataset-more-content,
+.dataset-range-name:not([open]) > label {
+  display: none;
+}
+.dataset-scope {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: var(--space-sm);
+}
+.dataset-scope legend {
+  padding: 0 0 var(--space-xs);
+  color: var(--cobalt-ink);
+  font-weight: 600;
+}
+.dataset-range-heading {
+  display: grid;
+  align-items: end;
+  gap: var(--space-sm);
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.dataset-registration-form .dataset-check {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-xs);
+  min-height: var(--wb-control-height);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dataset-registration-form .dataset-check input {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--cobalt-accent);
+}
+.dataset-range-name summary {
+  width: fit-content;
+  padding-block: var(--space-2xs);
+  color: var(--cobalt-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.dataset-range-name label {
+  margin-top: var(--space-xs);
+}
+.dataset-add-range {
+  justify-self: start;
+}
+.dataset-registration-dialog .dataset-registration-footer {
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: var(--space-sm) var(--space-lg) var(--space-md);
+  background: var(--cobalt-key-face);
+}
+.dataset-registration-footer .task-delete-trigger {
+  margin-right: auto;
+}
+@media (max-width: 540px) {
+  .dataset-dialog-header,
+  .dataset-dialog-body,
+  .dataset-registration-dialog .dataset-registration-footer {
+    padding-inline: var(--space-md);
+  }
+  .dataset-range-heading {
+    grid-template-columns: 1fr auto;
+  }
+  .dataset-range-heading > label:first-child {
+    grid-column: 1 / -1;
+  }
+}

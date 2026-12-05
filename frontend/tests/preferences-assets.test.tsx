@@ -12,6 +12,7 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import Preferences from "../src/pages/Preferences";
+import type { DatasetRegistration } from "../src/DatasetRegistration";
 
 afterEach(() => {
   cleanup();
@@ -178,15 +179,17 @@ it("uploads dataset folders with their relative paths and confirms deletion in s
   }
 });
 
-it("registers an existing dataset with a plugin and separate train and test scopes", async () => {
+async function withDatasetRegistration(
+  check: (items: DatasetRegistration[]) => Promise<void>,
+) {
   const root = "/deployment/datasets";
   const identity = { id: "stable-id", revision: "registration-version" };
-  let items: Record<string, unknown>[] = [];
+  const items: DatasetRegistration[] = [];
   const fetcher = vi.fn(async (url: URL, init?: RequestInit) => {
     if (url.pathname === "/api/control/datasets/save") {
       const body = JSON.parse(String(init?.body));
       const record = { ...body, ...identity };
-      items = [record];
+      items.splice(0, items.length, record);
       return Response.json(record);
     }
     if (url.pathname === "/api/control/datasets") {
@@ -196,7 +199,27 @@ it("registers an existing dataset with a plugin and separate train and test scop
         items,
       });
     }
-    return Response.json({ root, writable: true, items: [{ name: "openqa" }] });
+    return Response.json({
+      root,
+      writable: true,
+      items: [
+        { name: "openqa" },
+        {
+          name: "openqa-sample.jsonl",
+          file: ".",
+          format: "json",
+        },
+        { name: "saved", format: "saved" },
+        { name: "unpartitioned", format: "saved", partitions: [] },
+        { name: "only-test", format: "saved", partitions: ["test"] },
+        {
+          name: "two-partitions",
+          format: "saved",
+          partitions: ["validation", "train"],
+        },
+        { name: "uploaded", file: "questions.tsv", format: "csv" },
+      ],
+    });
   });
   vi.stubGlobal("fetch", fetcher);
   const prototype = HTMLDialogElement.prototype;
@@ -218,65 +241,200 @@ it("registers an existing dataset with a plugin and separate train and test scop
     </QueryClientProvider>,
   );
   try {
-    fireEvent.click(await screen.findByRole("button", { name: "登记 openqa" }));
-    const dialog = within(screen.getByRole("dialog", { name: "登记数据集" }));
-    expect(dialog.getByText(`${root}/openqa`)).toBeVisible();
-    fireEvent.change(dialog.getByRole("textbox", { name: "显示名称" }), {
-      target: { value: "团队问答" },
-    });
-    const plugin = dialog.getByRole("combobox", { name: "Normalization 插件" });
-    fireEvent.change(plugin, { target: { value: "open" } });
-    fireEvent.click(dialog.getByRole("option", { name: "openqa" }));
-    const train = within(dialog.getByRole("group", { name: "范围 1" }));
-    fireEvent.change(train.getByRole("textbox", { name: "范围名称" }), {
-      target: { value: "train" },
-    });
-    fireEvent.change(train.getByRole("textbox", { name: "文件或目录" }), {
-      target: { value: "train/rows.jsonl" },
-    });
-    fireEvent.click(dialog.getByRole("button", { name: "添加范围" }));
-    const test = within(dialog.getByRole("group", { name: "范围 2" }));
-    fireEvent.change(test.getByRole("textbox", { name: "范围名称" }), {
-      target: { value: "test" },
-    });
-    fireEvent.change(test.getByRole("textbox", { name: "文件或目录" }), {
-      target: { value: "test" },
-    });
-    fireEvent.click(test.getByRole("checkbox", { name: "递归读取子目录" }));
-    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
-    const edit = await screen.findByRole("button", {
-      name: "编辑登记 团队问答",
-    });
-    expect(items).toEqual([
-      {
-        ...identity,
-        asset: "openqa",
-        display_name: "团队问答",
-        normalization: { plugin: "openqa", settings: {} },
-        default_source: "train",
-        sources: {
-          train: {
-            dataset: "json",
-            split: "train",
-            data_files: "train/rows.jsonl",
-          },
-          test: {
-            dataset: "json",
-            split: "train",
-            data_files: "test",
-            recursive: true,
-          },
-        },
-      },
-    ]);
-    fireEvent.click(edit);
-    const editor = within(
-      screen.getByRole("dialog", { name: "编辑数据集登记" }),
-    );
-    expect(editor.getByText(identity.id)).toBeVisible();
+    await check(items);
   } finally {
     client.clear();
     if (showModal) Object.defineProperty(prototype, "showModal", showModal);
     else Reflect.deleteProperty(prototype, "showModal");
   }
+}
+
+function chooseAdapter(dialog: ReturnType<typeof within>) {
+  fireEvent.change(dialog.getByRole("combobox", { name: "数据适配器" }), {
+    target: { value: "open" },
+  });
+  fireEvent.click(dialog.getByRole("option", { name: /^openqa\b/ }));
+}
+
+it("registers a single file using its format without asking for paths, ranges or partitions", async () => {
+  await withDatasetRegistration(async (items) => {
+    const register = await screen.findByRole("button", {
+      name: "登记 openqa-sample.jsonl",
+    });
+    expect(
+      screen.queryByRole("button", { name: /登记 Hugging Face/ }),
+    ).toBeNull();
+    fireEvent.click(register);
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("JSON / JSONL")).toBeVisible();
+    expect(dialog.getByLabelText("范围名称")).not.toBeVisible();
+    expect(dialog.queryByLabelText("数据分区")).toBeNull();
+    expect(dialog.queryByLabelText("文件或目录")).toBeNull();
+    expect(dialog.queryByLabelText("默认范围")).toBeNull();
+    chooseAdapter(dialog);
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    await screen.findByRole("button", { name: "编辑登记 openqa-sample.jsonl" });
+    expect(items[0]).toMatchObject({
+      asset: "openqa-sample.jsonl",
+      display_name: "openqa-sample.jsonl",
+      normalization: { plugin: "openqa", settings: {} },
+      default_source: "main",
+      sources: { main: { dataset: "json", split: "train", data_files: "." } },
+    });
+  });
+});
+
+it("edits named file ranges and retains the selected default when saving the registration again", async () => {
+  await withDatasetRegistration(async (items) => {
+    fireEvent.click(await screen.findByRole("button", { name: "登记 openqa" }));
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("显示名称"), {
+      target: { value: "团队问答" },
+    });
+    chooseAdapter(dialog);
+    fireEvent.click(dialog.getByText("文件选择与更多设置"));
+    fireEvent.click(dialog.getByRole("button", { name: "添加读取范围" }));
+    const train = within(dialog.getByRole("group", { name: "读取范围 1" }));
+    const test = within(dialog.getByRole("group", { name: "读取范围 2" }));
+    fireEvent.change(train.getByLabelText("范围名称"), {
+      target: { value: "train" },
+    });
+    fireEvent.change(train.getByLabelText("文件或目录"), {
+      target: { value: "train/rows.jsonl" },
+    });
+    fireEvent.change(test.getByLabelText("范围名称"), {
+      target: { value: "test" },
+    });
+    fireEvent.change(test.getByLabelText("文件或目录"), {
+      target: { value: "test" },
+    });
+    fireEvent.click(test.getByLabelText("递归读取子目录"));
+    fireEvent.click(test.getByLabelText("默认范围"));
+    expect(test.queryByLabelText("数据分区")).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    const edit = await screen.findByRole("button", {
+      name: "编辑登记 团队问答",
+    });
+    const expected = {
+      default_source: "test",
+      sources: {
+        train: {
+          dataset: "json",
+          split: "train",
+          data_files: "train/rows.jsonl",
+        },
+        test: {
+          dataset: "json",
+          split: "train",
+          data_files: "test",
+          recursive: true,
+        },
+      },
+    };
+    expect(items[0]).toMatchObject(expected);
+    fireEvent.click(edit);
+    const editor = within(screen.getByRole("dialog"));
+    expect(editor.getByText(items[0].id)).toBeVisible();
+    expect(
+      within(editor.getByRole("group", { name: "读取范围 2" })).getByLabelText(
+        "默认范围",
+      ),
+    ).toBeChecked();
+    fireEvent.click(editor.getByRole("button", { name: "保存登记" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(items[0]).toMatchObject(expected);
+  });
+});
+
+it("only offers a local partition for a saved Hugging Face dataset and clears it when switching to files", async () => {
+  await withDatasetRegistration(async (items) => {
+    fireEvent.click(await screen.findByRole("button", { name: "登记 saved" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByLabelText("数据格式")).toHaveValue("saved");
+    chooseAdapter(dialog);
+    fireEvent.click(dialog.getByText("目录、分区与更多设置"));
+    fireEvent.change(dialog.getByLabelText("数据分区"), {
+      target: { value: "test" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑登记 saved" }),
+    );
+    expect(items[0].sources).toEqual({ main: { dataset: ".", split: "test" } });
+    const editor = within(screen.getByRole("dialog"));
+    fireEvent.change(editor.getByLabelText("数据格式"), {
+      target: { value: "parquet" },
+    });
+    expect(editor.queryByLabelText("数据分区")).toBeNull();
+    fireEvent.click(editor.getByRole("button", { name: "保存登记" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(items[0].sources).toEqual({
+      main: { dataset: "parquet", split: "train", data_files: "." },
+    });
+  });
+});
+
+it.each([
+  ["unpartitioned", "train"],
+  ["only-test", "test"],
+])(
+  "reads %s without asking the user to name a partition",
+  async (asset, split) => {
+    await withDatasetRegistration(async (items) => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "登记 " + asset }),
+      );
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.click(dialog.getByText("文件选择与更多设置"));
+      expect(dialog.queryByLabelText("数据分区")).toBeNull();
+      chooseAdapter(dialog);
+      fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+      await waitFor(() =>
+        expect(items[0]?.sources).toEqual({ main: { dataset: ".", split } }),
+      );
+    });
+  },
+);
+
+it("offers only the actual partitions of a saved DatasetDict", async () => {
+  await withDatasetRegistration(async (items) => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "登记 two-partitions" }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    const partition = dialog.getByRole("combobox", { name: "数据分区" });
+    expect(partition).toHaveValue("train");
+    expect(
+      within(partition)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["validation", "train"]);
+    fireEvent.change(partition, { target: { value: "validation" } });
+    chooseAdapter(dialog);
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    await waitFor(() =>
+      expect(items[0]?.sources.main.split).toBe("validation"),
+    );
+  });
+});
+
+it("uses the uploaded TSV file and its actual delimiter without asking for a path", async () => {
+  await withDatasetRegistration(async (items) => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "登记 uploaded" }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("questions.tsv")).toBeVisible();
+    expect(dialog.queryByLabelText("文件或目录")).toBeNull();
+    chooseAdapter(dialog);
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    await waitFor(() =>
+      expect(items[0]?.sources.main).toEqual({
+        dataset: "csv",
+        data_files: "questions.tsv",
+        split: "train",
+        load_kwargs: { delimiter: "\t" },
+      }),
+    );
+  });
 });
