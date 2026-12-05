@@ -1,5 +1,5 @@
 name: 256K 共享前缀 · 预热并压测（vLLM）
-seed: &seed "<| INT?=2048 |>"  # 使用相同种子和参数可复现生成的 token 序列。
+seed: &seed "<| INT? |>"  # 使用相同种子和参数可复现生成的 token 序列。
 generate_dataset:
   mode: tokenid
   tokenize_prompt: true

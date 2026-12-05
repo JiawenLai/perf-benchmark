@@ -21,7 +21,7 @@ from perf_benchmark.plugins.normalization.belebele import (
     BelebeleNormalization,
     parse_settings as parse_belebele_settings,
 )
-from perf_benchmark.plugins.normalization.belebele import _LANGUAGES
+from perf_benchmark.plugins.normalization.belebele import LANGUAGES
 from perf_benchmark.plugins.normalization.hermes_fc import (
     HermesFCNormalization,
     parse_settings as parse_hermes_settings,
@@ -268,8 +268,8 @@ def test_hermes_fc_rejects_bad_tools_conversations_and_schema() -> None:
 
 
 def test_belebele_letter_prompt_records_answer_only() -> None:
-    assert len(_LANGUAGES) == 122
-    assert "zho_Hans" in _LANGUAGES
+    assert len(LANGUAGES) == 122
+    assert "zho_Hans" in LANGUAGES
     assert parse_belebele_settings({}) == {"language": "zho_Hans", "split": "test"}
     assert parse_belebele_settings({"language": "eng_Latn"})["language"] == "eng_Latn"
     assert parse_belebele_settings({"language": "zho_Hant"})["language"] == "zho_Hant"

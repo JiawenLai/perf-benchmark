@@ -22,7 +22,10 @@ export type PresetFieldsSchema = Record<
     required: boolean;
     inspector?: boolean;
     secret?: boolean;
-    default?: number;
+    default?: number | string | boolean;
+    label?: string;
+    options?: readonly { value: boolean; label: string }[];
+    pattern?: string;
     choices?: readonly Choice[];
     picker?: "dataset";
     modelDiscovery?: ModelDiscovery;
@@ -86,6 +89,7 @@ const leaf = (key: string) => key.substring(key.lastIndexOf("/") + 1);
 
 function fieldLabel(key: string, fields: PresetFieldsSchema) {
   const field = fields[key];
+  if (field.label) return field.label;
   const name = leaf(key);
   if (field.inspector) return inspectorLabels[name] ?? name;
   if (field.pairedWith !== undefined && name === "session_count")
@@ -124,7 +128,7 @@ function fieldGroup(key: string, field: PresetFieldsSchema[string]) {
 }
 
 const reservedMarker =
-  /<\|(?:\s*(?:PAD|(?:STR|FLOAT|INT)(?:\[\])?|BOOL)(?:\?(?:=[+-]?\d+)?)?\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>/;
+  /<\|(?:\s*(?:PAD|(?:STR|FLOAT|INT)(?:\[\])?|BOOL)\??(?:=[^|\n]*)?\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??(?:=[^|\n]*)?\s+)\|>/;
 const load = "/pipeline/scheduler/settings/";
 const positiveFields = new Set([
   ...[
@@ -681,6 +685,8 @@ export default function PresetFields({
                   hint,
                   required,
                   choices,
+                  options,
+                  pattern,
                   picker,
                   modelDiscovery,
                   default: defaultValue,
@@ -816,21 +822,46 @@ export default function PresetFields({
                       <select
                         id={id}
                         name={key}
-                        defaultValue=""
+                        defaultValue={String(defaultValue ?? "")}
                         required={required}
-                        aria-describedby={id + "-requirement"}
+                        aria-describedby={
+                          id +
+                          "-requirement" +
+                          (options && hint ? " " + id + "-hint" : "")
+                        }
                       >
-                        <option value="" disabled={required}>
-                          {hint || "请选择"}
-                        </option>
-                        <option value="true">是</option>
-                        <option value="false">否</option>
+                        {defaultValue === undefined && (
+                          <option value="" disabled={required}>
+                            {options
+                              ? required
+                                ? "请选择"
+                                : "沿用原设置"
+                              : hint || "请选择"}
+                          </option>
+                        )}
+                        {(
+                          options ?? [
+                            { value: true, label: "是" },
+                            { value: false, label: "否" },
+                          ]
+                        ).map((option) => (
+                          <option
+                            key={String(option.value)}
+                            value={String(option.value)}
+                          >
+                            {option.label}
+                          </option>
+                        ))}
                       </select>
                     ) : (
                       <input
                         id={id}
                         name={key}
-                        defaultValue={defaultValue}
+                        defaultValue={
+                          defaultValue === undefined
+                            ? undefined
+                            : String(defaultValue)
+                        }
                         placeholder={hint}
                         required={required}
                         aria-describedby={
@@ -859,9 +890,10 @@ export default function PresetFields({
                             : undefined
                         }
                         pattern={
-                          kind === "INT[]"
+                          pattern ??
+                          (kind === "INT[]"
                             ? "\\s*(?:\\+|-)?[0-9]+(\\s*[,，]\\s*(?:\\+|-)?[0-9]+)*\\s*"
-                            : undefined
+                            : undefined)
                         }
                       />
                     )}
@@ -869,7 +901,7 @@ export default function PresetFields({
                       !choices &&
                       !monitoring &&
                       kind !== "STR[]" &&
-                      kind !== "BOOL" &&
+                      (kind !== "BOOL" || options) &&
                       hint && <small id={id + "-hint"}>{hint}</small>}
                   </div>
                 );

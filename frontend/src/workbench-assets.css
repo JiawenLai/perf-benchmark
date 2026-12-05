@@ -31,6 +31,44 @@
 .asset-upload .toolbar {
   margin: 0;
 }
+.asset-upload.asset-dragging {
+  background: var(--cobalt-accent-wash);
+  outline: 2px dashed var(--cobalt-focus);
+  outline-offset: -2px;
+}
+.asset-picker {
+  position: relative;
+}
+.asset-picker > button,
+.asset-picker-options button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.asset-picker-options {
+  position: absolute;
+  z-index: 12;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-start: 0;
+  display: grid;
+  width: max-content;
+  min-width: 100%;
+  padding: 4px;
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-line);
+  border-radius: var(--wb-control-radius);
+  box-shadow: 0 8px 24px var(--wb-shadow);
+}
+.workbench-page .asset-picker-options button {
+  justify-content: flex-start;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.workbench-page .asset-picker-options button:is(:hover, :focus-visible) {
+  color: var(--cobalt-accent-deep);
+  background: var(--cobalt-accent-wash);
+}
 .asset-upload .asset-guidance {
   grid-column: 1 / -1;
   color: var(--cobalt-muted);

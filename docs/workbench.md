@@ -112,7 +112,7 @@ runs/<id>/
 
 ### Docker 网页起 Run
 
-执行 `bash deploy/deploy.sh` 后，打开 `http://127.0.0.1:8088/#/control`。镜像自带 18 个中文场景，列表也包含 `/work/config` 下已有的 YAML。内置场景自动采集工具 CPU 和内存。资源诊断首页优先展示已配置的推理服务，其次是已配置的设备，否则展示工具自身。指定分类的链接会直接打开该分类。
+执行 `bash deploy/deploy.sh` 后，打开 `http://127.0.0.1:8088/#/control`。镜像自带 19 个中文场景，列表也包含 `/work/config` 下已有的 YAML。内置场景自动采集工具 CPU 和内存。资源诊断首页优先展示已配置的推理服务，其次是已配置的设备，否则展示工具自身。指定分类的链接会直接打开该分类。
 
 1. 选择场景。并发扫描按档位比较，开环按到达速率发压，固定并发和稳定性测试按时长运行，自适应搜索寻找满足 SLO 的并发范围。两个稳定性场景的时长以秒填写，七天为 604800 秒；模板保留 10% 请求取消概率。
 2. 填写推理服务地址和所需的 API Key，工作台会查询 `/v1/models`。服务只返回一个模型时会自动选中，返回多个时可在「模型名称」下拉框搜索选择。也可以直接手填模型 ID。查询失败时页面会提示具体原因。「单轮问答 · 通用并发扫描」可直接选择已登记的数据集，其他场景按 YAML 提供的数据字段填写。选定模型后，工作台按完整模型 ID 匹配离线「Tokenizer」，可以手动更改。普通模板的 Tokenizer 为选填，数据已含归一化所需的 token 数时可留空，原始文本需要现场分词时请选用匹配的 Tokenizer。生成前缀场景必须选 Tokenizer 并填写生成参数。工作台会在创建任务前检查所选 tokenizer 能否在本地加载。
@@ -121,7 +121,7 @@ runs/<id>/
 
 开环模板填写固定 RPS 和持续秒数。其他负载写法见 [完整配置参考](../examples/config-reference.yaml)。
 
-内置场景的「随机种子」可以编辑，一般默认 42，AISBench 前缀场景默认 2048。Run 的顶层 `seed` 控制本工具的随机决策，例如 Poisson 到达间隔。两个生成前缀的场景用同一个种子生成输入 token。重现模型采样输出还取决于推理服务。
+「开始测试」的内置场景及从数据集文档导入的新场景都预填随机种子 `2026`。留空时也使用 `2026`，手动填写的整数（包括 `0`）会用于本次测试。Run 的顶层 `seed` 控制本工具的随机决策，例如 Poisson 到达间隔。两个生成前缀的场景也用这个种子生成输入 token。重现模型采样输出还取决于推理服务。
 
 | 所选场景 | 启动时填写的负载参数 |
 | --- | --- |
@@ -134,19 +134,28 @@ runs/<id>/
 
 **补充离线 Tokenizer**。把官方仓库的分词文件放进 `<工作目录>/tokenizer/<组织>/<模型名>/`，例如 `tokenizer/Qwen/Qwen3.6-27B/`，刷新「开始测试」即可搜索该模型 ID。Docker 容器内的根目录是 `/work/tokenizer`。保留 `tokenizer.json`、`tokenizer_config.json`、适用的词表和官方 `chat_template.jinja`。
 
-**生成前缀数据并压测**。选「单轮合成 · 生成前缀数据并压测」，填写模型服务、选择离线 tokenizer，再填生成条数、每条输入和输出长度以及并发。共享输入比例填 `0.5`，每条输入 2048 个 token 时有 1024 个共享 token。服务需支持 OpenAI Completions 的整数 token ID 输入和固定输出预算。
+**用已有数据集统一输出长度**。在「开始测试」选「单轮问答 · 通用并发扫描」，再选已登记的 OpenQA、LongBench v1 或 GSM8K 数据集。「每条输出长度」默认 `1K`（1024 个 token），每道题沿用原文。其余使用已有数据的内置 Chat 模板也提供这两个选项，留空沿用原有设置。
+
+| 输出方式 | 模型可以提前结束吗？ | 每条请求的参数（以 1K 为例） |
+| --- | --- | --- |
+| 最多输出 | 可以，答完即可结束 | `max_tokens: 1024`、`ignore_eos: false` |
+| 固定输出 | 要求生成到设定长度，需服务支持忽略结束标记 | `max_tokens: 1024`、`ignore_eos: true` |
+
+在任务详情的「任务信息」中可以查看本次启动参数，实际输出量以服务返回的 token 用量为准。数据本身声明了强制定长或自然结束策略时，请求仍须满足该策略。回放的协议快照中已有同名请求参数时，由 Executor 在发压前检查冲突。
+
+**生成前缀数据并压测**。选「单轮合成 · 生成前缀数据并压测」，填写模型服务、选择离线 Tokenizer，再填生成条数和并发。每条输入默认 `4K`（4096 个 token），每条固定输出默认 `1K`。可直接改成其他整数或 K 数值。共享输入比例留空时不设共享前缀，填 `0.5` 时每条 4K 输入会共享前 2048 个 token。服务需支持 OpenAI Completions 的整数 token ID 输入和固定输出预算。
 
 ```yaml
 # 场景 YAML 顶层，完整可启动模板见 examples/workbench/13-generated-prefix.yaml
-seed: &seed "<| INT? |>" # 默认 42，同时用于压测和合成数据
+seed: &seed "<| INT? |>" # 工作台默认 2026，同时用于压测和合成数据
 generate_dataset:
   mode: tokenid
   tokenize_prompt: true
   model: {path: "<| STR |>", context_tokens: 32768}
   sessions: "<| INT |>"       # 生成多少段单轮对话，例如 100
-  input: "<| INT |>"          # 每条输入 token 数，例如 2048
-  output_tokens: "<| INT |>"  # 每条输出 token 数，例如 256
-  shared_prefix_ratio: "<| FLOAT |>"  # 填 0 到 1，例如 0.5 表示一半
+  input: {$field: "<| TOKENS?=4K |>", label: 每条输入长度}
+  output_tokens: {$field: "<| TOKENS?=1K |>", label: 每条输出长度}
+  shared_prefix_ratio: "<| FLOAT? |>" # 可选，0 到 1，例如 0.5
   prefix_groups: 1
   seed: *seed
   output_policy: fixed
@@ -158,19 +167,19 @@ generate_dataset:
 
 在场景列表选择「256K 共享前缀 · 预热并压测（vLLM）」，也可在场景管理下载 [完整模板](../examples/workbench/15-aisbench-prefix-warmup.yaml)。模型服务需要支持 `/v1/completions` 的整数 token ID 和 `cache_salt`。示例的每条正式请求输入 262144、输出 1024，需要至少 263168 的服务上下文。服务上限为 262144 时，可将输入减到 261120，并据此重算前缀长度。
 
-例如第一档 `C=8`，填写前缀组数 8、生成对话条数 32、种子 2048。共享比例 90% 对应 `floor(262144 × 0.9) = 235929` 个 token。准备阶段截取每组实际的 token ID 前缀，各发两次，共 16 条，同时最多 2 条，每条输出 1 token。预热结束后以并发 8 发完 32 条正式请求。预热和正式首个 cycle 共享 `cache_salt`，正式结果只统计该阶段发出的 32 条请求。卡数 16 用于单卡吞吐，DP 各 rank 的缓存命中以服务端观测为准。
+例如第一档 `C=8`，填写前缀组数 8、生成对话条数 32，沿用默认种子 2026。共享比例 90% 对应 `floor(262144 × 0.9) = 235929` 个 token。准备阶段截取每组实际的 token ID 前缀，各发两次，共 16 条，同时最多 2 条，每条输出 1 token。预热结束后以并发 8 发完 32 条正式请求。预热和正式首个 cycle 共享 `cache_salt`，正式结果只统计该阶段发出的 32 条请求。卡数 16 用于单卡吞吐，DP 各 rank 的缓存命中以服务端观测为准。
 
 「预热会话数」可留空，表示从全部正式输入中提取不同前缀。填 3 时只检查前三条输入；模板按组轮换，若 `C=8`，默认每组重复 2 次会先发 6 个预热请求。重复次数和预热并发都可改。这里用精确长度的合成 token ID 表达负载，AISBench 原脚本使用 GSM8K 文本构造输入。[AISBench 源码](https://github.com/rayn-zzz/aisbench_auto_tools_prefix/blob/main/aisbench_test.py)
 
 预热总请求数默认上限为 10000。首轮或独立数据集预热按所选会话数乘以重复次数计算。前缀预热按实际不同前缀数乘以重复次数计算。工作台在创建任务前校验已能确定的超限情况，其余在前缀去重后校验。
 
-同一 Run 内的 `scheduler.settings.sweep.values` 适用于用同一份数据比较多个并发。要实现 `prefix_groups=C`、`sessions=4C` 且每档拥有自己的前缀，在网页按档创建独立任务并依次填 `2048`、`2049`、`2050`，或执行 [串行扫档脚本](../examples/corpus/aisbench-prefix-sweep.py)。
+同一 Run 内的 `scheduler.settings.sweep.values` 适用于用同一份数据比较多个并发。要实现 `prefix_groups=C`、`sessions=4C` 且每档拥有自己的前缀，在网页按档创建独立任务并依次填 `2026`、`2027`、`2028`，或执行 [串行扫档脚本](../examples/corpus/aisbench-prefix-sweep.py)。脚本默认从 2026 开始，每档加 1。
 
 ```bash
 uv run python examples/corpus/aisbench-prefix-sweep.py 8 16 32 \
   --base-url http://127.0.0.1:8000 --model SERVED_MODEL \
   --tokenizer /path/to/model/tokenizer --context-tokens 263168 \
-  --seed 2048 --output results/prefix-sweep-2048
+  --output results/prefix-sweep-2026
 ```
 
 每档生成 `generate.yaml`、`run.yaml`、带种子的 `data/manifest.yaml` 和独立的 SQLite 结果。启动前加 `--plan-only` 可以先生成 YAML 检查参数。服务若需要鉴权，可通过环境变量 `PERF_BENCHMARK_API_KEY` 提供。
@@ -191,6 +200,14 @@ sweep:
 stop:
   session_count: "<| INT[] |>"  # 每个并发档位测试的数据条数，例如 100,200,400
 on_exhausted: cycle
+```
+
+模板可以通过 `$field`、`label` 和 `options` 指定字段类型、显示名称和布尔选项。下面两行来自登记数据集场景的 `request-parameters` Hook。工作台在启动前将 `1k`、`1K` 或 `1024` 都转成整数 1024，将所选方式转成布尔值。场景可用 `workbench.dataset.normalization_defaults` 为指定适配器补齐登记时留空的数据参数，例如 LongBench v1 的 `output_tokens`。参见[完整的启动模板](../examples/workbench/14-catalog-single-turn.yaml)。
+
+```yaml
+parameters:
+  max_tokens: {$field: "<| TOKENS?=1K |>", label: 每条输出长度}
+  ignore_eos: {$field: "<| BOOL?=false |>", label: 输出方式, options: {false: 最多输出, true: 固定输出}}
 ```
 
 「设置 → 监控配置」保存本浏览器的默认推理引擎和 GPU/NPU Exporter 地址，并显示工作台服务返回的 Grafana、Tempo 状态。没有健康探测结果时显示「未探测」。新建测试时，只有模板声明了对应监控占位符，页面才填入默认地址。用户可在本次测试表单里覆盖或清空，已启动的任务沿用各自的配置。
@@ -221,7 +238,11 @@ on_exhausted: cycle
 
 工作台自动为单个来源保存一个名为 `main` 的读取范围。普通文件按路径读取。有多个范围时可以指定场景优先使用哪一个，也可以自定义单个范围的名字供固定场景引用。
 
-在更多设置中，文件读取参数和适配器参数均可按需填写。例如，JSON 可用 `{"field":"data"}` 读取顶层对象中的记录数组，`longbench_v1` 的适配器参数需要 `{"output_tokens":256}`。场景保留 Tokenizer、读批大小、缓存、请求和负载参数。启动前工作台用插件校验合并后的配置，同一个适配器参数只能在数据集或场景的一处设置。
+「文件读取方式」按格式显示可用选项。普通 JSONL 每行读一条记录，所有选项都可以留空。如果 JSON 形如 `{"data":[…]}`，在「记录数组所在字段」填 `data`。CSV / TSV 可调整列分隔符，首行没有表头时可以手动填写列名。JSON、CSV 和纯文本都可指定文件编码。
+
+选择数据适配器后，下方会显示它支持的数据集参数。每项都标出对应的 YAML 字段名，取值和默认值见[配置参考第 7.1 节](../examples/config-reference.yaml)。`openqa` 固定读取 `question` 和 `chatgpt_answers`，可直接保存。`longbench_v1` 的「输出 Token 数」填正整数，例如 `256`。`mooncake_hf` 可以逐行添加字段映射，例如把目标字段 `messages` 对应到原始记录的 `trace.messages`。要过滤记录，可添加一条条件，字段路径填 `meta.task`，匹配文本填 `chat`。
+
+「运行时必填」的参数可以在这里填写，也可以由场景提供。留空时，登记只保存你实际填写的值。启动时工作台合并数据集和场景设置，由适配器校验并应用默认值，同一参数只能在一处填写。Tokenizer 路径、多轮对话和实时续写由场景设置。
 
 下载「单轮问答 · 通用并发扫描」可得到完整的工作台模板。其他 OpenAI Chat 单轮数据可以通过新增场景声明不同的兼容插件。固定场景使用「编辑登记」中展示的 ID，可选地锁定范围。如果场景原来绑定的是在线仓库，先登记下载好的本地数据，再把场景中的固定 ID 换成新登记的 ID。
 
@@ -254,7 +275,7 @@ pipeline:
 - Hugging Face `save_to_disk` 保存的目录放到 `datasets/<显示名称>/`。自定义场景使用 `hf-datasets`，在 `settings.dataset` 用字符串占位符，省略 `data_files`，并用 `settings.split` 指定要读的分片名称。
 - 文件型场景也可以手输数据集目录内的相对路径或绝对路径。补充文件后刷新页面。已有 Docker 场景中的绝对路径 `/work/data/…` 要改为 `/work/datasets/…`。
 
-在「设置 → 数据集管理」或「设置 → Tokenizer 管理」可以上传文件或整个文件夹。上传文件夹会保留 `train/`、`test/` 等内部结构。两类上传都要填写显示名称，Tokenizer 可使用官方模型 ID，例如 `Qwen/Qwen3.5-4B`，以便场景表单自动匹配。页面显示传输进度、平均速度和预计剩余时间，传输完成后等待服务器校验和发布。失败的上传会清理临时文件。每次最多上传 20 GiB 和 10,000 个文件。同名资源须另取名称。删除时会显示实际路径并要求确认，运行中的测试结束后才可删除。删除文件会同时移除关联的数据集登记。只需移除选择项时，可在「编辑登记」中注销并保留文件。
+在「设置 → 数据集管理」可把文件、文件夹或两者一起拖入上传区，也可以点「选择数据」浏览本机。「Tokenizer 管理」提供相同的「选择资源」入口。单个文件夹保留 `train/`、`test/` 等内部路径，一次拖入多个文件夹时也会保留各自的文件夹名。填写显示名称后点击上传，Tokenizer 可使用官方模型 ID，例如 `Qwen/Qwen3.5-4B`，以便场景表单自动匹配。页面显示传输进度、平均速度和预计剩余时间，传输完成后等待服务器校验和发布。失败的上传会清理临时文件。每次最多上传 20 GiB 和 10,000 个文件。同名资源须另取名称。删除时会显示实际路径并要求确认，运行中的测试结束后才可删除。删除文件会同时移除关联的数据集登记。只需移除选择项时，可在「编辑登记」中注销并保留文件。
 
 上传保留数据原有结构。选择场景时，`loader` 决定文件读取范围，`normalization.plugin` 决定数据记录的字段和如何构造请求。可对照以下示例。
 

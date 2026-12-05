@@ -68,7 +68,7 @@ async def test_aisbench_prefix_sweep_generates_new_data_and_warms_each_round(
         process = await asyncio.create_subprocess_exec(
             sys.executable, str(script), "1", "2", "--base-url", url, "--model", "mock",
             "--tokenizer", str(synthetic_tokenizer_path), "--context-tokens", "32", "--input-tokens", "20",
-            "--output-tokens", "2", "--seed", "2048", "--output", str(output),
+            "--output-tokens", "2", "--output", str(output),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         )
         try:
@@ -85,7 +85,7 @@ async def test_aisbench_prefix_sweep_generates_new_data_and_warms_each_round(
         point = output / f"round-{index:02d}-c{concurrency}"
         manifest = yaml.safe_load((point / "data/manifest.yaml").read_text())
         settings = yaml.safe_load((point / "run.yaml").read_text())
-        assert manifest["seed"] == settings["seed"] == 2047 + index
+        assert manifest["seed"] == settings["seed"] == 2026 + (index - 1)
         assert manifest["shared_prefix_tokens"] == 18
         warmup = mock.requests[position:position + 2 * concurrency]
         position += 2 * concurrency

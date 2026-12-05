@@ -149,6 +149,17 @@ async def test_json_field_loads_records_inside_a_top_level_object(tmp_path, run_
     assert [row["question"] for row in rows] == ["first", "second"]
 
 
+async def test_local_json_object_uses_the_configured_encoding(tmp_path, run_context):
+    path = tmp_path / "record.json"
+    path.write_text('{"question":"你好"}', encoding="utf-16")
+    rows, _ = await _rows(
+        {"dataset": "json", "data_files": str(path), "split": "train",
+         "load_kwargs": {"encoding": "utf-16"}, "cache_dir": str(tmp_path / "cache")},
+        run_context,
+    )
+    assert [row["question"] for row in rows] == ["你好"]
+
+
 async def test_hf_datasets_orders_local_directory(tmp_path, run_context) -> None:
     directory = tmp_path / "parts"
     directory.mkdir()

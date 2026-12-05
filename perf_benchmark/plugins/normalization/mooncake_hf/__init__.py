@@ -19,7 +19,7 @@ from perf_benchmark.pipeline.contracts.normalization import (
 )
 from perf_benchmark.plugins import register_plugin
 
-_TARGETS = ("session_id", "messages", "tools", "output_length", "extra")
+MAPPING_TARGETS = ("session_id", "messages", "tools", "output_length", "extra")
 _EXTRA_PREFIX = "extra."
 _OWNED_BY_REQUEST = frozenset({"messages", "input", "model", "tools"})
 _EXECUTOR_OWNED = ("max_tokens", "max_completion_tokens", "stream", "stream_options")
@@ -43,7 +43,7 @@ def _parse_mapping(value: object) -> dict[str, str]:
     for target, source in value.items():
         if not isinstance(target, str):
             raise TypeError("mooncake_hf field_mapping targets must be strings")
-        if target not in _TARGETS and not (
+        if target not in MAPPING_TARGETS and not (
             target.startswith(_EXTRA_PREFIX) and len(target) > len(_EXTRA_PREFIX)
         ):
             raise ValueError(f"unknown mooncake_hf field_mapping target: {target}")
@@ -122,7 +122,7 @@ def _matches_filter(value: Any, expected: str) -> bool:
 def _map_row(row: Mapping[str, Any], mapping: Mapping[str, str]) -> dict[str, Any]:
     mapped = {
         target: _source_value(row, mapping[target]) if target in mapping else row.get(target)
-        for target in _TARGETS
+        for target in MAPPING_TARGETS
     }
     extra = _decode_json(mapped.get("extra"), "extra")
     if extra is not None and not isinstance(extra, dict):
@@ -289,4 +289,4 @@ def _source_value(row: Mapping[str, Any], path: str) -> Any:
     return value
 
 
-__all__ = ["MooncakeHFNormalization", "parse_settings"]
+__all__ = ["MAPPING_TARGETS", "MooncakeHFNormalization", "parse_settings"]

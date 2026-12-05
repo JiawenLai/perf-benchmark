@@ -11,7 +11,7 @@ from perf_benchmark.pipeline.contracts.normalization import (
 from perf_benchmark.plugins import register_plugin
 
 # Hub configs on CohereLabs/Global-MMLU. The loader config name is this code.
-_LANGUAGES = frozenset({
+LANGUAGES = frozenset({
     "am", "ar", "bn", "cs", "de", "el", "en", "es", "fa", "fil", "fr", "ha", "he", "hi",
     "id", "ig", "it", "ja", "ko", "ky", "lt", "mg", "ms", "ne", "nl", "ny", "pl", "pt",
     "ro", "ru", "si", "sn", "so", "sr", "sv", "sw", "te", "tr", "uk", "vi", "yo", "zh",
@@ -38,7 +38,7 @@ def parse_settings(settings: dict[str, Any]) -> dict[str, Any]:
     )
     language = parsed.get("language", "zh")
     split = parsed.get("split", "test")
-    if not isinstance(language, str) or language not in _LANGUAGES:
+    if not isinstance(language, str) or language not in LANGUAGES:
         raise ValueError("global_mmlu language must be a Global-MMLU config code")
     if not isinstance(split, str) or split not in _SPLITS:
         raise ValueError("global_mmlu split must be test or dev")
@@ -94,4 +94,4 @@ class GlobalMMLUNormalization(RecordNormalizationPlugin):
         )
 
 
-__all__ = ["GlobalMMLUNormalization"]
+__all__ = ["LANGUAGES", "GlobalMMLUNormalization"]

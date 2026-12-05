@@ -8,6 +8,7 @@ import sys
 
 import yaml
 
+from perf_benchmark.app.workbench_form_fields import DEFAULT_SCENARIO_SEED
 from perf_benchmark.corpus.synthetic import tokenid_prefix_plan
 
 
@@ -106,7 +107,7 @@ def main():
         "--output", type=Path, required=True, help="new directory for configs and results"
     )
     parser.add_argument(
-        "--seed", type=int, default=2048, help="starting seed, incremented once per round"
+        "--seed", type=int, default=DEFAULT_SCENARIO_SEED, help="starting seed, incremented once per round"
     )
     parser.add_argument("--input-tokens", type=int, default=262144)
     parser.add_argument("--output-tokens", type=int, default=1024)

@@ -87,8 +87,8 @@ test("every workbench example keeps the dataset adapter and declares its launch 
       expect(example.yaml).toMatch(/base_url: "<\| STR \|>"\s+#/);
       expect(example.yaml).toMatch(/model: "<\| STR\? \|>"\s+#/);
       expect(example.yaml).toMatch(/api_key: "<\| STR\? \|>"\s+#/);
+      expect(config.seed).toMatch(/^<\| INT\?(?:=2026)? \|>$/);
       if (!example.preset) {
-        expect(config.seed).toMatch(/^<\| INT\?(?:=-?\d+)? \|>$/);
         expect(example.filename).toBe(`dataset-${id}.yaml`);
         expect(example.yaml.includes('tokenizer_path: "<| STR')).toBe(
           !dataset.prepareTrace,

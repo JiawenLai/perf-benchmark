@@ -29,7 +29,8 @@
 # =============================================================================
 
 name: config-reference                 # 可选；Run 显示名称，默认 "run"；请用非空字符串。
-seed: 42                               # 可选；默认 0；任意整数，可为负数，拒绝 bool；无显式整数上限。
+seed: 2026                             # 可选；CLI 省略时默认 0；任意整数，可为负数，拒绝 bool；无显式整数上限。
+# 工作台「开始测试」的随机种子默认 2026。
 # seed 统一控制开环到达、retry/cancel 抽样、Trace 采样及 Metrics 随机性；不放在 Stage settings。
 # 相同 seed 不保证网络响应时序相同；新 Run 的身份仍不同。
 # 顶层没有可配置的 run_id/status/metadata/并发字段；metadata 如需设置走允许的 Hook。
@@ -145,6 +146,8 @@ hooks:                                 # 可选对象；默认没有用户 Hook�
   # parameters 禁止消息/输入、请求头、鉴权、地址、model/stream 等 Executor 字段。
   # Responses 输出预算用 max_output_tokens；Embeddings 用 dimensions；Rerank 用 top_n。
   # fixed 数据集要求原输出目标和 ignore_eos=true；natural Chat 不接受 ignore_eos=true。
+  # Chat 原题统一最多输出 1K：max_tokens: 1024，ignore_eos: false；固定输出 1K 改为 true，需服务支持。
+  # 网页「开始测试」的同一配置见 examples/workbench/14-catalog-single-turn.yaml；CLI 使用实际整数和布尔值。
   # 五种 Executor 均禁止用户直接设置 cache_salt；cache_isolation 是 Executor 设置。
   # run.before_start：只可改 name/metadata；trial.before_start：只可改 name/metadata/request_parameters。
   # before_start 的 mode 默认 inline；其余事件默认且必须 background，后台修改返回值不影响执行。
@@ -807,7 +810,8 @@ pipeline:
 # 除六种 prepared trace 插件外，下列全部实现均接受可选 tokenizer_path（无默认值）。
 # 需要对原始文本计数时须提供它；路径与上文规则相同。{} 表示没有其他专用字段。
 # agentx/azure-2024/burstgpt/mooncake/qwen-bailian/servegen 仅接受 {}，不接受 tokenizer_path。
-# 示例中的数值不是默认值；“必填”均不可省略。config/split 是来源约束，loader 仍需单独选择对应来源。
+# 下列数值仅作示例。“必填”指最终运行配置必须提供。工作台登记时可留空，由场景补齐。
+# config/split 描述原始记录的来源，读取哪组文件由 loader 指定。
 #   openqa: {}
 #   gsm8k: {}
 #   longalpaca: {}
@@ -844,13 +848,13 @@ pipeline:
 #   toucan: {config: SFT, max_isl: 32768, max_rows: 100} # config 默认且仅 SFT；其余必填正整数。
 #   tracelab: {revision: v0.0.2}              # 默认且仅 v0.0.2。
 #   ds1000: {split: test}                     # 默认且仅 test。
-#   global_mmlu: {language: zh, split: test}   # 默认 zh/test；split=test|dev；language 使用源码 _LANGUAGES。
+#   global_mmlu: {language: zh, split: test}   # 默认 zh/test；split=test|dev；language 使用插件的 LANGUAGES。
 #   toolace: {}
-#   belebele: {language: zho_Hans, split: test} # 默认 zho_Hans/test；split 仅 test；language 使用源码 _LANGUAGES。
+#   belebele: {language: zho_Hans, split: test} # 默认 zho_Hans/test；split 仅 test；language 使用插件的 LANGUAGES。
 #   hermes_fc: {config: func_calling_singleturn} # 默认且仅 func_calling_singleturn。
 #   numinamath_cot: {split: test, max_rows: 100, source: null} # split 默认 test，可 train；train 必填 max_rows。
 #   frames: {split: test, max_rows: 100}      # 默认且仅 test；max_rows 默认 null，可选正整数。
-#   longwriter: {split: train, max_rows: 100, max_osl: 8192} # 默认且仅 train；两个上限默认 null，至少填一个正整数。
+#   longwriter: {split: train, max_rows: 100, max_osl: 8192} # 默认且仅 train；行数与参考回答字符上限默认 null，至少填一个正整数。
 #   helpsteer3: {config: preference, split: validation, on_tie: skip, max_rows: 100}
 #   cruxeval: {split: test, mode: predict_output, max_rows: 100} # 默认 test/predict_output；mode 另可 predict_input。
 #   aimo_validation_aime: {split: train, max_rows: 100} # 默认且仅 train；max_rows 可选正整数，默认 null。
@@ -970,7 +974,8 @@ pipeline:
 #
 # 8.1 定长公共前缀：perf-benchmark dataset generate RECIPE --output DIRECTORY
 # 从网页生成并压测：完整工作台模板见 workbench/13-generated-prefix.yaml。
-# 内置模板使用 shared_prefix_ratio: "<| FLOAT |>"。其他配方可改用下列 shared_prefix_tokens 或 target_prefix_hit_rate。
+# 网页模板 13 预填输入 4K、固定输出 1K，shared_prefix_ratio 可留空（默认无共享前缀）。
+# CLI 配方直接填 input: 4096 和 output_tokens: 1024。其他配方可改用下列 shared_prefix_tokens 或 target_prefix_hit_rate。
 # model: {path: /models/target, context_tokens: 32768}
 # mode: tokenid                         # 必填；单轮合成采样 ID。其他模式见后续小节。
 # sessions: 160                         # 必填整数 [1,1048576]；正式请求总数，不是并发数。

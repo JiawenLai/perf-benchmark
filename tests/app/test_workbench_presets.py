@@ -15,12 +15,13 @@ from perf_benchmark.app.results import create_app
 DIRECTORY = Path("examples/workbench")
 TEMPLATES = sorted(DIRECTORY.glob("*.yaml"))
 PREFIX_TEMPLATE = DIRECTORY / "13-generated-prefix.yaml"
+REQUEST_PARAMETERS = "/hooks/events/trial.before_start/0/settings/parameters/"
 ANSWERS = dict(base_url="http://inference:8000", model="chat", api_key="", data_files="requests.jsonl",
                engines="https://inference:9443/prom/metrics", gpu=["http://gpu-a:9400/metrics", "http://[::1]:8082/metrics"],
                values=[1, 2, 4], min=2, max=4, max_concurrency=4, max_active_sessions=4,
                session_count=[100, 200, 400], duration_s=8.5, request_rate=3.5, session_rate=2.5, gpu_count=1,
                tokenizer_path=".", path=".", input=20, sessions=10, output_tokens=2, shared_prefix_ratio=0.5,
-               seed=42, prefix_groups=2, context_tokens=263168)
+               seed=2026, prefix_groups=2, context_tokens=263168, max_tokens=256, ignore_eos=False)
 
 
 @pytest.fixture
@@ -173,7 +174,7 @@ async def test_seed_form_default_and_override_reach_native_config(workspace, syn
     template = presets.read_template(path)
     fields = presets.preview_fields(template)
     field = fields["/seed"]
-    assert field["kind"] == "INT" and not field["required"] and field["default"] == 42
+    assert field["kind"] == "INT" and not field["required"] and field["default"] == 2026
     params = inputs(template.fields)
     if path == PREFIX_TEMPLATE:
         shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
@@ -183,7 +184,7 @@ async def test_seed_form_default_and_override_reach_native_config(workspace, syn
         params["/seed"] = seed
     launch, _ = await presets.launch_yaml(template, params)
     config = yaml.safe_load(launch)
-    assert config["seed"] == (42 if seed is None else seed)
+    assert config["seed"] == (2026 if seed is None else seed)
     if path == PREFIX_TEMPLATE:
         assert "/generate_dataset/seed" not in fields
         assert config["generate_dataset"]["seed"] == config["seed"]
@@ -205,7 +206,7 @@ async def test_aisbench_prefix_template_builds_a_single_warmup_and_formal_point(
     plan = tokenid_prefix_plan(recipe)
     assert recipe["input"] == 262144 and recipe["output_tokens"] == 1024
     assert plan["shared_prefix_tokens"] == 235929 and recipe["prefix_groups"] == 8
-    assert recipe["seed"] == config["seed"] == 2048
+    assert recipe["seed"] == config["seed"] == 2026
     preparation = config["application"]["preparation"]
     warmup = CacheWarmupSettings.parse(preparation["cache_warmup"])
     assert warmup.tokens == 235929 and warmup.max_requests == 8 and preparation["warmup_requests"] == 0
@@ -468,6 +469,7 @@ async def test_clean_workbench_serves_archived_templates_after_restart(workspace
                     "0.0.0.0", "results", "/work/targets")
                 preview = await (await client.get("/api/control/config", params={"name": name})).json()
                 assert preview["fields"] == presets.preview_fields(presets.read_template(path))
+                assert preview["fields"]["/seed"]["default"] == 2026, name
             if not startup:
                 assert not list(configs.iterdir())
                 content = TEMPLATES[0].read_text().replace("并发扫描", "我的扫描")
@@ -481,13 +483,17 @@ async def test_typed_templates_bind_and_preserve_load_policy(path, workspace):
     template = presets.read_template(path)
     assert all(f["hint"] for f in template.fields.values())
     assert {key for key, field in template.fields.items() if not field["required"]} == {
-        presets.API_KEY, presets.MODEL, presets.TOKENIZER, "/observation/targets/engines", "/observation/targets/gpu", "/seed"}
+        presets.API_KEY, presets.MODEL, presets.TOKENIZER, "/observation/targets/engines", "/observation/targets/gpu", "/seed",
+        REQUEST_PARAMETERS + "ignore_eos", REQUEST_PARAMETERS + "max_tokens"}
     assert template.fields["/observation/targets/gpu"]["kind"] == "STR[]"
     answers = inputs(template.fields)
     del answers[presets.API_KEY]
     text, env = await presets.launch_yaml(template, answers)
     assert not env and "<|" not in text
     config = yaml.safe_load(text)
+    assert config["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {
+        "ignore_eos": False, "max_tokens": 256,
+    }
     assert config["observation"]["targets"] == {
         "engines": [{"address": "inference:9443", "scheme": "https", "metrics_path": "/prom/metrics", "service_name": "inference"}],
         "gpu": [{"address": address, "scheme": "http", "metrics_path": "/metrics", "service_name": "gpu-exporter"}
@@ -513,6 +519,47 @@ async def test_typed_templates_bind_and_preserve_load_policy(path, workspace):
         assert scheduler["sweep"]["slo"]["min_samples"] == 100
         assert scheduler["stop"] == {"session_count": 128}
     assert scheduler == expected
+
+
+@pytest.mark.parametrize("supplied,expected", [({}, (4096, 1024)), ({"input": "2k", "output_tokens": "320"}, (2048, 320))])
+async def test_synthetic_template_token_lengths_reach_generated_rows(workspace, synthetic_tokenizer_path, supplied, expected):
+    import pyarrow.parquet as pq
+    from perf_benchmark.app.workbench_prefix import prepare
+
+    shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
+    template = presets.read_template(PREFIX_TEMPLATE)
+    params = {**inputs({k: f for k, f in template.fields.items() if f["required"]}), presets.MODEL: "chat",
+              "/generate_dataset/model/path": "fixture", "/generate_dataset/sessions": 2}
+    input_field = presets.preview_fields(template)["/generate_dataset/input"]
+    assert (input_field["kind"], input_field["default"], input_field["label"]) == ("STR", "4K", "每条输入长度")
+    params.update({"/generate_dataset/" + key: length for key, length in supplied.items()})
+    config = yaml.safe_load((await presets.launch_yaml(template, params))[0])
+    assert config["generate_dataset"]["output_policy"] == "fixed"
+    prepare(config, workspace, workspace / "tokenizer")
+    rows = pq.read_table(config["pipeline"]["loader"]["settings"]["data_files"]).to_pylist()
+    assert [(len(row["prompt"]), row["requested_output_tokens"]) for row in rows] == [expected] * 2
+
+
+@pytest.mark.parametrize("bad", [0, -3, True, 1.5, "2KB", "0K", "2.2K", "9007199254740991K"])
+def test_invalid_token_lengths_are_rejected_by_the_template_binder(bad):
+    template = presets.read_template(PREFIX_TEMPLATE)
+    with pytest.raises(ValueError, match="Token 数"):
+        presets._bind_parameters(template, {"/generate_dataset/input": bad}, partial=True)
+
+
+@pytest.mark.parametrize("declaration", [
+    '{$field: "<| BOOL?=other |>", label: Mode}',
+    '{$field: "<| TOKENS?=0K |>", label: Tokens}',
+    '{$field: "<| BOOL |>", label: Mode, options: {true: On}}',
+    '{$field: "<| BOOL |>", label: Mode, options: {false: First, true: First}}',
+    '{$field: "<| STR |>", label: First, label: Second}',
+    '{$field: "<| BOOL |>", label: Mode, options: {false: First, true: Second, true: Third}}',
+])
+def test_malformed_form_declaration_is_rejected(workspace, declaration):
+    path = workspace / "bad-field.yaml"
+    path.write_text("metadata: {choice: " + declaration + "}")
+    with pytest.raises(ValueError):
+        presets.read_template(path)
 
 
 async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
@@ -779,7 +826,7 @@ async def test_prefix_task_generates_exact_ids(workspace, field, marker, value):
     PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="[UNK]").save_pretrained(root)
     path = workspace / "prefix.yaml"
     path.write_text(PREFIX_TEMPLATE.read_text().replace(
-        'shared_prefix_ratio: "<| FLOAT |>"', f'{field}: "<| {marker} |>"'))
+        'shared_prefix_ratio: "<| FLOAT? |>"', f'{field}: "<| {marker} |>"'))
     template = presets.read_template(path)
     key = "/generate_dataset/" + field
     assert template.fields[key]["kind"] == marker
@@ -869,6 +916,7 @@ metadata:
     assert not environment and "<|" not in text
     config = yaml.safe_load(text)
     assert config["metadata"] == {"flags": ["keep", 0, False], "names": ["worker A", "worker B"]}
+    assert config["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {}
     assert [type(x) for x in config["metadata"]["flags"]] == [str, int, bool]
     assert "api_key" not in config["pipeline"]["executor"]["settings"]
 

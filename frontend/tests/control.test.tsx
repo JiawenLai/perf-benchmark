@@ -45,7 +45,7 @@ it("prefills the scenario seed and submits an edited integer including zero", ()
       kind: "INT",
       hint: "相同种子可重现合成数据",
       required: false,
-      default: 42,
+      default: 2026,
     },
   } as const;
   render(
@@ -55,12 +55,54 @@ it("prefills the scenario seed and submits an edited integer including zero", ()
   );
   const form = screen.getByRole("form") as HTMLFormElement;
   const seed = screen.getByRole("spinbutton", { name: "随机种子" });
-  expect(seed).toHaveValue(42);
-  expect(readPreset(form, fields)).toEqual({ "/seed": 42 });
+  expect(seed).toHaveValue(2026);
+  expect(readPreset(form, fields)).toEqual({ "/seed": 2026 });
   fireEvent.change(seed, { target: { value: "0" } });
   expect(readPreset(form, fields)).toEqual({ "/seed": 0 });
   fireEvent.change(seed, { target: { value: "" } });
   expect(readPreset(form, fields)).toEqual({});
+});
+
+it("renders template-supplied token fields and boolean choices at arbitrary YAML paths", () => {
+  const size = "/metadata/budget",
+    mode = "/metadata/behavior";
+  const fields = {
+    [size]: {
+      kind: "STR",
+      required: false,
+      label: "长度",
+      default: "1K",
+      hint: "1K = 1024",
+      pattern: "[1-9][0-9]{0,15}[Kk]?",
+    },
+    [mode]: {
+      kind: "BOOL",
+      required: false,
+      label: "输出方式",
+      default: false,
+      hint: "按场景选择",
+      options: [
+        { value: false, label: "最多输出" },
+        { value: true, label: "固定输出" },
+      ],
+    },
+  } as const;
+  render(
+    <form aria-label="参数">
+      <PresetFields fields={fields} />
+    </form>,
+  );
+  const form = screen.getByRole("form") as HTMLFormElement;
+  const amount = screen.getByRole("textbox", { name: "长度" });
+  const select = screen.getByRole("combobox", { name: "输出方式" });
+  expect(amount).toHaveValue("1K");
+  expect(select).toHaveDisplayValue("最多输出");
+  expect(readPreset(form, fields)).toEqual({ [size]: "1K", [mode]: false });
+  fireEvent.change(amount, { target: { value: "4k" } });
+  fireEvent.change(select, { target: { value: "true" } });
+  expect(readPreset(form, fields)).toEqual({ [size]: "4k", [mode]: true });
+  fireEvent.change(amount, { target: { value: "0K" } });
+  expect(readPreset(form, fields)).toBeNull();
 });
 
 it("renders native array and ratio placeholders and checks the per-point count", () => {

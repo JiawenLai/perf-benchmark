@@ -1,6 +1,12 @@
-import { useId, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, uploadForm } from "./api";
+import AssetFilePicker from "./AssetFilePicker";
+import {
+  filesFromDrop,
+  filesFromPicker,
+  type UploadFile,
+} from "./asset-upload-files";
 import { ErrorMessage } from "./components";
 import { notify } from "./operation-feedback";
 import RegistrationDialog, {
@@ -10,7 +16,6 @@ import RegistrationDialog, {
 } from "./DatasetRegistration";
 import "./workbench-assets.css";
 
-type Selection = { file: File; path: string };
 type AssetCatalog = {
   root: string;
   writable: boolean;
@@ -59,11 +64,12 @@ export default function WorkbenchAssets({
   }>();
   const client = useQueryClient();
   const [name, setName] = useState("");
-  const [selection, setSelection] = useState<Selection[]>([]);
+  const [selection, setSelection] = useState<UploadFile[]>([]);
+  const [reading, setReading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [selectionError, setSelectionError] = useState("");
   const [transfer, setTransfer] = useState(INITIAL_TRANSFER);
   const [target, setTarget] = useState("");
-  const filesInput = useRef<HTMLInputElement>(null);
-  const folderInput = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -112,7 +118,7 @@ export default function WorkbenchAssets({
       notify.success(`已删除 ${target}`);
     },
   });
-  const busy = upload.isPending || deletion.isPending;
+  const busy = reading || upload.isPending || deletion.isPending;
   const writable = query.data?.writable === true;
   const registrations = isDataset ? (catalog.data?.items ?? []) : [];
   const local = query.data?.items ?? [];
@@ -150,19 +156,27 @@ export default function WorkbenchAssets({
       ? Math.min(100, Math.floor((100 * loaded) / total))
       : undefined;
 
-  function choose(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.currentTarget.files ?? []);
-    event.currentTarget.value = "";
-    if (!files.length) return;
-    const selected = files.flatMap((file) => {
-      const path =
-        file.webkitRelativePath?.split("/").slice(1).join("/") || file.name;
-      return path.split("/").some((part) => part.startsWith("."))
-        ? []
-        : [{ file, path }];
-    });
-    setSelection(selected);
+  async function choose(source: File[] | DataTransfer) {
+    if (busy) return;
+    setSelection([]);
+    setSelectionError("");
     upload.reset();
+    try {
+      if (Array.isArray(source)) {
+        setSelection(filesFromPicker(source));
+      } else {
+        setReading(true);
+        setSelection(await filesFromDrop(source));
+      }
+    } catch (error) {
+      setSelectionError(
+        error instanceof Error && !(error instanceof DOMException)
+          ? error.message
+          : "无法读取所选内容，请重新选择。",
+      );
+    } finally {
+      setReading(false);
+    }
   }
 
   if (!enabled) return <p>当前服务仅开放查看，无法管理本地资源。</p>;
@@ -186,7 +200,26 @@ export default function WorkbenchAssets({
       )}
       {writable && (
         <form
-          className="asset-upload"
+          className={dragging ? "asset-upload asset-dragging" : "asset-upload"}
+          onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = busy ? "none" : "copy";
+            setDragging(!busy);
+          }}
+          onDragLeave={(event) => {
+            if (!(
+              event.relatedTarget instanceof Node &&
+              event.currentTarget.contains(event.relatedTarget)
+            ))
+              setDragging(false);
+          }}
+          onDrop={(event) => {
+            if (!event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            setDragging(false);
+            void choose(event.dataTransfer);
+          }}
           onSubmit={(event) => {
             event.preventDefault();
             if (!canUpload) return;
@@ -214,42 +247,17 @@ export default function WorkbenchAssets({
             />
           </label>
           <small className="asset-guidance">
+            可直接拖入文件或文件夹。
             {isDataset
               ? "上传后选择数据适配器，即可在兼容的压测场景中选用。"
               : "选择包含 tokenizer.json、tokenizer.model、spiece.model、vocab.txt 或 vocab.json 和 merges.txt 的目录。无需模型权重。"}
           </small>
           <div className="toolbar">
-            <input
-              hidden
-              type="file"
-              multiple
-              ref={filesInput}
-              aria-label="资源文件"
-              onChange={choose}
-            />
-            <input
-              hidden
-              type="file"
-              multiple
-              {...{ webkitdirectory: "" }}
-              ref={folderInput}
-              aria-label="资源文件夹"
-              onChange={choose}
-            />
-            <button
-              type="button"
+            <AssetFilePicker
+              label={isDataset ? "选择数据" : "选择资源"}
               disabled={busy}
-              onClick={() => filesInput.current?.click()}
-            >
-              选择文件
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => folderInput.current?.click()}
-            >
-              选择文件夹
-            </button>
+              onChoose={choose}
+            />
             <button type="submit" className="primary" disabled={!canUpload}>
               {upload.isPending
                 ? "正在上传…"
@@ -258,6 +266,8 @@ export default function WorkbenchAssets({
                   : "上传 Tokenizer"}
             </button>
           </div>
+          {reading && <small role="status">正在读取文件…</small>}
+          {selectionError && <p role="alert">{selectionError}</p>}
           {!!selection.length && (
             <small role="status">
               已选择 {selection.length} 个文件 · {transferSize(selectionBytes)}

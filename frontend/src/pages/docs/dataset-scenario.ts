@@ -88,13 +88,7 @@ export async function loadDatasetScenarios(
   field(executor, "api_key", "服务无需鉴权时留空", "STR?");
   const name = `${id} · ${dataset.prepareTrace ? "轨迹回放" : "数据集压测"}`;
   document.set("name", name);
-  const seed = document.get("seed");
-  field(
-    [],
-    "seed",
-    "用于本工具的随机调度与抽样",
-    Number.isSafeInteger(seed) ? `INT?=${seed}` : "INT?",
-  );
+  field([], "seed", "用于本工具的随机调度与抽样", "INT?");
   document.commentBefore = null;
   if (document.contents) document.contents.commentBefore = null;
   const settings = ["pipeline", "scheduler", "settings"];

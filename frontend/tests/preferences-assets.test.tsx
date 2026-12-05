@@ -13,6 +13,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import Preferences from "../src/pages/Preferences";
 import type { DatasetRegistration } from "../src/DatasetRegistration";
+import type { AdapterFields } from "../src/dataset-adapter-settings";
 
 afterEach(() => {
   cleanup();
@@ -50,7 +51,14 @@ it("keeps dataset registration unknown while its catalog is still loading", asyn
     expect(await screen.findByText("登记状态未知")).toBeVisible();
     expect(screen.getByRole("button", { name: "删除 notes" })).toBeEnabled();
     expect(screen.queryByText("未登记")).toBeNull();
-    finish(Response.json({ root: "/datasets", normalizations: [], items: [] }));
+    finish(
+      Response.json({
+        root: "/datasets",
+        normalizations: [],
+        normalization_fields: {},
+        items: [],
+      }),
+    );
     expect(await screen.findByText("未登记")).toBeVisible();
     expect(screen.getByRole("button", { name: "删除 notes" })).toBeEnabled();
     fireEvent.change(screen.getByRole("textbox", { name: "显示名称" }), {
@@ -89,6 +97,7 @@ it("uploads dataset folders with their relative paths and confirms deletion in s
       return Response.json({
         root: "/workspace/datasets",
         normalizations: ["openqa"],
+        normalization_fields: { openqa: {} },
         items: [],
       });
     }
@@ -129,7 +138,29 @@ it("uploads dataset folders with their relative paths and confirms deletion in s
       });
       return file;
     });
-    fireEvent.change(screen.getByLabelText("资源文件夹"), {
+    const picker = screen.getByRole("button", { name: "选择数据" });
+    const input = screen.getByLabelText("本地资源");
+    const openSystemPicker = vi.spyOn(input, "click");
+    expect(screen.queryByRole("button", { name: /浏览文件/ })).toBeNull();
+    fireEvent.click(picker);
+    fireEvent.drop(picker, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["{}"], "one.jsonl")],
+      },
+    });
+    expect(await screen.findByText(/已选择 1 个文件/)).toBeVisible();
+    expect(picker).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("button", { name: "浏览文件夹…" }));
+    expect(input).toHaveAttribute("webkitdirectory");
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("button", { name: "浏览文件…" }));
+    expect(input).not.toHaveAttribute("webkitdirectory");
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("button", { name: "浏览文件夹…" }));
+    expect(openSystemPicker).toHaveBeenCalledTimes(3);
+    fireEvent.change(input, {
       target: { files },
     });
     const name = screen.getByRole("textbox", { name: "显示名称" });
@@ -181,10 +212,56 @@ it("uploads dataset folders with their relative paths and confirms deletion in s
 
 async function withDatasetRegistration(
   check: (items: DatasetRegistration[]) => Promise<void>,
+  items: DatasetRegistration[] = [],
 ) {
   const root = "/deployment/datasets";
   const identity = { id: "stable-id", revision: "registration-version" };
-  const items: DatasetRegistration[] = [];
+  const fields: Record<string, AdapterFields> = {
+    openqa: {},
+    sharegpt: {},
+    longbench_v1: {
+      output_tokens: {
+        kind: "integer",
+        label: "输出 Token 数",
+        help: "每条请求的目标输出长度。",
+        required: true,
+        min: 1,
+        example: 256,
+      },
+    },
+    mooncake_hf: {
+      field_mapping: {
+        kind: "mapping",
+        label: "字段映射",
+        help: "选择目标和原始字段。",
+        choices: ["messages", "extra"],
+      },
+      filters: { kind: "filters", label: "记录过滤", help: "按文本精确比较。" },
+    },
+    codeforces: {
+      split: {
+        kind: "choice",
+        label: "来源分区",
+        help: "选择记录的分区。",
+        choices: ["test", "train"],
+        default: "test",
+      },
+      max_rows: {
+        kind: "integer",
+        label: "最多读取行数",
+        help: "按顺序读取。",
+        min: 1,
+        nullable: true,
+        requiredWhen: { key: "split", values: ["train"] },
+      },
+      include_io: {
+        kind: "boolean",
+        label: "附上输入输出说明",
+        help: "将说明加入题面。",
+        default: true,
+      },
+    },
+  };
   const fetcher = vi.fn(async (url: URL, init?: RequestInit) => {
     if (url.pathname === "/api/control/datasets/save") {
       const body = JSON.parse(String(init?.body));
@@ -195,7 +272,8 @@ async function withDatasetRegistration(
     if (url.pathname === "/api/control/datasets") {
       return Response.json({
         root,
-        normalizations: ["openqa", "sharegpt"],
+        normalizations: Object.keys(fields),
+        normalization_fields: fields,
         items,
       });
     }
@@ -218,6 +296,7 @@ async function withDatasetRegistration(
           partitions: ["validation", "train"],
         },
         { name: "uploaded", file: "questions.tsv", format: "csv" },
+        { name: "wrapped.json", file: ".", format: "json" },
       ],
     });
   });
@@ -249,11 +328,15 @@ async function withDatasetRegistration(
   }
 }
 
-function chooseAdapter(dialog: ReturnType<typeof within>) {
+function chooseAdapter(dialog: ReturnType<typeof within>, name = "openqa") {
   fireEvent.change(dialog.getByRole("combobox", { name: "数据适配器" }), {
-    target: { value: "open" },
+    target: { value: name },
   });
-  fireEvent.click(dialog.getByRole("option", { name: /^openqa\b/ }));
+  fireEvent.click(
+    within(
+      dialog.getByRole("listbox", { name: "已安装的数据适配器" }),
+    ).getByText(name, { exact: true }),
+  );
 }
 
 it("registers a single file using its format without asking for paths, ranges or partitions", async () => {
@@ -272,6 +355,13 @@ it("registers a single file using its format without asking for paths, ranges or
     expect(dialog.queryByLabelText("文件或目录")).toBeNull();
     expect(dialog.queryByLabelText("默认范围")).toBeNull();
     chooseAdapter(dialog);
+    fireEvent.click(dialog.getByText("更多设置"));
+    expect(dialog.getByText("每行一条记录")).toBeVisible();
+    expect(
+      dialog.getByText("场景读取范围").closest("summary"),
+    ).toHaveTextContent("main");
+    expect(dialog.queryByText("适配器设置")).toBeNull();
+    expect(dialog.getByLabelText("记录数组所在字段")).not.toBeVisible();
     fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
     await screen.findByRole("button", { name: "编辑登记 openqa-sample.jsonl" });
     expect(items[0]).toMatchObject({
@@ -293,6 +383,7 @@ it("edits named file ranges and retains the selected default when saving the reg
     });
     chooseAdapter(dialog);
     fireEvent.click(dialog.getByText("文件选择与更多设置"));
+    fireEvent.click(dialog.getByText("场景读取范围"));
     fireEvent.click(dialog.getByRole("button", { name: "添加读取范围" }));
     const train = within(dialog.getByRole("group", { name: "读取范围 1" }));
     const test = within(dialog.getByRole("group", { name: "读取范围 2" }));
@@ -427,14 +518,242 @@ it("uses the uploaded TSV file and its actual delimiter without asking for a pat
     expect(dialog.getByText("questions.tsv")).toBeVisible();
     expect(dialog.queryByLabelText("文件或目录")).toBeNull();
     chooseAdapter(dialog);
+    fireEvent.click(dialog.getByText("更多设置"));
+    fireEvent.click(dialog.getByText("文件读取方式"));
+    expect(dialog.getByLabelText("列分隔符")).toHaveValue("\t");
+    fireEvent.change(dialog.getByLabelText("列分隔符"), {
+      target: { value: "custom" },
+    });
+    fireEvent.change(dialog.getByLabelText("自定义分隔符"), {
+      target: { value: "^" },
+    });
+    expect(dialog.getByText("^分隔")).toBeVisible();
+    fireEvent.change(dialog.getByLabelText("列分隔符"), {
+      target: { value: "\t" },
+    });
+    expect(dialog.queryByLabelText("自定义分隔符")).toBeNull();
+    expect(dialog.queryByLabelText("记录数组所在字段")).toBeNull();
+    fireEvent.change(dialog.getByLabelText("列名"), {
+      target: { value: "question\nanswer\n" },
+    });
     fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
     await waitFor(() =>
       expect(items[0]?.sources.main).toEqual({
         dataset: "csv",
         data_files: "questions.tsv",
         split: "train",
-        load_kwargs: { delimiter: "\t" },
+        load_kwargs: { delimiter: "\t", column_names: ["question", "answer"] },
       }),
     );
   });
+});
+
+it("round-trips a JSON record field, encoding and LongBench output length without leaking settings between adapters", async () => {
+  await withDatasetRegistration(async (items) => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "登记 wrapped.json" }),
+    );
+    let dialog = within(screen.getByRole("dialog"));
+    chooseAdapter(dialog, "longbench_v1");
+    fireEvent.click(dialog.getByText("更多设置"));
+    fireEvent.click(dialog.getByText("文件读取方式"));
+    fireEvent.change(dialog.getByLabelText("记录数组所在字段"), {
+      target: { value: "data" },
+    });
+    fireEvent.change(dialog.getByLabelText("文件编码"), {
+      target: { value: "utf-8" },
+    });
+    fireEvent.change(dialog.getByLabelText("输出 Token 数"), {
+      target: { value: "256" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    const edit = await screen.findByRole("button", {
+      name: "编辑登记 wrapped.json",
+    });
+    expect(items[0].sources.main.load_kwargs).toEqual({
+      field: "data",
+      encoding: "utf-8",
+    });
+    expect(items[0].normalization).toEqual({
+      plugin: "longbench_v1",
+      settings: { output_tokens: 256 },
+    });
+    fireEvent.click(edit);
+    dialog = within(screen.getByRole("dialog"));
+    fireEvent.click(dialog.getByText("文件读取方式"));
+    expect(dialog.getByLabelText("记录数组所在字段")).toHaveValue("data");
+    expect(dialog.getByLabelText("输出 Token 数")).toHaveValue(256);
+    chooseAdapter(dialog, "mooncake_hf");
+    fireEvent.click(dialog.getByRole("button", { name: "添加映射" }));
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "第 1 行需要选择目标字段",
+    );
+    chooseAdapter(dialog, "longbench_v1");
+    expect(dialog.getByLabelText("输出 Token 数")).toHaveValue(256);
+    chooseAdapter(dialog);
+    expect(dialog.queryByText("适配器设置")).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(items[0].normalization).toEqual({ plugin: "openqa", settings: {} });
+    expect(items[0].sources.main.load_kwargs).toEqual({
+      field: "data",
+      encoding: "utf-8",
+    });
+  });
+});
+
+it("shows previously saved unsupported settings until the user explicitly clears them", async () => {
+  const record: DatasetRegistration = {
+    id: "stable-id",
+    revision: "registration-version",
+    asset: "openqa-sample.jsonl",
+    display_name: "旧登记",
+    default_source: "main",
+    sources: { main: { dataset: "json", split: "train", data_files: "." } },
+    normalization: { plugin: "openqa", settings: { output_tokens: 256 } },
+  };
+  await withDatasetRegistration(
+    async (items) => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "编辑登记 旧登记" }),
+      );
+      const dialog = within(screen.getByRole("dialog"));
+      expect(
+        dialog.getByText(
+          /原登记中有当前适配器不支持的参数或取值.*output_tokens/,
+        ),
+      ).toBeVisible();
+      fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+      expect(await dialog.findByRole("alert")).toHaveTextContent(
+        "请先修改或清除",
+      );
+      expect(items[0].normalization.settings).toEqual({ output_tokens: 256 });
+      fireEvent.click(dialog.getByRole("button", { name: "清除不支持的参数" }));
+      expect(dialog.queryByRole("alert")).toBeNull();
+      fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(items[0].normalization).toEqual({
+        plugin: "openqa",
+        settings: {},
+      });
+    },
+    [record],
+  );
+});
+
+it("round-trips structured settings for adapters with nested parameters", async () => {
+  await withDatasetRegistration(async (items) => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "登记 openqa-sample.jsonl" }),
+    );
+    let dialog = within(screen.getByRole("dialog"));
+    chooseAdapter(dialog, "mooncake_hf");
+    function fill(label: string, value: string) {
+      fireEvent.change(dialog.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(dialog.getByRole("button", { name: "添加映射" }));
+    fill("第 1 行目标字段", "messages");
+    fill("第 1 行映射来源", "trace.messages");
+    fireEvent.click(dialog.getByRole("button", { name: "添加映射" }));
+    fill("第 2 行目标字段", "extra.");
+    fill("第 2 行 extra 的字段名", "project");
+    fill("第 2 行映射来源", "meta.project");
+    fireEvent.click(dialog.getByRole("button", { name: "添加条件" }));
+    fill("第 1 行过滤字段路径", "meta.task");
+    fill("第 1 行匹配文本", "false");
+    fireEvent.click(dialog.getByRole("button", { name: "添加条件" }));
+    fill("第 2 行过滤字段路径", "meta.task");
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "第 2 行的字段重复",
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "移除第 2 行条件" }));
+    const settings = {
+      field_mapping: {
+        messages: "trace.messages",
+        "extra.project": "meta.project",
+      },
+      filters: { "meta.task": "false" },
+    };
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "编辑登记 openqa-sample.jsonl",
+      }),
+    );
+    dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByLabelText("第 1 行目标字段")).toHaveValue("messages");
+    expect(dialog.getByLabelText("第 2 行 extra 的字段名")).toHaveValue(
+      "project",
+    );
+    expect(dialog.getByLabelText("第 1 行匹配文本")).toHaveValue("false");
+    fireEvent.click(screen.getByRole("button", { name: "保存登记" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(items[0].normalization).toEqual({ plugin: "mooncake_hf", settings });
+  });
+});
+
+it("shows conditional requirements and saves an explicit false independently of inherited defaults", async () => {
+  await withDatasetRegistration(async (items) => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "登记 wrapped.json" }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    chooseAdapter(dialog, "codeforces");
+    const rows = dialog.getByRole("spinbutton", { name: "最多读取行数" });
+    expect(rows).not.toHaveAccessibleDescription(/运行时必填/);
+    const split = dialog.getByRole("combobox", { name: "来源分区" });
+    expect(split).toHaveDisplayValue("自动（默认 test）");
+    fireEvent.change(split, { target: { value: "train" } });
+    expect(rows).toHaveAccessibleDescription(/运行时必填/);
+    expect(rows).not.toBeRequired();
+    fireEvent.change(split, { target: { value: "" } });
+    fireEvent.change(dialog.getByLabelText("附上输入输出说明"), {
+      target: { value: "false" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "保存登记" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(items[0].normalization.settings).toEqual({ include_io: false });
+  });
+});
+
+it("preserves a registered null until the user returns that parameter to the scenario", async () => {
+  const record: DatasetRegistration = {
+    id: "stable-id",
+    revision: "registration-version",
+    asset: "wrapped.json",
+    display_name: "代码题",
+    default_source: "main",
+    sources: { main: { dataset: "json", split: "train", data_files: "." } },
+    normalization: {
+      plugin: "codeforces",
+      settings: { max_rows: null, include_io: false },
+    },
+  };
+  await withDatasetRegistration(
+    async (items) => {
+      const edit = () =>
+        screen.findByRole("button", { name: "编辑登记 代码题" });
+      fireEvent.click(await edit());
+      expect(screen.getByLabelText("最多读取行数")).toHaveAttribute(
+        "placeholder",
+        "已登记为空值",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "保存登记" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(items[0].normalization.settings).toEqual({
+        max_rows: null,
+        include_io: false,
+      });
+      fireEvent.click(await edit());
+      fireEvent.click(
+        screen.getByRole("button", { name: "清除已存空值，改由场景提供" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "保存登记" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(items[0].normalization.settings).toEqual({ include_io: false });
+    },
+    [record],
+  );
 });

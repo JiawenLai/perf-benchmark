@@ -16,6 +16,7 @@ from perf_benchmark.plugins.loader.hf_datasets import local_file_suffixes, parse
 
 from .redaction import contains_secret
 from .workbench_assets import relative_path
+from .workbench_dataset_fields import registration_fields, validate_registration_settings
 
 
 LOADER = "hf-datasets"
@@ -158,8 +159,9 @@ class DatasetCatalog:
 
     def listing(self):
         local = [item for item in self.items() if isinstance(item["asset"], str)]
+        names = create_registry().names("normalization")
         return {"root": str(self.data_root), "items": local,
-                "normalizations": create_registry().names("normalization")}
+                "normalizations": names, "normalization_fields": {name: registration_fields(name) for name in names}}
 
     def _entry(self, asset):
         if not isinstance(asset, str) or not asset:
@@ -178,10 +180,12 @@ class DatasetCatalog:
         normalization = request.get("normalization")
         _object(normalization, {"plugin", "settings"}, "Normalization")
         plugin, settings = normalization.get("plugin"), normalization.get("settings", {})
-        if plugin not in create_registry().names("normalization"):
+        registry = create_registry()
+        if plugin not in registry.names("normalization"):
             raise ValueError("请选择已安装的 Normalization 插件。")
         if not isinstance(settings, dict) or NORMALIZATION_OPTIONS & settings.keys() or not _safe_settings(settings):
             raise ValueError("Normalization 登记参数只能包含数据设置。Tokenizer 和多轮行为由场景指定。")
+        validate_registration_settings(plugin, settings, registry.resolve("normalization", plugin).settings_parser)
         scopes, default = request.get("sources"), request.get("default_source")
         if (not isinstance(scopes, dict) or not isinstance(default, str) or default not in scopes
                 or not all(_SOURCE_ID.fullmatch(key) for key in scopes)):
@@ -303,6 +307,8 @@ class DatasetCatalog:
             names = ", ".join(sorted(overlap))
             raise ValueError(f"场景和数据集重复设置了 Normalization 参数 {names}。")
         scene_settings.update(data_settings)
+        for key, value in policy.get("normalization_defaults", {}).get(normalization["plugin"], {}).items():
+            scene_settings.setdefault(key, value)
         # The rendered parameters may include runtime paths. Only persist the managed, credential-free portion.
         return {"id": item["id"], "display_name": item["display_name"], "revision": item["revision"],
                 "source": scope, "normalization": item["normalization"]}

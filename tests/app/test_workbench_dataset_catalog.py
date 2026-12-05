@@ -1,6 +1,7 @@
 import asyncio
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 
@@ -12,6 +13,7 @@ import yaml
 from perf_benchmark.app import task_records, workbench_presets as presets
 from perf_benchmark.app.control import CONTROL
 from perf_benchmark.app.results import create_app
+from perf_benchmark.plugins import create_registry
 
 
 SCENE = Path("examples/workbench/01-sweep-single-openqa.yaml")
@@ -102,6 +104,99 @@ async def test_register_list_edit_and_validate_bounds(workspace):
     response = await client.post(CATALOG + "/delete", json={"id": changed["id"], "revision": changed["revision"]})
     assert response.status == 200
     assert (configs.parent / "datasets/qa/train/rows.jsonl").is_file()
+
+
+async def test_registration_forms_cover_documented_settings_and_installed_plugin_choices(workspace):
+    from perf_benchmark.app.workbench_dataset_catalog import NORMALIZATION_OPTIONS
+
+    client, _, _ = workspace
+    catalog = await (await client.get(CATALOG)).json()
+    forms = catalog["normalization_fields"]
+    reference = Path("examples/config-reference.yaml").read_text().split("# 7.1 Normalization：")[1].split("# 7.2 ")[0]
+    samples = yaml.safe_load("\n".join(
+        line.removeprefix("#   ") for line in reference.splitlines() if re.match(r"^#   [\w-]+: \{", line)
+    ))
+    registry = create_registry()
+    assert set(forms) == set(catalog["normalizations"]) == set(samples) == set(registry.names("normalization"))
+    for name, fields in forms.items():
+        sample = {key: value for key, value in samples[name].items() if key not in NORMALIZATION_OPTIONS}
+        assert fields.keys() == sample.keys(), name
+        parser = registry.resolve("normalization", name).settings_parser
+        parser(sample)
+        for key, field in fields.items():
+            assert field["help"] and field["label"], (name, key)
+            if "default" in field:
+                assert parser({k: v for k, v in sample.items() if k != key})[key] == field["default"], (name, key)
+            for choice in field.get("choices", []) if field["kind"] == "choice" else ():
+                values = {**sample, key: choice}
+                if name == "opencodereasoning" and key in {"config", "split"}:
+                    values.update(config=choice, split=choice)
+                parser(values)
+
+
+async def test_dataset_adapter_save_validates_explicit_fields_and_leaves_room_for_scene_values(workspace):
+    client, configs, _ = workspace
+    for plugin, settings in [
+        ("openqa", {"output_tokens": 64}), ("codeforces", {"include_io": "false"}),
+        ("longbench_v1", {"output_tokens": False}), ("livecodebench", {"limit": 201}),
+        ("global_mmlu", {"language": "invalid"}), ("longbench_v2", {"max_context_chars": 10, "truncate_chars": 11}),
+        ("opencodereasoning", {"config": "split_0", "split": "split_1"}),
+        ("mooncake_hf", {"field_mapping": {"bad": "messages"}}), ("mooncake_hf", {"filters": {"task": True}}),
+    ]:
+        body = registration(plugin=plugin)
+        body["normalization"]["settings"] = settings
+        response = await client.post(CATALOG + "/save", json=body)
+        assert response.status == 400, (plugin, settings, await response.text())
+    partial = registration(plugin="longbench_v2")
+    partial["normalization"]["settings"] = {"truncate_chars": 10}
+    saved = await save(client, partial)
+    scenario(configs, "partial.yaml", {"accepts": ["longbench_v2"]})
+    template = presets.read_template(configs / "partial.yaml")
+    template.config["pipeline"]["normalization"]["settings"]["max_context_chars"] = 20
+    client.server.app[CONTROL].datasets.bind(template, {"id": saved["id"], "revision": saved["revision"]})
+    parsed = create_registry().resolve("normalization", "longbench_v2").settings_parser(
+        template.config["pipeline"]["normalization"]["settings"]
+    )
+    assert (parsed["max_context_chars"], parsed["truncate_chars"]) == (20, 10)
+
+
+@pytest.mark.parametrize("plugin,data_settings,length,fixed", [
+    ("openqa", {}, None, None),
+    ("gsm8k", {}, "1k", True),
+    ("longbench_v1", {}, "2K", False),
+    ("longbench_v1", {"output_tokens": 64}, 512, True),
+])
+async def test_launch_form_sets_each_request_budget_and_keeps_registered_questions(workspace, plugin, data_settings, length, fixed):
+    client, configs, _ = workspace
+    body = registration(plugin=plugin)
+    body["normalization"]["settings"] = data_settings
+    item = await save(client, body)
+    name = "preset:14-catalog-single-turn"
+    path = SCENE.with_name("14-catalog-single-turn.yaml")
+    fields = (await (await client.get(PREVIEW, params={"name": name})).json())["fields"]
+    prefix = "/hooks/events/trial.before_start/0/settings/parameters/"
+    assert fields[prefix + "max_tokens"]["default"] == "1K"
+    assert fields[prefix + "ignore_eos"]["options"] == [
+        {"value": False, "label": "最多输出"}, {"value": True, "label": "固定输出"},
+    ]
+    params = {presets.BASE_URL: "http://localhost:8000", presets.MODEL: "chat",
+              presets.SCHEDULER + "sweep/values": [1], presets.SCHEDULER + "stop/session_count": [1]}
+    if length is not None:
+        params.update({prefix + "max_tokens": length, prefix + "ignore_eos": fixed})
+    selection = {"id": item["id"], "revision": item["revision"]}
+    text, _ = await presets.launch_yaml(presets.read_template(path), params, catalog=client.server.app[CONTROL].datasets, selection=selection)
+    config = yaml.safe_load(text)
+    effective = {"2K": 2048, "1k": 1024, None: 1024, 512: 512}[length]
+    assert config["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {
+        "max_tokens": effective, "ignore_eos": bool(fixed),
+    }
+    normalization = config["pipeline"]["normalization"]
+    assert normalization["settings"] == ({"output_tokens": data_settings.get("output_tokens", effective)}
+                                         if plugin == "longbench_v1" else {})
+    assert normalization["plugin"] == plugin
+    assert (configs.parent / "datasets/qa/train/rows.jsonl").read_text() == '{"question":"q","chatgpt_answers":["a"]}\n'
+    assert (await (await client.get(CATALOG)).json())["items"][0] == item
+    assert "$field" not in text and "<|" not in text and "generate_dataset" not in config
 
 
 async def test_catalog_supports_saved_splits_and_removes_registration_with_files(workspace):
@@ -248,19 +343,21 @@ async def test_managed_selection_and_fixed_template_use_standard_pipeline(worksp
         assert record["dataset"]["loader"] == actual["pipeline"]["loader"]
 
 
-async def test_registered_dataset_runs_the_real_cli_and_reads_only_the_selected_range(workspace):
+@pytest.mark.parametrize("fixed", [False, True], ids=["at-most", "fixed"])
+async def test_registered_dataset_runs_the_real_cli_and_reads_only_the_selected_range(workspace, fixed):
     client, configs, root = workspace
     requested = []
 
     async def completion(request):
-        requested.append((await request.json())["messages"][0]["content"])
+        body = await request.json()
+        requested.append((body["messages"], body["max_tokens"], body["ignore_eos"]))
         return web.json_response({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
-                                  "usage": {"prompt_tokens": 4, "completion_tokens": 1}})
+                                  "usage": {"prompt_tokens": 4, "completion_tokens": 1024 if fixed else 1}})
 
     for scope in ("train", "test"):
-        (configs.parent / f"datasets/qa/{scope}/rows.jsonl").write_text(
-            '{"question":"' + scope + '","chatgpt_answers":["ok"],"input_tokens":4,"output_tokens":1}\n'
-        )
+        rows = [{"question": f"{scope} {i}?", "chatgpt_answers": ["ok"], "input_tokens": 4, "output_tokens": i}
+                for i in (1, 2)]
+        (configs.parent / f"datasets/qa/{scope}/rows.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
     registered = await save(client, registration())
     model = web.Application()
     model.router.add_post("/v1/chat/completions", completion)
@@ -272,8 +369,10 @@ async def test_registered_dataset_runs_the_real_cli_and_reads_only_the_selected_
         content = yaml.safe_dump(scene)
         result = await client.post("/api/control/upload", json={"name": "managed.yaml", "content": content})
         assert result.status == 200, await result.text()
+        prefix = "/hooks/events/trial.before_start/0/settings/parameters/"
         params = {presets.BASE_URL: str(service.make_url("")), presets.MODEL: "fixture",
-                  presets.SCHEDULER + "sweep/values": [1], presets.SCHEDULER + "stop/session_count": [1]}
+                  prefix + "max_tokens": "1K", prefix + "ignore_eos": fixed,
+                  presets.SCHEDULER + "sweep/values": [1], presets.SCHEDULER + "stop/session_count": [2]}
         selection = {"id": registered["id"], "revision": registered["revision"], "source": "test"}
         response = await client.post(START, json={"config": "managed.yaml", "parameters": params, "dataset": selection})
         assert response.status == 200, await response.text()
@@ -283,6 +382,10 @@ async def test_registered_dataset_runs_the_real_cli_and_reads_only_the_selected_
             while (record := task_records.read_record(directory))["status"] not in {"succeeded", "failed", "cancelled"}:
                 await asyncio.sleep(0.05)
         assert record["status"] == "succeeded", (directory / "task.log").read_text()
-        assert requested == ["test"]
+        assert requested == [([{"role": "user", "content": f"test {i}?"}], 1024, fixed) for i in (1, 2)]
+        launch_record = yaml.safe_load((directory / "public-launch.yaml").read_text())
+        assert launch_record["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {
+            "max_tokens": 1024, "ignore_eos": fixed,
+        }
         visible = await (await client.get("/api/runs/" + identifier)).json()
         assert visible["items"][0]["dataset"]["source"] == "test"

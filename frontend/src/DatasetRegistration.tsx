@@ -1,9 +1,19 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { CaretRight, FileText, FolderOpen } from "@phosphor-icons/react";
+import { FileText, FolderOpen, Plus } from "@phosphor-icons/react";
 import { api } from "./api";
-import { ErrorMessage } from "./components";
 import { SearchablePicker } from "./PresetFields";
+import DatasetAdapterFields from "./DatasetAdapterFields";
+import {
+  adapterDraft,
+  adapterSettings,
+  type AdapterFields,
+} from "./dataset-adapter-settings";
+import {
+  FileReadOptions,
+  SettingsSection,
+  type ReadOptions,
+} from "./DatasetRegistrationOptions";
 import { datasetCatalogUrl, datasets, datasetUrl } from "./pages/docs/datasets";
 import "./dataset-registration.css";
 
@@ -12,7 +22,7 @@ type Source = {
   split: string;
   data_files?: string | string[];
   recursive?: boolean;
-  load_kwargs?: Record<string, unknown>;
+  load_kwargs?: ReadOptions;
 };
 export type DatasetRegistration = {
   id: string;
@@ -27,6 +37,7 @@ export type DatasetCatalog = {
   root: string;
   items: DatasetRegistration[];
   normalizations: string[];
+  normalization_fields: Record<string, AdapterFields>;
 };
 
 const BUILDERS = {
@@ -52,7 +63,7 @@ type Scope = {
   path: string;
   split: string;
   recursive: boolean;
-  options: string;
+  options: ReadOptions;
 };
 
 function draftScope(
@@ -81,9 +92,7 @@ function draftScope(
       (Array.isArray(files) ? files.join("\n") : files) ??
       (source && format === "saved" ? dataset : (asset?.file ?? ".")),
     recursive: source?.recursive ?? false,
-    options: Object.keys(options).length
-      ? JSON.stringify(options, null, 2)
-      : "",
+    options,
   };
 }
 
@@ -103,15 +112,11 @@ function readingSplit(scope: Scope, resource?: DatasetAsset) {
   );
 }
 
-function jsonSettings(raw: string, label: string): Record<string, unknown> {
-  try {
-    const value = JSON.parse(raw.trim() || "{}");
-    if (value && typeof value === "object" && !Array.isArray(value))
-      return value;
-  } catch {
-    // Report the field name below without echoing pasted configuration.
-  }
-  throw new Error(`${label}需要填写 JSON 对象。`);
+function readingPaths(path: string) {
+  return (path.trim() || ".")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 export default function RegistrationDialog({
@@ -136,11 +141,22 @@ export default function RegistrationDialog({
   const defaultScopeId = useId();
   const [name, setName] = useState(record?.display_name ?? asset);
   const [plugin, setPlugin] = useState(record?.normalization.plugin ?? "");
-  const [settings, setSettings] = useState(
-    record && Object.keys(record.normalization.settings).length
-      ? JSON.stringify(record.normalization.settings, null, 2)
-      : "",
+  const [adapterDrafts, setAdapterDrafts] = useState(
+    () =>
+      new Map(
+        record
+          ? [
+              [
+                record.normalization.plugin,
+                adapterDraft(record.normalization.settings),
+              ],
+            ]
+          : [],
+      ),
   );
+  const settings = adapterDrafts.get(plugin) ?? adapterDraft();
+  const knownAdapter = catalog.normalizations.includes(plugin);
+  const fields = knownAdapter ? catalog.normalization_fields[plugin] : {};
   const [scopes, setScopes] = useState(() =>
     record
       ? Object.entries(record.sources).map(([id, source], key) =>
@@ -172,8 +188,7 @@ export default function RegistrationDialog({
         await api("/api/control/datasets/delete", undefined, identity);
         return "已注销登记";
       }
-      if (!catalog.normalizations.includes(plugin))
-        throw new Error("请从列表中选择数据适配器。");
+      if (!knownAdapter) throw new Error("请从列表中选择数据适配器。");
       const sources = Object.fromEntries(
         scopes.map((scope) => {
           const scopeName = scope.id.trim() || "main";
@@ -183,19 +198,17 @@ export default function RegistrationDialog({
             split: readingSplit(scope, resource),
           };
           if (scope.format !== "saved") {
-            const files = path
-              .split("\n")
-              .map((line) => line.trim())
-              .filter(Boolean);
+            const files = readingPaths(path);
             source.data_files = files.length === 1 ? files[0] : files;
             if (scope.recursive) source.recursive = true;
           }
-          if (scope.options.trim()) {
-            source.load_kwargs = jsonSettings(
-              scope.options,
-              `${scopeName} 的文件读取参数`,
-            );
+          const options = { ...scope.options };
+          if (options.column_names) {
+            options.column_names = options.column_names.filter(Boolean);
+            if (!options.column_names.length) delete options.column_names;
           }
+          if (Object.values(options).some((value) => value !== undefined))
+            source.load_kwargs = options;
           return [scopeName, source];
         }),
       );
@@ -212,7 +225,7 @@ export default function RegistrationDialog({
           default_source: defaultScope.id.trim() || "main",
           normalization: {
             plugin,
-            settings: jsonSettings(settings, "适配器参数"),
+            settings: adapterSettings(fields, settings),
           },
         },
       );
@@ -220,6 +233,8 @@ export default function RegistrationDialog({
     },
     onSuccess: finish,
   });
+
+  const clearError = operation.isError ? operation.reset : undefined;
 
   function changeScope(key: number, change: Partial<Scope>) {
     setScopes((current) =>
@@ -256,7 +271,7 @@ export default function RegistrationDialog({
             const resetPath = format === "saved" || scope.format === "saved";
             changeScope(scope.key, {
               format,
-              options: "",
+              options: {},
               recursive: false,
               ...(resetPath && { path: ".", split: "" }),
             });
@@ -333,6 +348,12 @@ export default function RegistrationDialog({
     );
   }
 
+  const addRangeButton = (
+    <button className="dataset-add-range" type="button" onClick={addScope}>
+      <Plus aria-hidden="true" size={16} /> 添加读取范围
+    </button>
+  );
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!operation.isPending) operation.mutate(removing ? "delete" : "save");
@@ -342,7 +363,6 @@ export default function RegistrationDialog({
     record &&
     (Object.keys(record.sources).length > 1 ||
       record.default_source !== "main" ||
-      Object.keys(record.normalization.settings).length > 0 ||
       Object.values(record.sources).some(
         (source) =>
           source.split !== "train" ||
@@ -389,7 +409,11 @@ export default function RegistrationDialog({
           </div>
         )}
       </header>
-      <form className="dataset-registration-form" onSubmit={submit}>
+      <form
+        className="dataset-registration-form"
+        onSubmit={submit}
+        onChange={clearError}
+      >
         <div className="dataset-dialog-body">
           {removing ? (
             <p>
@@ -421,11 +445,24 @@ export default function RegistrationDialog({
                   listLabel="已安装的数据适配器"
                   placeholder="搜索或选择适配器"
                   value={plugin}
-                  onValueChange={setPlugin}
+                  onValueChange={(value) => {
+                    clearError?.();
+                    setPlugin(value);
+                  }}
                   noMatches="没有匹配的数据适配器。"
                 />
                 <small id={pluginField + "-hint"}>
-                  按数据里的字段选择，让工作台知道哪一列是问题。{" "}
+                  {plugin === "openqa" ? (
+                    <>
+                      用 <code>question</code> 作为问题，
+                      <code>chatgpt_answers</code> 提供参考答案。
+                    </>
+                  ) : (
+                    !knownAdapter && "选择能识别这份数据字段的适配器。"
+                  )}
+                  {knownAdapter &&
+                    !Object.keys(fields).length &&
+                    "登记时无需填写适配器参数。"}{" "}
                   <a
                     href={
                       datasets[plugin] ? datasetUrl(plugin) : datasetCatalogUrl
@@ -437,149 +474,147 @@ export default function RegistrationDialog({
                   </a>
                 </small>
               </div>
+              {knownAdapter && (
+                <DatasetAdapterFields
+                  key={plugin}
+                  fields={fields}
+                  draft={settings}
+                  change={(next) => {
+                    clearError?.();
+                    setAdapterDrafts((current) =>
+                      new Map(current).set(plugin, next),
+                    );
+                  }}
+                />
+              )}
               {!resource?.file && !multiple && formatField(first)}
               {!multiple &&
                 knownPartitions(first, resource) &&
                 partitionField(first)}
-              <details
-                className="dataset-more"
-                open={hasSavedOptions || undefined}
+              <SettingsSection
+                title={moreLabel}
+                open={Boolean(hasSavedOptions)}
+                outer
               >
-                <summary>
-                  <CaretRight aria-hidden="true" size={16} />
-                  {moreLabel}
-                </summary>
-                <div className="dataset-more-content">
-                  {scopes.map((scope, index) => {
-                    const saved = scope.format === "saved";
-                    const canSelectPath =
-                      !resource?.file ||
-                      saved ||
-                      (scope.path !== resource.file &&
-                        scope.path !== "." &&
-                        scope.path !== "") ||
-                      scope.recursive;
-                    return (
-                      <fieldset className="dataset-scope" key={scope.key}>
-                        {multiple && <legend>读取范围 {index + 1}</legend>}
-                        {multiple && (
-                          <div className="dataset-range-heading">
-                            {scopeNameField(scope)}
-                            <label className="dataset-check">
-                              <input
-                                type="radio"
-                                name={defaultScopeId}
-                                checked={scope.key === defaultScope.key}
-                                onChange={() => setDefaultKey(scope.key)}
-                              />
-                              默认范围
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setScopes(
-                                  scopes.filter(({ key }) => key !== scope.key),
-                                )
-                              }
-                            >
-                              移除范围
-                            </button>
-                          </div>
-                        )}
-                        {((multiple && !resource?.file) ||
-                          (resource?.file &&
-                            resource.format !== scope.format)) &&
-                          formatField(scope)}
-                        {canSelectPath && (
-                          <>
-                            <label>
-                              {saved ? "保存目录" : "文件或目录"}
-                              <textarea
-                                rows={saved ? 1 : 2}
-                                value={scope.path === "." ? "" : scope.path}
-                                placeholder={
-                                  saved
-                                    ? "默认使用整个目录"
-                                    : "默认读取整个目录，可每行指定一个相对路径"
-                                }
-                                onChange={(event) =>
-                                  changeScope(scope.key, {
-                                    path: event.target.value,
-                                  })
-                                }
-                              />
-                            </label>
-                            {!saved && (
-                              <label className="dataset-check">
-                                <input
-                                  type="checkbox"
-                                  checked={scope.recursive}
-                                  onChange={(event) =>
-                                    changeScope(scope.key, {
-                                      recursive: event.target.checked,
-                                    })
-                                  }
-                                />
-                                递归读取子目录
-                              </label>
-                            )}
-                          </>
-                        )}
-                        {saved &&
-                          (multiple || !knownPartitions(scope, resource)) &&
-                          partitionField(scope)}
-                        {!saved &&
-                          (["json", "csv", "text"].includes(scope.format) ||
-                            scope.options) && (
-                            <label>
-                              文件读取参数（JSON）
-                              <textarea
-                                rows={2}
-                                value={scope.options}
-                                placeholder={
-                                  scope.format === "json"
-                                    ? '{"field":"data"}'
-                                    : "{}"
-                                }
-                                onChange={(event) =>
-                                  changeScope(scope.key, {
-                                    options: event.target.value,
-                                  })
-                                }
-                              />
-                            </label>
-                          )}
-                        {!multiple && (
-                          <details
-                            className="dataset-range-name"
-                            open={
-                              (record && record.default_source !== "main") ||
-                              undefined
+                {multiple && (
+                  <small className="dataset-ranges-help">
+                    场景可以按名称选择一组文件，未指定时使用默认范围。
+                  </small>
+                )}
+                {scopes.map((scope, index) => {
+                  const saved = scope.format === "saved";
+                  const file = resource?.file === "." ? asset : resource?.file;
+                  const canSelectPath =
+                    !resource?.file ||
+                    saved ||
+                    (scope.path !== resource.file &&
+                      scope.path !== "." &&
+                      scope.path !== "") ||
+                    scope.recursive;
+                  return (
+                    <fieldset className="dataset-scope" key={scope.key}>
+                      {multiple && <legend>读取范围 {index + 1}</legend>}
+                      {multiple && (
+                        <div className="dataset-range-heading">
+                          {scopeNameField(scope)}
+                          <label className="dataset-check">
+                            <input
+                              type="radio"
+                              name={defaultScopeId}
+                              checked={scope.key === defaultScope.key}
+                              onChange={() => setDefaultKey(scope.key)}
+                            />
+                            默认范围
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setScopes(
+                                scopes.filter(({ key }) => key !== scope.key),
+                              )
                             }
                           >
-                            <summary>自定义范围名称</summary>
-                            {scopeNameField(scope)}
-                          </details>
-                        )}
-                      </fieldset>
-                    );
-                  })}
-                  <button
-                    className="dataset-add-range"
-                    type="button"
-                    onClick={addScope}
+                            移除范围
+                          </button>
+                        </div>
+                      )}
+                      {((multiple && !resource?.file) ||
+                        (resource?.file && resource.format !== scope.format)) &&
+                        formatField(scope)}
+                      {canSelectPath && (
+                        <>
+                          <label>
+                            {saved ? "保存目录" : "文件或目录"}
+                            <textarea
+                              rows={saved ? 1 : 2}
+                              value={scope.path === "." ? "" : scope.path}
+                              placeholder={
+                                saved
+                                  ? "默认使用整个目录"
+                                  : "默认读取整个目录，可每行指定一个相对路径"
+                              }
+                              onChange={(event) =>
+                                changeScope(scope.key, {
+                                  path: event.target.value,
+                                })
+                              }
+                            />
+                          </label>
+                          {!saved && (
+                            <label className="dataset-check">
+                              <input
+                                type="checkbox"
+                                checked={scope.recursive}
+                                onChange={(event) =>
+                                  changeScope(scope.key, {
+                                    recursive: event.target.checked,
+                                  })
+                                }
+                              />
+                              递归读取子目录
+                            </label>
+                          )}
+                        </>
+                      )}
+                      {saved &&
+                        (multiple || !knownPartitions(scope, resource)) &&
+                        partitionField(scope)}
+                      <FileReadOptions
+                        key={scope.format}
+                        format={scope.format}
+                        jsonLines={
+                          scope.format === "json" &&
+                          readingPaths(scope.path).every((path) =>
+                            (path === "." ? file : path)
+                              ?.toLowerCase()
+                              .endsWith(".jsonl"),
+                          )
+                        }
+                        options={scope.options}
+                        change={(options) =>
+                          changeScope(scope.key, { options })
+                        }
+                      />
+                    </fieldset>
+                  );
+                })}
+                {multiple ? (
+                  addRangeButton
+                ) : (
+                  <SettingsSection
+                    title="场景读取范围"
+                    value={first.id || "main"}
+                    open={Boolean(record && record.default_source !== "main")}
                   >
-                    添加读取范围
-                  </button>
-                  <label>
-                    适配器参数（JSON）
-                    <textarea
-                      rows={2}
-                      value={settings}
-                      placeholder="{}"
-                      onChange={(event) => setSettings(event.target.value)}
-                    />
-                  </label>
+                    <small>
+                      场景用这个名字选一组文件。只读一组时，保留{" "}
+                      <code>main</code> 即可。
+                    </small>
+                    {scopeNameField(first)}
+                    {addRangeButton}
+                  </SettingsSection>
+                )}
+                <div className="dataset-resource-meta">
                   <small>
                     资源位置{" "}
                     <code>
@@ -592,10 +627,14 @@ export default function RegistrationDialog({
                     </small>
                   )}
                 </div>
-              </details>
+              </SettingsSection>
             </>
           )}
-          <ErrorMessage error={operation.error} />
+          {operation.error && (
+            <div role="alert" className="notice error">
+              {operation.error.message}
+            </div>
+          )}
         </div>
         <div className="dataset-registration-footer toolbar">
           {record && !removing && (

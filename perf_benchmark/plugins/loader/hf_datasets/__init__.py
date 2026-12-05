@@ -175,17 +175,18 @@ def _load_dataset(
 
     datasets.disable_progress_bars()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    object_files = None if "field" in load_kwargs else _json_object_files(dataset, data_files)
+    encoding = load_kwargs.get("encoding", "utf-8")
+    object_files = None if "field" in load_kwargs else _json_object_files(dataset, data_files, encoding)
     if object_files is not None:
         from datasets.data_files import DataFilesList
 
         _use_forkserver()
         files = DataFilesList.from_local_or_remote([str(path) for path in object_files])
-        features = _json_object_features(datasets, object_files[0])
+        features = _json_object_features(datasets, _read_json_object(object_files[0], encoding))
         loaded = datasets.Dataset.from_generator(
             _generate_json_objects,
             features=features,
-            gen_kwargs={"files": files, "columns": tuple(features)},
+            gen_kwargs={"files": files, "columns": tuple(features), "encoding": encoding},
             cache_dir=str(cache_dir),
             keep_in_memory=False,
             num_proc=min(8, len(files)),
@@ -223,13 +224,13 @@ def _load_dataset(
     return loaded
 
 
-def _json_object_files(dataset: str, data_files: object) -> tuple[Path, ...] | None:
+def _json_object_files(dataset: str, data_files: object, encoding: str) -> tuple[Path, ...] | None:
     if dataset != "json" or not isinstance(data_files, list) or not data_files:
         return None
     paths = tuple(Path(value) for value in data_files if not urlparse(str(value)).scheme)
     if len(paths) != len(data_files) or any(path.suffix.lower() != ".json" for path in paths):
         return None
-    markers = {_first_non_whitespace(path) for path in paths}
+    markers = {_first_non_whitespace(path, encoding) for path in paths}
     if markers == {"{"}:
         return paths
     if "{" in markers:
@@ -237,8 +238,8 @@ def _json_object_files(dataset: str, data_files: object) -> tuple[Path, ...] | N
     return None
 
 
-def _first_non_whitespace(path: Path) -> str:
-    with path.open(encoding="utf-8") as stream:
+def _first_non_whitespace(path: Path, encoding: str) -> str:
+    with path.open(encoding=encoding) as stream:
         while True:
             value = stream.read(1)
             if not value:
@@ -247,9 +248,9 @@ def _first_non_whitespace(path: Path) -> str:
                 return value
 
 
-def _generate_json_objects(files, columns):
+def _generate_json_objects(files, columns, encoding):
     for path in files:
-        record = _read_json_object(Path(path))
+        record = _read_json_object(Path(path), encoding)
         if set(record) != set(columns):
             raise ValueError(f"JSON object files must have identical top-level fields: {path}")
         yield record
@@ -267,8 +268,7 @@ def _use_forkserver() -> None:
         context.set_start_method("forkserver", force=True)
 
 
-def _json_object_features(datasets, path: Path):
-    record = _read_json_object(path)
+def _json_object_features(datasets, record: dict[str, object]):
     return datasets.Features(
         {name: _json_feature(datasets, value) for name, value in record.items()}
     )
@@ -288,8 +288,8 @@ def _json_feature(datasets, value: object):
     raise TypeError(f"unsupported top-level JSON value: {type(value).__name__}")
 
 
-def _read_json_object(path: Path) -> dict[str, object]:
-    record = orjson.loads(path.read_bytes())
+def _read_json_object(path: Path, encoding: str) -> dict[str, object]:
+    record = orjson.loads(path.read_bytes() if encoding == "utf-8" else path.read_text(encoding=encoding))
     if not isinstance(record, dict):
         raise TypeError(f"JSON object file must contain one object: {path}")
     return record

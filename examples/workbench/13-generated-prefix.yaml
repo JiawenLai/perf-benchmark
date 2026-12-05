@@ -1,5 +1,5 @@
 name: 单轮合成 · 生成前缀数据并压测
-seed: &seed "<| INT? |>"  # 默认 42，同时用于生成前缀和运行压测。
+seed: &seed "<| INT? |>"  # 生成前缀和运行压测使用同一个种子。
 generate_dataset:
   mode: tokenid
   tokenize_prompt: true
@@ -7,9 +7,9 @@ generate_dataset:
     path: "<| STR |>"  # 选择离线 tokenizer 目录，例如 Qwen/Qwen3.6-27B
     context_tokens: 32768
   sessions: "<| INT |>"  # 生成的数据条数，例如 100
-  input: "<| INT |>"  # 每条输入的 token 数，例如 2048
-  output_tokens: "<| INT |>"  # 每条输出的 token 数，例如 256
-  shared_prefix_ratio: "<| FLOAT |>"  # 填 0 到 1，例如 0.5 表示每条输入的一半是共享前缀。
+  input: {$field: "<| TOKENS?=4K |>", label: 每条输入长度}  # 填 4K 或 4096 个 token。
+  output_tokens: {$field: "<| TOKENS?=1K |>", label: 每条输出长度}  # 固定输出，1K 等于 1024 个 token。
+  shared_prefix_ratio: "<| FLOAT? |>"  # 留空表示不共享前缀，填 0.5 表示每条输入的一半是共享前缀。
   prefix_groups: 1
   seed: *seed
   output_policy: fixed

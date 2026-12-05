@@ -1,8 +1,19 @@
 name: 单轮问答 · 通用并发扫描
+hooks:
+  events:
+    trial.before_start:
+      - hook: request-parameters
+        mode: inline
+        settings:
+          parameters:
+            max_tokens: &output_length {$field: "<| TOKENS?=1K |>", label: 每条输出长度}  # 例如 1K 或者 1024，应用到每条请求。
+            ignore_eos: {$field: "<| BOOL?=false |>", label: 输出方式, options: {false: 最多输出, true: 固定输出}}  # 最多输出允许提前结束。固定输出需要服务支持忽略结束标记。
 workbench:
   dataset:
     accepts: [openqa, longbench_v1, gsm8k]
-seed: "<| INT? |>"  # 默认 42，填相同的整数可复现该场景的随机决策。
+    normalization_defaults:
+      longbench_v1: {output_tokens: *output_length}
+seed: "<| INT? |>"  # 填相同的整数可复现该场景的随机决策。
 logging:
   level: INFO
   stream: stderr
@@ -41,7 +52,6 @@ pipeline:
       timeout_seconds: 120
       connection_scope: session
       cache_isolation: none
-      max_tokens: 256
       api_key: "<| STR? |>"  # 服务无需鉴权时留空
   scheduler:
     plugin: turn-closed-loop

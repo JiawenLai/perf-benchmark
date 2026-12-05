@@ -12,7 +12,7 @@ from perf_benchmark.pipeline.contracts.normalization import (
 from perf_benchmark.plugins import register_plugin
 
 # Hub configs on facebook/belebele as of 2026-10-26. Loader config name is this code.
-_LANGUAGES = frozenset({
+LANGUAGES = frozenset({
     "acm_Arab", "afr_Latn", "als_Latn", "amh_Ethi", "apc_Arab", "arb_Arab", "arb_Latn",
     "ars_Arab", "ary_Arab", "arz_Arab", "asm_Beng", "azj_Latn", "bam_Latn", "ben_Beng",
     "ben_Latn", "bod_Tibt", "bul_Cyrl", "cat_Latn", "ceb_Latn", "ces_Latn", "ckb_Arab",
@@ -43,7 +43,7 @@ def parse_settings(settings: dict[str, Any]) -> dict[str, Any]:
     )
     language = parsed.get("language", "zho_Hans")
     split = parsed.get("split", "test")
-    if not isinstance(language, str) or language not in _LANGUAGES:
+    if not isinstance(language, str) or language not in LANGUAGES:
         raise ValueError("belebele language must be a Belebele dialect config")
     if not isinstance(split, str) or split != "test":
         raise ValueError("belebele split must be test")
@@ -121,4 +121,4 @@ def _ds(value: object) -> str | None:
     raise TypeError("ds must be text or a timestamp")
 
 
-__all__ = ["BelebeleNormalization"]
+__all__ = ["LANGUAGES", "BelebeleNormalization"]

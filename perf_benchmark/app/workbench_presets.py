@@ -14,6 +14,8 @@ import yaml
 
 from .redaction import contains_secret
 from . import workbench_assets, workbench_datasets
+from .workbench_form_fields import DEFAULT_SCENARIO_SEED, MARKERS, RESERVED, template_field, token_count
+from .workbench_dataset_fields import registration_fields
 from .workbench_dataset_catalog import LOADER, LOADER_OPTIONS, valid_id
 from perf_benchmark.core.errors import PluginNotFound
 from perf_benchmark.plugins import create_registry
@@ -24,10 +26,6 @@ from perf_benchmark.plugins.loader.hf_datasets import local_file_suffixes, valid
 from perf_benchmark.runtime.http.request import validate_api_keys
 
 WORK = Path(os.environ.get("PERF_WORKBENCH_WORK_ROOT", "/work")).resolve()
-MARKERS = {f"<| {kind}{suffix} |>": (kind, suffix == "")
-           for kind in ("STR", "INT", "FLOAT", "BOOL", "INT[]", "FLOAT[]", "STR[]") for suffix in ("", "?")}
-INT_DEFAULT = re.compile(r"<\| INT\?=(-?(?:0|[1-9][0-9]{0,15})) \|>")
-RESERVED = re.compile(r"<\|(?:\s*(?:PAD|(?:STR|INT|FLOAT)(?:\[\])?|BOOL)\??(?:=[^|\n]*)?\s*|\s+[A-Za-z_][A-Za-z0-9_]*(?:\[\])?\??\s+)\|>")
 EXECUTOR = "/pipeline/executor/settings/"
 BASE_URL = EXECUTOR + "base_url"
 API_KEY = EXECUTOR + "api_key"
@@ -38,7 +36,6 @@ SAVED_DATASET = "/pipeline/loader/settings/dataset"
 TOKENIZER = "/pipeline/normalization/settings/tokenizer_path"
 TOKENIZER_FIELDS = {TOKENIZER, "/generate_dataset/model/path"}
 SEED_FIELDS = {"/seed", "/generate_dataset/seed"}
-DEFAULT_SEED = 42
 KEY_ENV = "PERF_WORKBENCH_RUN_API_KEY"
 SCHEDULER = "/pipeline/scheduler/settings/"
 MONITOR_SERVICES = {"/observation/targets/engines": "inference", "/observation/targets/gpu": "gpu-exporter"}
@@ -201,9 +198,15 @@ def _dataset_policy(config):
     else:
         accepts = policy.get("accepts")
         installed = create_registry().names("normalization")
-        if (set(policy) != {"accepts"} or not isinstance(accepts, list) or not accepts
+        if (set(policy) - {"accepts", "normalization_defaults"} or not isinstance(accepts, list) or not accepts
                 or not all(name in installed for name in accepts)):
             raise ValueError("workbench.dataset.accepts 需要列出兼容的 Normalization 插件。")
+        defaults = policy.get("normalization_defaults", {})
+        if not isinstance(defaults, dict) or any(
+            name not in accepts or not isinstance(settings, dict) or settings.keys() - registration_fields(name).keys()
+            for name, settings in defaults.items()
+        ):
+            raise ValueError("normalization_defaults 只能为兼容适配器声明数据集参数。")
     pipeline = config.get("pipeline", {})
     loader, normalization = (pipeline.get(stage) for stage in ("loader", "normalization"))
     if (not isinstance(loader, dict) or set(loader) - {"plugin", "settings"} or loader.get("plugin") != LOADER
@@ -219,7 +222,7 @@ def _dataset_policy(config):
 def read_template(path):
     """The composer gives source marks for comments and identity for scalar aliases."""
     source = path.read_text(encoding="utf-8")
-    may_be_form = any(marker in source for marker in ("<|", "\\", "generate_dataset", "workbench"))
+    may_be_form = any(marker in source for marker in ("<|", "\\", "$field", "generate_dataset", "workbench"))
     root, config = _load_shared_scenario(
         source, parse_error="无法读取场景模板。" if may_be_form else "cannot read config summary",
     )
@@ -229,28 +232,24 @@ def read_template(path):
     lines = source.splitlines()
 
     def visit(node, value, pointer, parent, key):
-        if isinstance(node, yaml.ScalarNode):
-            if node.tag != "tag:yaml.org,2002:str":
+        descriptor = value if isinstance(value, dict) and "$field" in value else None
+        if descriptor is not None or isinstance(node, yaml.ScalarNode):
+            if descriptor is None and node.tag != "tag:yaml.org,2002:str":
                 return
-            declaration = MARKERS.get(node.value)
-            default = INT_DEFAULT.fullmatch(node.value)
-            if default:
-                declaration = ("INT", False)
-            if declaration is None:
-                if RESERVED.search(node.value):
-                    raise ValueError(f"字段 {pointer} 含无效占位符；占位符必须独占字段值。")
-                return
-            kind, required = declaration
             if node not in nodes:
+                if descriptor is not None and (len(node.value) != len(descriptor) or any(
+                    name.value == "options" and isinstance(child, yaml.MappingNode)
+                    and len(child.value) != len(descriptor["options"]) for name, child in node.value
+                )):
+                    raise ValueError(f"字段 {pointer} 的表单声明中有重复的键。")
                 mark = node.end_mark
-                tail = lines[mark.line][mark.column:].lstrip()
+                tail = lines[mark.line][mark.column:].lstrip() if mark.line < len(lines) else ""
                 hint = tail[1:].strip() if tail.startswith("#") else ""
-                fields[pointer] = {"kind": kind, "required": required, "hint": hint}
-                if default:
-                    number = int(default[1])
-                    if abs(number) >= 2**53:
-                        raise ValueError(f"字段 {pointer} 的默认整数超出范围。")
-                    fields[pointer]["default"] = number
+                marker = descriptor["$field"] if descriptor is not None else node.value
+                field = template_field(marker, pointer, hint, descriptor)
+                if field is None:
+                    return
+                fields[pointer] = field
                 nodes[node] = (pointer, [])
             nodes[node][1].append((pointer, parent, key))
             return
@@ -271,7 +270,8 @@ def read_template(path):
 
     try:
         # A comment or an unrelated escaped string does not make an ordinary YAML a form.
-        has_marker = any(isinstance(token, ScalarToken) and RESERVED.search(token.value) for token in yaml.scan(source))
+        has_marker = any(isinstance(token, ScalarToken) and (token.value == "$field" or RESERVED.search(token.value))
+                         for token in yaml.scan(source))
         if not has_marker and "generate_dataset" not in source and "workbench" not in source:
             return None
         if root is None:
@@ -290,7 +290,7 @@ def read_template(path):
         field = fields[key]
         if (field["kind"] == "INT" and not field["required"]
                 and any(pointer in SEED_FIELDS for pointer, _, _ in places)):
-            field.setdefault("default", DEFAULT_SEED)
+            field.setdefault("default", DEFAULT_SCENARIO_SEED)
     locations = {pointer: key for key, places in bindings.items() for pointer, _, _ in places}
     if "/name" in locations:
         raise ValueError("模板的场景名称必须固定。")
@@ -356,14 +356,15 @@ def read_template(path):
 
 
 def preview_fields(template):
-    fields = dict(template.fields)
+    fields = {key: {**field, "kind": "STR"} if field["kind"] == "TOKENS" else field
+              for key, field in template.fields.items()}
     loader = template.config["pipeline"].get("loader", {})
     settings = loader.get("settings", {}) if isinstance(loader, dict) else {}
     if not isinstance(settings, dict):
         settings = {}
     root = WORK / "datasets"
     for key, places in template.bindings.items():
-        if fields[key]["kind"] != "STR":
+        if template.fields[key]["kind"] != "STR":
             continue
         pointers = {pointer for pointer, _, _ in places}
         if DATASET in pointers:
@@ -434,6 +435,8 @@ def _monitor_targets(endpoints, service):
 
 
 def _validate(name, kind, value):
+    if kind == "TOKENS":
+        value, kind = token_count(value), "INT"
     valid = {
         "STR": lambda: isinstance(value, str) and value.strip() and "\x00" not in value,
         "INT": lambda: type(value) is int and abs(value) < 2**53,

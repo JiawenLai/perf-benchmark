@@ -1,8 +1,17 @@
 name: 单轮 LongBench · 自适应 SLO 搜索
-seed: "<| INT? |>"  # 默认 42，填相同的整数可复现该场景的随机决策。
+seed: "<| INT? |>"  # 填相同的整数可复现该场景的随机决策。
 logging:
   level: INFO
   stream: stderr
+hooks:
+  events:
+    trial.before_start:
+      - hook: request-parameters
+        mode: inline
+        settings:
+          parameters:
+            max_tokens: {$field: "<| TOKENS? |>", label: 每条输出长度}  # 例如 1K 或 1024。留空沿用样本或场景的输出预算。
+            ignore_eos: {$field: "<| BOOL? |>", label: 输出方式, options: {false: 最多输出, true: 固定输出}}  # 最多输出允许提前结束。固定输出需要服务支持忽略结束标记。
 observation:
   enabled: true
   host: 0.0.0.0

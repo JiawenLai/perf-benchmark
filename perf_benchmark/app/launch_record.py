@@ -89,7 +89,7 @@ _SCHEMA = {
     "hooks": {"events": {"trial.before_start": [
         {"hook": lambda name: name == "request-parameters",
          "settings": {"parameters": _fields(numbers="temperature top_p top_k min_p frequency_penalty "
-                                            "presence_penalty repetition_penalty seed max_tokens")}},
+                                            "presence_penalty repetition_penalty seed max_tokens", flags="ignore_eos")}},
     ]}},
     "observation": _fields(numbers="sample_rate", identifiers="trace_mode", flags="enabled"),
     "pipeline": {

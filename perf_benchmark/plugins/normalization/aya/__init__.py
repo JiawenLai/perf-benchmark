@@ -11,7 +11,7 @@ from perf_benchmark.pipeline.contracts.normalization import (
 from perf_benchmark.plugins import register_plugin
 
 # ISO codes on CohereForAI/aya_dataset. demographics is not a language config.
-_LANGUAGE_CODES = frozenset({
+LANGUAGE_CODES = frozenset({
     "acq", "amh", "apc", "arb", "ars", "ary", "arz", "ben", "ceb", "dan", "deu", "ell",
     "eng", "eus", "fil", "fin", "fra", "gle", "guj", "hat", "hau", "hin", "hun", "ibo",
     "ind", "ita", "jav", "jpn", "kan", "kir", "kor", "kur", "lit", "mal", "mar", "mlg",
@@ -36,7 +36,7 @@ def parse_settings(settings: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(split, str) or split not in {"test", "train"}:
         raise ValueError("aya split must be test or train")
     language_code = parsed.get("language_code", "zho")
-    if not isinstance(language_code, str) or language_code not in _LANGUAGE_CODES:
+    if not isinstance(language_code, str) or language_code not in LANGUAGE_CODES:
         raise ValueError("aya language_code must be an Aya ISO code")
     language = parsed.get("language")
     if language is not None and (not isinstance(language, str) or not language):
@@ -106,4 +106,4 @@ class AyaNormalization(RecordNormalizationPlugin):
         )
 
 
-__all__ = ["AyaNormalization"]
+__all__ = ["LANGUAGE_CODES", "AyaNormalization"]
