@@ -291,3 +291,81 @@ async def test_blocked_admissions_wake_on_commit_failure_overload_and_close(outc
     assert writer.queue.unfinished_tasks == 0
     if outcome != "failure":
         assert stored == list(range(200))
+
+
+async def test_deferred_transaction_leaves_entire_fact_capacity_available():
+    started, release = Event(), Event()
+    written = []
+    class Backend:
+        def open(self): pass
+        def close(self): pass
+        def write_batch(self, batch): written.extend(batch)
+    def inspect():
+        started.set()
+        assert release.wait(3)
+        return ["committed"]
+
+    writer = AsyncBatchWriter(Backend(), capacity=8)
+    await writer.start()
+    try:
+        committing = asyncio.create_task(writer.try_call(inspect))
+        assert await asyncio.to_thread(started.wait, 1)
+        writer.submit(0)
+        # One fact is below the 2-record low-water mark even while the
+        # independent transaction is executing.
+        await asyncio.wait_for(writer.wait_for_headroom(), 0.5)
+        writer.submit_many(tuple(range(1, 8)))
+        assert await writer.try_call(inspect) is None
+        release.set()
+        assert await committing == ["committed"]
+    finally:
+        release.set()
+        await writer.close()
+    assert written == list(range(8))
+
+
+async def test_busy_fact_writer_declines_a_new_diagnostic_batch_without_failing_run():
+    writing, release = Event(), Event()
+    written = []
+
+    class Backend:
+        def open(self): pass
+        def close(self): pass
+        def write_batch(self, items):
+            writing.set()
+            assert release.wait(3)
+            written.extend(items)
+
+    writer = AsyncBatchWriter(Backend(), capacity=8, batch_size=1)
+    await writer.start()
+    calls = []
+    try:
+        writer.submit_many(tuple(range(7)))
+        assert await asyncio.to_thread(writing.wait, 1)
+        assert await writer.try_call(calls.append, "inspection") is None
+        writer.submit(7)
+        assert not calls
+        release.set()
+        await writer.flush()
+        assert written == list(range(8))
+    finally:
+        release.set()
+        await writer.close()
+
+
+async def test_diagnostic_database_failure_reaches_formal_writer_and_run():
+    class Backend:
+        def open(self): pass
+        def close(self): pass
+
+    def fail():
+        raise OSError("database write failed")
+
+    reported = []
+    writer = AsyncBatchWriter(Backend(), on_error=reported.append)
+    await writer.start()
+    with pytest.raises(OSError, match="database write failed"):
+        await writer.try_call(fail)
+    with pytest.raises(OSError, match="database write failed"):
+        await writer.close()
+    assert reported == ["background transaction failed: OSError"]

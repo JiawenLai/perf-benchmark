@@ -21,6 +21,7 @@ from perf_benchmark.core.observation import ObservationSettings
 from perf_benchmark.pipeline.contracts.results import MeasurementRecord
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver
+from perf_benchmark.runtime.cancellation import CancellationToken
 from perf_benchmark.runtime.observation import ObservationRuntime
 from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
 from tests.observation.test_direct_scrape_live import fixture, run_config
@@ -239,8 +240,8 @@ async def test_registration_cleanup_error_preserves_succeeded_run_and_turn(tmp_p
     assert "Observer discovery cleanup failed" in capfd.readouterr().err
 
 
-@pytest.mark.parametrize("poll_seconds,saturate", [(60, False), (2, True)])
-async def test_observer_shutdown_catches_up_without_commit_hints(tmp_path, stage_context, poll_seconds, saturate):
+@pytest.mark.parametrize("poll_seconds,shutdown", [(60, "normal"), (2, "saturated"), (60, "cancel_during_scrape")])
+async def test_observer_shutdown_catches_up_without_commit_hints(tmp_path, stage_context, poll_seconds, shutdown):
     pytest.importorskip("prometheus_client")
     pytest.importorskip("psutil")
     run = Run(name="observer-shutdown")
@@ -257,7 +258,15 @@ async def test_observer_shutdown_catches_up_without_commit_hints(tmp_path, stage
         final_page = await asyncio.to_thread(reader.read_updates)
         process = runtime.process
         assert process is not None
-        if saturate:
+        started = asyncio.get_running_loop().time()
+        if shutdown == "cancel_during_scrape":
+            token = CancellationToken()
+            closing = asyncio.create_task(runtime.close(cancellation=token))
+            await asyncio.sleep(.2)
+            assert not closing.done()
+            token.cancel("user_cancelled")
+            await asyncio.wait_for(closing, 5)
+        elif shutdown == "saturated":
             os.kill(process.pid, signal.SIGSTOP)
             try:
                 while runtime.notify({"test": True}):
@@ -269,6 +278,8 @@ async def test_observer_shutdown_catches_up_without_commit_hints(tmp_path, stage
             await closing
         else:
             await runtime.close()
+        if shutdown != "cancel_during_scrape":
+            assert asyncio.get_running_loop().time() - started >= 10
         assert process.returncode == 0
         assert not runtime.degraded
         assert runtime.summary is not None

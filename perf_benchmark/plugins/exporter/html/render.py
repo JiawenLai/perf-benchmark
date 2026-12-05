@@ -182,7 +182,9 @@ def render_report(run_id, results, path, grafana_url=""):
     )
     template = environment.get_template("report.html")
     chart = pareto_chart(results, run_id)
-    tool_content = results.measurements(run_id, scope="run", scope_id=run_id).get("tool_content") or {}
+    run_measurements = results.measurements(run_id, scope="run", scope_id=run_id)
+    tool_content = run_measurements.get("tool_content") or {}
+    inspection = results.inspection_summary(run_id) if run_measurements.get("response_inspector") else None
     # Keep any existing report intact until a complete reader replay succeeds.
     temporary = None
     try:
@@ -203,11 +205,12 @@ def render_report(run_id, results, path, grafana_url=""):
                     database=results.location,
                     capacity=_capacity_view(sweep_capacity(results, run_id)),
                     tool_content=tool_content,
+                    inspection=inspection,
                     pareto=chart,
                     pareto_svg=Markup(chart.svg) if chart and chart.svg else "",
                 )
             )
-            evidence = results.measurements(run_id, scope="run", scope_id=run_id).get("evidence", {})
+            evidence = run_measurements.get("evidence", {})
             trial_evidence = []
             for trial in results.trials(run_id):
                 validity = trial.get("validity") or {}

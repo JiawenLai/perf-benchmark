@@ -375,8 +375,9 @@ async def _serve_reader(args, settings, reader):
                                 spans.offer(sampled_output_span(sample, observer.builder.clock), False)
                             except (ValueError, TypeError, KeyError):
                                 telemetry.dropped.labels('invalid_output_diagnostic').inc()
-                    if packet.get("stop") and deadline is None:
-                        deadline = monotonic() + 10
+                    if packet.get("stop"):
+                        stop_at = monotonic() + (0 if packet.get("cancelled") else 10)
+                        deadline = min(deadline, stop_at) if deadline is not None else stop_at
                         next_read = 0.0
                     if "lag_seconds" in packet:
                         last_control = monotonic()

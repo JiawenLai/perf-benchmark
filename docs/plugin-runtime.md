@@ -515,6 +515,8 @@ SQLite Backend 的 close 先关闭数据库，再封存最终版本，涵盖 Exp
 
 ### Exporter
 
+可选的 `response-inspector` 实现 `InspectionExporter`。Coordinator 在 Scheduler 开始前启动配置了 `body_store.enabled` 的 SQLite Saver 旁路接收进程及 Judge 子进程。网关提供响应副本，执行器沿用现有收发流程。运行期间只有无正文判定进入 Saver 的空闲写入额度。负载正常结束后，Host 先等待网关投递窗口，再在限定时间内排空判定。取消或失败时跳过这两段等待，保留当前覆盖信息并封存正式结果。[配置与生命周期](../examples/response-inspector-gateway.md)
+
 ```python
 class ExporterPlugin:
     async def export(

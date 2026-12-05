@@ -1,10 +1,13 @@
 """HTTP routes for read-only benchmark results."""
 
-from aiohttp import web
 import asyncio
+import sqlite3
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from aiohttp import web
+import duckdb
 import orjson
 from .service import SERVICE, ResultsService
 
@@ -14,7 +17,9 @@ async def errors(request, handler):
         response = await handler(request)
     except ValueError as exc:
         reason = str(exc)
-        if reason in {"detail_expired", "detail_unavailable", "detail_unavailable_in_summary", "detail_source_changed"}:
+        if reason == "trial_not_in_run":
+            response = web.Response(status=404, text="Trial not found in Run")
+        elif reason in {"detail_expired", "detail_unavailable", "detail_unavailable_in_summary", "detail_source_changed"}:
             response = web.json_response({"availability": "unavailable", "reason": reason},
                                      status={"detail_expired": 410, "detail_unavailable": 404,
                                              "detail_unavailable_in_summary": 404, "detail_source_changed": 409}[reason])
@@ -34,9 +39,18 @@ async def endpoint(request):
         data = await service.read(lambda: service.catalog.runs(query))
     else:
         operation = request.match_info.get("operation", "run")
-        if operation not in {"run", "trials", "stages", "metrics", "series", "requests", "request-top", "turn", "attempts", "groups", "targets", "timeline", "statistics", "windows", "evidence", "comparison-options", "response-quality", "response-quality-details"}:
+        if operation not in {"run", "trials", "stages", "metrics", "series", "requests", "request-top", "turn", "attempts", "groups", "targets", "timeline", "statistics", "windows", "evidence", "comparison-options", "response-quality", "response-quality-details", "inspection-summary", "inspections"}:
             raise web.HTTPNotFound()
-        data = await service.read(lambda: service.query(request.match_info["run_id"], operation, query))
+        try:
+            data = await service.read(lambda: service.query(request.match_info["run_id"], operation, query))
+        except (sqlite3.DatabaseError, duckdb.Error, OSError, web.HTTPServiceUnavailable) as exc:
+            if operation != "inspection-summary":
+                raise
+            return web.json_response({"items": [{
+                "availability": "unavailable", "worker_state": "read_failed", "reason": type(exc).__name__,
+                "issue_count": None, "auto_count": None, "review_count": None,
+                "issue_stat": -3, "auto_stat": -3, "review_stat": -3,
+            }]})
         if operation == 'timeline':
             from .observation import enrich_timeline
             await enrich_timeline(request, data)

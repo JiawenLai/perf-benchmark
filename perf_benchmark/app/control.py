@@ -313,7 +313,9 @@ class RunControl:
         if len(raw) > 262144:
             raise ValueError("在线编辑支持最大 256 KB 的 YAML 文件。")
         try:
-            return {"content": raw.decode("utf-8"), "revision": hashlib.sha256(raw).hexdigest()}
+            content = raw.decode("utf-8")
+            workbench_presets.check_shared_inspector_keys(content)
+            return {"content": content, "revision": hashlib.sha256(raw).hexdigest()}
         except UnicodeDecodeError:
             raise ValueError("场景文件需要使用 UTF-8 编码。") from None
 
@@ -374,6 +376,7 @@ class RunControl:
                 temporary = Path(stream.name)
                 stream.write(content)
             try:
+                workbench_presets.check_shared_inspector_keys(content)
                 template = workbench_presets.read_template(temporary)
                 if template:
                     config = template.config
@@ -728,7 +731,7 @@ async def endpoint(request):
             if name.startswith("preset:") and name not in control.presets:
                 raise web.HTTPNotFound()
             path = control.config_path(name)
-            return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="application/yaml",
+            return web.Response(body=await asyncio.to_thread(workbench_presets.shareable_template, path), content_type="application/yaml",
                                 headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(path.name, safe='')}"})
         elif action == "configs":
             value = await asyncio.to_thread(control.configs)

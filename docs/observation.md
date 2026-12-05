@@ -160,8 +160,9 @@ HTTP 超时可能发生在接收器已经收到正文之后；现有 SDK 或 All
 该记录仅在独立 Observer 的 SDK HTTP 调用中执行，保持现有 2 秒导出预算和 SDK 重试所有权，不增加应用层重试。
 采集平台的 full 档为 Alloy 配置 1GiB hard / 256MiB spike（768MiB soft 拒收边界），仅该进程使用 `GOMEMLIMIT=768MiB` 的 Go 软预算；minimal 保持 256MiB / 64MiB，不注入新预算。它们是采集器资源供给，不能作为容器 RSS 硬限或压测性能门槛。详见[平台内存与数据通路验证](../deploy/observation/README.md)。
 后端健康、readiness 或空 OTLP 返回 200 不证明非空批次已被接收。验收应保存独立非空诊断 Span 的 accepted/refused/exporter 计数增量，并从 Tempo 取回同一 Trace；不得绑定已有 Run 或覆盖旧丢弃、导出失败和未知原因。
-Run 收尾先提交 Metrics/Saver；Observer 继续追赶并保留最终 endpoint 至少 10 秒，父进程总等待最多 15 秒。
-超时或未完成导出会报告 incomplete；等待均发生在请求测量区间之外。
+Run 收尾先提交 Metrics/Saver。正常结束时，Observer 继续追赶并保留最终 endpoint 至少 10 秒，父进程总等待最多 15 秒。
+主动取消时，即使已开始等待最终抓取，Observer 也会立即读取余下的已提交记录。父进程最多再给它 2 秒收尾，然后继续封存部分结果。
+超时或未完成导出会记录观测不完整，已提交的请求事实可供回放。这些等待均发生在请求测量区间之外。
 
 阶段生命周期耗时独立于 Observation/Trace 开关，记录于 SQLite 的 Run `stages` measurement；
 同页客户端模块显示起止 event 与单调耗时。它只在八个 Stage 的开始/终态记录，

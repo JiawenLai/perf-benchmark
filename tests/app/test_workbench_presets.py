@@ -9,6 +9,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from perf_benchmark.app import workbench_presets as presets
+from perf_benchmark.app.control import RunControl
 from perf_benchmark.app.results import create_app
 
 DIRECTORY = Path("examples/workbench")
@@ -38,6 +39,132 @@ def inputs(fields):
     if fields.get(cap, {}).get("kind") == "INT[]":
         values[cap] = [1, 2, 4]
     return values
+
+
+async def test_shared_inspector_key_must_be_an_environment_reference(tmp_path):
+    source = Path("examples/response-inspector.yaml").read_text()
+    async with TestClient(TestServer(create_app(tmp_path, config_root=tmp_path))) as client:
+        rejected = await client.post("/api/control/upload", json={
+            "name": "inspect.yaml", "content": source.replace("${DEEPSEEK_API_KEY}", "PRIVATE_JUDGE_KEY")})
+        assert rejected.status == 400 and "PRIVATE_JUDGE_KEY" not in await rejected.text()
+        assert not (tmp_path / "inspect.yaml").exists()
+        accepted = await client.post("/api/control/upload", json={"name": "inspect.yaml", "content": source})
+        assert accepted.status == 200
+
+
+@pytest.mark.parametrize(("original", "duplicate"), [
+    ("          apikey:", "          apikey: ${FIXTURE_JUDGE_KEY}\n"),
+    ("        settings:\n          url:", "        settings: {apikey: '${FIXTURE_JUDGE_KEY}'}\n"),
+    ("pipeline:\n", "pipeline: {}\n"),
+])
+def test_shared_inspector_rejects_duplicate_yaml_fields(tmp_path, original, duplicate):
+    control = RunControl(tmp_path, tmp_path)
+    source = Path("examples/response-inspector.yaml").read_text()
+    source = source.replace(original, duplicate + original)
+    name = "inspect.yaml"
+    with pytest.raises(ValueError):
+        control.upload(name, source)
+    path = tmp_path / name
+    assert not path.exists()
+    path.write_text(source)
+    for read in (lambda: control.scenario_source(name), lambda: presets.shareable_template(path)):
+        with pytest.raises(ValueError) as error:
+            read()
+        assert "FIXTURE_JUDGE_KEY" not in str(error.value)
+
+
+@pytest.mark.parametrize(("inherited", "allowed"), [
+    ("${FIXTURE_JUDGE_KEY}", True), ('<| INT |>', False),
+])
+def test_shared_inspector_checks_overridden_merge_keys(tmp_path, inherited, allowed):
+    source = Path("examples/response-inspector.yaml").read_text().replace(
+        "          apikey:", f"          <<: {{apikey: '{inherited}', confidence: 0.1}}\n          apikey:",
+    )
+    path = tmp_path / "merge.yaml"
+    path.write_text(source)
+    if allowed:
+        assert presets.shareable_template(path) == source.encode()
+    else:
+        with pytest.raises(ValueError) as error:
+            presets.shareable_template(path)
+        assert inherited not in str(error.value)
+
+
+def test_invalid_shared_yaml_omits_source_values_from_errors(tmp_path):
+    path = tmp_path / "malformed.yaml"
+    path.write_text("seed: !!int fixture-value\n")
+    with pytest.raises(ValueError) as error:
+        presets.shareable_template(path)
+    assert "fixture-value" not in str(error.value)
+
+
+@pytest.mark.parametrize("target_env", [presets.KEY_ENV, "PERF_TARGET_API_KEY", "FIXTURE_EXECUTOR_KEY"])
+def test_shared_inspector_rejects_target_key_references(tmp_path, target_env):
+    source = Path("examples/response-inspector.yaml").read_text().replace(
+        "      base_url:", "      api_keys: [{env: FIXTURE_EXECUTOR_KEY}]\n      base_url:",
+    ).replace("${DEEPSEEK_API_KEY}", "${" + target_env + "}")
+    path = tmp_path / "fixed.yaml"
+    path.write_text(source)
+    with pytest.raises(ValueError, match="Inspector"):
+        presets.shareable_template(path)
+    with pytest.raises(ValueError, match="Inspector"):
+        presets.read_template(path)
+
+
+def inspector_inputs(fields, judge_key):
+    answers = {**ANSWERS, "url": "https://judge.example/v1/chat/completions", "confidence": 0.8,
+               "apikey": judge_key, "api_key": "target-secret", "modelid": "judge-model",
+               "delete_after_inspection": True, "gateway_port": 18282}
+    return {key: answers[key.split("/")[-1]] for key in fields}
+
+
+async def test_inspector_form_cannot_bind_the_target_key(workspace):
+    template = presets.read_template(DIRECTORY / "19-response-inspector.yaml")
+    values = inspector_inputs(template.fields, "${" + presets.KEY_ENV + "}")
+    with pytest.raises(ValueError, match="Inspector") as error:
+        await presets.launch_yaml(template, values)
+    assert "target-secret" not in str(error.value)
+
+
+@pytest.mark.parametrize(("reverse", "judge_key"), [
+    (True, "inspector-secret"), (False, "inspector-secret"), (False, "${FIXTURE_JUDGE_KEY}"),
+])
+async def test_inspector_form_secret_uses_independent_child_env(workspace, reverse, judge_key):
+    source = (DIRECTORY / "19-response-inspector.yaml").read_text()
+    config = yaml.safe_load(source)
+    plugins = config["pipeline"]["exporter"]["plugins"]
+    if reverse:
+        plugins.reverse()
+    path = workspace / "inspect.yaml"
+    RunControl(workspace, workspace).upload(path.name, yaml.safe_dump(config))
+    template = presets.read_template(path)
+    values = inspector_inputs(template.fields, judge_key)
+    secret = next(key for key, spec in template.fields.items() if spec.get("secret"))
+    index = 0 if reverse else 1
+    assert secret == f"/pipeline/exporter/plugins/{index}/settings/apikey"
+    rendered, env = await presets.launch_yaml(template, values)
+    expected_env = {presets.KEY_ENV: "target-secret"}
+    reference = judge_key
+    if judge_key == "inspector-secret":
+        expected_env[presets.INSPECTOR_KEY_ENV] = judge_key
+        reference = "${PERF_WORKBENCH_INSPECTOR_API_KEY}"
+    assert env == expected_env
+    assert all(value not in rendered for value in env.values())
+    pipeline = yaml.safe_load(rendered)["pipeline"]
+    assert pipeline["exporter"]["plugins"][index]["settings"]["apikey"] == reference
+    assert pipeline["executor"]["settings"]["api_keys"] == [{"env": presets.KEY_ENV}]
+    from perf_benchmark.app.main import _bind_outputs
+    _bind_outputs({"pipeline": pipeline}, workspace / "run.db", managed=True)
+    assert pipeline["saver"]["settings"]["body_store"]["gateway_port"] == 18282
+
+
+def test_inspector_form_rejects_aliased_secret(workspace):
+    source = (DIRECTORY / "19-response-inspector.yaml").read_text().replace(
+        'apikey: "<| STR |>"', 'apikey: &key "<| STR |>"')
+    path = workspace / "alias.yaml"
+    path.write_text(source + "metadata: {leak: *key}\n")
+    with pytest.raises(ValueError, match="Inspector API Key"):
+        presets.read_template(path)
 
 
 @pytest.mark.parametrize("path", [TEMPLATES[0], PREFIX_TEMPLATE])

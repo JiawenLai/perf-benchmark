@@ -280,6 +280,8 @@ results/run-001.sqlite.archive/
 带控制功能的工作台按小时执行七天明细清理；用户在详情页确认后可另行删除整个已结束任务。
 任务身份、目录结构和读写保护见[工作台说明](workbench.md#从网页启动一次-run)。
 
+启用 SQLite Saver 的 `body_store` 后，当前 Run 增加成组校验的可选检查表。封存时以 `inspection_schema=1` 标记，`inspection_counts` 进入永久 summary，逐 Attempt 的 `inspection_verdicts` 和 `inspection_conflicts` 进入七天 details。正文按旁路目录的保留策略管理。普通 Run 沿用 schema 24 / archive 2 的既有表和文件清单。[网关旁路检查](../examples/response-inspector-gateway.md)
+
 2026-11-11 新增独立响应检查：schema 23 / archive 2 将无正文 `response_quality`
 表归入七天 details，`response_quality_totals.parquet` 归入永久 summary。
 期望数来自已提交 Attempt 与检查器配置；质量先到、缺失及 unmatched 均参与同源校验。

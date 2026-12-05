@@ -163,7 +163,9 @@ def _task_lease(task_id, task_name, database):
 
 def _bind_outputs(config, database, *, managed):
     database = database.resolve()
-    config["pipeline"]["saver"] = {"plugin": "sqlite", "settings": {"path": str(database)}}
+    saver = config["pipeline"].get("saver", {})
+    settings = dict(saver.get("settings", {})) if saver.get("plugin") == "sqlite" else {}
+    config["pipeline"]["saver"] = {"plugin": "sqlite", "settings": {**settings, "path": str(database)}}
     outputs = {"html": Path(str(database) + ".html")}
     if managed:
         outputs = {name: database.parent / filename for name, filename in _TASK_EXPORTS.items()}

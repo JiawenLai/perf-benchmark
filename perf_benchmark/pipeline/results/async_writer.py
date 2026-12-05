@@ -15,7 +15,7 @@ class BatchWriterOverloaded(RuntimeError):
     pass
 
 
-_Call = namedtuple("_Call", "function args future after_error", defaults=(False,))
+_Call = namedtuple("_Call", "function args future after_error deferred", defaults=(False, False))
 _Receipted = namedtuple("_Receipted", "record future")
 _STOP = object()
 
@@ -37,7 +37,11 @@ class AsyncBatchWriter(Generic[_Published]):
         if capacity <= 0 or not 0 < batch_size <= 100:
             raise ValueError("writer capacity must be positive and batch_size must be in [1, 100]")
         self.backend, self.publish, self.on_error = backend, publish, on_error
-        self.queue: Queue[object] = Queue(maxsize=capacity)
+        self._admission_limit = capacity
+        self._headroom_limit = max(1, capacity // 4)
+        self._deferred_in_flight = False
+        # A single optional transaction has its own slot outside the fact budget.
+        self.queue: Queue[object] = Queue(maxsize=capacity + 1)
         self.batch_size, self.executor = batch_size, ThreadPoolExecutor(max_workers=1)
         self.task = self.loop = self.error = self.rejection = None
         self.closed = self._observed = False
@@ -79,12 +83,11 @@ class AsyncBatchWriter(Generic[_Published]):
 
     async def wait_for_headroom(self) -> None:
         # Leave room for a wave of terminal facts before admitting more work.
-        limit = max(1, self.queue.maxsize // 4)
         while True:
             self._raise_error()
             if self.closed:
                 raise RuntimeError("batch writer is closed")
-            if self.queue.unfinished_tasks < limit:
+            if self.queue.unfinished_tasks < self._headroom_limit:
                 return
             self.headroom.clear()
             await self.headroom.wait()
@@ -94,7 +97,7 @@ class AsyncBatchWriter(Generic[_Published]):
             raise RuntimeError("batch writer is closed")
         self._raise_error()
         with self.submit_lock:
-            if self.queue.unfinished_tasks + len(items) > self.queue.maxsize:
+            if self.queue.unfinished_tasks + len(items) > self._admission_limit:
                 self.rejection = BatchWriterOverloaded(
                     "background writer queue is full; measurement is invalid")
                 if self.on_error is not None and self.loop is not None:
@@ -114,6 +117,22 @@ class AsyncBatchWriter(Generic[_Published]):
             raise RuntimeError("batch writer is not running")
         command = _Call(function, args, Future(), after_error)
         await asyncio.to_thread(self.queue.put, command)
+        return await asyncio.wrap_future(command.future)
+
+    async def try_call(self, function: Callable[..., _Return], *args) -> _Return | None:
+        """Schedule one deferrable transaction while the core writer has headroom."""
+        self._raise_error()
+        if self.closed or self.task is None or self.task.done():
+            raise RuntimeError("batch writer is not running")
+        command = _Call(function, args, Future(), False, True)
+        with self.submit_lock:
+            if self._deferred_in_flight or self.queue.unfinished_tasks >= self._headroom_limit:
+                return None
+            self.queue.put_nowait(command)
+            # Account for the diagnostic here so fact producers keep their usual capacity check.
+            self._deferred_in_flight = True
+            self._admission_limit += 1
+            self._headroom_limit += 1
         return await asyncio.wrap_future(command.future)
 
     async def close(self) -> None:
@@ -181,7 +200,7 @@ class AsyncBatchWriter(Generic[_Published]):
                         receipt.set_exception(self.error)
             for _ in batch:
                 self.queue.task_done()
-            if self.queue.unfinished_tasks < max(1, self.queue.maxsize // 4):
+            if self.queue.unfinished_tasks < self._headroom_limit:
                 self._wake_waiters()
 
     def _execute(self, command) -> None:
@@ -193,9 +212,18 @@ class AsyncBatchWriter(Generic[_Published]):
             command.future.set_result(command.function(*command.args))
         except BaseException as exc:
             command.future.set_exception(exc)
+            if command.deferred:
+                self._fail(exc, f"background transaction failed: {type(exc).__name__}")
         finally:
-            self.queue.task_done()
-            if self.queue.unfinished_tasks < max(1, self.queue.maxsize // 4):
+            if command.deferred:
+                with self.submit_lock:
+                    self.queue.task_done()
+                    self._deferred_in_flight = False
+                    self._admission_limit -= 1
+                    self._headroom_limit -= 1
+            else:
+                self.queue.task_done()
+            if self.queue.unfinished_tasks < self._headroom_limit:
                 self._wake_waiters()
 
     def _write_batch(self, items):

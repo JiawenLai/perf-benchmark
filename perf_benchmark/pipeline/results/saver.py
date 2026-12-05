@@ -13,13 +13,14 @@ from itertools import islice
 from functools import cache
 import logging
 from types import MappingProxyType
+from typing import Any, cast
 
 from perf_benchmark.core.models import Run, Session, Trial
 from perf_benchmark.pipeline.results.async_writer import AsyncBatchWriter
 from perf_benchmark.pipeline.context import SaverContext
 from perf_benchmark.pipeline.contracts.facts import TrialFact
 from perf_benchmark.pipeline.contracts.sweep import SweepRecord, TrialValidity
-from perf_benchmark.pipeline.contracts.results import (ComputedResultBatch, MetricPoint,
+from perf_benchmark.pipeline.contracts.results import (ComputedResultBatch, InspectionVerdict, MetricPoint,
     GroupedMetricRecord, MeasurementRecord, MetricWindowResultRecord, RunRecord,
     SessionResultRecord, TrialFactRecord, TrialResultRecord,)
 from perf_benchmark.pipeline.contracts.saver import SaverArtifact, SaverBackend, SaverPlugin
@@ -100,6 +101,10 @@ class SaverRuntime:
     async def write_run_measurement(self, name: str, value: object) -> None:
         self.writer.submit(MeasurementRecord(self.run.id, "run", self.run.id, name, _freeze(value)))
 
+    async def try_write_inspection_state(self, state: dict) -> None:
+        record = MeasurementRecord(self.run.id, "run", self.run.id, "response_inspector_state", _freeze(state))
+        await self.writer.try_call(self.backend.write_batch, (record,))
+
     def write_quality(self, fact: ResponseQualityFact):
         """Return a commit receipt without waiting on the request's critical path."""
         if not isinstance(fact, ResponseQualityFact) or fact.identity.run_id != self.run.id:
@@ -114,6 +119,16 @@ class SaverRuntime:
                 _snapshot(MetricWindowResultRecord, series.window, run_id=self.run.id,
                           scope="trial", scope_id=series.trial_id),
                 *(_snapshot(MetricPoint, point) for point in series.points),)))
+
+    async def commit_inspections(self, run_id: str, rows: list[dict]) -> list[str]:
+        if run_id != self.run.id or len(rows) > 100:
+            raise ValueError("inspection transaction requires the active Run and at most 100 verdicts")
+        if not rows:
+            return []
+        commit = getattr(self.backend, "commit_inspections")
+        columns = _record_fields(InspectionVerdict)
+        verdicts = tuple(InspectionVerdict(**cast(dict[str, Any], {name: row.get(name) for name in columns})) for row in rows)
+        return await self.writer.try_call(commit, run_id, verdicts) or []
 
     async def write_session(self, session: Session) -> None:
         self.writer.submit(_snapshot(SessionResultRecord, session, turn_count=len(session.turns)))

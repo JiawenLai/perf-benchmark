@@ -289,7 +289,7 @@ def test_default_registry_replacement_does_not_change_other_or_future_copies():
         "openthoughts", "openr1_math", "opencodereasoning", "opencode_instruct",
         "agenttrove", "pubmedqa", "chinese_r1", "qasper", "codefeedback",
     } <= set(third.names("normalization"))
-    assert sum(len(third.names(stage)) for stage in StageRegistry.STAGES) == 81
+    assert sum(len(third.names(stage)) for stage in StageRegistry.STAGES) == 82
 
 
 @pytest.mark.parametrize("first_import", [
@@ -307,7 +307,7 @@ def test_import_order_and_repeated_catalog_loading_in_fresh_process(first_import
         first = create_registry()
         specs = [first.resolve(stage, name)
                  for stage in first.STAGES for name in first.names(stage)]
-        assert len(specs) == 81
+        assert len(specs) == 82
         assert first.resolve("executor", "openai-chat").factory is OpenAIChatExecutor
         with ExitStack() as stack:
             for spec in specs:

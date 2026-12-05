@@ -13,6 +13,7 @@ import pytest
 from perf_benchmark.core.models import Run
 from perf_benchmark.pipeline.contracts import ObservationSettings
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver
+from perf_benchmark.runtime.cancellation import CancellationToken
 from perf_benchmark.runtime.observation import ObservationRuntime
 
 
@@ -78,6 +79,22 @@ async def test_disabled_runtime_allocates_no_process_socket_or_probe():
     await runtime.close()
     await runtime.close()
     assert runtime.process is runtime.channel is runtime.task is None
+
+
+async def test_cancellation_reaps_an_unresponsive_observer(tmp_path):
+    runtime = ObservationRuntime(ObservationSettings(enabled=True, discovery_dir=tmp_path))
+    process = await asyncio.create_subprocess_exec(sys.executable, "-c", "import time; time.sleep(60)")
+    runtime.process = process
+    token = CancellationToken()
+    token.cancel("user_cancelled")
+    try:
+        await asyncio.wait_for(runtime.close(cancellation=token), 5)
+        assert process.returncode is not None and process.returncode != 0
+        assert runtime.closed and runtime.degraded and runtime.summary is None
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
 
 
 def test_missing_optional_dependencies_fail_explicitly(monkeypatch):

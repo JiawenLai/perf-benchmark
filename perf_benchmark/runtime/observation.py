@@ -15,6 +15,7 @@ import orjson
 
 from perf_benchmark.core.observation import ClockAnchor, ObservationSettings
 from perf_benchmark.pipeline.contracts.observation import DiagnosticSource
+from perf_benchmark.runtime.cancellation import CancellationToken
 from perf_benchmark.runtime.observation_discovery import DiscoveryRegistration
 
 logger = logging.getLogger(__name__)
@@ -153,21 +154,39 @@ class ObservationRuntime:
             self.degraded = True
             logger.warning("Observer discovery cleanup failed", exc_info=True)
 
-    async def _send_stop(self):
-        if self.channel is None:
-            return
-        loop = asyncio.get_running_loop()
-        while True:
-            try:
-                await loop.sock_sendall(self.channel, b'{"stop":true}')
-                return
-            except OSError as exc:
-                if exc.errno != ENOBUFS:
-                    return
-                # Darwin reports receive-buffer saturation as ENOBUFS.
-                await asyncio.sleep(.05)
+    async def _stop_process(self, *, cancelled: bool):
+        assert self.process is not None
+        if self.channel is not None:
+            packet = b'{"stop":true,"cancelled":true}' if cancelled else b'{"stop":true}'
+            loop = asyncio.get_running_loop()
+            while True:
+                try:
+                    await loop.sock_sendall(self.channel, packet)
+                    break
+                except OSError as exc:
+                    if exc.errno != ENOBUFS:
+                        break
+                    # Darwin reports receive-buffer saturation as ENOBUFS.
+                    await asyncio.sleep(.05)
+        await self.process.wait()
 
-    async def close(self):
+    async def _wait_for_shutdown(self, cancellation: CancellationToken | None):
+        if cancellation is None:
+            return await self._stop_process(cancelled=False)
+        if not cancellation.is_cancelled():
+            async with asyncio.TaskGroup() as group:
+                graceful = group.create_task(self._stop_process(cancelled=False))
+                stopped = group.create_task(cancellation.wait())
+                done, pending = await asyncio.wait((graceful, stopped), return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+            if graceful in done:
+                return
+        # Keep the workbench stop deadline available for sealing the authoritative results.
+        async with asyncio.timeout(2):
+            await self._stop_process(cancelled=True)
+
+    async def close(self, *, cancellation: CancellationToken | None = None):
         if self.closed:
             return
         if self.task is not None:
@@ -177,8 +196,7 @@ class ObservationRuntime:
         if self.process is not None and self.process.returncode is None:
             try:
                 async with asyncio.timeout(15):
-                    await self._send_stop()
-                    await self.process.wait()
+                    await self._wait_for_shutdown(cancellation)
                 if self.channel is not None:
                     with suppress(BlockingIOError, OSError, ValueError):
                         self.summary = orjson.loads(self.channel.recv(32768)).get("diagnostic_summary")

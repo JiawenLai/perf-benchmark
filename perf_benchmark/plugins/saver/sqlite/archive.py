@@ -24,7 +24,7 @@ import pyarrow.parquet as pq
 
 from perf_benchmark.core.errors import ResultArchiveError
 
-from .schema import ARTIFACT_SCHEMA_VERSION, MEASUREMENT_CONTRACT, RESULT_TABLES, validate_result_database
+from .schema import ARTIFACT_SCHEMA_VERSION, MEASUREMENT_CONTRACT, RESULT_TABLES, has_inspection_schema, validate_result_database
 from .layout import ENTITY_TABLES
 from .response_quality import summary_rows
 from perf_benchmark.pipeline.contracts.response_quality import QualitySummary
@@ -38,6 +38,13 @@ DETAIL_TABLES = ENTITY_TABLES + (
     'response_quality',
 )
 TYPES = {'INTEGER': pa.int64(), 'REAL': pa.float64(), 'TEXT': pa.string(), 'BLOB': pa.binary()}
+
+
+def _archive_tables(inspected):
+    if inspected:
+        return (("summary", SUMMARY_TABLES + ("inspection_counts",)),
+                ("details", DETAIL_TABLES + ("inspection_verdicts", "inspection_conflicts")))
+    return (("summary", SUMMARY_TABLES), ("details", DETAIL_TABLES))
 
 
 def archive_path(source):
@@ -157,8 +164,10 @@ def read_info(directory, *, verify=False, verify_details=False):
     if info['detail_expires_at'] != expires_at(info['finished_at']):
         raise ValueError('archive expiry differs from Run finish time')
     files = orjson.loads(info['files_json'])
-    expected = {f'summary/{name}.parquet' for name in SUMMARY_TABLES}
-    expected |= {f'details/{name}.parquet' for name in DETAIL_TABLES}
+    extension = info.get('inspection_schema')
+    if extension is not None and (type(extension) is not int or extension != 1):
+        raise ValueError('incompatible inspection archive')
+    expected = {f'{tier}/{name}.parquet' for tier, tables in _archive_tables(extension == 1) for name in tables}
     expected.add('summary/run_totals.parquet')
     expected.add('summary/response_quality_totals.parquet')
     if {entry['path'] for entry in files} != expected or len(files) != len(expected):
@@ -210,7 +219,8 @@ def _seal(source):
         temporary = Path(mkdtemp(prefix='.' + directory.name + '-', dir=source.parent))
         try:
             files = []
-            for tier, tables in (('summary', SUMMARY_TABLES), ('details', DETAIL_TABLES)):
+            inspected = has_inspection_schema(db)
+            for tier, tables in _archive_tables(inspected):
                 (temporary / tier).mkdir()
                 files.extend(_encode(db, table, tier, temporary / tier / (table + '.parquet')) for table in tables)
             counts = {table: db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
@@ -230,6 +240,8 @@ def _seal(source):
                     'finished_at': finished, 'detail_expires_at': expires_at(finished),
                     'sealed_at': utc_now().isoformat(), 'observation_enabled': orjson.loads(observation[0])['enabled'] if observation else None,
                     'files_json': orjson.dumps(files).decode()}
+            if inspected:
+                info['inspection_schema'] = 1
             # Explicit nullable strings avoid an all-null Arrow type for unknown expiry.
             schema = pa.schema([(key, pa.int64() if type(value) is int else pa.bool_() if key == 'observation_enabled'
                                  else pa.string()) for key, value in info.items()])
@@ -242,6 +254,8 @@ def _seal(source):
             if original.summary(run_id) != permanent.summary(run_id):
                 raise ValueError('summary counts mismatch')
             for trial_id in [None, *(row[0] for row in db.execute('SELECT trial_id FROM trials'))]:
+                if inspected and original.inspection_summary(run_id, trial_id=trial_id) != permanent.inspection_summary(run_id, trial_id=trial_id):
+                    raise ValueError('inspection summary mismatch')
                 if original.quality_summary(run_id, trial_id=trial_id) != permanent.quality_summary(run_id, trial_id=trial_id):
                     raise ValueError('quality summary mismatch')
             for expected, actual in zip_longest(original.iter_summary_records(run_id), permanent.iter_summary_records(run_id)):

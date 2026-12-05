@@ -18,6 +18,7 @@ import {
 import TaskStatus from "../TaskStatus";
 import TaskInfo, { TaskRefresh } from "../TaskInfo";
 import { ErrorMessage } from "../components";
+import InspectionResults from "../InspectionResults";
 import { QualitySummaryView } from "../ResponseQuality";
 import TaskNavigation from "../TaskNavigation";
 import { taskHref } from "../task-routes";
@@ -382,6 +383,16 @@ export default function RunDetail({
                 </div>
               </>
             )}
+          </section>
+        )}
+        {kind === "diagnostics" && row?.response_inspector_enabled === true && (
+          <section aria-label="Response Inspector">
+            <h2>回复检查与判定</h2>
+            <InspectionResults
+              key={id + String(query.trial)}
+              id={id}
+              trial={query.trial}
+            />
           </section>
         )}
         {kind === "diagnostics" && row?.response_quality_enabled === true && (

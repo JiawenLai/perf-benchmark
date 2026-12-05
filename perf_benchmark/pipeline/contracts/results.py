@@ -183,12 +183,43 @@ class ComputedResultBatch:
     load_starts: tuple[LoadStartedFact, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class InspectionVerdict:
+    """Body-free sample identity and classification delivered by the inspector."""
+    id: str
+    source_request_id: str
+    run_id: str
+    trial_id: str | None
+    turn_id: str | None
+    attempt_no: int | None
+    traceparent: str | None
+    status: str
+    confidence: float | None
+    has_issue: bool | None
+    threshold: float
+    modelid: str
+    config_id: str
+    inspector_version: str
+    reason: str | None
+    inspected_at: str | None
+    complete: bool | None
+    protocol: str | None
+    source_reason: str | None
+    body_bytes: int | None
+    body_sha256: str | None
+
+
 class RecordPage(TypedDict):
     items: tuple[dict[str, Any], ...]
     total: int
 
 
 class ResultReader(Protocol):
+    def inspection_summary(self, run_id: str, *, trial_id: str | None = None) -> dict[str, Any]: ...
+
+    def inspection_page(self, run_id: str, *, trial_id: str | None = None,
+                        offset: int = 0, limit: int = 50) -> RecordPage: ...
+
     def run_record(self, run_id: str) -> RunRecord: ...
 
     def measurements(self, run_id: str, *, scope: str, scope_id: str) -> Mapping[str, Any]: ...

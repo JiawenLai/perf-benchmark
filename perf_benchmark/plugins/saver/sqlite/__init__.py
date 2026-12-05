@@ -30,6 +30,7 @@ from perf_benchmark.pipeline.contracts.facts import (
 )
 from perf_benchmark.pipeline.contracts.results import (
     ComparisonRecord,
+    RecordPage,
     MetricPoint,
     GroupedMetricRecord,
     MetricRecord,
@@ -140,6 +141,14 @@ class SQLiteResultReader:
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as connection:
             connection.row_factory = sqlite3.Row
             return connection.execute(summaries.query_prefix(query) + query, params).fetchall()
+
+    def inspection_summary(self, run_id, *, trial_id=None):
+        from .inspections import summary
+        return summary(self, run_id, trial_id)
+
+    def inspection_page(self, run_id, *, trial_id=None, offset=0, limit=50) -> RecordPage:
+        from .inspections import page
+        return page(self, run_id, trial_id, offset, limit)
 
     def quality_page(self, run_id, **filters):
         from .archive import detail_lease
@@ -675,8 +684,9 @@ class SQLiteResultReader:
 
 
 class _SQLiteBackend:
-    def __init__(self, path: Path, run: RunRecord) -> None:
+    def __init__(self, path: Path, run: RunRecord, *, body_store_enabled: bool) -> None:
         self.path, self.run = path, run
+        self.body_store_enabled = body_store_enabled
         self.connection: sqlite3.Connection | None = None
         self.finalized = False
         self.writer_lease = None
@@ -693,6 +703,10 @@ class _SQLiteBackend:
         self.connection = ResultDatabase(self.path).connect()
         if self.connection.execute("SELECT count(*) FROM runs").fetchone()[0]:
             raise ValueError("result file already contains a Run")
+        if self.body_store_enabled:
+            from .schema import INSPECTION_SCHEMA, has_inspection_schema
+            if not has_inspection_schema(self.connection):
+                self.connection.executescript(INSPECTION_SCHEMA)
         revision = self.connection.execute(
             "UPDATE result_state SET revision=revision+1 WHERE id=1 RETURNING revision"
         ).fetchone()[0]
@@ -777,11 +791,30 @@ class _SQLiteBackend:
             self.entities.clear()
             raise
 
+    def commit_inspections(self, run_id, rows):
+        from .inspections import InspectionStore
+        if run_id != self.run.id or self.finalized:
+            raise ValueError("inspection requires an active matching Run")
+        if not hasattr(self, "inspections"):
+            self.inspections = InspectionStore(self.connection)
+        return self.inspections.commit(run_id, rows)
+
     def finalize(self, run: RunRecord) -> SQLiteResultReader:
         assert self.connection is not None
         before = self.connection.total_changes
         with self.connection:
             revision = self.connection.execute("UPDATE result_state SET revision=revision+1 WHERE id=1 RETURNING revision").fetchone()[0]
+            if self.body_store_enabled and not self.finalized and self.connection.execute(
+                    "SELECT 1 FROM measurements WHERE run_id=? AND name='response_inspector'", (run.id,)).fetchone():
+                self.connection.execute("""INSERT INTO inspection_counts(run_id,trial_id,status,n)
+                    SELECT t.run_id,t.trial_id,'recorded_attempts',count(a.id) FROM trials t
+                    LEFT JOIN sessions s ON t.trial_id=s.trial_id LEFT JOIN turn_keys k ON s.id=k.session_key
+                    LEFT JOIN attempts a ON k.id=a.turn_key WHERE t.run_id=? GROUP BY t.trial_id""", (run.id,))
+                unresolved = (self.connection.execute("SELECT count(*) FROM temp.inspection_unresolved").fetchone()[0]
+                              if hasattr(self, "inspections") else 0)
+                self.connection.execute("""UPDATE measurements SET value_json=json_set(value_json,'$.unresolved_attempt_ids',?),
+                    revision=? WHERE run_id=? AND scope='run' AND name='response_inspector_state'""",
+                    (unresolved, revision, run.id))
             values = _encode_row(_run_row(run))
             names = 'name,status,created_at,preparing_at,started_at,finished_at,error,counts_json'.split(',')
             self.connection.execute("UPDATE runs SET " + ','.join(name+'=?' for name in names) + ",revision=?" +
@@ -803,13 +836,17 @@ class _SQLiteBackend:
 
 
 def parse_settings(settings: dict) -> dict:
-    unknown = set(settings) - {"path"}
+    unknown = set(settings) - {"path", "body_store"}
     if unknown:
         raise ValueError(f"unknown sqlite saver setting: {sorted(unknown)[0]}")
     value = settings.get("path")
     if not isinstance(value, str) or not value:
         raise ValueError("saver path is required")
-    return {"path": value}
+    parsed: dict[str, Any] = {"path": value}
+    if "body_store" in settings:
+        from .body_store import parse_body_settings
+        parsed["body_store"] = parse_body_settings(settings["body_store"])
+    return parsed
 
 
 @register_plugin(
@@ -831,12 +868,21 @@ class SQLiteSaver:
 
     def __init__(self, settings) -> None:
         self.path = str(settings["path"])
+        self.body_store = settings.get("body_store")
+        self.body_store_enabled = bool(self.body_store and self.body_store["enabled"])
+
+    async def open_body_store(self, run_id, base_dir):
+        from .body_store import BodyStoreHandle
+        if not self.body_store_enabled:
+            raise ValueError("sqlite body_store is disabled")
+        directory = Path(base_dir) / Path(self.body_store["path"]).expanduser()
+        return await BodyStoreHandle.start(run_id, directory, self.body_store)
 
     def create_backend(self, run: RunRecord, ctx: SaverContext) -> SaverBackend:
         path = Path(self.path).expanduser()
         if not path.is_absolute():
             path = ctx.base_dir / path
-        return _SQLiteBackend(path, run)
+        return _SQLiteBackend(path, run, body_store_enabled=self.body_store_enabled)
 
 
 def _run_row(run: RunRecord) -> tuple:

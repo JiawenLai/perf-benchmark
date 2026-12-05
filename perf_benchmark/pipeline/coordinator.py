@@ -21,6 +21,7 @@ from perf_benchmark.pipeline.contracts import (
 from perf_benchmark.pipeline.hooks import (
     HookContext, HookRegistry, create_registry as create_hook_registry,
     load_configured as load_configured_hooks,)
+from perf_benchmark.pipeline.results.inspection import InspectionRun, inspection_bindings
 from perf_benchmark.pipeline.results.metrics import MetricsRuntime
 from perf_benchmark.pipeline.preparation.payloads import BlobStore
 from perf_benchmark.pipeline.registry import StageRegistry
@@ -89,8 +90,12 @@ class _Results:
         self.metrics_finalized = False
         self.close_metrics = None
         self.close_quality = None
+        self.close_inspection = None
+        self.drain_inspection = None
 
     async def finalize_metrics(self, run):
+        if self.close_inspection is not None and self.drain_inspection is None:
+            self.drain_inspection = asyncio.create_task(self.close_inspection())
         if self.metrics is not None and not self.metrics_finalized:
             assert self.sink is not None
             points = await self.metrics.finalize(run)
@@ -99,11 +104,13 @@ class _Results:
 
     async def finalize_saver(self, run, status):
         assert self.sink is not None
+        if self.drain_inspection is not None:
+            await finish_task(self.drain_inspection)
         reader = await self.sink.finalize(run)
         await self.stages.emit("saver.transaction.committed", location=self.sink.artifact.location)
         await self.stages.finish("saver", status=status)
         await self.sink.flush()
-        await self.observation.close()
+        await self.observation.close(cancellation=self.stages.ctx.cancellation)
         if self.observation.settings.enabled:
             await self.sink.write_run_measurement('observation_summary', {
                 'output_messages_sent': self.observation.outputs_sent,
@@ -201,6 +208,7 @@ class Coordinator:
         seed = random_seed(config.get("seed", 0))
         quality_settings = QualitySettings.parse(config.get("response_quality", {}), base_dir=base_dir)
         bindings = self.registry.bind_pipeline(config["pipeline"])
+        body_store, inspector = inspection_bindings(bindings)
         cast(SchedulerPlugin, bindings["scheduler"].plugin).validate_metrics(bindings["metrics"].plugin)
         observation = ObservationRuntime(ObservationSettings.parse(config.get("observation", {}), base_dir=base_dir))
         ObservationRuntime.validate(observation.settings)
@@ -309,6 +317,13 @@ class Coordinator:
                 close_metrics = results.close_metrics = own(resources, metrics.close)
                 if observation.settings.enabled:
                     observation.watch("metrics", metrics.enable_diagnostics())
+                if body_store is not None:
+                    if inspector is not None:
+                        await stages.start("exporter")
+                    inspection = InspectionRun(run.id, sink)
+                    results.close_inspection = own(resources, lambda: inspection.close(
+                        cancellation=ctx.cancellation, partial=run.status in {"cancelled", "failed"}))
+                    await inspection.start(body_store, inspector, ctx.base_dir)
                 scheduler = cast(SchedulerPlugin, await stages.start("scheduler"))
                 executor_context = ExecutorContext(
                     ctx.cancellation, ctx.quality_capture,
@@ -338,7 +353,9 @@ class Coordinator:
                         await live_display.stop()
                     except Exception:
                         logger.exception("TUI shutdown failed; committed benchmark results remain authoritative")
-                exporters = cast(tuple[ExporterPlugin, ...], await stages.start("exporter"))
+                if inspector is None:
+                    await stages.start("exporter")
+                exporters = cast(tuple[ExporterPlugin, ...], bindings["exporter"].plugin)
                 exporter_ctx = ExporterContext(ctx.base_dir, ctx.cancellation)
                 for exporter in exporters:
                     exported = await exporter.export(run.id, reader, exporter_ctx)

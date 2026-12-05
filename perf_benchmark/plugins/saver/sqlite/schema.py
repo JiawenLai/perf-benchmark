@@ -109,6 +109,40 @@ SCHEMA += "".join(f"ALTER TABLE {table} ADD COLUMN revision INTEGER NOT NULL DEF
                   f"CREATE INDEX {table}_revision ON {table}(revision);" for table in RESULT_TABLES)
 
 
+INSPECTION_SCHEMA = """
+CREATE TABLE inspection_trace_attempts(
+  traceparent TEXT NOT NULL, attempt_id INTEGER NOT NULL REFERENCES attempts(id),
+  PRIMARY KEY(traceparent,attempt_id)
+) WITHOUT ROWID;
+CREATE TRIGGER inspection_trace_after_attempt AFTER INSERT ON attempts BEGIN
+  INSERT INTO inspection_trace_attempts(traceparent,attempt_id)
+  SELECT '00-' || json_extract(trace_json,'$.trace_id') || '-' || json_extract(trace_json,'$.span_id') ||
+         CASE json_extract(trace_json,'$.sampled') WHEN 1 THEN '-01' ELSE '-00' END AS parent, NEW.id
+  FROM request_facts WHERE id=NEW.fact_id AND trace_json IS NOT NULL AND parent IS NOT NULL;
+END;
+CREATE TABLE inspection_verdicts(
+  id TEXT PRIMARY KEY, source_request_id TEXT NOT NULL, run_id TEXT NOT NULL REFERENCES runs(run_id),
+  trial_id TEXT NOT NULL REFERENCES trials(trial_id), turn_id TEXT NOT NULL, attempt_no INTEGER NOT NULL,
+  traceparent TEXT, status TEXT NOT NULL, confidence REAL, has_issue INTEGER,
+  threshold REAL NOT NULL, modelid TEXT NOT NULL, config_id TEXT NOT NULL, inspector_version TEXT NOT NULL,
+  reason TEXT, inspected_at TEXT, complete INTEGER, protocol TEXT, source_reason TEXT, body_bytes INTEGER, body_sha256 TEXT,
+  UNIQUE(run_id,turn_id,attempt_no)
+);
+CREATE INDEX inspection_verdicts_trial ON inspection_verdicts(trial_id,id);
+CREATE TABLE inspection_counts(
+  run_id TEXT NOT NULL REFERENCES runs(run_id), trial_id TEXT NOT NULL REFERENCES trials(trial_id),
+  status TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(run_id,trial_id,status)
+);
+CREATE TABLE inspection_conflicts(
+  run_id TEXT NOT NULL, trial_id TEXT NOT NULL, sample_id TEXT NOT NULL, PRIMARY KEY(run_id,sample_id)
+);
+"""
+
+
+def has_inspection_schema(connection):
+    return connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inspection_counts'").fetchone() is not None
+
+
 class ResultDatabase:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -172,6 +206,8 @@ def _validate(
 ) -> None:
     with closing(sqlite3.connect(":memory:")) as canonical:
         canonical.executescript(SCHEMA)
+        if has_inspection_schema(connection):
+            canonical.executescript(INSPECTION_SCHEMA)
         _immutability_constraints(canonical)
         expected = _signature(canonical)
     if actual != expected:

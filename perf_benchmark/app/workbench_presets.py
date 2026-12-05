@@ -44,6 +44,106 @@ SCHEDULER = "/pipeline/scheduler/settings/"
 MONITOR_SERVICES = {"/observation/targets/engines": "inference", "/observation/targets/gpu": "gpu-exporter"}
 
 
+INSPECTOR_KEY_ENV = "PERF_WORKBENCH_INSPECTOR_API_KEY"
+ENV_REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
+
+
+def inspector_settings(config):
+    pipeline = config.get("pipeline") if isinstance(config, dict) else None
+    exporter = pipeline.get("exporter") if isinstance(pipeline, dict) else None
+    plugins = exporter.get("plugins") if isinstance(exporter, dict) else None
+    if isinstance(plugins, list):
+        for index, binding in enumerate(plugins):
+            if isinstance(binding, dict) and binding.get("plugin") == "response-inspector":
+                settings = binding.get("settings", {})
+                if not isinstance(settings, dict):
+                    raise ValueError("Inspector settings 必须是对象。")
+                yield f"/pipeline/exporter/plugins/{index}/settings/", settings
+
+
+def _source_field_values(mappings, name):
+    """Follow aliases and YAML merges, retaining values hidden by an override."""
+    pending = list(mappings)
+    visited, values = set(), set()
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, yaml.MappingNode) or node in visited:
+            continue
+        visited.add(node)
+        found = False
+        for key, value in node.value:
+            if key.tag == "tag:yaml.org,2002:merge":
+                pending.extend(value.value if isinstance(value, yaml.SequenceNode) else (value,))
+            elif key.tag == "tag:yaml.org,2002:str" and key.value == name:
+                if found:
+                    raise ValueError("共享场景的 YAML 字段名必须唯一。")
+                found = True
+                values.add(value)
+    return values
+
+
+def _source_inspector_keys(root):
+    nodes = {root}
+    for field in ("pipeline", "exporter", "plugins"):
+        nodes = _source_field_values(nodes, field)
+    bindings = {binding for group in nodes if isinstance(group, yaml.SequenceNode) for binding in group.value}
+    settings = set()
+    for binding in bindings:
+        plugins = _source_field_values((binding,), "plugin")
+        if any(plugin.value == "response-inspector" for plugin in plugins):
+            settings.update(_source_field_values((binding,), "settings"))
+    return [node.value if node.tag == "tag:yaml.org,2002:str" else None
+            for node in _source_field_values(settings, "apikey")]
+
+
+def _check_inspector_keys(config, keys):
+    try:
+        target_keys = config["pipeline"]["executor"]["settings"]["api_keys"]
+    except (KeyError, TypeError):
+        target_keys = []
+    target_envs = {KEY_ENV, "PERF_TARGET_API_KEY"}
+    if isinstance(target_keys, list):
+        target_envs.update(entry["env"] for entry in target_keys
+                           if isinstance(entry, dict) and isinstance(entry.get("env"), str))
+    for key in keys:
+        if key == "<| STR |>":
+            continue
+        if not isinstance(key, str) or not ENV_REFERENCE.fullmatch(key):
+            raise ValueError("共享场景的 Inspector API Key 必须引用环境变量。")
+        if key[2:-1] in target_envs:
+            raise ValueError("Inspector API Key 必须使用独立于被测服务的密钥。")
+
+
+def _load_shared_scenario(content, *, parse_error):
+    try:
+        loader = yaml.SafeLoader(content)
+        try:
+            root = loader.get_single_node()
+            if root is None:
+                return None, None
+            # Construction flattens merge nodes and keeps only the final value in each dict.
+            keys = _source_inspector_keys(root)
+            config = loader.construct_document(root)
+        finally:
+            loader.dispose()
+    except (yaml.YAMLError, ValueError, RecursionError, TypeError, LookupError, OverflowError, AttributeError):
+        # PyYAML's marked errors and scalar conversion errors can contain raw source values.
+        raise ValueError(parse_error) from None
+    keys.extend(settings.get("apikey") for _, settings in inspector_settings(config))
+    _check_inspector_keys(config, keys)
+    return root, config
+
+
+def check_shared_inspector_keys(content):
+    _load_shared_scenario(content, parse_error="无法读取场景 YAML，请检查语法和重复字段。")
+
+
+def shareable_template(path):
+    content = path.read_bytes()
+    check_shared_inspector_keys(content)
+    return content
+
+
 class InvalidSweepTemplate(ValueError):
     """A template error with a fixed, user-facing message."""
 
@@ -119,7 +219,11 @@ def _dataset_policy(config):
 def read_template(path):
     """The composer gives source marks for comments and identity for scalar aliases."""
     source = path.read_text(encoding="utf-8")
-    if not any(marker in source for marker in ("<|", "\\", "generate_dataset", "workbench")):
+    may_be_form = any(marker in source for marker in ("<|", "\\", "generate_dataset", "workbench"))
+    root, config = _load_shared_scenario(
+        source, parse_error="无法读取场景模板。" if may_be_form else "cannot read config summary",
+    )
+    if not may_be_form:
         return None
     fields, nodes, containers = {}, {}, set()
     lines = source.splitlines()
@@ -165,16 +269,13 @@ def read_template(path):
             for i, child in enumerate(node.value):
                 visit(child, value[i], f"{pointer}/{i}", value, i)
 
-    loader = yaml.SafeLoader(source)
     try:
         # A comment or an unrelated escaped string does not make an ordinary YAML a form.
         has_marker = any(isinstance(token, ScalarToken) and RESERVED.search(token.value) for token in yaml.scan(source))
         if not has_marker and "generate_dataset" not in source and "workbench" not in source:
             return None
-        root = loader.get_single_node()
         if root is None:
             return None
-        config = loader.construct_document(root)
         if not isinstance(config, dict):
             raise ValueError("场景 YAML 顶层必须是对象。")
         if not has_marker and not {"generate_dataset", "workbench"} & config.keys():
@@ -182,8 +283,6 @@ def read_template(path):
         visit(root, config, "", None, None)
     except (yaml.YAMLError, RecursionError, KeyError, IndexError, TypeError):
         raise ValueError("无法读取场景模板。") from None
-    finally:
-        loader.dispose()
     if not fields and not {"generate_dataset", "workbench"} & config.keys():
         return None
     bindings = dict(nodes.values())
@@ -205,6 +304,17 @@ def read_template(path):
     if "api_key" in executor and (fields.get(API_KEY, {}).get("kind") != "STR"
                                   or len(bindings[API_KEY]) != 1 or "api_keys" in executor):
         raise ValueError("API Key 必须使用独立的 STR 占位符。")
+    for prefix, settings in inspector_settings(config):
+        for key in settings:
+            pointer = prefix + key
+            if pointer in fields:
+                fields[pointer]["inspector"] = True
+        pointer = prefix + "apikey"
+        if ENV_REFERENCE.fullmatch(str(settings.get("apikey", ""))):
+            continue
+        if fields.get(pointer, {}).get("kind") != "STR" or len(bindings[pointer]) != 1:
+            raise ValueError("Inspector API Key 必须使用独立的 STR 占位符或环境变量。")
+        fields[pointer]["secret"] = True
     scheduler = config["pipeline"].get("scheduler", {})
     settings = scheduler.get("settings", {}) if isinstance(scheduler, dict) else {}
     sweep = settings.get("sweep", {}) if isinstance(settings, dict) else {}
@@ -402,7 +512,15 @@ def _bind_parameters(template, inputs, *, partial=False):
                 value = _validate(pointer, kind, raw)
             except OverflowError:
                 raise ValueError(f"数值超出范围：{name}。") from None
-            if pointer == API_KEY:
+            if field.get("secret"):
+                if "\r" in value or "\n" in value:
+                    raise ValueError("请填写单行 Inspector API Key。")
+                if ENV_REFERENCE.fullmatch(value):
+                    parent[key] = value
+                else:
+                    environment[INSPECTOR_KEY_ENV] = value
+                    parent[key] = "${" + INSPECTOR_KEY_ENV + "}"
+            elif pointer == API_KEY:
                 del parent[key]
                 if "\r" in value or "\n" in value:
                     raise ValueError("请填写单行 API Key。")
@@ -412,6 +530,8 @@ def _bind_parameters(template, inputs, *, partial=False):
     for items, indices in omitted_items.values():
         for index in sorted(indices, reverse=True):
             del items[index]
+    keys = (settings.get("apikey") for _, settings in inspector_settings(template.config))
+    _check_inspector_keys(template.config, keys)
     return environment
 
 
@@ -516,6 +636,9 @@ def _render_launch_yaml(template, environment):
             settings = pipeline[stage].get("settings", {})
             if settings.get(key) == f"/work/{subpath}":
                 settings[key] = str(WORK / subpath)
+        body_store = pipeline["saver"].get("settings", {}).get("body_store", {})
+        if body_store.get("path") == "/work/results/response-bodies":
+            body_store["path"] = str(WORK / "results/response-bodies")
         obs = config.get("observation", {})
         if obs.get("discovery_dir") == "/work/targets":
             obs["discovery_dir"] = str(WORK / "targets")
@@ -536,7 +659,7 @@ def _render_launch_yaml(template, environment):
         stages["scheduler"].plugin.validate_metrics(stages["metrics"].plugin)
         random_seed(config.get("seed", 0))
         ObservationSettings.parse(obs, base_dir=template.base_dir)
-        if environment:
+        if KEY_ENV in environment:
             # The key exists only in the child's environment. The parent validates its configuration.
             executor = pipeline["executor"]
             executor["settings"]["api_keys"] = [{"env": KEY_ENV}]

@@ -41,9 +41,10 @@ from .metrics import (MetricUpdate as MetricUpdate, MetricCapability as MetricCa
     MetricsRuntime as MetricsRuntime, ResultPublisher as ResultPublisher,
     TrialMetricReport as TrialMetricReport,)
 from perf_benchmark.pipeline.results.measurement import LoadStartedFact as LoadStartedFact
-from .saver import (SaverArtifact as SaverArtifact, SaverBackend as SaverBackend,
+from .saver import (BodyStoreHandle as BodyStoreHandle, BodyStoreSaver as BodyStoreSaver,
+    SaverArtifact as SaverArtifact, SaverBackend as SaverBackend,
     SaverPlugin as SaverPlugin,)
-from .results import (GroupedMetricRecord as GroupedMetricRecord, MetricPoint as MetricPoint,
+from .results import (InspectionVerdict as InspectionVerdict, GroupedMetricRecord as GroupedMetricRecord, MetricPoint as MetricPoint,
     MetricSeries as MetricSeries, AttemptResultRecord as AttemptResultRecord,
     MeasurementRecord as MeasurementRecord, MetricWindowResultRecord as MetricWindowResultRecord,
     RunRecord as RunRecord, RecordPage as RecordPage, ResultRecord as ResultRecord,
@@ -55,7 +56,8 @@ from .results import (GroupedMetricRecord as GroupedMetricRecord, MetricPoint as
     LifecycleSnapshot as LifecycleSnapshot, RequestSnapshot as RequestSnapshot,
     TurnSnapshot as TurnSnapshot, SessionSnapshot as SessionSnapshot,
     ScalarMetricRecord as ScalarMetricRecord,)
-from .exporter import (ExporterPlugin as ExporterPlugin, ExportOutput as ExportOutput,
+from .exporter import (InspectionExporter as InspectionExporter, InspectionHandle as InspectionHandle,
+    ExporterPlugin as ExporterPlugin, ExportOutput as ExportOutput,
     ExportResult as ExportResult,)
 from .observation import ClockAnchor as ClockAnchor, ObservationSettings as ObservationSettings, TraceContext as TraceContext
 from .observation import DiagnosticSource as DiagnosticSource, WriterSnapshot as WriterSnapshot

@@ -210,7 +210,7 @@ export const queryClient = new QueryClient({
 function detailScope(path: unknown) {
   return typeof path === "string"
     ? path.match(
-        /^(\/api\/runs\/[^/]+)\/(requests|request-top|turn|attempts|timeline|server-evidence|response-quality-details)(\?|$)/,
+        /^(\/api\/runs\/[^/]+)\/(requests|request-top|turn|attempts|timeline|server-evidence|response-quality-details|inspections)(\?|$)/,
       )?.[1]
     : undefined;
 }

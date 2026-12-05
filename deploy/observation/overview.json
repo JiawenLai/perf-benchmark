@@ -17710,12 +17710,328 @@
       },
       "panels": [
         {
+          "id": 214,
+          "type": "stat",
+          "title": "异常回复数（本次 Run 累计）",
+          "gridPos": {
+            "x": 0,
+            "y": 175,
+            "w": 8,
+            "h": 4
+          },
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "benchmark-results"
+          },
+          "description": "当前 Run 或所选 Trial 已提交的 Attempt 累计值。查询失败时数据不可用。",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "noValue": "数据不可用",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "-2": {
+                      "text": "未启用",
+                      "color": "gray"
+                    },
+                    "-1": {
+                      "text": "等待判定",
+                      "color": "gray"
+                    },
+                    "-3": {
+                      "text": "数据不可用",
+                      "color": "gray"
+                    },
+                    "-4": {
+                      "text": "无自动判定",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "benchmark-results"
+              },
+              "type": "json",
+              "source": "url",
+              "parser": "backend",
+              "format": "table",
+              "url": "http://results:8088/api/runs/${run:percentencode}/inspection-summary",
+              "url_options": {
+                "method": "GET",
+                "params": [
+                  {
+                    "key": "trial",
+                    "value": "${trial:raw}"
+                  }
+                ]
+              },
+              "root_selector": "$.items",
+              "columns": [
+                {
+                  "selector": "issue_stat",
+                  "text": "异常回复数（本次 Run 累计）",
+                  "type": "number"
+                }
+              ],
+              "pagination_mode": "none"
+            }
+          ]
+        },
+        {
+          "id": 215,
+          "type": "stat",
+          "title": "自动判定数",
+          "gridPos": {
+            "x": 8,
+            "y": 175,
+            "w": 8,
+            "h": 4
+          },
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "benchmark-results"
+          },
+          "description": "当前 Run 或所选 Trial 已提交的 Attempt 累计值。查询失败时数据不可用。",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "noValue": "数据不可用",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "-2": {
+                      "text": "未启用",
+                      "color": "gray"
+                    },
+                    "-1": {
+                      "text": "等待判定",
+                      "color": "gray"
+                    },
+                    "-3": {
+                      "text": "数据不可用",
+                      "color": "gray"
+                    },
+                    "-4": {
+                      "text": "无自动判定",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "benchmark-results"
+              },
+              "type": "json",
+              "source": "url",
+              "parser": "backend",
+              "format": "table",
+              "url": "http://results:8088/api/runs/${run:percentencode}/inspection-summary",
+              "url_options": {
+                "method": "GET",
+                "params": [
+                  {
+                    "key": "trial",
+                    "value": "${trial:raw}"
+                  }
+                ]
+              },
+              "root_selector": "$.items",
+              "columns": [
+                {
+                  "selector": "auto_stat",
+                  "text": "自动判定数",
+                  "type": "number"
+                }
+              ],
+              "pagination_mode": "none"
+            }
+          ]
+        },
+        {
+          "id": 216,
+          "type": "stat",
+          "title": "待人工复核数",
+          "gridPos": {
+            "x": 16,
+            "y": 175,
+            "w": 8,
+            "h": 4
+          },
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "benchmark-results"
+          },
+          "description": "当前 Run 或所选 Trial 已提交的 Attempt 累计值。查询失败时数据不可用。",
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "noValue": "数据不可用",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "-2": {
+                      "text": "未启用",
+                      "color": "gray"
+                    },
+                    "-1": {
+                      "text": "等待判定",
+                      "color": "gray"
+                    },
+                    "-3": {
+                      "text": "数据不可用",
+                      "color": "gray"
+                    },
+                    "-4": {
+                      "text": "无自动判定",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "benchmark-results"
+              },
+              "type": "json",
+              "source": "url",
+              "parser": "backend",
+              "format": "table",
+              "url": "http://results:8088/api/runs/${run:percentencode}/inspection-summary",
+              "url_options": {
+                "method": "GET",
+                "params": [
+                  {
+                    "key": "trial",
+                    "value": "${trial:raw}"
+                  }
+                ]
+              },
+              "root_selector": "$.items",
+              "columns": [
+                {
+                  "selector": "review_stat",
+                  "text": "待人工复核数",
+                  "type": "number"
+                }
+              ],
+              "pagination_mode": "none"
+            }
+          ]
+        },
+        {
           "id": 195,
           "title": "回答质量汇总 · Attempt × 检查器",
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 175,
+            "y": 179,
             "w": 24,
             "h": 9
           },
@@ -17852,7 +18168,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 184,
+            "y": 188,
             "w": 24,
             "h": 9
           },
@@ -17983,7 +18299,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 193,
+            "y": 197,
             "w": 24,
             "h": 5
           },

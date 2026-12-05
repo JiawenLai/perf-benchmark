@@ -480,3 +480,16 @@
   background: var(--wb-danger);
   border-color: var(--wb-danger);
 }
+
+.inspection-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.8rem;
+}
+.inspection-counts dt {
+  font-size: 0.85rem;
+}
+.inspection-counts dd {
+  margin: 0.25rem 0;
+  font-variant-numeric: tabular-nums;
+}

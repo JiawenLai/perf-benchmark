@@ -20,6 +20,8 @@ export type PresetFieldsSchema = Record<
     kind: "STR" | "STR[]" | "INT" | "FLOAT" | "INT[]" | "FLOAT[]" | "BOOL";
     hint: string;
     required: boolean;
+    inspector?: boolean;
+    secret?: boolean;
     default?: number;
     choices?: readonly Choice[];
     picker?: "dataset";
@@ -59,6 +61,14 @@ const labels: Record<string, string> = {
   duration_s: "持续时间（秒）",
   gpu_count: "GPU 数量",
   stream: "流式响应",
+  "/pipeline/saver/settings/body_store/gateway_port": "网关镜像接收端口",
+};
+const inspectorLabels: Record<string, string> = {
+  confidence: "自动判定置信度阈值",
+  url: "评判模型 URL",
+  modelid: "评判模型 ID",
+  apikey: "评判模型 API Key",
+  delete_after_inspection: "自动判定后删除正文",
 };
 const secretField = "/pipeline/executor/settings/api_key";
 const warmupPath = "/application/preparation/cache_warmup/";
@@ -77,6 +87,7 @@ const leaf = (key: string) => key.substring(key.lastIndexOf("/") + 1);
 function fieldLabel(key: string, fields: PresetFieldsSchema) {
   const field = fields[key];
   const name = leaf(key);
+  if (field.inspector) return inspectorLabels[name] ?? name;
   if (field.pairedWith !== undefined && name === "session_count")
     return field.sweepAxis === "request_rate"
       ? "每个速率档位测试的数据条数"
@@ -93,9 +104,17 @@ function fieldLabel(key: string, fields: PresetFieldsSchema) {
   );
 }
 
-const fieldGroups = ["服务与数据", "生成数据", "场景参数", "预热", "服务监控"];
+const fieldGroups = [
+  "服务与数据",
+  "生成数据",
+  "场景参数",
+  "预热",
+  "服务监控",
+  "Response Inspector",
+];
 
-function fieldGroup(key: string) {
+function fieldGroup(key: string, field: PresetFieldsSchema[string]) {
+  if (field.inspector) return "Response Inspector";
   if (key in monitorLabels) return "服务监控";
   if (key.startsWith("/application/preparation/")) return "预热";
   if (key.startsWith("/generate_dataset/")) return "生成数据";
@@ -172,14 +191,19 @@ export function readPreset(
         continue;
       }
     }
-    if (key === "/pipeline/executor/settings/base_url" && !validServiceUrl(raw))
+    if (
+      (key === "/pipeline/executor/settings/base_url" ||
+        (fields[key].inspector && leaf(key) === "url")) &&
+      !validServiceUrl(raw)
+    )
       return reject(
         control,
         "请填写 HTTP 或 HTTPS 服务地址，地址中不能含凭据、查询参数或片段。",
       );
     switch (kind) {
       case "STR":
-        values[key] = key === secretField ? control.value : raw;
+        values[key] =
+          fields[key].secret || key === secretField ? control.value : raw;
         break;
       case "BOOL":
         if (raw !== "true" && raw !== "false")
@@ -247,6 +271,12 @@ export function readPreset(
           (number < 0 || number > 1)
         )
           return reject(control, "共享输入比例必须在 0 到 1 之间。");
+        if (
+          fields[key].inspector &&
+          leaf(key) === "confidence" &&
+          (number < 0 || number > 1)
+        )
+          return reject(control, "置信度阈值必须在 0 到 1 之间。");
         values[key] = number;
       }
     }
@@ -633,7 +663,9 @@ export default function PresetFields({
       }}
     >
       {fieldGroups.map((title) => {
-        const group = entries.filter(([key]) => fieldGroup(key) === title);
+        const group = entries.filter(
+          ([key]) => fieldGroup(key, fields[key]) === title,
+        );
         const datasetGroup = title === "服务与数据" ? dataset : undefined;
         if (!group.length && !datasetGroup) return null;
         const monitoring = title === "服务监控";
@@ -805,11 +837,12 @@ export default function PresetFields({
                           id + "-requirement" + (hint ? " " + id + "-hint" : "")
                         }
                         type={
-                          key === secretField
+                          fields[key].secret || key === secretField
                             ? "password"
                             : kind === "INT" || kind === "FLOAT"
                               ? "number"
-                              : field === "base_url"
+                              : field === "base_url" ||
+                                  (fields[key].inspector && field === "url")
                                 ? "url"
                                 : "text"
                         }
@@ -820,7 +853,11 @@ export default function PresetFields({
                               ? "any"
                               : undefined
                         }
-                        autoComplete={key === secretField ? "off" : undefined}
+                        autoComplete={
+                          fields[key].secret || key === secretField
+                            ? "off"
+                            : undefined
+                        }
                         pattern={
                           kind === "INT[]"
                             ? "\\s*(?:\\+|-)?[0-9]+(\\s*[,，]\\s*(?:\\+|-)?[0-9]+)*\\s*"

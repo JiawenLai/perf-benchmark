@@ -415,3 +415,45 @@ async def test_formal_metric_matrix_preserves_every_catalog_statistic_and_window
                     assert windows[window]["unavailable_reason"] == reason
                     assert all(row["availability"] == "unavailable" and row["reason"] == reason
                                and row["value"] is None for row in rows.values())
+
+
+async def test_inspector_stats_query_committed_results_independently_of_dashboard_range(store):
+    root, _, _, run, _ = store
+    dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
+    inspector = [p for p in _panels(dashboard["panels"]) if p.get("type") == "stat" and any(
+        t.get("url", "").endswith("/inspection-summary") for t in p.get("targets", []))]
+    assert len(inspector) == 3
+    async with TestClient(TestServer(create_app(root))) as client:
+        for p in inspector:
+            target, = p["targets"]
+            assert p["datasource"]["uid"] == target["datasource"]["uid"] == "benchmark-results"
+            assert target["url_options"]["params"] == [{"key": "trial", "value": "${trial:raw}"}]
+            url = target["url"].removeprefix("http://results:8088").replace("${run:percentencode}", run.id)
+            response = await client.get(url, params={"trial": ".*"})
+            assert response.status == 200
+            row, = (await response.json())["items"]
+            selector = target["columns"][0]["selector"]
+            assert row[selector] == -2
+            defaults = p["fieldConfig"]["defaults"]
+            assert defaults["noValue"] == "数据不可用"
+            mapping = defaults["mappings"][0]["options"]
+            assert mapping["-2"]["text"] == "未启用"
+        issues = next(p for p in inspector if p["title"] == "异常回复数（本次 Run 累计）")
+        assert issues["fieldConfig"]["defaults"]["thresholds"]["steps"][-1] == {"color": "red", "value": 1}
+
+
+async def test_inspector_stat_database_failure_has_unavailable_values(store, monkeypatch):
+    import sqlite3
+    from perf_benchmark.app.results.service import ResultsService
+
+    root, _, _, run, _ = store
+    def unreadable(*args):
+        raise sqlite3.DatabaseError("unreadable result")
+    monkeypatch.setattr(ResultsService, "query", unreadable)
+    async with TestClient(TestServer(create_app(root))) as client:
+        result = await client.get(f"/api/runs/{run.id}/inspection-summary")
+        assert result.status == 200
+        item, = (await result.json())["items"]
+        assert item["availability"] == "unavailable"
+        assert item["issue_count"] is None and item["auto_count"] is None
+        assert [item[field] for field in ("issue_stat", "auto_stat", "review_stat")] == [-3, -3, -3]

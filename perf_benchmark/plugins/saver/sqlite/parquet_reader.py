@@ -30,7 +30,10 @@ class SummaryReader(SQLiteResultReader):
     @contextmanager
     def _connection(self, query=None):
         with duckdb.connect(config={'threads': 1}) as db:
-            for table in (*SUMMARY_TABLES, 'response_quality_totals'):
+            tables = (*SUMMARY_TABLES, 'response_quality_totals')
+            if self.info.get('inspection_schema') == 1:
+                tables += ('inspection_counts',)
+            for table in tables:
                 # These are our fixed Reader queries, not arbitrary user SQL.
                 if query is not None and table not in query:
                     continue
@@ -51,6 +54,10 @@ class SummaryReader(SQLiteResultReader):
 
     def run_ids(self):
         return (self.info['run_id'],)
+
+    def inspection_page(self, run_id, *, trial_id=None, offset=0, limit=50):
+        from .inspections import page
+        return page(self, run_id, trial_id, offset, limit, archive=self.path)
 
     def quality_request_join(self, run_id: str):
         source = self.path.with_name(self.path.name.removesuffix(".archive"))

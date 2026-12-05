@@ -71,7 +71,7 @@ def test_builtin_registry_contains_all_stage_plugins() -> None:
             "trace-causal", "trace-timeline", "turn-closed-loop", "turn-open-loop",
         ),
         "metrics": ("standard",),
-        "saver": ("sqlite",), "exporter": ("console", "html", "shareable", "telemetry"),
+        "saver": ("sqlite",), "exporter": ("console", "html", "response-inspector", "shareable", "telemetry"),
     }
     assert {stage: registry.names(stage) for stage in StageRegistry.STAGES} == expected
 

@@ -64,6 +64,8 @@ Prometheus 查询中的 `${instance}`、`${gpu_instance}`、`${gpu}` 与 `${tria
 
 ## 回答质量（独立于性能指标目录）
 
+启用 `response-inspector` 的 Run 在这一行显示累计异常回复数、自动判定数和待人工复核数。三个 Stat 从 `/api/runs/{run_id}/inspection-summary` 读取已提交的判定，支持 `trial` 筛选，覆盖整个 Run 或所选 Trial。尚无自动判定时，异常数显示等待、无自动判定或不可用。正式明细见 `/api/runs/{run_id}/inspections`。[镜像与判定口径](../examples/response-inspector-gateway.md)
+
 质量主开关默认关闭。启用后，`/api/runs/${run}/response-quality?trial=${trial}` 返回 `enabled`、质量阶段 `phase`、`quality_state` 和按检查器分组的 `items`。汇总中的 `expected_count` 是已提交 Attempt × 配置检查器的预期数；`recorded_count` 是匹配到这些 Attempt 的质量事实数。`missing_count`、`unmatched_count`、`error_count`、`not_applicable_count` 与 `inconclusive_count` 分别保留，不能算成通过。`complete_count` 表示完整检查，不等于通过。`reason_counts` 只含固定原因码及次数。没有检查记录不表示全部通过。
 
 `/api/runs/${run}/response-quality-details?trial=${trial}&turn_id=<id>&attempt_no=<n>&checker_id=rules|judge&status=pass|fail|inconclusive|not_applicable|error&offset=0&page_size=50` 提供独立的已提交 Attempt 质量事实，返回 `items`、`total` 和分页信息。筛选参数可省略；单页最多 1000 条。每条包括身份、检查器版本与配置指纹、状态、完整性、`reason_codes`、`matched`、字符覆盖、检查耗时边界和可选分数，不含响应正文或 judge 原文。明细与请求明细同样在 Run 结束七天后失效；永久摘要仍可读取。看板的质量事实表只展示前 1000 条，需核对全量时按 `offset` 分页。

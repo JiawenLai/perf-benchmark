@@ -10,7 +10,7 @@ def create_registry() -> StageRegistry:
     # so register_plugin is available before an implementation imports it back.
     from .executor import openai_chat, openai_completions, openai_embeddings  # noqa: F401
     from .executor import openai_responses as responses_executor, rerank as rerank_executor  # noqa: F401
-    from .exporter import console, html, shareable, telemetry  # noqa: F401
+    from .exporter import console, html, response_inspector, shareable, telemetry  # noqa: F401
     from .loader import hf_datasets  # noqa: F401
     from .metrics import standard  # noqa: F401
     from .normalization import embedding, gsm8k, longalpaca, longbench_v1, openai_messages, tokenize_prompt  # noqa: F401

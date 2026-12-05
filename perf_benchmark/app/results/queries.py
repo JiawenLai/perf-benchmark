@@ -14,6 +14,27 @@ from .statistics import exact_value, result_state, result_summary, statistics_ta
 from .projections import load_schedule
 
 def query_run(reader, run_id, operation, query):
+    if operation in {"inspection-summary", "inspections"}:
+        trial = choice(query, "trial")
+        allowed = {"trial"} if operation == "inspection-summary" else {"trial", "offset", "limit"}
+        if set(query) - allowed:
+            raise ValueError("unknown inspection query parameter")
+        if operation == "inspection-summary":
+            row = reader.inspection_summary(run_id, trial_id=trial)
+            # Infinity's Stat fields are numeric. Codes exist only in the three
+            # display columns, preserving null vs measured zero in the counts.
+            for name in ("issue", "auto", "review"):
+                count = row[name + "_count"]
+                if row["availability"] == "disabled":
+                    display = -2
+                elif count is not None:
+                    display = count
+                else:
+                    display = {"waiting": -1, "no_auto_decisions": -4}.get(row["availability"], -3)
+                row[name + "_stat"] = display
+            return {"items": [row]}
+        return reader.inspection_page(run_id, trial_id=trial,
+                                      offset=integer(query, "offset", 0), limit=integer(query, "limit", 50))
     if operation == "request-top" and set(query) - {"trial", "from", "to"}:
         raise ValueError("request-top accepts only trial/from/to")
     run = reader.run_record(run_id)
@@ -88,6 +109,7 @@ def query_run(reader, run_id, operation, query):
                            "trace_export": settings.get("trace_export", True),
                            "observation_enabled": settings.get("enabled", False),
                            "monitoring_target_kinds": [kind for kind, targets in settings.get("targets", {}).items() if targets],
+                           "response_inspector_enabled": measurements.get("response_inspector", {}).get("enabled") is True,
                            "response_quality_enabled": measurements.get("response_quality", {}).get("enabled") is True,
                            "clock": {key: str(value) for key, value in observation.get("clock", {}).items()}}]}
     if operation == "trials":

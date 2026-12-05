@@ -60,6 +60,8 @@ PYTHONPATH=. uv run python scripts/profile-doc-dataset.py examples/gsm8k-sample.
 
 ### 从网页启动一次 Run
 
+稳定性压测需要检查回答时，选择「稳定性测试 · Response Inspector」。表单分别接收被测服务与评判服务的密钥。共享场景使用 Judge 专用的环境变量引用或表单占位符。工作台会拒绝被测服务的密钥引用，以及会遮盖 Inspector 凭据的重复 YAML 字段。网关接好异步响应镜像后，可以在「任务诊断」查看异常数、复核数、已保存正文和已关联判定。[启用步骤与网关接入协议](../examples/response-inspector-gateway.md)
+
 入口是 `http://127.0.0.1:8088/#/control`（主页「开始测试」）。结果服务必须显式带上已存在的 `--config-root`，并且对 `--root` 有写权限，同时能访问该 YAML 里的数据集和 tokenizer：
 
 ```bash
