@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import type { DatasetSelection } from "./DatasetField";
 import {
+  engineMetricsField,
+  engineMetricsHint,
   monitorLabels,
   readMonitorTargets,
   validMonitorUrl,
@@ -852,7 +854,11 @@ export default function PresetFields({
                       rows={2}
                       placeholder={hint}
                       required={required}
-                      aria-describedby={id + "-requirement"}
+                      aria-describedby={
+                        key === engineMetricsField
+                          ? id + "-requirement " + id + "-hint"
+                          : id + "-requirement"
+                      }
                       spellCheck={false}
                     />
                   ) : kind === "BOOL" ? (
@@ -946,6 +952,9 @@ export default function PresetFields({
                           : undefined)
                       }
                     />
+                  )}
+                  {key === engineMetricsField && (
+                    <small id={id + "-hint"}>{engineMetricsHint}</small>
                   )}
                   {!modelDiscovery &&
                     !choices &&

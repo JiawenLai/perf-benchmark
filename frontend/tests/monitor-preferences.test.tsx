@@ -36,10 +36,16 @@ function openSettings() {
 
 it("saves browser defaults, shows actual diagnostic states and lets one task clear or override a target", () => {
   const settings = openSettings();
+  const engineTargets = [
+    "http://engine:8000/metrics",
+    "http://worker-node:9100/metrics",
+    "https://worker-node:9256/proc/metrics",
+  ].join("\n");
+  expect(screen.getByText(/node_exporter.*process-exporter/)).toBeVisible();
   expect(screen.getByText("未配置看板入口")).toBeVisible();
   expect(screen.getByText("不可达")).toBeVisible();
   fireEvent.change(screen.getByLabelText("推理引擎 Metrics 地址"), {
-    target: { value: "http://engine:8000/metrics" },
+    target: { value: engineTargets },
   });
   fireEvent.change(screen.getByLabelText("GPU/NPU Exporter 地址"), {
     target: { value: "https://node-a:9400,https://node-b:9400" },
@@ -52,9 +58,10 @@ it("saves browser defaults, shows actual diagnostic states and lets one task cle
     </form>,
   );
   expect(container.querySelector("details")).toHaveAttribute("open");
+  expect(screen.getByText(/node_exporter.*process-exporter/)).toBeVisible();
   const form = container.querySelector("form")!;
   expect(readPreset(form, fields)).toEqual({
-    [engines]: "http://engine:8000/metrics",
+    [engines]: engineTargets,
     [gpu]: ["https://node-a:9400", "https://node-b:9400"],
   });
   fireEvent.change(screen.getByLabelText("推理引擎 Metrics 地址"), {
@@ -64,6 +71,21 @@ it("saves browser defaults, shows actual diagnostic states and lets one task cle
     target: { value: "https://other:9400" },
   });
   expect(readPreset(form, fields)).toEqual({ [gpu]: ["https://other:9400"] });
+});
+
+it("explains the host and worker exporters on the built-in method's advanced monitoring field", () => {
+  const methodFields: PresetFieldsSchema = {
+    [engines]: {
+      ...fields[engines],
+      advanced: true,
+      label: "推理引擎监控地址",
+    },
+  };
+  render(<PresetFields fields={methodFields} />);
+  fireEvent.click(screen.getByText("高级参数"));
+  expect(
+    screen.getByRole("textbox", { name: "推理引擎监控地址" }),
+  ).toHaveAccessibleDescription(/node_exporter.*process-exporter/);
 });
 
 it("rejects credentials and leaves the default intact on an invalid edit", () => {

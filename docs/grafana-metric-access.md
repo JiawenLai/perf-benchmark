@@ -2,6 +2,8 @@
 
 ## 默认 Run 看板显示什么
 
+`Runs`（`perf-runs`）列出各次压测及其状态。点击一条记录进入 `Run`（`perf-run`），查看该次压测的请求、服务和资源曲线。所有压测共用这张详情看板，通过 Run ID 选择数据。
+
 内置配置为 [`deploy/observation/overview.json`](../deploy/observation/overview.json)，UID 为 `perf-run`。默认刷新间隔为 5 秒、时间范围为最近 15 分钟；从平台 Run 链接进入时以链接携带的 Run 和时间范围为准。Trial、服务实例、GPU 来源和 GPU 编号默认选择 All；不同 Trial、实例和 rank 保留独立序列，不先合并其分位数。
 
 Grafana 面向技术观测，与前端六指标 mean/P90 的简洁默认值独立。「客户端趋势统计」默认选择全部已发布统计 **mean（`am`）、P50/P90/P95/P99、min/max、HM**；HM 仅适用于请求 Prefill/Decode throughput。独立的「服务 Histogram 统计」默认选择 **AM、P1/P5/P10/P50/P90/P95/P99**。速率、并发和资源 gauge 等标量不因选择器变成分布统计。未持久化的 std、截尾均值等不能凭空变成曲线，完整统计由正式窗口表提供。
@@ -41,6 +43,32 @@ Grafana 面向技术观测，与前端六指标 mean/P90 的简洁默认值独�
 部分 Ascend 版本只能画活跃占比。例如校验过的上游提交 `65ada0c` 已定义读写活跃占比，尚无 `resident_perc`。部署时以所选版本实际导出的序列为准。[该版本的 CPU 指标](https://github.com/vllm-project/vllm/blob/65ada0c40e18d1100deee9c3deb351326a309e82/vllm/v1/kv_offload/cpu/common.py)
 
 `MultiConnector` 走子 connector 实际导出的指标。每条序列保留来源，共享池从两个实例可见时也不相加。把推理实例加入 `observation.targets.engines`。使用 Mooncake Store 或独立 LMCache Server 时，将其监控地址作为另一个 target 注册，并在看板选择该实例。[MultiConnector 实现](https://github.com/vllm-project/vllm/blob/main/vllm/distributed/kv_transfer/kv_connector/v1/multi_connector.py)
+
+### 推理宿主机内存和每个 vLLM worker 的 RSS
+
+在工作台新建测试时，展开「高级参数 → 服务监控」，在推理引擎地址栏中每行填一个采集器可访问的 URL。固定并发方法将该字段标为「推理引擎监控地址」，共享前缀预热方法标为「推理引擎 Metrics URL」。也可以在「设置 → 监控配置」的「推理引擎 Metrics 地址」中保存浏览器默认值。YAML 配置将这些来源加入 `observation.targets.engines` 列表。多个推理节点各填各自的地址。
+
+```text
+http://model:8000/metrics
+http://inference-node:9100/metrics
+http://inference-node:9256/metrics
+```
+
+打开该次 Run，展开 **2.3 · 推理宿主机与 vLLM worker 内存**。「服务实例」默认包含全部地址，也可以单选某个 exporter。
+
+| 图表 | 采集源 | 读数 |
+| --- | --- | --- |
+| 推理宿主机内存 | 推理节点的 node_exporter，读取宿主机的 `/proc/meminfo` | 每台主机的总内存 `node_memory_MemTotal_bytes`、可用内存 `node_memory_MemAvailable_bytes`、已用内存（总量减可用） |
+| vLLM worker 进程 RSS | 能读取目标 worker 所在 PID 命名空间的 process-exporter | `namedprocess_namegroup_memory_bytes{memtype="resident"}`，每个进程独立一条曲线。共享页可计入多个 worker，RSS 也包含模型与运行时分配的其他内存 |
+
+process-exporter 需要给每个 worker 单独命名。下面的规则匹配以 `VLLM::Worker` 开头的进程标题，按 PID 和启动时间分组。把它放在通配规则之前，用 `-children=false` 排除子进程。其他 vLLM 版本可按实际进程标题调整 `cmdline`，保留组名格式。看板只显示同一来源的 `namedprocess_namegroup_num_procs == 1` 的组。指标缺失时图上留空。[process-exporter 配置与指标](https://github.com/ncabatoff/process-exporter#using-a-config-file) · [node_exporter](https://github.com/prometheus/node_exporter)
+
+```yaml
+process_names:
+  - name: "vllm-worker:{{.PID}}:{{.StartTime}}"
+    cmdline:
+      - '(?i)^vllm::worker(_|[[:space:]]|$)'
+```
 
 ### 多实例与多 GPU
 

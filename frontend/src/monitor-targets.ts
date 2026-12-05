@@ -9,8 +9,12 @@ const credential = new RegExp(
   "iu",
 );
 
+export const engineMetricsField = "/observation/targets/engines";
+export const engineMetricsHint =
+  "每行一个地址。可填写推理引擎、宿主机 node_exporter 和按 worker 分组的 process-exporter。";
+
 export const monitorLabels: Record<string, string> = {
-  "/observation/targets/engines": "推理引擎 Metrics 地址",
+  [engineMetricsField]: "推理引擎 Metrics 地址",
   "/observation/targets/gpu": "GPU/NPU Exporter 地址",
 };
 

@@ -2,7 +2,7 @@
   "uid": "perf-run",
   "title": "性能测试 / Run",
   "schemaVersion": 40,
-  "version": 3,
+  "version": 4,
   "tags": [
     "perf-benchmark",
     "Run"
@@ -12354,13 +12354,155 @@
       ]
     },
     {
+      "id": 217,
+      "type": "row",
+      "title": "2.3 · 推理宿主机与 vLLM worker 内存",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 112,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "id": 218,
+          "title": "推理宿主机内存",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 113,
+            "w": 12,
+            "h": 8
+          },
+          "description": "每台推理宿主机的物理内存。已用 = MemTotal − MemAvailable，其中可用内存包含 Linux 估计可回收的部分。采集源为该 Run 的 node_exporter。",
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "无可用数据",
+              "unit": "bytes",
+              "min": 0,
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 5,
+                "spanNulls": false,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "node_memory_MemTotal_bytes{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance!=\"\",instance=~\"${instance}\"}",
+              "legendFormat": "{{instance}} · 总内存",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "node_memory_MemAvailable_bytes{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance!=\"\",instance=~\"${instance}\"}",
+              "legendFormat": "{{instance}} · 可用",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "C",
+              "expr": "node_memory_MemTotal_bytes{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance!=\"\",instance=~\"${instance}\"} - node_memory_MemAvailable_bytes{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance!=\"\",instance=~\"${instance}\"}",
+              "legendFormat": "{{instance}} · 已用",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          }
+        },
+        {
+          "id": 219,
+          "title": "vLLM worker 进程 RSS",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 113,
+            "w": 12,
+            "h": 8
+          },
+          "description": "每条曲线表示一个 vLLM worker 进程的物理驻留内存（RSS）。process-exporter 按 PID 和启动时间标识进程，只显示进程数为 1 的 worker 组。共享页可计入多个进程。",
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "无可用数据",
+              "unit": "bytes",
+              "min": 0,
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 5,
+                "spanNulls": false,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "namedprocess_namegroup_memory_bytes{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance!=\"\",instance=~\"${instance}\",groupname=~\"vllm-worker:[0-9]+:.+\",memtype=\"resident\"} and ignoring (memtype) (namedprocess_namegroup_num_procs{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance!=\"\",instance=~\"${instance}\",groupname=~\"vllm-worker:[0-9]+:.+\"} == 1)",
+              "legendFormat": "{{instance}} · {{groupname}}",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": 108,
       "type": "row",
       "title": "3 · GPU 与互联 · 按来源实例 + GPU 编号区分",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 112,
+        "y": 113,
         "w": 24,
         "h": 1
       },
@@ -12372,7 +12514,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 113,
+        "y": 114,
         "w": 12,
         "h": 8
       },
@@ -12426,7 +12568,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 113,
+        "y": 114,
         "w": 12,
         "h": 8
       },
@@ -12480,7 +12622,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 121,
+        "y": 122,
         "w": 12,
         "h": 8
       },
@@ -12544,7 +12686,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 121,
+        "y": 122,
         "w": 12,
         "h": 8
       },
@@ -12608,7 +12750,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 129,
+        "y": 130,
         "w": 12,
         "h": 8
       },
@@ -12672,7 +12814,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 129,
+        "y": 130,
         "w": 12,
         "h": 8
       },
@@ -12726,7 +12868,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 137,
+        "y": 138,
         "w": 24,
         "h": 8
       },
@@ -12781,7 +12923,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 145,
+        "y": 146,
         "w": 24,
         "h": 1
       },
@@ -12792,7 +12934,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 146,
+            "y": 147,
             "w": 12,
             "h": 8
           },
@@ -12846,7 +12988,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 146,
+            "y": 147,
             "w": 12,
             "h": 8
           },
@@ -12900,7 +13042,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 154,
+            "y": 155,
             "w": 24,
             "h": 8
           },
@@ -12957,7 +13099,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 146,
+        "y": 147,
         "w": 24,
         "h": 1
       },
@@ -12969,7 +13111,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 147,
+        "y": 148,
         "w": 12,
         "h": 8
       },
@@ -13023,7 +13165,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 147,
+        "y": 148,
         "w": 12,
         "h": 8
       },
@@ -13077,7 +13219,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 155,
+        "y": 156,
         "w": 12,
         "h": 8
       },
@@ -13131,7 +13273,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 155,
+        "y": 156,
         "w": 12,
         "h": 8
       },
@@ -13185,7 +13327,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 163,
+        "y": 164,
         "w": 12,
         "h": 8
       },
@@ -13239,7 +13381,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 163,
+        "y": 164,
         "w": 12,
         "h": 8
       },
@@ -13294,7 +13436,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 171,
+        "y": 172,
         "w": 24,
         "h": 1
       },
@@ -13305,7 +13447,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 172,
+            "y": 173,
             "w": 24,
             "h": 10
           },
@@ -13490,7 +13632,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 182,
+            "y": 183,
             "w": 24,
             "h": 10
           },
@@ -13629,7 +13771,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 192,
+            "y": 193,
             "w": 12,
             "h": 8
           },
@@ -13683,7 +13825,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 192,
+            "y": 193,
             "w": 12,
             "h": 8
           },
@@ -13737,7 +13879,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 200,
+            "y": 201,
             "w": 12,
             "h": 8
           },
@@ -13791,7 +13933,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 200,
+            "y": 201,
             "w": 12,
             "h": 8
           },
@@ -13845,7 +13987,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 208,
+            "y": 209,
             "w": 12,
             "h": 8
           },
@@ -13899,7 +14041,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 208,
+            "y": 209,
             "w": 12,
             "h": 8
           },
@@ -13957,7 +14099,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 216,
+            "y": 217,
             "w": 12,
             "h": 8
           },
@@ -13987,7 +14129,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 216,
+            "y": 217,
             "w": 12,
             "h": 8
           },
@@ -14017,7 +14159,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 224,
+            "y": 225,
             "w": 24,
             "h": 8
           },
@@ -14047,7 +14189,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 232,
+            "y": 233,
             "w": 24,
             "h": 8
           },
@@ -14078,7 +14220,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 240,
+            "y": 241,
             "w": 24,
             "h": 8
           },
@@ -14111,7 +14253,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 173,
+            "y": 174,
             "w": 24,
             "h": 3
           },
@@ -14143,7 +14285,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 176,
+            "y": 177,
             "w": 24,
             "h": 3
           },
@@ -14175,7 +14317,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 179,
+            "y": 180,
             "w": 24,
             "h": 3
           },
@@ -14204,7 +14346,7 @@
           "title": "Trace 时间线 · 采样与当前页",
           "gridPos": {
             "x": 0,
-            "y": 182,
+            "y": 183,
             "w": 24,
             "h": 3
           },
@@ -14309,7 +14451,7 @@
           "title": "请求时间线 · 首输出等待 + ITL（客户端）",
           "gridPos": {
             "x": 0,
-            "y": 185,
+            "y": 186,
             "w": 24,
             "h": 12
           },
@@ -14501,7 +14643,7 @@
           "type": "volkovlabs-table-panel",
           "gridPos": {
             "x": 0,
-            "y": 197,
+            "y": 198,
             "w": 24,
             "h": 12
           },
@@ -15398,7 +15540,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 172,
+        "y": 173,
         "w": 24,
         "h": 1
       }
@@ -15410,7 +15552,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 173,
+        "y": 174,
         "w": 24,
         "h": 1
       },
@@ -15423,7 +15565,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 174,
+            "y": 175,
             "w": 18,
             "h": 3
           },
@@ -15455,7 +15597,7 @@
           "transparent": true,
           "gridPos": {
             "x": 18,
-            "y": 174,
+            "y": 175,
             "w": 6,
             "h": 3
           },
@@ -15484,7 +15626,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 177,
+            "y": 178,
             "w": 24,
             "h": 5
           },
@@ -15670,7 +15812,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 182,
+            "y": 183,
             "w": 24,
             "h": 8
           },
@@ -15789,7 +15931,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 190,
+            "y": 191,
             "w": 24,
             "h": 8
           },
@@ -15878,7 +16020,7 @@
           "type": "volkovlabs-table-panel",
           "gridPos": {
             "x": 0,
-            "y": 198,
+            "y": 199,
             "w": 24,
             "h": 10
           },
@@ -16894,7 +17036,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 208,
+            "y": 209,
             "w": 24,
             "h": 8
           },
@@ -17021,7 +17163,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 216,
+            "y": 217,
             "w": 24,
             "h": 8
           },
@@ -17130,7 +17272,7 @@
           "title": "所选请求 · 输出采样覆盖",
           "gridPos": {
             "x": 0,
-            "y": 224,
+            "y": 225,
             "w": 24,
             "h": 7
           },
@@ -17437,7 +17579,7 @@
           "title": "所选请求 · 逐次输出时间与间隔",
           "gridPos": {
             "x": 0,
-            "y": 231,
+            "y": 232,
             "w": 24,
             "h": 10
           },
@@ -17565,7 +17707,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 241,
+            "y": 242,
             "w": 24,
             "h": 8
           },
@@ -17600,7 +17742,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 249,
+            "y": 250,
             "w": 24,
             "h": 5
           },
@@ -17704,7 +17846,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 174,
+        "y": 175,
         "w": 24,
         "h": 1
       },
@@ -17715,7 +17857,7 @@
           "title": "异常回复数（本次 Run 累计）",
           "gridPos": {
             "x": 0,
-            "y": 175,
+            "y": 176,
             "w": 8,
             "h": 4
           },
@@ -17823,7 +17965,7 @@
           "title": "自动判定数",
           "gridPos": {
             "x": 8,
-            "y": 175,
+            "y": 176,
             "w": 8,
             "h": 4
           },
@@ -17927,7 +18069,7 @@
           "title": "待人工复核数",
           "gridPos": {
             "x": 16,
-            "y": 175,
+            "y": 176,
             "w": 8,
             "h": 4
           },
@@ -18031,7 +18173,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 179,
+            "y": 180,
             "w": 24,
             "h": 9
           },
@@ -18168,7 +18310,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 188,
+            "y": 189,
             "w": 24,
             "h": 9
           },
@@ -18299,7 +18441,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 197,
+            "y": 198,
             "w": 24,
             "h": 5
           },

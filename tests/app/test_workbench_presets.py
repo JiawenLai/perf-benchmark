@@ -685,6 +685,10 @@ async def test_download_upload_typed_preview_and_launch(workspace, monkeypatch):
         {"address": "gpu:80", "scheme": "http", "metrics_path": "/custom", "service_name": "gpu-exporter"}]}),
     ("engines", "https://model/内部authorization检查", {"engines": [
         {"address": "model:443", "scheme": "https", "metrics_path": "/内部authorization检查", "service_name": "inference"}]}),
+    ("engines", "https://engine/metrics\nhttp://node:9100/metrics\nhttps://node:9256/proc/metrics", {"engines": [
+        {"address": "engine:443", "scheme": "https", "metrics_path": "/metrics", "service_name": "inference"},
+        {"address": "node:9100", "scheme": "http", "metrics_path": "/metrics", "service_name": "inference"},
+        {"address": "node:9256", "scheme": "https", "metrics_path": "/proc/metrics", "service_name": "inference"}]}),
 ])
 async def test_optional_monitoring_groups(workspace, group, endpoint, expected):
     template = presets.read_template(CUSTOM_TEMPLATE)

@@ -75,7 +75,7 @@
   order: 1;
 }
 .monitor-preferences form,
-.monitor-preferences label {
+.monitor-preferences form > div {
   display: grid;
   gap: 8px;
 }

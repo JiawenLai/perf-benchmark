@@ -27,6 +27,36 @@ def _panels(items):
         yield from _panels(item.get("panels", ()))
 
 
+def test_inference_memory_is_scoped_to_the_selected_run_host_and_individual_workers():
+    dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
+    panels = {panel["title"]: panel for panel in _panels(dashboard["panels"])}
+    host = panels["推理宿主机内存"]
+    workers = panels["vLLM worker 进程 RSS"]
+    for panel in (host, workers):
+        assert panel["datasource"]["uid"] == "prometheus"
+        assert panel["fieldConfig"]["defaults"]["unit"] == "bytes"
+        assert not panel["fieldConfig"]["defaults"]["custom"]["spanNulls"]
+        for target in panel["targets"]:
+            expr = target["expr"].replace("${instance}", "selected")
+            for selector in re.findall(r"\{([^{}]+)\}", expr):
+                assert all(label in selector for label in (
+                    'benchmark_run_id="$run"', 'observer_replay="0"', 'job="inference"',
+                    'instance=~"selected"',
+                ))
+            assert "vector(0)" not in expr and "sum(" not in expr
+            assert "{{instance}}" in target["legendFormat"]
+
+    total, available, used = [target["expr"] for target in host["targets"]]
+    assert total.startswith("node_memory_MemTotal_bytes{")
+    assert available.startswith("node_memory_MemAvailable_bytes{")
+    assert used == f"{total} - {available}"
+    [rss] = workers["targets"]
+    assert rss["expr"].startswith("namedprocess_namegroup_memory_bytes{")
+    assert 'memtype="resident"' in rss["expr"] and "{{groupname}}" in rss["legendFormat"]
+    assert "and ignoring (memtype)" in rss["expr"] and "namedprocess_namegroup_num_procs{" in rss["expr"]
+    assert "== 1" in rss["expr"] and rss["expr"].count('groupname=~"vllm-worker:[0-9]+:.+"') == 2
+
+
 def test_kv_offload_panels_keep_storage_scope_units_and_missing_data():
     dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
     row = next(panel for panel in dashboard["panels"] if "KV 卸载" in panel["title"])

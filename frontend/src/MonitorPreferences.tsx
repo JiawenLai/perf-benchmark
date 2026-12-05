@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Settings } from "./api";
 import {
+  engineMetricsField,
+  engineMetricsHint,
   monitorLabels,
   readMonitorPreferences,
   saveMonitorTargets,
@@ -45,9 +47,13 @@ export default function MonitorPreferences({
         }}
       >
         {Object.entries(monitorLabels).map(([field, label]) => (
-          <label key={field}>
-            {label}
+          <div key={field}>
+            <label htmlFor={field}>{label}</label>
             <textarea
+              id={field}
+              aria-describedby={
+                field === engineMetricsField ? "engine-metrics-hint" : undefined
+              }
               rows={2}
               spellCheck={false}
               placeholder="每行一个 HTTP(S) 地址"
@@ -60,7 +66,10 @@ export default function MonitorPreferences({
                 setError("");
               }}
             />
-          </label>
+            {field === engineMetricsField && (
+              <small id="engine-metrics-hint">{engineMetricsHint}</small>
+            )}
+          </div>
         ))}
         {(error || needsReview) && (
           <p role="alert">
