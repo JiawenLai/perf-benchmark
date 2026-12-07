@@ -100,9 +100,24 @@ const freshPoint = (point: MonitorPoint) =>
   numeric(point.evaluated_at_ms) !== null;
 const sampleTime = (value: number) =>
   new Date(value).toLocaleString("zh-CN", { hour12: false });
-function sourceLabel(row: MonitorSeries) {
+function sourceLabel(row: MonitorSeries, series: MonitorSeries[]) {
+  const peers = series.filter(
+    (candidate) =>
+      candidate.metric === row.metric &&
+      candidate.identity.instance === row.identity.instance,
+  );
+  const differingKeys = [
+    ...new Set(peers.flatMap(({ identity }) => Object.keys(identity))),
+  ]
+    .filter(
+      (key) =>
+        key !== "__name__" &&
+        peers.some(({ identity }) => identity[key] !== row.identity[key]),
+    )
+    .sort();
   return (
     [
+      ...differingKeys.map((key) => `${key}=${row.identity[key] ?? "未标注"}`),
       row.identity.job === "gpu-shared" && row.identity.gpu_target_id
         ? `目标 ${row.identity.gpu_target_id}`
         : null,
@@ -112,11 +127,12 @@ function sourceLabel(row: MonitorSeries) {
         : null,
       row.labels.gpu != null ? `GPU ${row.labels.gpu}` : null,
       row.labels.process,
-      row.labels.model_name,
-      row.labels.engine,
+      !differingKeys.includes("model_name") && row.labels.model_name,
+      !differingKeys.includes("engine") && row.labels.engine,
       ...Object.entries(row.identity)
         .filter(
           ([key]) =>
+            !differingKeys.includes(key) &&
             ![
               "instance",
               "gpu",
@@ -140,12 +156,14 @@ function sourceLabel(row: MonitorSeries) {
 
 function Sparkline({
   row,
+  source,
   from,
   to,
   step,
   evaluationCount,
 }: {
   row: MonitorSeries;
+  source: string;
   from: number;
   to: number;
   step: number;
@@ -181,7 +199,7 @@ function Sparkline({
     to === from ? 60 : 3 + ((point.evaluated_at_ms - from) / (to - from)) * 114;
   const y = (point: MonitorPoint) =>
     high === low ? 17 : 30 - ((point.value! - low) / (high - low)) * 26;
-  const description = `${row.name} · ${sourceLabel(row)}趋势，可用查询点 ${points.length}/${evaluationCount}；每条独立纵轴`;
+  const description = `${row.name} · ${source}趋势，可用查询点 ${points.length}/${evaluationCount}；每条独立纵轴`;
   return (
     <svg
       viewBox="0 0 120 34"
@@ -309,14 +327,14 @@ export default function ResourceMonitor({
     });
   const link = (section: string) =>
     taskHref(id, "diagnostics", params, { section, source: "" });
-  const renderSeries = (row: MonitorSeries) => {
+  const renderSeries = (row: MonitorSeries, peers: MonitorSeries[]) => {
     const latest = row.points.at(-1);
     const fresh =
       row.state === "fresh" &&
       numeric(row.value) !== null &&
       latest != null &&
       freshPoint(latest);
-    const source = sourceLabel(row);
+    const source = sourceLabel(row, peers);
     const identity = Object.entries(row.identity)
       .map(([name, value]) => `${name}=${value}`)
       .join(" · ");
@@ -352,6 +370,7 @@ export default function ResourceMonitor({
         </strong>
         <Sparkline
           row={row}
+          source={source}
           from={chartWindow!.from_ms}
           to={chartWindow!.to_ms}
           step={monitorData!.step_ms}
@@ -394,6 +413,8 @@ export default function ResourceMonitor({
             ? undefined
             : monitorData?.items?.find((item) => item.group === key);
           const series = group?.series ?? [];
+          const render = (row: MonitorSeries) =>
+            renderSeries(row, key === "service" ? series : []);
           const devices = group?.devices ?? [];
           const coreMetrics = new Set(
             [...new Set(series.map((row) => row.metric))].slice(
@@ -481,14 +502,14 @@ export default function ResourceMonitor({
                 ) : !preview.length ? (
                   <p className="desk-resource-empty">{empty}</p>
                 ) : (
-                  preview.map(renderSeries)
+                  preview.map(render)
                 )}
                 {!compact && series.length > 0 && (
                   <ResourceDetails
                     key={`${monitorPath}-${key}`}
                     series={series}
                     additional={additional}
-                    renderSeries={renderSeries}
+                    renderSeries={render}
                     evaluationCount={monitorData!.evaluation_count}
                   />
                 )}

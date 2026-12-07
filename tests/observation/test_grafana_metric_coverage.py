@@ -143,7 +143,7 @@ def test_native_cpu_residency_uses_matching_primary_capacity_and_row_wise_bytes(
 def test_formal_trends_show_all_published_metrics_and_supported_statistics():
     dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
     statistics = next(item for item in dashboard["templating"]["list"] if item["name"] == "statistics")
-    assert statistics["current"]["value"] == ["p90"]
+    assert statistics["current"]["value"] == ["am"]
     assert [option.rsplit(" : ", 1)[-1] for option in statistics["query"].split(",")] == [
         "am", "p50", "p90", "p95", "p99", "min", "max", "hm",
     ]
@@ -192,17 +192,28 @@ def test_formal_trends_show_all_published_metrics_and_supported_statistics():
                 assert params["statistics"] == "${statistics:csv},value"
 
 
-def test_server_histograms_have_independent_complete_statistics_selection():
+def test_server_histograms_query_mean_by_default_and_keep_percentiles_on_demand():
     dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
     variables = {item["name"]: item for item in dashboard["templating"]["list"]}
     assert "server_statistics" in variables
     statistics = variables["server_statistics"]
     expected = ["am", "p1", "p5", "p10", "p50", "p90", "p95", "p99"]
-    assert statistics["current"]["value"] == expected
+    assert statistics["current"]["value"] == ["am"]
     assert statistics["multi"] and statistics["hide"] == 0
     panels = [panel for panel in _panels(dashboard["panels"])
               if any("histogram_quantile(" in target.get("expr", "") for target in panel.get("targets", ()))]
     assert panels
+    panels_by_id = {panel["id"]: panel for panel in dashboard["panels"]}
+    assert panels_by_id[192]["collapsed"]
+    assert [panel["id"] for panel in panels_by_id[192]["panels"]] == [193]
+    for panel_id in (19, 20, 21, 23, 24):
+        targets = panels_by_id[panel_id]["targets"]
+        assert targets
+        assert all(target["legendFormat"].startswith("mean · ") and
+                   "histogram_quantile(" not in target["expr"] for target in targets)
+    collapsed_ids = {panel["id"] for row in dashboard["panels"] if row.get("collapsed")
+                     for panel in row["panels"]}
+    assert all(panel["id"] in collapsed_ids for panel in panels)
     for panel in panels:
         filters = [item for item in panel["transformations"] if item["id"] == "filterFieldsByName"]
         template = filters[0]["options"]["include"]["pattern"]

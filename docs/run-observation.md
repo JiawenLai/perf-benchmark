@@ -84,7 +84,7 @@ Count 与当前页在同一个 SQLite 读事务内获取，稳定排序。Reader
 
 ## 单页四个来源分区与已提交时间桶
 
-当前只部署 `perf-runs` 列表与 `perf-run` 单页。单页包含测试结果、推理服务、GPU 与互联、压测客户端四个来源分区；不同单位分别成图，同单位的相关阶段可同图比较，小屏由 Grafana 自动堆叠。客户端正式趋势覆盖当前 20 项已发布指标，默认选择 `am,p50,p90,p95,p99,min,max,hm`；HM 仅用于有持久化点的请求 Prefill/Decode throughput。服务 Histogram 使用独立统计选择器。工作台的六指标 mean/P90 默认值不限制 Grafana。所有曲线共用 Grafana 时间范围，框选不重算正式窗口表。折叠区保留完整统计、请求、质量、所有 Attempt、Trace 及补充诊断；请求链接保留 Run、Trial、筛选、页码与所选时段，不切换到另一张分析 Dashboard。完整布局见 [Grafana 正式指标访问](grafana-metric-access.md)。
+当前部署 `perf-runs` 列表与 `perf-run` 单页。单页包含测试结果、推理服务、GPU 与互联、压测客户端四个来源分区。不同单位分别成图，同单位的相关阶段可同图比较，小屏由 Grafana 自动堆叠。客户端正式趋势默认选择 mean（`am`），可切换统计量。HM 仅用于有持久化点的请求 Prefill/Decode throughput。常显的服务端时延图查询 mean，服务端分位数在「服务端分布明细」中按需加载。所有曲线共用 Grafana 时间范围，框选不会重算正式窗口。折叠区保留完整统计、请求、质量、所有 Attempt、Trace 及补充诊断。请求链接保留 Run、Trial、筛选、页码与所选时段。完整布局见 [Grafana 正式指标访问](grafana-metric-access.md)。
 
 Standard Metrics 新增 `timeline:<start_ns>`：按单调时钟对齐的固定 10 秒桶。请求延迟、token 长度和请求 prefill/decode throughput 按**最终 Attempt 请求开始时间**归桶，仅统计成功 Turn；ITL 分布使用该 cohort 的每个原始输出事件间隔，不能用请求均值的分位数替代。请求 prefill throughput 仍是 prompt tokens / TTFT，包含该请求的客户端等待；不声称是 GPU 纯 prefill 速度。总体 token throughput 按响应完成时间归桶，分母固定 10 秒，首尾不满桶的空闲部分也计入；实际在途并发为桶内时间加权值。运行中尚未覆盖完整桶时并发点标记 `bucket_in_progress`，不把最近占用值外推到未来；终态仅在最后占用为 0 时将桶内剩余时间计为空闲。
 

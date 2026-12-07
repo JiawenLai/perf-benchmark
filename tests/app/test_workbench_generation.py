@@ -14,7 +14,7 @@ import yaml
 
 from benchmarks.cache_warmup_mock import StatefulCacheMock
 from perf_benchmark.app import workbench_presets as presets
-from perf_benchmark.app.launch_record import PUBLIC_LAUNCH_FILE
+from perf_benchmark.app.launch_record import LAUNCH_FILE
 from perf_benchmark.app.main import run_config
 from perf_benchmark.app.task_records import write_record
 from perf_benchmark.app.workbench_prefix import DATA_FILE, prepare, validate_generation
@@ -263,8 +263,8 @@ async def test_generated_prefix_warmup_shorthand_requires_a_shared_prefix(worksp
 @pytest.mark.parametrize(("protocol", "route", "body_field", "output_override"), [
     (*PROTOCOLS[0], None), (*PROTOCOLS[1], None), (*PROTOCOLS[1], 8),
 ])
-async def test_generated_chat_managed_run_sends_complete_history_and_keeps_prompt_private(
-    workspace, protocol, route, body_field, output_override,
+async def test_generated_chat_managed_run_replays_the_same_prompt_history(
+    workspace, protocol, route, body_field, output_override, monkeypatch,
 ):
     sent = []
 
@@ -297,6 +297,16 @@ async def test_generated_chat_managed_run_sends_complete_history_and_keeps_promp
             ]}}
         path.write_text(yaml.safe_dump(config))
         assert await run_config(path, database, task_id=identifier, task_name=name) == 0
+        replay = workspace / "launch.yaml"
+        replay.write_bytes((directory / LAUNCH_FILE).read_bytes())
+        original = sent[:]
+        with monkeypatch.context() as replay_environment:
+            replay_environment.setattr(presets, "WORK", workspace / "other-installation")
+            assert await run_config(replay) == 0
+        assert Counter(json.dumps(body, sort_keys=True) for body in sent[len(original):]) == Counter(
+            json.dumps(body, sort_keys=True) for body in original
+        )
+        sent = original
     assert not path.exists()
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT session_count, turn_count, succeeded_turns FROM trials").fetchone() == (2, 4, 4)
@@ -314,10 +324,8 @@ async def test_generated_chat_managed_run_sends_complete_history_and_keeps_promp
     else:
         assert all(request["max_output_tokens"] == (output_override or 3) and "ignore_eos" not in request
                    for request in sent)
-    public = (directory / PUBLIC_LAUNCH_FILE).read_text()
-    assert all(private not in public for private in ("private system", "private user", str(workspace)))
-    assert yaml.safe_load(public)["generate_dataset"] == {
-        "mode": "random", "sessions": 2, "turns": 2, "first_input_tokens": 16, "input_growth_tokens": 12,
-        "output_tokens": 3, "output_policy": "fixed" if protocol == "chat" else "natural",
-        "seed": 2026, "model": {"context_tokens": 32768},
-    }
+    snapshot = yaml.safe_load((directory / LAUNCH_FILE).read_text())
+    assert snapshot["generate_dataset"] == config["generate_dataset"]
+    assert snapshot["generate_dataset"]["seed"] == 2026
+    assert snapshot["generate_dataset"]["system_prompt"] == "private system"
+    assert snapshot["generate_dataset"]["user_prompt"] == "private user"

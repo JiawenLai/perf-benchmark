@@ -8,6 +8,7 @@ import sqlite3
 from perf_benchmark.plugins.saver.sqlite import SQLiteSaver, archive
 from perf_benchmark.plugins.saver.sqlite.archive import ResultBusyError as TaskBusyError
 
+from .launch_record import LAUNCH_FILE
 from .task_records import read_record, stop_requested, valid_task_id, write_record
 
 
@@ -102,6 +103,9 @@ def _clean_task(root, task_id, now):
         (directory / ".launch.yaml").unlink(missing_ok=True)
         if record["status"] not in _TERMINAL:
             return "task_active"
+        task_expiry = archive.expires_at(record.get("finished_at"))
+        if task_expiry and now >= datetime.fromisoformat(task_expiry):
+            (directory / LAUNCH_FILE).unlink(missing_ok=True)
         if sealed.is_dir():
             info = archive.read_info(sealed)
             if info["run_id"] != task_id or info["source_name"] != source.name:

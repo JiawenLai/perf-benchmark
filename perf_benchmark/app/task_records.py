@@ -78,7 +78,7 @@ def scenario_header(path):
     return scenario, group if group in ("dataset", "generated") else None
 
 
-def register(root, config_name, path, open_log, active, dataset=None):
+def register(root, config_name, path, open_log, active, dataset=None, replay_owner=None):
     from .task_retention import task_lease
 
     runs = root / "runs"
@@ -106,6 +106,8 @@ def register(root, config_name, path, open_log, active, dataset=None):
                       submitted_at=now.isoformat(), status="starting")
         if dataset is not None:
             record["dataset"] = dataset
+        if replay_owner:
+            record["replay_owner"] = replay_owner
         lease = task_lease(root, identifier)
         try:
             lease.__enter__()

@@ -14,7 +14,6 @@ from perf_benchmark.pipeline.contracts.saver import SaverPlugin
 from perf_benchmark.plugins import create_registry
 from .projections import PAGE_SIZE, TERMINAL, UNSPECIFIED_RUN_FAILURE, choice, integer, registration_failure, run_view
 from .queries import query_run
-from ..launch_record import PUBLIC_LAUNCH_FILE
 from ..task_records import managed_directory
 from ..task_stop import view_record as read_record
 from perf_benchmark.plugins.saver.sqlite.archive import expires_at
@@ -30,6 +29,8 @@ class Catalog:
             raise ValueError("results root must be a directory")
         self.plugin = cast(SaverPlugin, create_registry().bind("saver", "sqlite", {"path": "unused.db"}).plugin)
         self.lock = Lock()
+        self.stopped_counts_lock = Lock()
+        self.stopped_counts = {}
         self.refreshed = float("-inf")
         self.locations = {}
         self.rows = ()
@@ -49,7 +50,7 @@ class Catalog:
         with self.lock:
             if not force and monotonic() - self.refreshed < 5:
                 return
-            locations, rows, errors, registrations = {}, [], [], {}
+            locations, found, errors, registrations = {}, [], [], {}
             seen = set()
             for path in self._files():
                 if path.name == "task.json" and managed_directory(self.root, path.parent.name) == path.parent:
@@ -81,23 +82,50 @@ class Catalog:
                         seen.add(reader.location)
                         for run_id in ids:
                             locations.setdefault(run_id, []).append(reader.location)
-                            rows.append(run_view(reader.run_record(run_id)))
+                            found.append((run_view(reader.run_record(run_id)), reader.location))
                 except (OSError, ValueError, RuntimeError) as exc:
                     errors.append({"file": str(path.relative_to(self.root)), "error": type(exc).__name__})
                 except Exception as exc:
                     # A corrupt/incomplete file cannot hide other Runs. No exception text or credentials.
                     errors.append({"file": str(path.relative_to(self.root)), "error": type(exc).__name__})
-            for row in rows:
+            rows = []
+            for row, location in found:
                 record = registrations.pop(row["id"], None)
                 if record:
                     _apply_registration(row, record)
+                    try:
+                        self.restore_stopped_counts(row, location, record.get("finished_at"),
+                                                    lambda: self.plugin.open_reader(location))
+                    except Exception as exc:
+                        errors.append({"file": str(Path(location).relative_to(self.root)), "error": type(exc).__name__})
+                rows.append(row)
             for record in registrations.values():
                 try:
                     rows.append(_pending_view(record))
                 except (KeyError, TypeError, ValueError) as exc:
                     errors.append({"file": f"runs/{record['id']}/task.json", "error": type(exc).__name__})
             self.locations, self.rows, self.errors = locations, tuple(rows), tuple(errors)
+            with self.stopped_counts_lock:
+                for run_id in self.stopped_counts.keys() - locations.keys():
+                    self.stopped_counts.pop(run_id)
             self.refreshed = monotonic()
+
+    def restore_stopped_counts(self, row, location, finished_at, open_reader):
+        # A forced stop can leave committed Turns without a finalized Run.
+        # The process has exited, so keep the counts until the committed source changes.
+        if row["status"] != "cancelled" or row.get("result_status", "cancelled") in TERMINAL:
+            return
+        stat = Path(location).stat()
+        identity = (location, finished_at, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        run_id = row["id"]
+        with self.stopped_counts_lock:
+            cached = self.stopped_counts.get(run_id)
+            if cached is None or cached[0] != identity:
+                counts = open_reader().run_record(run_id, include_committed_counts=True).counts
+                cached = (identity, {key: counts.get(key)
+                                    for key in ("succeeded_turns", "failed_turns", "cancelled_turns")})
+                self.stopped_counts[run_id] = cached
+        row.update(cached[1])
 
     def reader(self, run_id):
         self.refresh()
@@ -174,21 +202,20 @@ class ResultsService:
             if run_id in self.catalog.locations:
                 reader = self.catalog.reader(run_id)
             elif operation == "run":
-                return {"items": [{**_pending_view(record), "log_available": _available(directory / "task.log"),
-                                   "launch_available": _available(directory / PUBLIC_LAUNCH_FILE)}]}
+                return {"items": [{**_pending_view(record), "log_available": _available(directory / "task.log")}]}
             else:
                 raise web.HTTPConflict(text="任务尚无正式结果")
         result = query_run(reader, run_id, operation, query)
         if operation == "run":
             row = result["items"][0]
             _apply_registration(row, record)
+            self.catalog.restore_stopped_counts(row, reader.location, record.get("finished_at"), lambda: reader)
             expiry = expires_at(row.get("finished_at"))
             archive = directory / "results.sqlite.archive"
             expired = ((expiry and datetime.fromisoformat(expiry) <= datetime.now(timezone.utc))
                        or (archive.is_dir() and not (archive / "details").exists()))
             report = directory / "report.html"
             row.update(report_available=_available(report), log_available=_available(directory / "task.log"),
-                       launch_available=_available(directory / PUBLIC_LAUNCH_FILE),
                        detail_state="expired" if expired else "available", detail_expires_at=expiry)
         return result
 

@@ -5,6 +5,7 @@ import json
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from perf_benchmark.core.launch_environment import launch_environment
 from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader, SQLiteSaver, archive
 from perf_benchmark.runtime.response_quality import ResponseQualityRuntime
@@ -13,6 +14,7 @@ from tests.e2e.test_normalization_plugins import _config
 
 
 async def test_quality_does_not_gate_load_and_drains_before_sealing(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("REPLAY_QUALITY_TEST_KEY", raising=False)
     sealing = tmp_path / "sealing"
     sealing.mkdir()
     monkeypatch.setattr(archive, "_sealing_root", lambda: sealing)
@@ -44,6 +46,7 @@ async def test_quality_does_not_gate_load_and_drains_before_sealing(tmp_path, mo
             )) + "data: [DONE]\n\n")
 
     async def judge(request):
+        assert request.headers["Authorization"] == "Bearer replay-quality-fixture"
         body = await request.json()
         judged.append(body["messages"])
         judge_started.set()
@@ -59,8 +62,10 @@ async def test_quality_does_not_gate_load_and_drains_before_sealing(tmp_path, mo
         config["pipeline"]["selector"] = {"plugin": "all", "settings": {}}
         config["pipeline"]["scheduler"]["settings"]["stop"] = {"session_count": 2}
         config["response_quality"] = enabled_config(spool_directory=str(spool), judge={"enabled": True,
-            "endpoint": str(server.make_url("/judge")), "model": "fixture-judge", "timeout_seconds": 10})
-        task = asyncio.create_task(Coordinator().execute(config, base_dir=tmp_path))
+            "endpoint": str(server.make_url("/judge")), "model": "fixture-judge", "timeout_seconds": 10,
+            "api_key_env": "REPLAY_QUALITY_TEST_KEY"})
+        with launch_environment({"REPLAY_QUALITY_TEST_KEY": "replay-quality-fixture"}):
+            task = asyncio.create_task(Coordinator().execute(config, base_dir=tmp_path))
         started = asyncio.create_task(quality_ready.wait())
         try:
             # The 10-second load check starts after real worker startup, rather
@@ -107,6 +112,7 @@ async def test_quality_does_not_gate_load_and_drains_before_sealing(tmp_path, mo
     assert archive.archive_path(database).exists()
     assert not list(spool.rglob("*.ready")) and not list(spool.rglob("*.part"))
     assert answer.encode() not in database.read_bytes()
+    assert b"replay-quality-fixture" not in database.read_bytes()
     assert answer not in repr(turns) and answer not in repr(measurements)
     captured = capsys.readouterr()
     assert answer not in captured.out + captured.err

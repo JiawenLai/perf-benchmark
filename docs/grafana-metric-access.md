@@ -6,14 +6,14 @@
 
 内置配置为 [`deploy/observation/overview.json`](../deploy/observation/overview.json)，UID 为 `perf-run`。默认刷新间隔为 5 秒、时间范围为最近 15 分钟；从平台 Run 链接进入时以链接携带的 Run 和时间范围为准。Trial、服务实例、GPU 来源和 GPU 编号默认选择 All；不同 Trial、实例和 rank 保留独立序列，不先合并其分位数。
 
-「客户端趋势统计」默认选择 **P90**，适合单 Trial 的七天趋势。可多选 mean（`am`）、P50/P90/P95/P99、min/max 和 HM。HM 仅适用于请求 Prefill/Decode throughput。趋势桶明细使用同一选择器，同时保留速率和并发等指标的标量值。长时段多选统计遇到 80,000 点上限时，减少统计项、缩短范围或选择单个 Trial。独立的「服务 Histogram 统计」默认选择 **AM、P1/P5/P10/P50/P90/P95/P99**。完整统计由测试后的正式窗口表提供。
+「客户端趋势统计」默认选择 **mean（`am`）**，可多选 P50/P90/P95/P99、min/max 和 HM。HM 仅适用于请求 Prefill/Decode throughput。趋势桶明细使用同一选择器，同时保留速率和并发等指标的标量值。长时段多选统计遇到 80,000 点上限时，可减少统计项、缩短范围或选择单个 Trial。服务端常显的时延图仅查询 mean。查看服务端分位数时，展开「服务端分布明细」，再用「服务 Histogram 统计」选择需要的分位数。需要完整的正式统计时，可展开「测试后统计」或「全部正式指标」。
 
 默认展开区依次包含：
 
 | 区域 | 面板内容 | 数据来源 |
 | --- | --- | --- |
 | 请求趋势 | Run 时间与状态；服务/GPU/客户端/Trace 采集状态；趋势与测试后结果说明 | Results API |
-| 六项请求指标 | TTFT、TPOT、E2E、ITL、每请求输入 token、每请求输出 token。各自独立图表，默认 P90 | Results API `/series`，已提交的 10 秒桶 |
+| 六项请求指标 | TTFT、TPOT、E2E、ITL、每请求输入 token、每请求输出 token。各自独立图表，默认 mean | Results API `/series`，已提交的 10 秒桶 |
 | 负载补充 | offered/admitted/completed RPS 同图；输入/输出/总 token 速率同图；在途/首输出前/输出阶段并发同图；Session 到达率独立；请求 Prefill/Decode throughput | Results API `/series` |
 | 服务端诊断 | 运行/等待/Grammar 队列、KV cache、TTFT、TPOT、E2E、排队时延、Prefill/Decode 阶段时延、输入/输出 token 速率 | Prometheus 中 vLLM/SGLang 原生指标 |
 | GPU 与互联 | GPU 利用率、显存、SM/HBM 活跃度、PCIe、NVLink、功耗、温度 | Prometheus 中 DCGM 指标 |

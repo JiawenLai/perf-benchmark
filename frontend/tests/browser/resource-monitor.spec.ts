@@ -1,6 +1,75 @@
 import { expect, test } from "@playwright/test";
 import type { MonitorDocument } from "../../src/ResourceMonitor";
 
+test("resource monitoring distinguishes vLLM request series from one endpoint", async ({
+  page,
+}) => {
+  const at = Date.now();
+  const instance =
+    "inference-0.inference-headless.namespace.svc.cluster.local:8900";
+  const series = [3, 7].map((value, engine_index) => ({
+    series_id: String(engine_index),
+    metric: "vllm:num_requests_waiting",
+    name: "vLLM 等待请求",
+    unit: "requests",
+    labels: { instance, model_name: "test-model" },
+    identity: {
+      instance,
+      model_name: "test-model",
+      engine_index: String(engine_index),
+    },
+    points: [
+      {
+        evaluated_at_ms: at,
+        sample_at_ms: at,
+        value,
+        availability: "available" as const,
+        reason: null,
+        state: "fresh" as const,
+      },
+    ],
+    value,
+    state: "fresh" as const,
+    reason: null,
+    sample_time_basis: "prometheus_sample" as const,
+    max_age_ms: 30_000,
+    last_observation: null,
+  }));
+  const fixture: MonitorDocument = {
+    from_ms: at,
+    to_ms: at,
+    step_ms: 1_000,
+    evaluation_count: 1,
+    items: [{ group: "service", name: "推理服务", state: "available", series }],
+  };
+  await page.route("**/api/runs/edges-64", (route) =>
+    route.fulfill({
+      json: {
+        items: [{ id: "edges-64", name: "监控测试", status: "running" }],
+      },
+    }),
+  );
+  await page.route("**/api/runs/edges-64/trials", (route) =>
+    route.fulfill({ json: { items: [] } }),
+  );
+  await page.route("**/api/runs/edges-64/monitor?*", (route) =>
+    route.fulfill({ json: fixture }),
+  );
+  await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
+  await page.getByText("请求与资源诊断", { exact: true }).click();
+  const rows = page
+    .getByRole("region", { name: "推理服务监控" })
+    .locator(".desk-resource-row");
+  await expect(rows.nth(0).locator(".desk-resource-name small")).toHaveText(
+    /^engine_index=0 · /,
+  );
+  await expect(rows.nth(1).locator(".desk-resource-name small")).toHaveText(
+    /^engine_index=1 · /,
+  );
+  await expect(rows.nth(0).locator("strong")).toHaveText("3.00 requests");
+  await expect(rows.nth(1).locator("strong")).toHaveText("7.00 requests");
+});
+
 test("resource monitoring preserves source identity, gaps and stale evidence", async ({
   page,
 }, testInfo) => {

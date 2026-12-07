@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 from dataclasses import dataclass, field, fields
 from typing import Any
 from urllib.parse import urlsplit
+
+from perf_benchmark.core.launch_environment import credential
 
 
 INSPECTOR_VERSION = "response-inspector-v2"
@@ -94,7 +95,7 @@ def resolve_api_key(settings: InspectorSettings) -> str:
     key = settings.apikey
     if key.startswith("${"):
         variable = key[2:-1]
-        key = os.environ.get(variable, "")
+        key = credential(variable) or ""
         if not key.strip():
             raise ValueError(f"missing response-inspector.apikey environment variable {variable}")
         _validate_bearer(key)

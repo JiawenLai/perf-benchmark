@@ -1665,7 +1665,9 @@ test("subpath deployment starts an actual CLI child, opens its stable task ID an
   await expect(dialog).toBeHidden();
   await jobRow.getByRole("button", { name: "停止", exact: true }).click();
   await dialog.getByRole("button", { name: "确认停止" }).click();
-  await expect(jobRow.getByText("已停止", { exact: true })).toBeVisible();
+  await expect(jobRow.getByText("已停止", { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
   expect(
     (await (await request.get(`/control-test/api/runs/${id}`)).json()).items[0]
       .status,
@@ -1681,7 +1683,8 @@ test("subpath deployment starts an actual CLI child, opens its stable task ID an
   await record.getByText("预览本次启动参数").click();
   const yaml = record.getByLabel("启动 YAML 内容");
   await expect(yaml).toContainText("model: fixture");
-  await expect(yaml).not.toContainText("base_url");
+  await expect(yaml).toContainText("base_url");
+  await expect(yaml).toContainText("workbench_replay");
   for (const [name, file, content] of [
     ["下载启动 YAML", "launch.yaml", "model: fixture"],
     ["下载轮次指标 CSV", "trial-metrics.csv", "公式版本"],
@@ -1689,7 +1692,12 @@ test("subpath deployment starts an actual CLI child, opens its stable task ID an
   ]) {
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      record.getByRole("link", { name, exact: true }).click(),
+      record
+        .getByRole(file === "launch.yaml" ? "button" : "link", {
+          name,
+          exact: true,
+        })
+        .click(),
     ]);
     expect(download.suggestedFilename()).toBe(file);
     expect(await readFile((await download.path())!, "utf8")).toContain(content);

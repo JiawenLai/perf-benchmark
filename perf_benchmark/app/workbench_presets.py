@@ -147,7 +147,11 @@ def _load_shared_scenario(content, *, parse_error):
     except (yaml.YAMLError, ValueError, RecursionError, TypeError, LookupError, OverflowError, AttributeError):
         # PyYAML's marked errors and scalar conversion errors can contain raw source values.
         raise ValueError(parse_error) from None
+    from .launch_record import REPLAY_FIELD
+
     for item in (config, *patch_configs):
+        if isinstance(item, dict) and REPLAY_FIELD in item:
+            raise ValueError("私有启动快照请使用 perf-benchmark run 启动。")
         keys.extend(settings.get("apikey") for _, settings in inspector_settings(item))
     for item in (config, *patch_configs):
         _check_inspector_keys(item, keys)

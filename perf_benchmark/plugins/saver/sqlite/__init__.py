@@ -236,7 +236,7 @@ class SQLiteResultReader:
             raise ValueError(f"run not found: {run_id}")
         return RunSummary(**dict(rows[0]))
 
-    def run_record(self, run_id: str) -> RunRecord:
+    def run_record(self, run_id: str, *, include_committed_counts: bool = False) -> RunRecord:
         rows = self._rows("SELECT * FROM runs WHERE run_id=?", (run_id,))
         if not rows:
             raise ValueError(f"run not found: {run_id}")
@@ -244,6 +244,20 @@ class SQLiteResultReader:
         row["id"] = row.pop("run_id")
         row["counts"] = _json_object(row.pop("counts_json"))
         row.pop("revision", None)
+        if include_committed_counts and row["status"] not in {"succeeded", "failed", "cancelled"}:
+            from .archive import detail_lease
+
+            with detail_lease(self.path):
+                outcomes = self._rows("""
+                    SELECT u.status, count(*) AS n FROM turns u
+                    JOIN turn_keys k ON k.id=u.id JOIN sessions s ON s.id=k.session_key
+                    JOIN trials t ON t.trial_id=s.trial_id
+                    WHERE t.run_id=? AND u.status IN ('succeeded','failed','cancelled')
+                    GROUP BY u.status
+                """, (run_id,))
+            counts = {outcome["status"]: outcome["n"] for outcome in outcomes}
+            row["counts"].update({f"{status}_turns": counts.get(status, 0)
+                                  for status in ("succeeded", "failed", "cancelled")})
         return RunRecord(**row)
 
     def measurements(self, run_id, *, scope, scope_id):

@@ -344,13 +344,22 @@ test("task center shows the failed Run reason at the badge and on its results pa
     status: "failed",
     failure_reason: reason,
   };
+  const running = { id: "active", name: "运行记录", status: "running" };
+  const stopped = {
+    id: "stopped",
+    name: "停止记录",
+    status: "cancelled",
+    succeeded_turns: 12,
+    failed_turns: 2,
+    cancelled_turns: 1,
+  };
   await page.route("**/api/runs?**", (route) =>
     route.fulfill({
       json: {
-        items: [failed],
-        total: 1,
+        items: [running, stopped, failed],
+        total: 3,
         page: 1,
-        counts: { total: 1, active: 0, history: 1 },
+        counts: { total: 3, active: 1, history: 2 },
       },
     }),
   );
@@ -360,10 +369,34 @@ test("task center shows the failed Run reason at the badge and on its results pa
   await page.route("**/api/runs/history-failed/**", (route) =>
     route.fulfill({ json: { items: [] } }),
   );
-  await page.goto("/#/runs?status=failed");
+  await page.goto("/#/runs");
+  const runningBadge = page
+    .getByRole("row")
+    .filter({ hasText: "运行记录" })
+    .getByText("运行中", { exact: true });
+  const stoppedRow = page.getByRole("row").filter({ hasText: "停止记录" });
+  const stoppedBadge = stoppedRow.getByText("已停止", { exact: true });
+  const color = (node: Element) => getComputedStyle(node).backgroundColor;
+  expect(await runningBadge.evaluate(color)).not.toBe(
+    await stoppedBadge.evaluate(color),
+  );
+  await expect(
+    stoppedRow.getByRole("cell", { name: "12", exact: true }),
+  ).toBeVisible();
+  await expect(
+    stoppedRow.getByRole("cell", { name: "2", exact: true }),
+  ).toBeVisible();
+  await expect(
+    stoppedRow.getByRole("cell", { name: "1", exact: true }),
+  ).toBeVisible();
   const badge = page.getByRole("button", { name: "失败，查看失败原因" });
+  const row = page.getByRole("row").filter({ hasText: "失败记录" });
+  const bounds = await row.boundingBox();
   await badge.hover();
-  await expect(page.getByRole("tooltip")).toHaveText(reason);
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toHaveText(reason);
+  await expect(tooltip).toHaveCSS("position", "fixed");
+  expect(await row.boundingBox()).toEqual(bounds);
   await page.getByRole("heading", { name: "任务中心", exact: true }).hover();
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await page.getByRole("link", { name: "失败记录", exact: true }).click();

@@ -13,9 +13,7 @@
   margin: 0;
 }
 .task-failure {
-  display: inline-grid;
-  justify-items: start;
-  gap: 4px;
+  display: inline-flex;
   vertical-align: middle;
 }
 .workbench-page .task-failure button.task-failure-button,
@@ -37,7 +35,17 @@
   white-space: nowrap;
 }
 .task-failure-reason {
-  max-inline-size: min(24ch, 40vw);
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-inline-size: min(42ch, calc(100vw - 16px));
+  max-block-size: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--wb-line);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-surface);
+  box-shadow: 0 8px 24px var(--wb-shadow);
   color: var(--wb-ink);
   font: 400 13px/1.45 var(--cobalt-font-body);
   overflow-wrap: anywhere;

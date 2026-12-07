@@ -941,7 +941,7 @@ describe("managed task lifecycle", () => {
 });
 
 describe("task downloads", () => {
-  it("exports every trial from the existing record tab and loads public YAML only on demand", async () => {
+  it("exports every trial and reads the runnable YAML only on demand", async () => {
     const preview = vi.fn(() =>
       reply({ text: "seed: 2048", truncated: false }),
     );
@@ -961,8 +961,8 @@ describe("task downloads", () => {
       within(section).getByRole("link", { name: "下载 HTML 报告" }),
     ).toHaveAttribute("href", "api/runs/run/report.html");
     expect(
-      within(section).getByRole("link", { name: "下载启动 YAML" }),
-    ).toHaveAttribute("href", "api/runs/run/launch.yaml");
+      within(section).getByRole("button", { name: "下载启动 YAML" }),
+    ).toBeEnabled();
     expect(preview).not.toHaveBeenCalled();
     fireEvent.click(within(section).getByText("预览本次启动参数"));
     expect(await within(section).findByText("seed: 2048")).toBeInTheDocument();
@@ -979,6 +979,6 @@ describe("task downloads", () => {
       name: "任务配置与结果导出",
     });
     expect(within(section).queryByRole("link")).not.toBeInTheDocument();
-    expect(section).toHaveTextContent("此任务没有保存启动 YAML");
+    expect(section).toHaveTextContent("此浏览器没有可用的启动 YAML");
   });
 });

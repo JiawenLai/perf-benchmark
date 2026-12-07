@@ -4,6 +4,7 @@ import os
 import threading
 import time
 
+from perf_benchmark.core.launch_environment import launch_environment
 from perf_benchmark.pipeline.contracts.response_quality import ResponseQualityFact
 from perf_benchmark.runtime.response_quality_rules import check_rules
 from perf_benchmark.runtime.response_quality_spool import Spool
@@ -48,7 +49,7 @@ def _check(settings, identity, path, complete, reason, captured):
                      reason_codes=reasons, started_ns=started, finished_ns=time.monotonic_ns(), score=score)
 
 
-def process_main(connection, settings):
+def process_main(connection, settings, credentials=None):
     """EOF is parent death: no recovery, and checker threads die with this process."""
     spool = None
     send_lock = threading.Lock()
@@ -64,8 +65,9 @@ def process_main(connection, settings):
         def check(job, identity, path, complete, reason, captured):
             send(("started", job, max(0, time.monotonic_ns() - int(captured * 1e9))))
             try:
-                for fact in _check(settings, identity, path, complete, reason, captured):
-                    send(("result", job, (fact,)))
+                with launch_environment(credentials):
+                    for fact in _check(settings, identity, path, complete, reason, captured):
+                        send(("result", job, (fact,)))
             except (BrokenPipeError, EOFError, OSError):
                 pass
             except Exception:

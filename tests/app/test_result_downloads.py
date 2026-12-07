@@ -3,14 +3,17 @@ from copy import deepcopy
 import csv
 from datetime import datetime, timezone
 import io
+import os
 
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 import pytest
 import yaml
 
 from perf_benchmark.app import main, task_records, task_retention
-from perf_benchmark.app.launch_record import PUBLIC_LAUNCH_FILE
+from perf_benchmark.app.launch_record import LAUNCH_FILE
 from perf_benchmark.app.results import create_app
+from perf_benchmark.app.workbench_presets import API_KEY, KEY_ENV
 from perf_benchmark.core.models import Run, Trial
 from perf_benchmark.pipeline.contracts.results import MetricPoint
 from perf_benchmark.pipeline.results.saver import SaverRuntime
@@ -20,129 +23,141 @@ from perf_benchmark.plugins.saver.sqlite.archive import archive_path, cleanup
 from tests.observation.test_results_service import BASE, iso, store as store
 
 
-async def test_managed_launch_download_uses_effective_config_without_credentials(tmp_path, monkeypatch):
-    run_id = 'run-' + 'a' * 32
-    directory = tmp_path / 'runs' / run_id
-    directory.mkdir(parents=True)
-    task_records.write_record(directory, {
-        'id': run_id, 'name': 'Effective run', 'status': 'starting',
-        'dataset': {'id': 'multi-turn', 'revision': 'a' * 64, 'source': 'train',
-                    'normalization': {'settings': {'other': 'secret-in-dataset'}}},
-        'scenario_name': 'Saved scenario', 'submitted_at': '2026-11-26T00:00:00+00:00',
-    })
-    # Unmarked files created by an older local tool are never offered for download.
-    historical = directory / "launch.yaml"
-    historical.write_text("prompt: secret-in-historical-yaml")
-    async with TestClient(TestServer(create_app(tmp_path))) as client:
-        api = f"/api/runs/{run_id}"
-        assert (await client.get(api + "/launch.yaml")).status == 404
-        assert not (await (await client.get(api)).json())["items"][0]["launch_available"]
-        public = directory / PUBLIC_LAUNCH_FILE
-        public.symlink_to(historical)
-        assert (await client.get(api + "/launch.yaml?preview=1")).status == 404
-        public.unlink()
-        previous = "seed: 17\npipeline: {loader: {plugin: hf-datasets, settings: {dataset: old-team/private, split: train}}}"
-        public.write_text(previous)
-        preview = await (await client.get(api + "/launch.yaml?preview=1")).json()
-        downloaded = await (await client.get(api + "/launch.yaml")).text()
-        assert downloaded == preview['text'] and 'old-team/private' not in downloaded
-        assert yaml.safe_load(downloaded) == {
-            'seed': 17, 'pipeline': {'loader': {'plugin': 'hf-datasets', 'settings': {'split': 'train'}}},
-        }
-        assert public.read_text() == previous
-    temporary = directory / '.launch.yaml'
-    templates = tmp_path / 'templates'
-    (templates / 'private-team' / 'corpus').mkdir(parents=True)
-    monkeypatch.setenv('PERF_WORKBENCH_TEMPLATE_DIR', str(templates))
-    temporary.write_text('''name: template title
-seed: 77
-metadata: {description: secret-in-metadata}
-custom: {endpoint: secret-in-extension}
-hooks:
-  events:
-    trial.before_start:
-      - hook: request-parameters
-        settings: {parameters: {temperature: 0, extra_body: {note: secret-in-body}}}
-      - hook: custom
-        settings: {parameters: {temperature: 9}}
-pipeline:
-  loader:
-    plugin: hf-datasets
-    settings: {dataset: private-team/corpus, split: train, data_files: /private/path/corpus.jsonl}
-  scheduler:
-    plugin: turn-open-loop
-    settings:
-      max_pending_sessions: 128
-      retry: {model: constant, on_status: [failed], probability: 0.5, max_attempts: 3, delay_s: 1}
-      cancel: {model: constant, probability: 0.1, after_outputs: {min: 3, max: 8}}
-      sweep: {axis: request_rate, values: [0.5, 2], nextn: 1, acceptance_rate: 1}
-      stop: {session_count: [10, 40]}
-  executor:
-    plugin: openai-chat
-    settings:
-      model: actual-model
-      prompt: secret-in-prompt
-      messages: [{role: user, content: secret-in-message}]
-      api_keys: [{env: PERF_WORKBENCH_RUN_API_KEY}]
-      extra_headers: {X-Custom-Key: private-value}
-      base_url: https://example.test/v1?auth=private-query
-  saver: {plugin: template-only, settings: {path: ignored.sqlite}}
-''')
+async def test_managed_launch_yaml_replays_with_relative_inputs_and_saved_credentials(
+    tmp_path, tokenizer_path, monkeypatch,
+):
+    root = tmp_path / "results"
+    configs = tmp_path / "configs"
+    downloads = tmp_path / "downloads"
+    for directory in (root, configs, downloads):
+        directory.mkdir()
+    (configs / "input.jsonl").write_text(
+        '{"id":"one","question":"hello","chatgpt_answers":["ok"],"human_answers":[]}\n'
+    )
+    calls = []
 
-    async def execute(config, *_):
-        assert config['pipeline']['executor']['settings']['extra_headers']['X-Custom-Key'] == 'private-value'
-        assert config['pipeline']['executor']['settings']['base_url'].endswith('auth=private-query')
-        return 0
+    async def completion(request):
+        calls.append(request.headers.get("Authorization"))
+        return web.json_response({"choices": [{"message": {"content": "ok"}}],
+                                  "usage": {"prompt_tokens": 10, "completion_tokens": 1}})
 
-    monkeypatch.setattr(main, '_run', execute)
-    database = directory / 'results.sqlite'
-    assert await main.run_config(temporary, database, task_id=run_id, task_name='Effective run') == 0
-    assert not temporary.exists()
-    async with TestClient(TestServer(create_app(tmp_path))) as client:
-        task = f'/api/runs/{run_id}'
-        record = (await (await client.get(task)).json())['items'][0]
-        assert record['launch_available']
-        url = task + '/launch.yaml'
-        preview = await client.get(url + '?preview=1')
-        assert preview.status == 200
-        source = (await preview.json())['text']
-        download = await client.get(url)
-        assert download.headers['Content-Disposition'] == 'attachment; filename="launch.yaml"'
-        assert await download.text() == source
-    assert 'private-value' not in source and 'private-query' not in source
-    config = yaml.safe_load(source)
-    for omitted in ('secret-in-', '/private/path', 'PERF_WORKBENCH_RUN_API_KEY', 'example.test', 'extra_headers'):
-        assert omitted not in source
-    assert config['pipeline']['scheduler']['settings'] == {
-        'max_pending_sessions': 128,
-        'retry': {'model': 'constant', 'on_status': ['failed'], 'probability': 0.5, 'max_attempts': 3, 'delay_s': 1},
-        'cancel': {'model': 'constant', 'probability': 0.1, 'after_outputs': {'min': 3, 'max': 8}},
-        'sweep': {'axis': 'request_rate', 'values': [0.5, 2], 'nextn': 1, 'acceptance_rate': 1},
-        'stop': {'session_count': [10, 40]},
-    }
-    assert config['name'] == 'Effective run' and config['seed'] == 77
-    assert config['hooks']['events']['trial.before_start'] == [
-        {'hook': 'request-parameters', 'settings': {'parameters': {'temperature': 0}}},
-    ]
-    assert config['dataset_binding'] == {'id': 'multi-turn', 'revision': 'a' * 64, 'source': 'train'}
-    assert config['pipeline']['saver'] == {'plugin': 'sqlite'}
-    assert config['pipeline']['loader']['settings'] == {'split': 'train'}
-    settings = config['pipeline']['executor']['settings']
-    assert settings['model'] == 'actual-model'
-    assert settings == {'model': 'actual-model'}
+    model = web.Application()
+    model.router.add_post("/v1/chat/completions", completion)
+    monkeypatch.delenv(KEY_ENV, raising=False)
+    monkeypatch.setenv("PERF_TEST_UNRELATED_KEY", "unrelated-secret")
+    async with TestServer(model) as server:
+        base_url = str(server.make_url("")).rstrip("/")
+        config = {"name": "Replay fixture", "seed": 77, "observation": {"enabled": False},
+                  "response_quality": {"enabled": False, "judge": {"api_key_env": "PERF_TEST_UNRELATED_KEY"}},
+                  "pipeline": {
+            "loader": {"plugin": "hf-datasets", "settings": {"dataset": "json", "data_files": "input.jsonl", "split": "train"}},
+            "normalization": {"plugin": "openqa", "settings": {"tokenizer_path": str(tokenizer_path)}},
+            "selector": {"plugin": "all", "settings": {}},
+            "executor": {"plugin": "openai-chat", "settings": {
+                "base_url": base_url, "model": "fixture", "stream": False, "max_tokens": 8,
+                "api_key": "<| STR |>"}},
+            "scheduler": {"plugin": "turn-closed-loop", "settings": {
+                "max_concurrency": 1, "stop": {"session_count": 1}, "on_exhausted": "error"}},
+            "metrics": {"plugin": "standard", "settings": {}},
+            "saver": {"plugin": "sqlite", "settings": {"path": "unused.sqlite"}},
+            "exporter": {},
+        }}
+        (configs / "run.yaml").write_text(yaml.safe_dump(config))
+        async with TestClient(TestServer(create_app(root, config_root=configs))) as client:
+            started = await client.post("/api/control/start", json={
+                "config": "run.yaml", "parameters": {API_KEY: "fake-replay-key"},
+            })
+            assert started.status == 200
+            run_id = (await started.json())["id"]
+            grant, = started.cookies.values()
+            assert grant["httponly"] and grant["path"] == f"/api/runs/{run_id}"
+            directory = root / "runs" / run_id
+            async with asyncio.timeout(45):
+                while (record := task_records.read_record(directory))["status"] not in {"succeeded", "failed"}:
+                    await asyncio.sleep(.05)
+            assert record["status"] == "succeeded", (directory / "task.log").read_text()
+            assert calls == ["Bearer fake-replay-key"]
+            task_url = f"/api/runs/{run_id}"
+            assert (await (await client.get(task_url)).json())["items"][0]["launch_available"]
+            url = task_url + "/launch.yaml"
+            assert (await client.get(task_url + "/launch.yaml")).status == 404
+            denied = await client.post(url, json={"preview": False}, headers={"Origin": "https://external.test"})
+            assert denied.status == 403
+            preview = await client.post(url, json={"preview": True})
+            downloaded = await client.post(url, json={"preview": False})
+            assert preview.status == downloaded.status == 200
+            assert preview.headers["Cache-Control"] == downloaded.headers["Cache-Control"] == "no-store"
+            contents = (await downloaded.json())["text"]
+            assert contents == (await preview.json())["text"] == (directory / LAUNCH_FILE).read_text()
+            if os.name == "posix":
+                assert (directory / LAUNCH_FILE).stat().st_mode & 0o777 == 0o600
+            document = yaml.safe_load(contents)
+            assert document["pipeline"]["executor"]["settings"]["base_url"] == base_url
+            assert document["workbench_replay"]["credentials"] == {KEY_ENV: "fake-replay-key"}
+            assert "unrelated-secret" not in contents
+            assert b"fake-replay-key" not in (directory / "results.sqlite").read_bytes()
+            assert b"fake-replay-key" not in (directory / "task.log").read_bytes()
+            client.session.cookie_jar.clear()
+            assert (await client.post(url, json={"preview": False})).status == 404
+            assert not (await (await client.get(task_url)).json())["items"][0]["launch_available"]
 
-    record = task_records.read_record(directory)
-    record.update(status="failed", finished_at="2026-11-26T00:00:00+00:00")
-    task_records.write_record(directory, record)
-    await asyncio.to_thread(task_retention._clean_task, tmp_path, run_id, datetime(2027, 1, 1, tzinfo=timezone.utc))
-    assert (directory / PUBLIC_LAUNCH_FILE).is_file()
-    await asyncio.to_thread(task_retention.delete_task, tmp_path, run_id)
-    assert not directory.exists()
+        replay = downloads / "launch.yaml"
+        replay.write_text(contents)
+        assert await main.run_config(replay) == 0
+        assert await main.run_config(replay) == 0
+        assert KEY_ENV not in os.environ
+        assert calls == ["Bearer fake-replay-key"] * 3
+        assert len(list(downloads.glob("perf-run-*/results.sqlite"))) == 2
+        assert (directory / "results.sqlite").is_file()
+        await asyncio.to_thread(task_retention._clean_task, root, run_id, datetime(2099, 1, 1, tzinfo=timezone.utc))
+        assert not (directory / LAUNCH_FILE).exists()
+
+
+async def test_first_parallel_starts_keep_both_launch_downloads_in_one_browser(tmp_path, monkeypatch):
+    from aiohttp import DummyCookieJar
+    from perf_benchmark.app.control import RunControl
+    from perf_benchmark.app.launch_record import save_launch_record
+
+    configs = tmp_path / "configs"
+    configs.mkdir()
+
+    async def start(self, name, *_args, replay_owner, **_kwargs):
+        run_id = "run-" + name[0] * 32
+        directory = self.result_root / "runs" / run_id
+        directory.mkdir(parents=True)
+        task_records.write_record(directory, {
+            "id": run_id, "name": name, "status": "succeeded", "replay_owner": replay_owner,
+            "submitted_at": datetime.now(timezone.utc).isoformat(),
+        })
+        save_launch_record(directory, {"name": name}, configs)
+        return run_id
+
+    monkeypatch.setattr(RunControl, "start", start)
+    async with TestClient(TestServer(create_app(tmp_path, config_root=configs)), cookie_jar=DummyCookieJar()) as client:
+        responses = await asyncio.gather(
+            client.post("/api/control/start", json={"config": "a"}),
+            client.post("/api/control/start", json={"config": "b"}),
+        )
+        assert all(response.status == 200 for response in responses)
+        cookies = {name: cookie.value for response in responses for name, cookie in response.cookies.items()}
+        assert len(cookies) == 2
+        for response in responses:
+            run_id = (await response.json())["id"]
+            downloaded = await client.post(f"/api/runs/{run_id}/launch.yaml",
+                                           json={"preview": False}, cookies=cookies)
+            assert downloaded.status == 200
+        started = await client.post("/api/control/start", json={"config": "c"}, cookies=cookies)
+        run_id = (await started.json())["id"]
+        assert started.cookies.keys().isdisjoint(cookies)
+        url = f"/api/runs/{run_id}/launch.yaml"
+        assert (await client.post(url, json={"preview": False}, cookies=cookies)).status == 404
+        new_cookie = {name: cookie.value for name, cookie in started.cookies.items()}
+        assert (await client.post(url, json={"preview": False}, cookies=new_cookie)).status == 200
 
 
 @pytest.mark.parametrize("factor,trigger,threshold", [(4, {"after_outputs": 2}, "500us"),
                                                        (8, {"after_first_output_ms": 7}, "1e3ns")])
-async def test_launch_record_keeps_public_scheduler_forms(tmp_path, monkeypatch, factor, trigger, threshold):
+async def test_launch_record_keeps_scheduler_forms(tmp_path, monkeypatch, factor, trigger, threshold):
     run_id = 'run-' + 'c' * 32
     directory = tmp_path / 'runs' / run_id
     directory.mkdir(parents=True)
@@ -169,7 +184,7 @@ async def test_launch_record_keeps_public_scheduler_forms(tmp_path, monkeypatch,
 
     monkeypatch.setattr(main, '_run', execute)
     await main.run_config(source, directory / 'results.sqlite', task_id=run_id, task_name='Test')
-    pipeline = yaml.safe_load((directory / PUBLIC_LAUNCH_FILE).read_text())['pipeline']
+    pipeline = yaml.safe_load((directory / LAUNCH_FILE).read_text())['pipeline']
     assert pipeline['scheduler']['settings'] == scheduler
     assert pipeline['loader']['settings']['dataset'] == 'public-org/corpus'
 

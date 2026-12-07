@@ -8,7 +8,6 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import random
 import secrets
 from collections.abc import Awaitable, Callable, Mapping
@@ -26,6 +25,7 @@ from perf_benchmark.pipeline.contracts.executor import (AttemptInput, ExecutorPl
 from perf_benchmark.pipeline.resources import finish_task
 from perf_benchmark.pipeline.hooks import require_request_parameters
 from perf_benchmark.core import validation
+from perf_benchmark.core.launch_environment import credential
 from perf_benchmark.core.models import thaw_snapshot
 
 
@@ -186,7 +186,7 @@ class HttpRequestPlugin(ExecutorPlugin):
         self._cache_isolation_key = secrets.token_bytes(32)
         keys = []
         for entry in settings.get("api_keys", ()):
-            key = os.getenv(entry["env"])
+            key = credential(entry["env"])
             if key is None or not key.strip() or "\r" in key or "\n" in key:
                 raise ValueError("configured API key environment variable must contain a nonempty single-line value")
             keys.append(key)

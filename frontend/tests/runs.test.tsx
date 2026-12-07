@@ -146,10 +146,21 @@ it("exposes the failure reason on focus, hover and activation", async () => {
   const badge = await screen.findByRole("button", {
     name: "失败，查看失败原因",
   });
+  const popup = document.getElementById(badge.getAttribute("aria-controls")!)!;
+  // jsdom does not implement the browser's popover top layer.
+  const showPopover = vi.fn(() => {
+    popup.style.display = "block";
+  });
+  const hidePopover = vi.fn(() => {
+    popup.style.removeProperty("display");
+  });
+  Object.assign(popup, { showPopover, hidePopover });
   expect(screen.queryByRole("tooltip")).toBeNull();
   fireEvent.pointerEnter(badge, { pointerType: "mouse" });
+  expect(showPopover).toHaveBeenCalledOnce();
   expect(screen.getByRole("tooltip")).toHaveTextContent("执行阶段失败");
   fireEvent.pointerLeave(badge, { pointerType: "mouse" });
+  expect(hidePopover).toHaveBeenCalledOnce();
   expect(screen.queryByRole("tooltip")).toBeNull();
   fireEvent.focus(badge);
   expect(badge).toHaveAccessibleDescription("执行阶段失败");

@@ -35,16 +35,19 @@ def iso(ms):
 
 
 @pytest.fixture
-async def store(tmp_path, stage_context, monkeypatch):
+async def store(tmp_path, stage_context, monkeypatch, request):
     from perf_benchmark.plugins.saver.sqlite import archive
     monkeypatch.setattr(archive, 'utc_now', lambda: datetime.fromtimestamp((BASE + 600000) / 1000, timezone.utc))
     root = tmp_path / "results"
     root.mkdir()
-    run = Run(id="run-test", name="Fixture <script> · 中文", status="running",
+    managed = getattr(request, "param", False)
+    run_id = "run-" + "1" * 32 if managed else "run-test"
+    run = Run(id=run_id, name="Fixture <script> · 中文", status="running",
               created_at=iso(BASE), preparing_at=iso(BASE), started_at=iso(BASE))
-    path = root / "test.db"
+    path = root / "runs" / run_id / "results.sqlite" if managed else root / "test.db"
+    path.parent.mkdir(parents=True, exist_ok=True)
     sink = await SaverRuntime.create(SQLiteSaver({"path": str(path)}), run, stage_context("saver", run=run))
-    trial = Trial(id="run-test:trial-1", name="C2", run_id=run.id, status="running", started_at=iso(BASE))
+    trial = Trial(id=f"{run_id}:trial-1", name="C2", run_id=run.id, status="running", started_at=iso(BASE))
     session = Session(id="session", trial_id=trial.id, turns=[])
     await sink.write_trial(trial)
     await sink.write_session(session)
@@ -272,6 +275,36 @@ async def test_response_quality_routes_keep_disabled_pending_and_partial_facts_d
         for invalid in ("attempt_no=0", "page_size=1001", "status=passed", "extra=1"):
             assert (await client.get(base + "/response-quality-details?" + invalid)).status == 400
         assert (await client.get(base + "/response-quality?trial=absent")).status == 404
+
+
+@pytest.mark.parametrize("store", [True], indirect=True)
+async def test_stopped_task_lists_committed_turn_outcomes_without_final_run_record(store, monkeypatch):
+    from perf_benchmark.app.results.service import ResultsService
+    from perf_benchmark.app.task_records import write_record
+    from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
+
+    root, path, sink, run, _ = store
+    await sink.close()
+    write_record(path.parent, {"id": run.id, "name": run.name, "status": "cancelled",
+                               "submitted_at": iso(BASE), "finished_at": iso(BASE + 600000)})
+    reads = []
+    run_record = SQLiteResultReader.run_record
+
+    def observe(reader, run_id, *, include_committed_counts=False):
+        if include_committed_counts:
+            reads.append(run_id)
+        return run_record(reader, run_id, include_committed_counts=include_committed_counts)
+
+    monkeypatch.setattr(SQLiteResultReader, "run_record", observe)
+    service = ResultsService(root)
+    listing = await service.read(lambda: service.catalog.runs({"group": "history"}))
+    await service.read(lambda: service.catalog.refresh(force=True))
+    detail = await service.read(lambda: service.query(run.id, "run", {}))
+    for result in (listing, detail):
+        row, = result["items"]
+        assert row["status"] == "cancelled"
+        assert (row["succeeded_turns"], row["failed_turns"], row["cancelled_turns"]) == (41, 40, 40)
+    assert reads == [run.id]
 
 
 async def test_run_catalog_groups_and_page_size_are_explicit_and_bounded(store):

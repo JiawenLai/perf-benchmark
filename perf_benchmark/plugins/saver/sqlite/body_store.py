@@ -11,6 +11,7 @@ import sys
 from typing import Any
 
 import aiohttp
+from perf_benchmark.core.launch_environment import credential
 
 
 _DEFAULTS = {
@@ -73,16 +74,19 @@ class BodyStoreHandle:
             raise ValueError("invalid run_id for body store")
         env_names = {"PATH", "PYTHONPATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
                      "LC_CTYPE", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"}
-        if settings["gateway_token_env"]:
-            env_names.add(settings["gateway_token_env"])
         child_env = {name: os.environ[name] for name in env_names if name in os.environ}
+        worker_settings = dict(settings)
+        if token_name := settings["gateway_token_env"]:
+            worker_settings["gateway_token_env"] = "PERF_BODY_STORE_GATEWAY_TOKEN"
+            if (token := credential(token_name)) is not None:
+                child_env["PERF_BODY_STORE_GATEWAY_TOKEN"] = token
         process = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "perf_benchmark.plugins.saver.sqlite.body_store_server",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, env=child_env,
         )
         assert process.stdin is not None and process.stdout is not None
         try:
-            config = {"run_id": run_id, "directory": str(Path(directory) / run_id), "settings": dict(settings)}
+            config = {"run_id": run_id, "directory": str(Path(directory) / run_id), "settings": worker_settings}
             process.stdin.write(json.dumps(config).encode() + b"\n")
             await process.stdin.drain()
             line = await asyncio.wait_for(process.stdout.readline(), timeout=30)

@@ -13,6 +13,7 @@ import shutil
 import threading
 import time
 
+from perf_benchmark.core.launch_environment import credential_override
 from perf_benchmark.pipeline.contracts.response_quality import QualityIdentity
 from perf_benchmark.pipeline.resources import finish_task
 from perf_benchmark.runtime.response_quality_process import error_facts, process_main
@@ -91,7 +92,11 @@ class ResponseQualityRuntime:
     def _start(self):
         context = multiprocessing.get_context("spawn")
         self._connection, child = context.Pipe()
-        self._process = context.Process(target=process_main, args=(child, self.settings),
+        args = (child, self.settings)
+        name = self.settings.judge.api_key_env
+        if name and (key := credential_override(name)) is not None:
+            args += ({name: key},)
+        self._process = context.Process(target=process_main, args=args,
                                         name="response-quality", daemon=True)
         try:
             self._process.start()

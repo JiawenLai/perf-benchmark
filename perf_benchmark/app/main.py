@@ -8,6 +8,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory, mkdtemp
 
 import yaml
 if sys.platform == "win32":
@@ -18,6 +19,8 @@ else:
 from perf_benchmark import __version__
 from perf_benchmark.app.config import load_config
 from perf_benchmark.core.errors import PipelineError
+from perf_benchmark.core.launch_environment import launch_environment
+from perf_benchmark.core.validation import random_seed
 from perf_benchmark.pipeline.coordinator import Coordinator
 
 
@@ -161,7 +164,7 @@ def _task_lease(task_id, task_name, database):
             yield record
 
 
-def _bind_outputs(config, database, *, managed):
+def _bind_outputs(config, database, *, managed, replay=False):
     database = database.resolve()
     saver = config["pipeline"].get("saver", {})
     settings = dict(saver.get("settings", {})) if saver.get("plugin") == "sqlite" else {}
@@ -169,9 +172,13 @@ def _bind_outputs(config, database, *, managed):
     outputs = {"html": Path(str(database) + ".html")}
     if managed:
         outputs = {name: database.parent / filename for name, filename in _TASK_EXPORTS.items()}
+    elif replay:
+        outputs = {name: database.with_name(f"{database.stem}-{filename}") for name, filename in _TASK_EXPORTS.items()}
+    if managed or replay:
+        lifecycle = database.parent / "lifecycle.json" if managed else database.with_suffix(".lifecycle.json")
         for binding in (config.get("hooks") or {}).get("events", {}).get("run.completed", []):
             if binding.get("hook") == "lifecycle":
-                binding.setdefault("settings", {})["output"] = str(database.parent / "lifecycle.json")
+                binding.setdefault("settings", {})["output"] = str(lifecycle)
     for binding in config["pipeline"].get("exporter", {}).get("plugins", []):
         if (output := outputs.get(binding.get("plugin"))) is not None:
             binding.setdefault("settings", {})["output"] = str(output)
@@ -179,29 +186,55 @@ def _bind_outputs(config, database, *, managed):
 
 async def run_config(path: Path, output_database: Path | None = None, *, tui=False,
                      prometheus_url="http://127.0.0.1:9090", goodput=None, task_id=None, task_name=None) -> int:
+    from .launch_record import FORM_CREDENTIAL_NAMES_ENV, replay_options, save_launch_record
+
     with _task_lease(task_id, task_name, output_database) as registration:
+        temporary_launch = task_id is not None and path == output_database.parent / ".launch.yaml"
+        form_credential_names = ()
         try:
             config, base_dir = load_config(path)
-            if task_id is not None and path == output_database.parent / ".launch.yaml":
+            if temporary_launch:
+                from .workbench_presets import INSPECTOR_KEY_ENV, KEY_ENV
+
                 base_dir = Path(os.environ.get("PERF_WORKBENCH_TEMPLATE_DIR", base_dir))
+                form_credential_names = {KEY_ENV, INSPECTOR_KEY_ENV}.intersection(
+                    os.environ.get(FORM_CREDENTIAL_NAMES_ENV, "").split(","),
+                )
         finally:
-            if task_id is not None and path == output_database.parent / ".launch.yaml":
+            if temporary_launch:
                 path.unlink(missing_ok=True)
-        apply_goodput_flag(config, goodput)
-        if task_id is not None:
-            config["name"] = task_name
-        if output_database is not None:
-            _bind_outputs(config, output_database, managed=task_id is not None)
-        if registration is not None:
-            from .launch_record import save_launch_record
-            await asyncio.to_thread(save_launch_record, output_database.parent, config, registration, base_dir)
-        if "generate_dataset" in config:
-            if task_id is None:
-                raise ValueError("此场景通过网页生成数据集。命令行可使用 dataset generate 后再运行压测。")
-            from .workbench_prefix import prepare
-            from .workbench_presets import WORK
-            await asyncio.to_thread(prepare, config, output_database.resolve().parent, WORK / "tokenizer")
-        return await _run(config, base_dir, tui, prometheus_url, task_id)
+        replay = replay_options(config)
+        credentials = tokenizer_root = None
+        if replay is not None:
+            base_dir, credentials, tokenizer_root = replay
+            if output_database is None:
+                output_database = Path(mkdtemp(prefix="perf-run-", dir=path.resolve().parent)) / "results.sqlite"
+        with launch_environment(credentials):
+            apply_goodput_flag(config, goodput)
+            if task_id is not None:
+                config["name"] = task_name
+            if output_database is not None:
+                _bind_outputs(config, output_database, managed=task_id is not None, replay=replay is not None)
+            generated = config.get("generate_dataset")
+            if isinstance(generated, dict):
+                generated["seed"] = random_seed(generated.get("seed", 0))
+            if "generate_dataset" in config and tokenizer_root is None:
+                from .workbench_presets import WORK
+
+                tokenizer_root = WORK / "tokenizer"
+            if registration is not None:
+                await asyncio.to_thread(save_launch_record, output_database.parent, config, base_dir,
+                                        form_credential_names, tokenizer_root)
+            if "generate_dataset" in config:
+                if task_id is None and replay is None:
+                    raise ValueError("此场景通过网页生成数据集。命令行可使用 dataset generate 后再运行压测。")
+                from .workbench_prefix import prepare
+                if task_id is None:
+                    with TemporaryDirectory(prefix="perf-generated-") as directory:
+                        await asyncio.to_thread(prepare, config, Path(directory), tokenizer_root)
+                        return await _run(config, base_dir, tui, prometheus_url, task_id)
+                await asyncio.to_thread(prepare, config, output_database.resolve().parent, tokenizer_root)
+            return await _run(config, base_dir, tui, prometheus_url, task_id)
 
 
 async def _run(config, base_dir, tui, prometheus_url, task_id):

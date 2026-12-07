@@ -385,7 +385,8 @@ async def test_registered_dataset_runs_the_real_cli_and_reads_only_the_selected_
                 await asyncio.sleep(0.05)
         assert record["status"] == "succeeded", (directory / "task.log").read_text()
         assert requested == [([{"role": "user", "content": f"test {i}?"}], 1024, fixed) for i in (1, 2)]
-        launch_record = yaml.safe_load((directory / "public-launch.yaml").read_text())
+        from perf_benchmark.app.launch_record import LAUNCH_FILE
+        launch_record = yaml.safe_load((directory / LAUNCH_FILE).read_text())
         assert launch_record["hooks"]["events"]["trial.before_start"][0]["settings"]["parameters"] == {
             "max_tokens": 1024, "ignore_eos": fixed,
         }

@@ -6,6 +6,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import secrets
 import signal
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from aiohttp import web
 from filelock import AsyncFileLock, FileLock, Timeout
 
 from . import task_records, task_stop, workbench_assets, workbench_presets
+from .launch_record import FORM_CREDENTIAL_NAMES_ENV, owner_digest, replay_cookie_name
 from .redaction import DIAGNOSTIC_CAUSES, DIAGNOSTIC_EXCEPTION_TYPES, diagnostic_cause
 from .workbench_dataset_catalog import DatasetCatalog
 
@@ -460,7 +462,7 @@ class RunControl:
             result["dataset"] = self.datasets.preview(template.dataset_policy)
         return result
 
-    async def start(self, name, parameters=None, dataset=None, options=None):
+    async def start(self, name, parameters=None, dataset=None, options=None, *, replay_owner=None):
         path = self.config_path(name)
         base = self.presets[name][1].parent if name in self.presets else path.parent
         template = await asyncio.to_thread(self._template, path, dataset, options)
@@ -470,12 +472,14 @@ class RunControl:
             effective_yaml, extra = await workbench_presets.launch_yaml(
                 template, parameters, catalog=self.datasets, selection=dataset,
             )
-            environment = {**os.environ, **extra, "PERF_WORKBENCH_TEMPLATE_DIR": str(base)}
+            environment = {**os.environ, **extra, "PERF_WORKBENCH_TEMPLATE_DIR": str(base),
+                           FORM_CREDENTIAL_NAMES_ENV: ",".join(extra)}
         elif parameters is not None or dataset is not None:
             raise ValueError("该配置不支持场景表单参数。")
         elif path.parent != base:
             effective_yaml = await asyncio.to_thread(path.read_text, encoding="utf-8")
-            environment = {**os.environ, "PERF_WORKBENCH_TEMPLATE_DIR": str(base)}
+            environment = {**os.environ, "PERF_WORKBENCH_TEMPLATE_DIR": str(base),
+                           FORM_CREDENTIAL_NAMES_ENV: ""}
         require_writable(self.result_root)
         async with self.lock:
             while len(self.jobs) >= self.limit:
@@ -487,7 +491,8 @@ class RunControl:
             active = tuple(value["log"] for value in self.jobs.values() if value["diagnostic_state"] == "capturing")
             loop = asyncio.get_running_loop()
             opening = loop.run_in_executor(None, task_records.register, self.result_root, name, path,
-                                           _open_job_log, active, template.dataset_binding if template else None)
+                                           _open_job_log, active, template.dataset_binding if template else None,
+                                           replay_owner)
             log = stream = snapshot = None
             lease = None
             transferred = cancelled = keep_log = False
@@ -799,10 +804,18 @@ async def endpoint(request):
             if (not isinstance(value, dict) or set(value) - {"config", "parameters", "dataset", "options"}
                     or not isinstance(value.get("config"), str)):
                 raise ValueError("start requires config filename")
+            token = secrets.token_hex(32)
+            owner = owner_digest(token)
             async with control.asset_lock():
                 value = {"id": await control.start(value["config"], value.get("parameters"),
-                                                   value.get("dataset"), value.get("options"))}
+                                                   value.get("dataset"), value.get("options"),
+                                                   replay_owner=owner)}
             await asyncio.to_thread(request.app[SERVICE].catalog.invalidate)
+            response = web.Response(body=orjson.dumps(value), content_type="application/json")
+            run_path = request.path.removesuffix("/control/start") + f"/runs/{value['id']}"
+            response.set_cookie(replay_cookie_name(owner), token, path=run_path, httponly=True,
+                                samesite="Strict", secure=request.secure, max_age=365 * 86400)
+            return response
         elif action == "delete":
             from .task_retention import delete_task, TaskBusyError
             if not isinstance(value, dict) or set(value) != {"id"} or not task_records.valid_task_id(value["id"]):

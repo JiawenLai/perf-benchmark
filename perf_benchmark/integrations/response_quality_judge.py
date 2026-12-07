@@ -2,9 +2,9 @@
 import asyncio
 import json
 import math
-import os
 
 import aiohttp
+from perf_benchmark.core.launch_environment import credential
 
 
 RUBRIC_V1 = (
@@ -93,7 +93,7 @@ def _verdict(payload):
 async def _judge(text, settings):
     headers = {}
     if settings.api_key_env:
-        key = os.environ.get(settings.api_key_env)
+        key = credential(settings.api_key_env)
         if not key:
             return "error", ("judge_http_error",), None
         headers["Authorization"] = "Bearer " + key

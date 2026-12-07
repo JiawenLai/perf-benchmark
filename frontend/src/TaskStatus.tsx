@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { InfoIcon } from "@phosphor-icons/react";
 import { State } from "./components";
 import { taskLabel } from "./labels";
@@ -13,8 +13,43 @@ export function taskFailureReason(reason: unknown) {
 function FailedStatus({ reason }: { reason: unknown }) {
   const id = useId();
   const container = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const tooltip = useRef<HTMLSpanElement>(null);
   const [mode, setMode] = useState<"closed" | "preview" | "pinned">("closed");
   const open = mode !== "closed";
+  useLayoutEffect(() => {
+    const anchor = trigger.current;
+    const popup = tooltip.current;
+    if (!open || !anchor || !popup) return;
+    popup.showPopover();
+    const position = () => {
+      const bounds = anchor.getBoundingClientRect();
+      const padding = 8;
+      const viewportWidth = document.documentElement.clientWidth;
+      const viewportHeight = document.documentElement.clientHeight;
+      const left = Math.max(
+        padding,
+        Math.min(bounds.left, viewportWidth - popup.offsetWidth - padding),
+      );
+      const top =
+        bounds.top - popup.offsetHeight >= padding
+          ? bounds.top - popup.offsetHeight
+          : Math.min(
+              bounds.bottom,
+              viewportHeight - popup.offsetHeight - padding,
+            );
+      popup.style.left = `${left}px`;
+      popup.style.top = `${Math.max(padding, top)}px`;
+    };
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+      popup.hidePopover();
+    };
+  }, [open, reason]);
   useEffect(() => {
     if (!open) return;
     const escape = (event: KeyboardEvent) => {
@@ -45,6 +80,7 @@ function FailedStatus({ reason }: { reason: unknown }) {
     >
       <button
         type="button"
+        ref={trigger}
         className="task-failure-button"
         aria-label="失败，查看失败原因"
         aria-controls={id}
@@ -62,7 +98,9 @@ function FailedStatus({ reason }: { reason: unknown }) {
       </button>
       <span
         id={id}
+        ref={tooltip}
         role="tooltip"
+        popover="manual"
         hidden={!open}
         className="task-failure-reason"
       >

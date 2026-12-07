@@ -383,8 +383,9 @@ tr:hover td {
 }
 .state-running,
 .state-in_progress {
-  background: var(--wb-warning-soft);
-  color: var(--wb-warning);
+  background: var(--wb-accent-soft);
+  border-color: var(--wb-accent);
+  color: var(--wb-accent);
 }
 .state-failed,
 .state-partial {
