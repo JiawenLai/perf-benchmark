@@ -57,6 +57,26 @@ def test_inference_memory_is_scoped_to_the_selected_run_host_and_individual_work
     assert "== 1" in rss["expr"] and rss["expr"].count('groupname=~"vllm-worker:[0-9]+:.+"') == 2
 
 
+def test_pod_restarts_show_the_sampled_count_for_each_container_in_the_run():
+    dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
+    panels = {panel["title"]: panel for panel in _panels(dashboard["panels"])}
+    panel = panels["Pod 重启次数"]
+    [target] = panel["targets"]
+
+    assert panel["type"] == "timeseries" and panel["datasource"]["uid"] == "prometheus"
+    assert target["range"]
+    assert target["expr"] == (
+        'kube_pod_container_status_restarts_total{benchmark_run_id="$run",observer_replay="0",'
+        'job="inference",instance!="",instance=~"${instance}",namespace!="",pod!="",container!=""}'
+    )
+    for label in ("namespace", "pod", "container", "uid", "instance"):
+        assert "{{" + label + "}}" in target["legendFormat"]
+    defaults = panel["fieldConfig"]["defaults"]
+    assert defaults["decimals"] == 0 and defaults["min"] == 0
+    assert not defaults["custom"]["spanNulls"]
+    assert "lastNotNull" in panel["options"]["legend"]["calcs"]
+
+
 def test_kv_offload_panels_keep_storage_scope_units_and_missing_data():
     dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
     row = next(panel for panel in dashboard["panels"] if "KV 卸载" in panel["title"])

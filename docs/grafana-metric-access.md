@@ -44,7 +44,7 @@ Grafana 面向技术观测，与前端六指标 mean/P90 的简洁默认值独�
 
 `MultiConnector` 走子 connector 实际导出的指标。每条序列保留来源，共享池从两个实例可见时也不相加。把推理实例加入 `observation.targets.engines`。使用 Mooncake Store 或独立 LMCache Server 时，将其监控地址作为另一个 target 注册，并在看板选择该实例。[MultiConnector 实现](https://github.com/vllm-project/vllm/blob/main/vllm/distributed/kv_transfer/kv_connector/v1/multi_connector.py)
 
-### 推理宿主机内存和每个 vLLM worker 的 RSS
+### 推理宿主机内存、vLLM worker RSS 与 Pod 重启次数
 
 在工作台新建测试时，展开「高级参数 → 服务监控」，在推理引擎地址栏中每行填一个采集器可访问的 URL。固定并发方法将该字段标为「推理引擎监控地址」，共享前缀预热方法标为「推理引擎 Metrics URL」。也可以在「设置 → 监控配置」的「推理引擎 Metrics 地址」中保存浏览器默认值。YAML 配置将这些来源加入 `observation.targets.engines` 列表。多个推理节点各填各自的地址。
 
@@ -52,14 +52,18 @@ Grafana 面向技术观测，与前端六指标 mean/P90 的简洁默认值独�
 http://model:8000/metrics
 http://inference-node:9100/metrics
 http://inference-node:9256/metrics
+http://kube-state-metrics:8080/metrics
 ```
 
-打开该次 Run，展开 **2.3 · 推理宿主机与 vLLM worker 内存**。「服务实例」默认包含全部地址，也可以单选某个 exporter。
+打开该次 Run，展开 **2.3 · 推理资源与 Pod 状态**。「服务实例」默认包含全部地址，也可以单选某个 exporter。
 
 | 图表 | 采集源 | 读数 |
 | --- | --- | --- |
 | 推理宿主机内存 | 推理节点的 node_exporter，读取宿主机的 `/proc/meminfo` | 每台主机的总内存 `node_memory_MemTotal_bytes`、可用内存 `node_memory_MemAvailable_bytes`、已用内存（总量减可用） |
 | vLLM worker 进程 RSS | 能读取目标 worker 所在 PID 命名空间的 process-exporter | `namedprocess_namegroup_memory_bytes{memtype="resident"}`，每个进程独立一条曲线。共享页可计入多个 worker，RSS 也包含模型与运行时分配的其他内存 |
+| Pod 重启次数 | 可访问的 kube-state-metrics `/metrics` | `kube_pod_container_status_restarts_total`，按命名空间、Pod、容器、Pod UID 和服务实例显示各容器报告的累计次数 |
+
+换环境时，添加新环境的 kube-state-metrics 地址。图例显示所选时间范围内最后一次采样的次数。同名 Pod 重建后以新的 UID 显示。采到 0 次时显示 0，缺少采样时留空。 [kube-state-metrics 的 Pod 指标](https://github.com/kubernetes/kube-state-metrics/blob/main/docs/metrics/workload/pod-metrics.md)
 
 process-exporter 需要给每个 worker 单独命名。下面的规则匹配以 `VLLM::Worker` 开头的进程标题，按 PID 和启动时间分组。把它放在通配规则之前，用 `-children=false` 排除子进程。其他 vLLM 版本可按实际进程标题调整 `cmdline`，保留组名格式。看板只显示同一来源的 `namedprocess_namegroup_num_procs == 1` 的组。指标缺失时图上留空。[process-exporter 配置与指标](https://github.com/ncabatoff/process-exporter#using-a-config-file) · [node_exporter](https://github.com/prometheus/node_exporter)
 

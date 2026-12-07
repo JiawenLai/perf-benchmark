@@ -12356,7 +12356,7 @@
     {
       "id": 217,
       "type": "row",
-      "title": "2.3 · 推理宿主机与 vLLM worker 内存",
+      "title": "2.3 · 推理资源与 Pod 状态",
       "collapsed": true,
       "gridPos": {
         "x": 0,
@@ -12490,6 +12490,63 @@
             "tooltip": {
               "mode": "multi",
               "sort": "none"
+            }
+          }
+        },
+        {
+          "id": 220,
+          "title": "Pod 重启次数",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 121,
+            "w": 24,
+            "h": 8
+          },
+          "description": "每条曲线显示一个 Pod 容器报告的累计重启次数。按命名空间、Pod、容器、Pod UID 和服务实例区分。将 kube-state-metrics 的 /metrics 地址加入本次 Run 的服务监控。图例显示所选时间范围内最后一次有效采样。",
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "未采集到 Pod 重启指标",
+              "unit": "short",
+              "min": 0,
+              "decimals": 0,
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "stepAfter",
+                "lineWidth": 1,
+                "spanNulls": false,
+                "showPoints": "auto"
+              }
+            },
+            "overrides": []
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "kube_pod_container_status_restarts_total{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"inference\",instance!=\"\",instance=~\"${instance}\",namespace!=\"\",pod!=\"\",container!=\"\"}",
+              "legendFormat": "{{namespace}}/{{pod}} · {{container}} · {{uid}} · {{instance}}",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
             }
           }
         }
