@@ -35,6 +35,10 @@ class ResponsesExecutor(HttpRequestPlugin):
 
     def build_request(self, value, settings):
         options = dict(model=settings["model"], stream=settings["stream"], **dict(self.snapshot_defaults))
+        output_limit = value.turn.requested_output_tokens
+        if (output_limit is not None and value.turn.metadata.get("dataset_output_policy") == "natural"
+                and "max_output_tokens" not in settings.get("request_parameters", {})):
+            options["max_output_tokens"] = output_limit
         if salt := self.cache_salt(value, settings):
             options["cache_salt"] = salt
         return snapshot_request(value, settings, path="/v1/responses", parameters=options, input_kind="responses",

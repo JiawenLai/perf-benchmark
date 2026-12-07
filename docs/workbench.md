@@ -136,23 +136,25 @@ runs/<id>/
 
 在任务详情的「任务信息」中可以查看本次启动参数，实际输出量以服务返回的 token 用量为准。数据本身声明了强制定长或自然结束策略时，请求仍须满足该策略。回放的协议快照中已有同名请求参数时，由 Executor 在发压前检查冲突。
 
-**随机单轮**使用精确的整数 token ID。默认每条输入 `4K`、固定输出 `1K`，可修改会话数、输入长度、输出长度和并发。目标服务需支持 OpenAI Completions 整数 ID 输入和固定输出。[随机单轮模板](../examples/workbench/05-random-single.yaml)
+三个生成模板都使用目标模型的本地 tokenizer 及对话模板来生成 `messages`。在「推理接口」选 Chat Completions 时，正式请求向 `/v1/chat/completions` 发送 `messages`。选 Responses 时，正式请求向 `/v1/responses` 发送同一份对话，放在 `input` 中。输入长度按本地对话模板生成，服务端实际 token 数以 usage 为准。Chat Completions 模板使用固定输出，需要服务端支持 `ignore_eos`。Responses 的输出长度通过 `max_output_tokens` 设置为上限，模型可以提前结束。
 
-**随机多轮对话**使用目标模型的 Chat 模板生成完整对话。填会话数、每个会话的轮数、首轮完整输入长度、后续每轮输入增量和每轮输出长度。以三轮、首轮 `4K`、每轮增长 `2K`、固定输出 `1K` 为例，三次请求的完整输入分别为 `4K`、`6K`、`8K`，最后一轮至少需要 `9K` 上下文。增长量包含前一轮的模拟回复、新用户内容和模板开销。高级设置可填系统提示和每轮用户提示。生成的每轮请求带上先前的模拟对话，同一会话里的请求按顺序发送。[随机多轮模板](../examples/workbench/06-random-multiturn.yaml)
+**随机单轮**为每个会话生成一条独立用户消息。默认每条输入 `4K`，输出预算 `1K`，可修改会话数、输入长度、输出长度和并发。[随机单轮模板](../examples/workbench/05-random-single.yaml)
+
+**随机多轮对话**可设置每个会话的轮数与后续每轮的输入增量。以三轮、首轮 `4K`、每轮增长 `2K`、输出预算 `1K` 为例，三次请求的完整输入分别为 `4K`、`6K`、`8K`，最后一轮至少需要 `9K` 上下文。增长量包含前一轮的模拟回复、新用户内容和模板开销。高级设置可填系统提示和每轮用户提示。同一会话的请求按顺序发送，每轮带上生成时写入的完整历史。[随机多轮模板](../examples/workbench/06-random-multiturn.yaml)
 
 三种配方都在本任务目录生成 Parquet 和 manifest，成功后才开始正式测试。任务可在准备或发压期间停止，生成的数据随明细保留策略清理。
 
 #### 256K 共享前缀预热和并发扫描
 
-在「生成数据」选择「共享前缀预热」。设置每条输入长度、共享前缀长度和输出长度，模型服务需要支持 `/v1/completions` 的整数 token ID 和 `cache_salt`。默认输入 262144、输出 1024，服务上下文至少需要 263168。服务上限为 262144 时，可将输入减到 261120 并按需调整共享前缀长度。[共享前缀预热模板](../examples/workbench/07-shared-prefix-warmup.yaml)
+在「生成数据」选择「共享前缀预热」。设置每条输入长度、共享前缀长度、前缀组数和输出长度。所选接口需要指向独占、支持前缀缓存及 `cache_salt` 的 vLLM 服务。默认输入 262144、输出预算 1024，服务上下文至少需要 263168。服务上限为 262144 时，可将输入减到 261120 并按需调整共享前缀长度。[共享前缀预热模板](../examples/workbench/07-shared-prefix-warmup.yaml)
 
-例如第一档 `C=8`，填写前缀组数 8、生成对话条数 32，沿用默认种子 2026。共享比例 90% 对应 `floor(262144 × 0.9) = 235929` 个 token。准备阶段截取每组实际的 token ID 前缀，各发两次，共 16 条，同时最多 2 条，每条输出 1 token。预热结束后以并发 8 发完 32 条正式请求。预热和正式首个 cycle 共享 `cache_salt`，正式结果只统计该阶段发出的 32 条请求。如需计算单卡吞吐，在高级参数填写实际使用的 GPU 数量，DP 各 rank 的缓存命中以服务端观测为准。
+例如用默认输入长度模拟 90% 共享比例，将共享前缀长度设为 235929，正式并发填 8、前缀组数填 8、会话数填 160（20 × 8）。数据按组轮换。预热从每组取一条完整首轮对话，沿用正式请求的输出预算，通过所选接口各发两次，预热并发默认为 2。预热结束后再发 160 条正式请求。预热和正式首个 cycle 共享 `cache_salt`，正式统计只包含正式请求。前缀组数可按 DP 数填写，正式并发可单独设置。实际各 rank 的缓存命中以服务端观测为准。
 
-「预热会话数」可留空，表示从全部正式输入中提取不同前缀。填 3 时只检查前三条输入；模板按组轮换，若 `C=8`，默认每组重复 2 次会先发 6 个预热请求。重复次数和预热并发都可改。这里用精确长度的合成 token ID 表达负载，AISBench 原脚本使用 GSM8K 文本构造输入。[AISBench 源码](https://github.com/rayn-zzz/aisbench_auto_tools_prefix/blob/main/aisbench_test.py)
+引擎校准仍可用显式的 `mode: tokenid` 和 `tokenize_prompt: true`。在这类工作台配置里，可将 `application.preparation` 下的配置简写为 `cache_warmup: {repeats: 2}`。工作台从 `generate_dataset` 填入 `source: token_prefix`、实际共享前缀长度 `tokens` 和前缀组数上限 `max_requests`。填写 `source` 时，按所选预热方式的参数校验。[精确 token ID 校准示例](../examples/corpus/tokenid-tokenize-prompt.yaml)
 
 预热总请求数默认上限为 10000。首轮或独立数据集预热按所选会话数乘以重复次数计算。前缀预热按实际不同前缀数乘以重复次数计算。工作台在创建任务前校验已能确定的超限情况，其余在前缀去重后校验。
 
-同一 Run 内的 `scheduler.settings.sweep.values` 适用于用同一份数据比较多个并发。要实现 `prefix_groups=C`、`sessions=4C` 且每档拥有自己的前缀，在网页按档创建独立任务并依次填 `2026`、`2027`、`2028`，或执行 [串行扫档脚本](../examples/corpus/aisbench-prefix-sweep.py)。脚本默认从 2026 开始，每档加 1。
+同一 Run 内的 `scheduler.settings.sweep.values` 可用同一份数据比较多个并发。每档需要独立的业务对话数据时，在网页按档创建任务并使用不同随机种子。引擎校准可用串行扫档脚本，脚本默认从 2026 开始，每档加 1。[精确 token ID 扫档脚本](../examples/corpus/aisbench-prefix-sweep.py)
 
 ```bash
 uv run python examples/corpus/aisbench-prefix-sweep.py 8 16 32 \

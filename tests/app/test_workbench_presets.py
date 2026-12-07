@@ -28,7 +28,8 @@ ANSWERS = dict(base_url="http://inference:8000", model="chat", api_key="", data_
                engines="https://inference:9443/prom/metrics", gpu=["http://gpu-a:9400/metrics", "http://[::1]:8082/metrics"],
                values=[1, 2, 4], min=2, max=4, max_concurrency=4, max_active_sessions=4,
                session_count=[100, 200, 400], duration_s=8.5, request_rate=3.5, session_rate=2.5, gpu_count=1,
-               tokenizer_path=".", path=".", input=20, sessions=10, output_tokens=2, shared_prefix_ratio=0.5,
+               tokenizer_path=".", path=".", input=20, first_input_tokens=20, sessions=10,
+               output_tokens=2, shared_prefix_ratio=0.5,
                seed=2026, prefix_groups=2, context_tokens=263168, max_tokens=256, ignore_eos=False)
 
 
@@ -80,7 +81,12 @@ def custom_with_active_cap(workspace):
 
 def custom_prefix_field(workspace, field, marker):
     config = yaml.safe_load(RANDOM_TEMPLATE.read_text())
-    config["generate_dataset"][field] = f"<| {marker} |>"
+    config["workbench"] = {"group": "generated"}
+    recipe = config["generate_dataset"]
+    recipe.update(mode="tokenid", tokenize_prompt=True, input=recipe.pop("first_input_tokens"))
+    recipe[field] = f"<| {marker} |>"
+    config["pipeline"]["normalization"] = {"plugin": "tokenize-prompt"}
+    config["pipeline"]["executor"]["plugin"] = "openai-completions"
     path = workspace / "prefix.yaml"
     path.write_text(yaml.safe_dump(config, sort_keys=False))
     return presets.read_template(path)
@@ -92,6 +98,16 @@ def inputs(fields):
     if fields.get(cap, {}).get("kind") == "INT[]":
         values[cap] = [1, 2, 4]
     return values
+
+
+def install_synthetic_chat_tokenizer(source, workspace):
+    from tokenizers.pre_tokenizers import Whitespace
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=True)
+    tokenizer.backend_tokenizer.pre_tokenizer = Whitespace()
+    tokenizer.chat_template = Path("examples/scenarios/fixtures/tokenizer/chat_template.jinja").read_text()
+    tokenizer.save_pretrained(workspace / "tokenizer" / "fixture")
 
 
 async def test_shared_inspector_key_must_be_an_environment_reference(tmp_path):
@@ -232,7 +248,7 @@ async def test_seed_form_default_and_override_reach_native_config(workspace, syn
     assert field["kind"] == "INT" and not field["required"] and field["default"] == 2026
     params = inputs(template.fields)
     if path == RANDOM_TEMPLATE:
-        shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
+        install_synthetic_chat_tokenizer(synthetic_tokenizer_path, workspace)
         params["/generate_dataset/model/path"] = "fixture"
     del params["/seed"]
     if seed is not None:
@@ -247,24 +263,26 @@ async def test_seed_form_default_and_override_reach_native_config(workspace, syn
 
 async def test_shared_prefix_recipe_builds_a_single_warmup_and_formal_point(workspace, synthetic_tokenizer_path):
     from perf_benchmark.app.cache_warmup import CacheWarmupSettings
-    from perf_benchmark.corpus.synthetic import tokenid_prefix_plan
 
-    shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
+    install_synthetic_chat_tokenizer(synthetic_tokenizer_path, workspace)
     template = presets.read_template(WARMUP_TEMPLATE)
     parameters = inputs({key: field for key, field in template.fields.items()
                          if field["required"] or key == presets.MODEL}) | {
         "/generate_dataset/model/path": "fixture",
         "/generate_dataset/prefix_groups": 8, "/generate_dataset/sessions": 32,
+        "/generate_dataset/first_input_tokens": 32, "/generate_dataset/shared_prefix_tokens": 17,
+        "/generate_dataset/output_tokens": 4,
     }
+    assert presets.preview_fields(template)["/generate_dataset/first_input_tokens"]["default"] == "256K"
+    assert presets.preview_fields(template)["/generate_dataset/shared_prefix_tokens"]["default"] == "235929"
     config = yaml.safe_load((await presets.launch_yaml(template, parameters))[0])
     recipe = config["generate_dataset"]
-    plan = tokenid_prefix_plan(recipe)
-    assert recipe["input"] == 262144 and recipe["output_tokens"] == 1024
-    assert plan["shared_prefix_tokens"] == 235929 and recipe["prefix_groups"] == 8
+    assert recipe["first_input_tokens"] == 32 and recipe["output_tokens"] == 4
+    assert recipe["shared_prefix_tokens"] == 17 and recipe["prefix_groups"] == 8
     assert recipe["seed"] == config["seed"] == 2026
     preparation = config["application"]["preparation"]
     warmup = CacheWarmupSettings.parse(preparation["cache_warmup"])
-    assert warmup.tokens == 235929 and warmup.max_requests == 8 and preparation["warmup_requests"] == 0
+    assert warmup.source == "first_turns" and warmup.sessions == 8 and preparation["warmup_requests"] == 0
     assert warmup.repeats == warmup.concurrency == 2
     scheduler = config["pipeline"]["scheduler"]["settings"]
     assert scheduler["max_concurrency"] == 8 and scheduler["stop"]["session_count"] == recipe["sessions"] == 32
@@ -578,30 +596,32 @@ async def test_user_sweep_keeps_request_parameters_and_all_monitor_targets(works
     assert pipeline["exporter"]["plugins"] == [{"plugin": "html"}]
 
 
-@pytest.mark.parametrize("supplied,expected", [({}, (4096, 1024)), ({"input": "2k", "output_tokens": "320"}, (2048, 320))])
+@pytest.mark.parametrize("supplied,expected", [
+    ({}, (4096, 1024)), ({"first_input_tokens": "2k", "output_tokens": "320"}, (2048, 320)),
+])
 async def test_synthetic_template_token_lengths_reach_generated_rows(workspace, synthetic_tokenizer_path, supplied, expected):
     import pyarrow.parquet as pq
     from perf_benchmark.app.workbench_prefix import prepare
 
-    shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
+    install_synthetic_chat_tokenizer(synthetic_tokenizer_path, workspace)
     template = presets.read_template(RANDOM_TEMPLATE)
     params = {**inputs({k: f for k, f in template.fields.items() if f["required"]}), presets.MODEL: "chat",
               "/generate_dataset/model/path": "fixture", "/generate_dataset/sessions": 2}
-    input_field = presets.preview_fields(template)["/generate_dataset/input"]
+    input_field = presets.preview_fields(template)["/generate_dataset/first_input_tokens"]
     assert (input_field["kind"], input_field["default"], input_field["label"]) == ("STR", "4K", "每条输入长度")
     params.update({"/generate_dataset/" + key: length for key, length in supplied.items()})
     config = yaml.safe_load((await presets.launch_yaml(template, params))[0])
     assert config["generate_dataset"]["output_policy"] == "fixed"
     prepare(config, workspace, workspace / "tokenizer")
     rows = pq.read_table(config["pipeline"]["loader"]["settings"]["data_files"]).to_pylist()
-    assert [(len(row["prompt"]), row["requested_output_tokens"]) for row in rows] == [expected] * 2
+    assert [(row["input_tokens"], row["requested_output_tokens"]) for row in rows] == [expected] * 2
 
 
 @pytest.mark.parametrize("bad", [0, -3, True, 1.5, "2KB", "0K", "2.2K", "9007199254740991K"])
 def test_invalid_token_lengths_are_rejected_by_the_template_binder(bad):
     template = presets.read_template(RANDOM_TEMPLATE)
     with pytest.raises(ValueError, match="Token 数"):
-        presets._bind_parameters(template, {"/generate_dataset/input": bad}, partial=True)
+        presets._bind_parameters(template, {"/generate_dataset/first_input_tokens": bad}, partial=True)
 
 
 @pytest.mark.parametrize("declaration", [
@@ -827,19 +847,24 @@ async def test_trace_policy_is_independent_of_discovery_directory(workspace, mon
 async def test_warmup_budget_rejected_before_dataset_generation(workspace, synthetic_tokenizer_path):
     from perf_benchmark.app.control import RunControl
 
-    shutil.copytree(synthetic_tokenizer_path, workspace / "tokenizer" / "fixture")
+    install_synthetic_chat_tokenizer(synthetic_tokenizer_path, workspace)
     template = presets.read_template(WARMUP_TEMPLATE)
     params = inputs({key: field for key, field in template.fields.items() if field["required"] or key == presets.MODEL})
     params.update({"/generate_dataset/model/path": "fixture", "/generate_dataset/prefix_groups": 1,
-                   "/generate_dataset/sessions": 4, "/application/preparation/cache_warmup/repeats": 10001})
+                   "/generate_dataset/sessions": 4, "/application/preparation/cache_warmup/repeats": 10001,
+                   "/generate_dataset/first_input_tokens": 32, "/generate_dataset/shared_prefix_tokens": 17,
+                   "/generate_dataset/output_tokens": 4})
     with pytest.raises(ValueError, match="预热总请求上限"):
         await RunControl(workspace, workspace).start(f"preset:{WARMUP_TEMPLATE.stem}", params)
     assert not list(workspace.glob("runs/run-*"))
     template.config["application"]["preparation"]["cache_warmup"]["request_limit"] = 2
     params.update({"/generate_dataset/prefix_groups": 2, "/application/preparation/cache_warmup/repeats": 2})
+    with pytest.raises(ValueError, match="预热总请求上限"):
+        await presets.launch_yaml(template, params)
+    template = presets.read_template(WARMUP_TEMPLATE)
+    template.config["application"]["preparation"]["cache_warmup"]["request_limit"] = 4
     rendered, _ = await presets.launch_yaml(template, params)
-    # Two inputs may have one distinct prefix, so the actual budget is checked during planning.
-    assert yaml.safe_load(rendered)["application"]["preparation"]["cache_warmup"]["request_limit"] == 2
+    assert yaml.safe_load(rendered)["application"]["preparation"]["cache_warmup"]["request_limit"] == 4
 
 
 async def test_first_turns_budget_uses_all_selected_inputs(workspace):

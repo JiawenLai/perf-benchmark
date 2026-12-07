@@ -712,6 +712,10 @@ def _render_launch_yaml(template, environment):
     application = config.get("application", {})
     if not isinstance(application, dict):
         raise ValueError("application 必须是对象。")
+    generated = "generate_dataset" in config
+    if generated:
+        from .workbench_prefix import validate_generation
+        validate_generation(config, WORK / "tokenizer")
     if "preparation" in application:
         from .preparation import ServicePreparation
         try:
@@ -732,10 +736,7 @@ def _render_launch_yaml(template, environment):
         if scheduler["stop"]["session_count"] < minimum:
             raise ValueError(f"当前搜索范围每档至少需要 {minimum} 个会话，请调整范围或模板的会话数。")
     loader = stages["loader"]
-    if "generate_dataset" in config:
-        from .workbench_prefix import validate_generation
-        validate_generation(config, WORK / "tokenizer")
-    elif loader.name == "hf-datasets":
+    if not generated and loader.name == "hf-datasets":
         try:
             validate_local_inputs(loader.settings, template.base_dir)
         except (OSError, ValueError):

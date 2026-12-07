@@ -1,5 +1,20 @@
 name: 随机多轮对话
-workbench: {group: generated}
+workbench:
+  group: generated
+  controls:
+    protocol:
+      label: 推理接口
+      options:
+        chat: {label: Chat Completions}
+        responses:
+          label: Responses
+          apply:
+            generate_dataset: {output_policy: natural}
+            pipeline:
+              normalization:
+                plugin: openai-responses
+                settings: {multi_turn: null, input_field: messages}
+              executor: {plugin: openai-responses}
 seed: &seed {$field: "<| INT?=2026 |>", label: 随机种子, advanced: true}
 generate_dataset:
   mode: random
@@ -31,12 +46,12 @@ pipeline:
     settings: {dataset: parquet, split: train, data_files: generated-prefix/data.parquet}
   normalization:
     plugin: openai-messages
-    settings: {multi_turn: true, live_continuation: false}
+    settings: {multi_turn: true}
   selector: {plugin: all}
   executor:
     plugin: openai-chat
     settings:
-      base_url: {$field: "<| STR |>", label: 服务地址}  # 支持 /v1/chat/completions 的服务。
+      base_url: {$field: "<| STR |>", label: 服务地址}
       model: {$field: "<| STR? |>", label: 模型}  # 留空时从 /v1/models 获取。
       api_key: {$field: "<| STR? |>", label: API Key, advanced: true}
       stream: true

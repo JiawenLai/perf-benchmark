@@ -81,7 +81,8 @@ marker 会修改实际输入文本，不能据此宣称输入 token 数不变。
 | `token_prefix` + `openai-completions` | `tokens`、`max_requests`，可选 `sessions` | 取前 N 个已选单 Turn 会话中每个整数 prompt 的前 K 个 ID，按实际序列去重。省略 `sessions` 时取所有已选会话。 |
 | `token_prefix` + `openai-chat` | `sessions`（至少 2）、`tokens`、`max_requests` | 取前 N 个已选 Session 的首个已选 Turn，以 vLLM 渲染后的前 K 个 ID 分组，仅发送至少两个不同 Session 共享的前缀。 |
 
-数量都必须显式填写正整数。从正式数据集取输入时，范围取 Selector 已选 Session 数与 `stop.session_count` 的较小值，省略
+显式配置的数量必须是正整数。工作台生成精确 token ID 数据时可以从配方推导前缀预热参数，见[共享前缀预热](workbench.md#256k-共享前缀预热和并发扫描)。
+从正式数据集取输入时，范围取 Selector 已选 Session 数与 `stop.session_count` 的较小值，省略
 `stop.session_count` 时取全部已选 Session。仅按 duration 停止时，正式阶段实际会准入哪些 Session
 取决于运行时负载。请求范围限定在初始 cycle 0，后续 cycle 使用各自的缓存域。图重放、causal 和
 非生成输入不支持此准备。首轮缓存预热使用独立 Session，正式 live 历史从正式首轮响应开始。

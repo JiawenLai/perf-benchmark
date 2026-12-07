@@ -817,7 +817,7 @@ pipeline:
 #   longalpaca: {}
 #   embedding: {}
 #   rerank: {}
-#   openai-responses: {}
+#   openai-responses: {input_field: input}    # 生成的对话可用 messages，按 token_name 和 created 回放。
 #   tokenize-prompt: {}                       # 原始整数 prompt，仅单轮；multi_turn=true 拒绝，省略即可。
 #   longbench_v1: {output_tokens: 256}        # output_tokens 必填正整数。
 #   sharegpt: {multi_turn: false, live_continuation: false} # 两项默认 false；live=true 要求 multi_turn=true。
@@ -903,7 +903,8 @@ pipeline:
 #   Hook 的 max_tokens 可设正整数或 null；null 或 ignore_eos=false 时不做固定长度校验。
 #   fixed 数据集保留原固定预算；token_prefix 预热要求一 token 预算。
 # openai-responses：公共九项 + stream（默认 true）；固定 /v1/responses；不接受顶层 max_tokens/endpoint。
-#   输出预算来自快照或 Hook 的 max_output_tokens（正整数或 null）；store=false 由协议管理。
+#   messages 数据行的 requested_output_tokens 设置 max_output_tokens；Hook 可用同名参数覆盖。
+#   max_output_tokens 是输出上限，store=false 由协议管理。
 # openai-embeddings：仅公共九项；固定 /v1/embeddings、非流式、encoding_format=float。
 # rerank：仅公共九项；固定 /v1/rerank、非流式、return_documents=false。
 #   Embeddings/Rerank 不允许 first_turn_prefix；可用 none/salt。stream/encoding_format/return_documents
@@ -973,8 +974,9 @@ pipeline:
 # 路径相对配方文件；生成与画像不向模型服务发送请求，不替代正式压测。
 #
 # 8.1 定长公共前缀：perf-benchmark dataset generate RECIPE --output DIRECTORY
-# 网页「随机单轮」默认 4K 输入、1K 固定输出，见 workbench/05-random-single.yaml。
-# 需要复用缓存时选择「共享前缀预热」，设置精确前缀长度与组数，见 workbench/07-shared-prefix-warmup.yaml。
+# 网页「随机单轮」生成 messages，默认 4K 输入、1K 输出预算，支持 Chat Completions 和 Responses。
+# 需要复用缓存时选择「共享前缀预热」，填写前缀长度和组数，正式并发独立设置。
+# 见 workbench/05-random-single.yaml 和 workbench/07-shared-prefix-warmup.yaml。
 # CLI 配方直接填 input: 4096 和 output_tokens: 1024。其他配方可改用下列 shared_prefix_tokens 或 target_prefix_hit_rate。
 # model: {path: /models/target, context_tokens: 32768}
 # mode: tokenid                         # 必填；单轮合成采样 ID。其他模式见后续小节。

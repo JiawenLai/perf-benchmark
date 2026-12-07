@@ -1,17 +1,31 @@
 name: 共享前缀预热
-workbench: {group: generated}
+workbench:
+  group: generated
+  controls:
+    protocol:
+      label: 推理接口
+      options:
+        chat: {label: Chat Completions}
+        responses:
+          label: Responses
+          apply:
+            generate_dataset: {output_policy: natural}
+            pipeline:
+              normalization:
+                plugin: openai-responses
+                settings: {multi_turn: null, input_field: messages}
+              executor: {plugin: openai-responses}
 seed: &seed {$field: "<| INT?=2026 |>", label: 随机种子, advanced: true}
 generate_dataset:
-  mode: tokenid
-  tokenize_prompt: true
+  mode: random
   model:
-    path: {$field: "<| STR |>", label: Tokenizer}  # 选择被测服务使用的本地 tokenizer。
+    path: {$field: "<| STR |>", label: Tokenizer}  # 选择包含被测模型对话模板的本地 tokenizer。
     context_tokens: {$field: "<| TOKENS?=263168 |>", label: 模型上下文长度, advanced: true}  # 填服务实际支持的上下文上限。
   sessions: &sessions {$field: "<| INT?=32 |>", label: 正式会话数}
-  input: {$field: "<| TOKENS?=256K |>", label: 每条输入长度}
+  first_input_tokens: {$field: "<| TOKENS?=256K |>", label: 每条输入长度}
   output_tokens: {$field: "<| TOKENS?=1K |>", label: 每条输出长度}
-  shared_prefix_tokens: &prefix {$field: "<| TOKENS?=235929 |>", label: 共享前缀长度}  # 每组用这段前缀预热。默认取 256K 的 90% 向下取整。
-  prefix_groups: &concurrency {$field: "<| INT?=8 |>", label: 正式并发数（前缀组数）}
+  shared_prefix_tokens: {$field: "<| TOKENS?=235929 |>", label: 共享前缀长度}  # 默认取 256K 的 90% 向下取整。
+  prefix_groups: &groups {$field: "<| INT?=8 |>", label: 前缀组数}
   seed: *seed
   output_policy: fixed
 application:
@@ -23,11 +37,9 @@ application:
     timeout_seconds: 1800
     warmup_requests: 0
     cache_warmup:
-      source: token_prefix
-      tokens: *prefix
-      sessions: {$field: "<| INT? |>", label: 提取前缀的会话数, advanced: true}  # 留空覆盖全部组。填 N 就从前 N 个正式会话提取。
-      max_requests: *concurrency
-      repeats: {$field: "<| INT?=2 |>", label: 每组预热次数, advanced: true}  # 去重后每组前缀连续发送的次数。
+      source: first_turns
+      sessions: *groups
+      repeats: {$field: "<| INT?=2 |>", label: 每组预热次数, advanced: true}
       concurrency: {$field: "<| INT?=2 |>", label: 预热并发数, advanced: true}  # 可填 1 到 32，独立于正式并发。
 hooks:
   events:
@@ -48,12 +60,12 @@ pipeline:
   loader:
     plugin: hf-datasets
     settings: {dataset: parquet, split: train, data_files: generated-prefix/data.parquet, batch_rows: 8}
-  normalization: {plugin: tokenize-prompt}
+  normalization: {plugin: openai-messages, settings: {multi_turn: true}}
   selector: {plugin: all}
   executor:
-    plugin: openai-completions
+    plugin: openai-chat
     settings:
-      base_url: {$field: "<| STR |>", label: 独占 vLLM 服务地址}  # 服务需支持整数 token ID 和 cache_salt。预热请求与正式请求共享首轮缓存。
+      base_url: {$field: "<| STR |>", label: 独占 vLLM 服务地址}  # 所选接口需支持 cache_salt。
       model: {$field: "<| STR? |>", label: 模型}  # 留空时从 /v1/models 获取。
       api_key: {$field: "<| STR? |>", label: API Key, advanced: true}
       stream: true
@@ -62,7 +74,7 @@ pipeline:
   scheduler:
     plugin: turn-closed-loop
     settings:
-      max_concurrency: *concurrency
+      max_concurrency: {$field: "<| INT?=8 |>", label: 正式并发数}
       stop: {session_count: *sessions}
       on_exhausted: error
   metrics: {plugin: standard}

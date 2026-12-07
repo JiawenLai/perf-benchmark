@@ -1,23 +1,32 @@
 """Stateless text and function-call Responses snapshots."""
 from collections.abc import Mapping
+from datetime import datetime, timedelta, timezone
 
 from perf_benchmark.core.profiles import RequestProfile
 from perf_benchmark.pipeline.contracts.normalization import (
     RecordNormalizationPlugin, TurnDraft, compact_json_text,
-    parse_record_settings, token_texts,
+    parse_created, parse_record_settings, required_text, token_texts,
 )
 from perf_benchmark.plugins import register_plugin
 
 
+_UTC_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_MICROSECOND = timedelta(microseconds=1)
+
+
 def validate(settings):
-    return parse_record_settings(settings, plugin="openai-responses")
+    parsed = parse_record_settings(settings, plugin="openai-responses", extra=("input_field",))
+    if parsed.setdefault("input_field", "input") not in ("input", "messages"):
+        raise ValueError("Responses input_field must be input or messages")
+    return parsed
 
 
 @register_plugin(stage="normalization", name="openai-responses", description="Responses text and function snapshots",
                  settings_parser=validate)
 class ResponsesNormalization(RecordNormalizationPlugin):
     def normalize_record(self, record: Mapping, source_order):
-        value = record.get("input")
+        input_field = self.settings["input_field"]
+        value = record.get(input_field)
         if isinstance(value, str):
             if not value:
                 raise ValueError("Responses input must not be empty")
@@ -49,6 +58,8 @@ class ResponsesNormalization(RecordNormalizationPlugin):
             raise ValueError("Responses input must be text or a nonempty item array")
         request = {"input": value}
         tools = record.get("tools", [])
+        if input_field == "messages" and tools is None:
+            tools = []
         if not isinstance(tools, list) or any(not isinstance(t, dict) or t.get("type") != "function" or
             not isinstance(t.get("name"), str) or set(t)-{"type", "name", "description", "parameters", "strict"} for t in tools):
             raise ValueError("Responses supports function tool declarations only")
@@ -60,7 +71,18 @@ class ResponsesNormalization(RecordNormalizationPlugin):
             request["instructions"] = record["instructions"]
         if any(k in record for k in ("previous_response_id", "conversation", "background")):
             raise ValueError("Responses input must be a stateless snapshot")
-        identifier = str(record.get("id") or f"responses-{source_order + 1}")
-        yield TurnDraft(identifier, identifier+":turn-1", 0, request,
-                        token_texts(compact_json_text(request)), None, input_kind="responses",
-                        profile=RequestProfile(tool_count=len(tools)))
+        estimated_input = token_texts(compact_json_text(request))
+        profile = RequestProfile(tool_count=len(tools))
+        if input_field == "messages":
+            if record.get("dataset_output_policy", "natural") != "natural":
+                raise ValueError("Responses message snapshots require a natural output policy")
+            session = required_text(record, "token_name")
+            created = parse_created(record.get("created"))
+            order = (created - _UTC_EPOCH) // _MICROSECOND
+            yield TurnDraft(session, required_text(record, "id"), order, request,
+                            estimated_input, None, input_kind="responses", created_at=created,
+                            source_session_id=session, profile=profile, metadata={"dataset_output_policy": "natural"})
+        else:
+            identifier = str(record.get("id") or f"responses-{source_order + 1}")
+            yield TurnDraft(identifier, identifier+":turn-1", 0, request,
+                            estimated_input, None, input_kind="responses", profile=profile)

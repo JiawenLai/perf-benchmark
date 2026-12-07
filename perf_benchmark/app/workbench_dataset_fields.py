@@ -90,6 +90,14 @@ _WRITER_LIMIT = "行数和回答长度至少需要设置一项。"
 
 # Presentation only. The installed plugin parses the final settings after the scenario is bound.
 _FORMS = {
+    "openai-responses": {
+        "input_field": _choice(
+            "请求内容字段",
+            "Responses 记录选择 input。对话快照选择 messages，并用 token_name 和 created 分组排序。",
+            ("input", "messages"),
+            default="input",
+        )
+    },
     "longbench_v1": {"output_tokens": _integer("输出 Token 数", "每条请求的目标输出长度。", 256)},
     "bfcl": {
         "subset": _choice(
