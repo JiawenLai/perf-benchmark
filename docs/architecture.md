@@ -212,8 +212,8 @@ macOS 使用 CLOCK_UPTIME_RAW，Linux 使用 CLOCK_MONOTONIC（nix）；Windows 
 按输出数和首输出后延迟的 AttemptPlan 在 Rust 内触发、决策和施加；外部取消保留 Python 决策时间及 Rust
 实际施加时间。Engine 继续拥有 result_ready_ns 和最终领域状态。
 
-Rust SSE framer 使用有界字节缓冲，支持 BOM、CR/LF/CRLF、多行 data 和分片，
-只在空行处分发，EOF 丢弃未完成尾部；字段与注释累计上限为 1 MiB，不计行分隔符。
+Rust SSE framer 支持 BOM、CR/LF/CRLF、多行 data 和分片，只在空行处分发，EOF 丢弃未完成尾部。
+单个 SSE 事件没有固定字节上限。接收缓冲随当前事件大小增长，请求仍受超时与取消控制。
 OpenAI 只消费 data，不执行 SSE 自动重连；重试仍由 Scheduler 决定。
 
 协议错误只返回安全类型，不输出原始 data、JSON 摘录或上游 error 对象。

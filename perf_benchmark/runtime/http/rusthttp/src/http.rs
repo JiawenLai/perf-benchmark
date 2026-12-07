@@ -313,12 +313,8 @@ impl Http {
                 }
                 for &byte in data.as_ref() {
                     let event = match framer.push(byte) {
-                        Ok(Some(v)) if !v.is_empty() => v,
-                        Ok(_) => continue,
-                        Err(e) => {
-                            decode_error = Some(e);
-                            break 'reading;
-                        }
+                        Some(v) if !v.is_empty() => v,
+                        _ => continue,
                     };
                     match decoder.feed(event.as_bytes(), true) {
                         Ok(frame) => {

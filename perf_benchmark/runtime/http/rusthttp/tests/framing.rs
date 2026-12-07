@@ -8,7 +8,7 @@ fn every_boundary_and_partial_eof() {
         let mut events = Vec::new();
         for part in [&input.as_bytes()[..split], &input.as_bytes()[split..]] {
             for &byte in part {
-                if let Some(event) = framer.push(byte).unwrap() {
+                if let Some(event) = framer.push(byte) {
                     events.push(event);
                 }
             }
@@ -17,35 +17,11 @@ fn every_boundary_and_partial_eof() {
     }
 }
 #[test]
-fn size_excludes_separators_and_includes_partial_tail() {
-    for separator in ["\n", "\r", "\r\n"] {
-        for extra in ["", "x"] {
-            let input = format!(
-                ": {}{separator}data:{extra}{separator}{separator}",
-                "x".repeat(1024 * 1024 - 7)
-            );
-            let mut framer = Framer::default();
-            assert_eq!(
-                input.bytes().any(|b| framer.push(b).is_err()),
-                !extra.is_empty()
-            );
-        }
-    }
-    let mut framer = Framer::default();
-    assert!(format!("{}x", ":x\n".repeat(512 * 1024))
-        .bytes()
-        .any(|b| framer.push(b).is_err()));
-}
-
-#[test]
 fn unicode_fields_and_empty_data() {
     for separator in ["\n", "\r", "\r\n"] {
         let input = format!("\u{feff}: ping{separator}event: custom{separator}id: id{separator}retry: 25{separator}data:  你好{separator}data{separator}{separator}data:{separator}{separator}");
         let mut framer = Framer::default();
-        let events: Vec<_> = input
-            .bytes()
-            .filter_map(|b| framer.push(b).unwrap())
-            .collect();
+        let events: Vec<_> = input.bytes().filter_map(|b| framer.push(b)).collect();
         assert_eq!(events, [" 你好\n", ""]);
     }
     let mut framer = Framer::default();
@@ -54,30 +30,26 @@ fn unicode_fields_and_empty_data() {
         "\u{2028}\u{0085}\u{feff}\n\n".as_bytes(),
     ]
     .concat();
-    let events: Vec<_> = input
-        .into_iter()
-        .filter_map(|b| framer.push(b).unwrap())
-        .collect();
+    let events: Vec<_> = input.into_iter().filter_map(|b| framer.push(b)).collect();
     assert_eq!(events, ["\u{fffd}\u{2028}\u{0085}\u{feff}"]);
 }
 
 #[test]
-fn dispatches_at_blank_cr_and_resets_size_per_event() {
+fn dispatches_large_events_after_a_cr_delimited_event() {
     let mut framer = Framer::default();
     let prefix: Vec<_> = b"data: x\r\r"
         .iter()
-        .filter_map(|&b| framer.push(b).unwrap())
+        .filter_map(|&b| framer.push(b))
         .collect();
     assert_eq!(prefix, ["x"]);
-    assert_eq!(framer.push(b'\n').unwrap(), None);
-    let large = format!("data: {}\n\n", "x".repeat(1024 * 1024 - 6));
+    assert_eq!(framer.push(b'\n'), None);
+    // Match the size of the first event captured in the AISBench replay.
+    let data_bytes = 1_707_898 - "data: ".len();
+    let large = format!("data: {}\n\n", "x".repeat(data_bytes));
     for _ in 0..2 {
-        let events: Vec<_> = large
-            .bytes()
-            .filter_map(|b| framer.push(b).unwrap())
-            .collect();
+        let events: Vec<_> = large.bytes().filter_map(|b| framer.push(b)).collect();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].len(), 1024 * 1024 - 6);
+        assert_eq!(events[0].len(), data_bytes);
     }
 }
 
@@ -95,7 +67,7 @@ fn multibyte_cjk_split_inside_a_data_line_is_not_replaced() {
         for part in [&bytes[..cut], &bytes[cut..]] {
             assert!(std::str::from_utf8(part).is_err());
             for &byte in part {
-                if let Some(event) = framer.push(byte).unwrap() {
+                if let Some(event) = framer.push(byte) {
                     events.push(event);
                 }
             }

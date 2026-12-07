@@ -369,7 +369,7 @@ fn role_usage_and_ping_never_enter_samples() {
     let mut framer = Framer::default();
     let events: Vec<_> = b": ping\n\n"
         .iter()
-        .filter_map(|byte| framer.push(*byte).unwrap())
+        .filter_map(|byte| framer.push(*byte))
         .collect();
     assert!(events.is_empty());
 }

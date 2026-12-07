@@ -222,7 +222,7 @@ fn reasoning_tool_and_refusal_deltas_are_samples_without_double_counting() {
     let mut framer = Framer::default();
     let events: Vec<_> = b": ping\n\n"
         .iter()
-        .filter_map(|byte| framer.push(*byte).unwrap())
+        .filter_map(|byte| framer.push(*byte))
         .collect();
     assert!(events.is_empty());
     let (content, _) = decoder.finish("cancelled");
@@ -249,7 +249,7 @@ fn feed_sse(
     let mut framer = Framer::default();
     let mut frames = Vec::new();
     for byte in bytes {
-        if let Some(payload) = framer.push(byte).unwrap() {
+        if let Some(payload) = framer.push(byte) {
             frames.push(decoder.feed(payload.as_bytes(), true).unwrap());
         }
     }

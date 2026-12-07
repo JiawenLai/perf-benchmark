@@ -6,6 +6,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 import pytest
 
+from perf_benchmark import _native
 from perf_benchmark.core.models import Session, Turn
 from perf_benchmark.pipeline.contracts.executor import AttemptInput, AttemptPlan, ExecutorTrial
 from perf_benchmark.pipeline.coordinator import Coordinator
@@ -15,6 +16,7 @@ from perf_benchmark.plugins.executor.openai_completions import OpenAICompletions
 from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 from perf_benchmark.runtime.attempt import AttemptSignal
 from perf_benchmark.runtime.http.request import PreparedBody
+from tests.runtime.native_support import request as native_request
 
 
 @pytest.mark.parametrize('stream', [True, False])
@@ -80,6 +82,37 @@ async def test_completions_transmits_text_and_records_transport_facts(
     else:
         assert received[0]['ignore_eos'] is expected_ignore_eos
     assert 'messages' not in received[0]
+
+
+async def test_completions_accepts_large_sse_event_and_reads_final_usage():
+    text = "x" * (9 * 1024 * 1024)
+    first = json.dumps({"choices": [{"index": 0, "text": text, "finish_reason": None}]}).encode()
+    tail = (
+        b'data: {"choices":[{"index":0,"text":"!","finish_reason":"length"}]}\n\n'
+        b'data: {"choices":[],"usage":{"prompt_tokens":262144,"completion_tokens":1024}}\n\n'
+        b"data: [DONE]\n\n"
+    )
+
+    async def complete(_):
+        return web.Response(body=b"data: " + first + b"\n\n" + tail, content_type="text/event-stream")
+
+    app = web.Application()
+    app.router.add_post("/v1/completions", complete)
+    async with TestServer(app) as server:
+        native = _native.create_trial("openai-completions")
+        try:
+            result = await native_request(native, {
+                "url": str(server.make_url("/v1/completions")),
+                "stream": True,
+                "timeout": 10.,
+                "expectations": {"output_tokens": 1024},
+            })
+        finally:
+            await native.close()
+    assert result.status == "succeeded"
+    assert result.finish_reason == "length"
+    assert result.usage["completion_tokens"] == 1024
+    assert [sample[1] for sample in result.samples] == [len(text), 1]
 
 
 @pytest.mark.parametrize('defaults', [{'ignore_eos': None}, {'stop': ['end']}, {'n': 2},
