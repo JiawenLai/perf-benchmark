@@ -143,7 +143,10 @@ def test_native_cpu_residency_uses_matching_primary_capacity_and_row_wise_bytes(
 def test_formal_trends_show_all_published_metrics_and_supported_statistics():
     dashboard = json.loads((Path(__file__).parents[2] / "deploy/observation/overview.json").read_text())
     statistics = next(item for item in dashboard["templating"]["list"] if item["name"] == "statistics")
-    assert statistics["current"]["value"] == ["am", "p50", "p90", "p95", "p99", "min", "max", "hm"]
+    assert statistics["current"]["value"] == ["p90"]
+    assert [option.rsplit(" : ", 1)[-1] for option in statistics["query"].split(",")] == [
+        "am", "p50", "p90", "p95", "p99", "min", "max", "hm",
+    ]
     assert statistics["multi"] and statistics["hide"] == 0
     scalar = {
         "workload_prompt", "workload_completion", "workload_total", "offered_rps", "admitted_rps",
@@ -181,6 +184,12 @@ def test_formal_trends_show_all_published_metrics_and_supported_statistics():
                 if panel.get("title") == "运行中趋势与测试后结果")
     assert note["gridPos"]["y"] < min(panel["gridPos"]["y"] for panel, _ in trends)
     assert "回填" in note["options"]["content"] and "不能平均" in note["options"]["content"]
+    assert "80,000" in note["options"]["content"] and "400" in note["options"]["content"]
+    for panel in _panels(dashboard["panels"]):
+        for target in panel.get("targets", ()):
+            params = {p["key"]: p["value"] for p in target.get("url_options", {}).get("params", ())}
+            if params.get("metric") == "${bucket_metric:raw}" and target.get("url", "").endswith("/series"):
+                assert params["statistics"] == "${statistics:csv},value"
 
 
 def test_server_histograms_have_independent_complete_statistics_selection():

@@ -23,6 +23,8 @@ DISTRIBUTIONS = frozenset((
 class Timeline:
     def __init__(self):
         self.dirty = {}  # Trial -> sorted, disjoint half-open bucket intervals.
+        self.recent_request_starts = {}  # Latest successful request start pending per Trial.
+        self.recent_completions = {}
         self.last_occupancy = {}
         self.next_publish = monotonic() + 1
 
@@ -45,6 +47,13 @@ class Timeline:
         pending_times = None
         for fact in facts:
             if isinstance(fact, TurnFact) and not isinstance(fact, AttemptFact):
+                for stamp, buckets in (
+                    (fact.request_ns if fact.status == "succeeded" else None, self.recent_request_starts),
+                    (fact.response_completed_ns, self.recent_completions),
+                ):
+                    if stamp is not None:
+                        start = stamp // BUCKET_NS * BUCKET_NS
+                        buckets[fact.trial_id] = max(start, buckets.get(fact.trial_id, start))
                 for stamp in (fact.offered_ns, fact.admitted_ns, fact.request_ns, fact.first_ns, fact.response_completed_ns):
                     if stamp is not None:
                         self._mark(fact.trial_id, stamp, stamp + 1)
@@ -75,19 +84,43 @@ class Timeline:
             elif isinstance(fact, SessionFact) and fact.offered_ns is not None:
                 self._mark(fact.trial_id, fact.offered_ns, fact.offered_ns + 1)
 
+    def _discard_bucket(self, trial, start):
+        end = start + BUCKET_NS
+        ranges = self.dirty[trial]
+        index = bisect_left(ranges, (end,)) - 1
+        first, stop = ranges[index]
+        ranges[index:index + 1] = [(lo, hi) for lo, hi in ((first, start), (end, stop)) if lo < hi]
+        if not ranges:
+            del self.dirty[trial]
+        for buckets in (self.recent_request_starts, self.recent_completions):
+            if buckets.get(trial) == start:
+                del buckets[trial]
+
     def emit(self, backend, *, force=False, final_trial=None):
         if not force and monotonic() < self.next_publish:
             return ()
         self.next_publish = monotonic() + 1
+        final_occupancy = self.last_occupancy.get(final_trial)
+        if final_occupancy is not None and final_occupancy[1] == 0:
+            # Live emission may already have published the last bucket while it was open.
+            at = final_occupancy[0]
+            self._mark(final_trial, at, at + 1)
         if not self.dirty:
             return ()
         selected = ((trial, stamp) for trial in sorted(self.dirty)
                     for start, end in self.dirty[trial] for stamp in range(start, end, BUCKET_NS))
         if not force:
-            selected = islice(selected, 4)  # Do not expand a long pending interval.
+            latest = max(self.dirty, key=lambda trial: self.dirty[trial][-1][1])
+            live = [(latest, self.dirty[latest][-1][1] - BUCKET_NS)]
+            for buckets in (self.recent_request_starts, self.recent_completions):
+                if buckets:
+                    trial = max(buckets, key=buckets.__getitem__)
+                    live.append((trial, buckets[trial]))
+            # Reserve up to three slots for current data and always advance older backfill.
+            live.extend(islice(selected, 4))
+            selected = sorted(islice(dict.fromkeys(live), 4))
         backend._flush_pending(force=True)
         output = []
-        published_until = {}
         for trial, start in selected:
             end, name = start + BUCKET_NS, f"timeline:{start}"
             succeeded = backend._one(
@@ -133,15 +166,17 @@ class Timeline:
             output.append(MetricSeries(trial, MetricWindowMeasurement(
                 name, start, end, BUCKET_NS / 1e9, "available", None,
             ), tuple(points)))
-            published_until[trial] = end
-        for trial, end in published_until.items():
-            remaining = [(max(start, end), stop) for start, stop in self.dirty[trial] if stop > end]
-            if remaining:
-                self.dirty[trial] = remaining
-            else:
-                del self.dirty[trial]
+        if force:
+            self.dirty.clear()
+            self.recent_request_starts.clear()
+            self.recent_completions.clear()
+        else:
+            for trial, start in selected:
+                self._discard_bucket(trial, start)
         return tuple(output)
 
     def release(self, trial):
         self.dirty.pop(trial, None)
+        self.recent_request_starts.pop(trial, None)
+        self.recent_completions.pop(trial, None)
         self.last_occupancy.pop(trial, None)

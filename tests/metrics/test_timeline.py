@@ -2,6 +2,7 @@ from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
+from perf_benchmark.pipeline.contracts.results import MetricSeries
 from perf_benchmark.pipeline.results.measurement import OccupancyFact, SessionFact
 from perf_benchmark.plugins.metrics.standard.backend import StandardMetricsBackend
 from perf_benchmark.plugins.metrics.standard.formulas import request_metrics, request_values
@@ -43,6 +44,54 @@ def test_late_long_turn_backfills_previously_published_interior_phase_buckets():
             series = updated[f"timeline:{start}"]
             assert next(p for p in series.points if p.metric == "output_concurrency").value == 1
             assert next(p for p in series.points if p.metric == "pre_output_concurrency").value == 0
+    finally:
+        backend.close()
+
+
+def test_live_publish_keeps_latest_long_turn_visible_during_history_backfill():
+    backend = StandardMetricsBackend({}, seed=0)
+    backend.open()
+    try:
+        second = 1_000_000_000
+        backend.timeline._mark("trial", 0, 200 * second)
+        backend.timeline.next_publish = 0
+        turn = replace(
+            fact("long"), offered_ns=100 * second, admitted_ns=100 * second,
+            request_ns=100 * second, first_ns=101 * second, last_ns=275 * second,
+            response_completed_ns=275 * second,
+        )
+        updates = backend.consume((turn, OccupancyFact("trial", "in_flight", 281 * second, 0)))
+        live = {row.window.start_ns: row for row in updates if isinstance(row, MetricSeries)}
+        assert set(live) == {0, 100 * second, 270 * second, 280 * second}
+        assert next(point.value for point in live[100 * second].points
+                    if point.metric == "ttft" and point.statistic == "p90") == 1
+        assert next(point.value for point in live[270 * second].points
+                    if point.metric == "completed_rps") == .1
+
+        backfilled = [row.window.start_ns for row in backend.timeline.emit(backend, force=True)]
+        assert backfilled == [stamp * second for stamp in range(10, 270, 10) if stamp != 100]
+        assert backend.timeline.emit(backend, force=True) == ()
+    finally:
+        backend.close()
+
+
+def test_final_publish_closes_the_last_occupancy_bucket_after_live_emission():
+    backend = StandardMetricsBackend({}, seed=0)
+    backend.open()
+    try:
+        second = 1_000_000_000
+        backend.timeline.next_publish = 0
+        updates = backend.consume((OccupancyFact("trial", "in_flight", second, 1),
+                                   OccupancyFact("trial", "in_flight", 5 * second, 0)))
+        live, = (row for row in updates if isinstance(row, MetricSeries))
+        point = next(p for p in live.points if p.metric == "actual_in_flight_concurrency")
+        assert point.unavailable_reason == "bucket_in_progress"
+
+        final, = backend.timeline.emit(backend, force=True, final_trial="trial")
+        assert final.window.window == live.window.window
+        point = next(p for p in final.points if p.metric == "actual_in_flight_concurrency")
+        assert point.availability == "available"
+        assert point.value == pytest.approx(.4)
     finally:
         backend.close()
 

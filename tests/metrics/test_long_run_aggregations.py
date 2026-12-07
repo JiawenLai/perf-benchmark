@@ -410,14 +410,16 @@ def test_genuinely_long_occupancy_interval_uses_compact_pending_work_and_bounded
         _, peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
         assert peak < 2 * 1024 * 1024
-        for offset in (0, 4):
+        bucket = 10_000_000_000
+        for offset, latest in ((0, horizon), (3, horizon - bucket)):
             backend.timeline.next_publish = 0
             published = backend.timeline.emit(backend)
             assert [series.window.start_ns for series in published] == [
-                i * 10_000_000_000 for i in range(offset, offset + 4)
+                offset * bucket, (offset + 1) * bucket, (offset + 2) * bucket, latest,
             ]
-            assert all(next(p for p in series.points if p.metric == "actual_in_flight_concurrency").value == 2
-                       for series in published)
+            concurrency = [next(p.value for p in series.points if p.metric == "actual_in_flight_concurrency")
+                           for series in published]
+            assert concurrency == [2, 2, 2, None if latest == horizon else 2]
         backend.release_trial("trial")
         assert backend.timeline.emit(backend, force=True) == ()
     finally:

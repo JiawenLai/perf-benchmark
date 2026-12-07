@@ -6,14 +6,14 @@
 
 内置配置为 [`deploy/observation/overview.json`](../deploy/observation/overview.json)，UID 为 `perf-run`。默认刷新间隔为 5 秒、时间范围为最近 15 分钟；从平台 Run 链接进入时以链接携带的 Run 和时间范围为准。Trial、服务实例、GPU 来源和 GPU 编号默认选择 All；不同 Trial、实例和 rank 保留独立序列，不先合并其分位数。
 
-Grafana 面向技术观测，与前端六指标 mean/P90 的简洁默认值独立。「客户端趋势统计」默认选择全部已发布统计 **mean（`am`）、P50/P90/P95/P99、min/max、HM**；HM 仅适用于请求 Prefill/Decode throughput。独立的「服务 Histogram 统计」默认选择 **AM、P1/P5/P10/P50/P90/P95/P99**。速率、并发和资源 gauge 等标量不因选择器变成分布统计。未持久化的 std、截尾均值等不能凭空变成曲线，完整统计由正式窗口表提供。
+「客户端趋势统计」默认选择 **P90**，适合单 Trial 的七天趋势。可多选 mean（`am`）、P50/P90/P95/P99、min/max 和 HM。HM 仅适用于请求 Prefill/Decode throughput。趋势桶明细使用同一选择器，同时保留速率和并发等指标的标量值。长时段多选统计遇到 80,000 点上限时，减少统计项、缩短范围或选择单个 Trial。独立的「服务 Histogram 统计」默认选择 **AM、P1/P5/P10/P50/P90/P95/P99**。完整统计由测试后的正式窗口表提供。
 
 默认展开区依次包含：
 
 | 区域 | 面板内容 | 数据来源 |
 | --- | --- | --- |
 | 请求趋势 | Run 时间与状态；服务/GPU/客户端/Trace 采集状态；趋势与测试后结果说明 | Results API |
-| 六项请求指标 | TTFT、TPOT、E2E、ITL、每请求输入 token、每请求输出 token；各自独立图表，默认全部已发布统计 | Results API `/series`，已提交的 10 秒桶 |
+| 六项请求指标 | TTFT、TPOT、E2E、ITL、每请求输入 token、每请求输出 token。各自独立图表，默认 P90 | Results API `/series`，已提交的 10 秒桶 |
 | 负载补充 | offered/admitted/completed RPS 同图；输入/输出/总 token 速率同图；在途/首输出前/输出阶段并发同图；Session 到达率独立；请求 Prefill/Decode throughput | Results API `/series` |
 | 服务端诊断 | 运行/等待/Grammar 队列、KV cache、TTFT、TPOT、E2E、排队时延、Prefill/Decode 阶段时延、输入/输出 token 速率 | Prometheus 中 vLLM/SGLang 原生指标 |
 | GPU 与互联 | GPU 利用率、显存、SM/HBM 活跃度、PCIe、NVLink、功耗、温度 | Prometheus 中 DCGM 指标 |
@@ -111,7 +111,7 @@ Grafana 的 `benchmark-results` Infinity 数据源读取只读 Results 服务。
 * `/metrics?window=overall`：正式 Run/Trial 快照，运行中为 `in_progress`，成功封存后为 `final`，失败/取消为 `partial`；仅终态生成的指标在收尾前可能没有记录。
 * `/statistics?view=distribution_full|means_all|scalar|compare|groups|repetitions&window=<window>`：格式化的分布、均值、标量、比较、分组和重复实验；`/groups` 还提供结构化分组事实。
 * `/windows`：实际持久化窗口、边界和可用性；选中的窗口未记录时保留 `not_recorded`，不改成零。
-* `/series`：正式 10 秒曲线，使用 `time`、`end_time`、`value`、`unit`、`availability`、`unavailable_reason` 和 `state`；仅用于已发布 timeline 的指标。
+* `/series` 返回已发布的正式 10 秒桶，包含 `time`、`end_time`、`value`、`unit`、`availability`、`unavailable_reason` 和 `state`。运行中优先发布最新有变化的桶、最近成功请求的起始桶和最近的完成桶，每轮仍会回填最早的待更新桶。Trial 收尾会处理剩余的桶并更新最后一个并发桶。
 * Prometheus/Tempo：客户端资源、服务和 GPU 诊断，来源与采样条件独立于正式结果。GPU 未配置、无样本、过期或查询失败应保持相应状态；不能回填为正式性能值。
 
 下表从 Standard Metrics 目录生成，列出**支持的**统计项、正式单位和统一查询入口。每行的实际作用域/窗口以 `/metrics` 与 `/windows` 返回的已提交记录为准；`source`、`availability` 和 `reason` 是逐点事实，由 `/metrics` 原样返回。可用时机是「该点被 Metrics/Saver 提交之后」，并受 Run 状态的 `in_progress/final/partial` 限定。目录中的标量或仅收尾值不能冒充实时桶。若换用其他 Metrics Plugin，应以其实际提交结果核对目录能力声明。
