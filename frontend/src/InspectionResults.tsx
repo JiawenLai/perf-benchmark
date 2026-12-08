@@ -55,19 +55,24 @@ export default function InspectionResults({
     ["已记录 Attempt", row.recorded_attempts],
     ["应检查 Attempt", row.expected_attempts],
     ["已关联判定", row.matched_count],
-    ["已保存正文", source.saved],
     ["自动通过", row.pass_count],
     ["异常回复", issue],
     ["自动判定", row.auto_count],
     ["待人工复核", row.review_count],
     ["检查错误", row.error_count],
-    ["不完整", row.incomplete_count],
+    ["未检查", row.incomplete_count],
     ["不适用", row.not_applicable_count],
-    ["未匹配", row.unmatched_count],
-    ["缺少关联身份", source.unmatched],
-    ["容量拒绝", source.rejected_capacity],
     ["判定冲突", row.conflict_count],
-    ["尚未提交", source.uncommitted],
+    ...(!trial && Object.keys(source).length
+      ? [
+          ["已保存正文", source.saved],
+          ["队列已满", source.queue_full ?? 0],
+          ["磁盘容量拒收", source.rejected_capacity],
+          ["正文发送失败", source.send_error ?? 0],
+          ["正文发送中断", source.send_interrupted ?? 0],
+          ["待检查正文", source.pending],
+        ]
+      : []),
     ["自动问题率", percent(row.issue_rate)],
     ["检查覆盖率", percent(row.coverage)],
   ];
@@ -87,8 +92,8 @@ export default function InspectionResults({
         ))}
       </dl>
       <p className="muted">
-        自动问题率的分母为自动通过数与异常回复数之和。网关采样范围未知时，应检查数与覆盖率均显示未知。正文保存与容量计数按
-        Run 记录。
+        检查覆盖率为自动判定数与待人工复核数之和除以已记录的 Attempt
+        数，每次重试单独计数。自动问题率为异常回复数除以自动判定数。展开判定可查看未检查的原因。
       </p>
       {(numeric(row.matched_count) ?? numeric(row.auto_count) ?? 0) > 0 ? (
         <details onToggle={(e) => setOpen(e.currentTarget.open)}>

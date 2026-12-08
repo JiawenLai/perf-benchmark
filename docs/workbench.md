@@ -60,7 +60,11 @@ PYTHONPATH=. uv run python scripts/profile-doc-dataset.py examples/gsm8k-sample.
 
 ### 从网页启动一次 Run
 
-稳定性压测需要检查回答时，选择「稳定性测试 · Response Inspector」。表单分别接收被测服务与评判服务的密钥。共享场景使用 Judge 专用的环境变量引用或表单占位符。工作台会拒绝被测服务的密钥引用，以及会遮盖 Inspector 凭据的重复 YAML 字段。网关接好异步响应镜像后，可以在「任务诊断」查看异常数、复核数、已保存正文和已关联判定。[启用步骤与网关接入协议](../examples/response-inspector-gateway.md)
+在「固定并发」中选择 OpenQA 数据集，将被测服务地址填为 Router 地址。在高级选项中打开「Response Inspector」，填写评判服务的 Chat Completions 地址、模型 ID 和独立密钥。评判并发数默认为 1，可设为 1 到 128，与压测请求并发数独立。共享场景使用评判服务专用的环境变量引用或表单占位符。工作台会拒绝复用被测服务的密钥引用，以及会遮盖评判密钥的重复 YAML 字段。
+
+开启检查后，Executor 直接向 Router 发送请求。Saver 将回复正文保存到任务目录 `runs/<run_id>/response-bodies/`，Inspector 在后台读取并评判。默认在自动判定写入正式结果后删除对应正文，可在表单中关闭此选项。删除任务会同时清除该任务的正文、复核文件和索引。私有启动快照、指标 CSV 和 HTML 报告均不包含回复正文。启动快照可能包含表单填写的密钥，请妥善保管。
+
+「任务诊断」展示异常数、待人工复核数和检查覆盖率。每次重试单独计数。检查覆盖率为自动判定数与待人工复核数之和除以已记录的 Attempt 数。展开判定明细可查看未检查的原因。[查看配置和判定规则](../examples/response-inspector.md)
 
 入口是 `http://127.0.0.1:8088/#/control`（主页「开始测试」）。结果服务必须显式带上已存在的 `--config-root`，并且对 `--root` 有写权限，同时能访问该 YAML 里的数据集和 tokenizer：
 

@@ -75,6 +75,7 @@ class TurnFact:
 
 @dataclass(frozen=True, slots=True)
 class AttemptFact(TurnFact):
+    inspection_skip_reason: str | None = None
     error_origin: str | None = None
     trigger_ns: int | None = None
     decision_ns: int | None = None

@@ -12,8 +12,7 @@ from perf_benchmark.runtime.cancellation import CancellationToken
 class Body:
     body_store_enabled = True
     endpoint = "private"
-    gateway_endpoint = "mirror"
-    gateway_grace_seconds = 0.0
+    settings = {"memory_bytes": 128, "queue_records": 1, "queue_bytes": 64, "max_body_bytes": 64}
 
     def __init__(self):
         self.waiting = 1
@@ -206,23 +205,47 @@ async def test_worker_startup_failure_releases_already_owned_store(tmp_path):
     assert sink.measurements["response_inspector_state"]["status"] in {"sidecar_failed", "startup_failed"}
 
 
-async def test_mirror_is_accepted_during_gateway_grace(tmp_path):
+async def test_capture_bounds_include_inflight_and_releases_handles_off_loop(tmp_path):
+    import threading
+    import json
+
     body, sink = Body(), Sink()
-    body.gateway_grace_seconds = 0.15
     body.waiting = 0
-    inspector = Inspector(body)
-    inspector.drain_timeout_seconds = 1.0
+    started, unblock = asyncio.Event(), asyncio.Event()
+    main = threading.get_ident()
+
+    class Answer:
+        byte_count = 3
+        released = 0
+        data = b"abc"
+
+        def read_chunk(self, size):
+            assert threading.get_ident() != main and size <= 65536
+            chunk, self.data = self.data, b""
+            return chunk
+
+        def release(self):
+            self.released += 1
+
+    async def save(payload):
+        assert json.loads(payload)["text"] == "abc"
+        started.set()
+        await unblock.wait()
+        return "saved"
+
+    body.save = save
     run = InspectionRun("r", sink)
-    await run.start(body, inspector, tmp_path)
-    closing = asyncio.create_task(run.close())
+    await run.start(body, Inspector(body), tmp_path)
+    first, second = Answer(), Answer()
     try:
-        await asyncio.sleep(0)
-        assert "stop_intake" not in body.events
-        body.rows, body.waiting = [{"id": "late"}], 1
+        assert run.capture.offer("t", "s", "a", 1, handle=first, complete=True, reason=None) is None
+        await asyncio.wait_for(started.wait(), 1)
+        assert run.capture.offer("t", "s", "b", 1, handle=second, complete=True, reason=None) == "queue_full"
     finally:
-        await closing
-    assert ("ack", ["late"]) in body.events
-    assert sink.measurements["response_inspector_state"]["status"] == "finished"
+        unblock.set()
+        await run.close()
+    assert first.released == second.released == 1
+    assert sink.measurements["response_inspector_state"]["coverage"]["queue_full"] == 1
 
 
 async def test_transient_ack_failure_still_commits_subsequent_verdicts(tmp_path):
@@ -308,3 +331,41 @@ async def test_stop_during_drain_interrupts_a_stalled_poll(tmp_path):
     assert sink.measurements["response_inspector_state"] == {
         "status": "interrupted", "coverage": {"pending": 1},
     }
+
+
+async def test_cancellation_during_stalled_save_bounds_shutdown_and_releases_queued_body(tmp_path):
+    body, sink = Body(), Sink()
+    body.settings = {**body.settings, "queue_records": 2}
+    started = asyncio.Event()
+    token = CancellationToken()
+
+    class Empty:
+        byte_count = 0
+        released = 0
+
+        def read_chunk(self, size):
+            return b""
+
+        def release(self):
+            self.released += 1
+
+    async def save(payload):
+        started.set()
+        await asyncio.Event().wait()
+
+    body.save = save
+    run = InspectionRun("r", sink)
+    await run.start(body, Inspector(body), tmp_path)
+    answers = [Empty(), Empty()]
+    for i, answer in enumerate(answers):
+        run.capture.offer("t", "s", str(i), 1, handle=answer, complete=True, reason=None)
+    await asyncio.wait_for(started.wait(), 1)
+    closing = asyncio.create_task(run.close(cancellation=token))
+    await asyncio.sleep(0)
+    token.cancel("workbench stopped the job")
+    await asyncio.wait_for(closing, 2)
+    assert all(a.released == 1 for a in answers)
+    assert run.capture.sender.done()
+    state = sink.measurements["response_inspector_state"]
+    assert state["status"] == "interrupted"
+    assert state["coverage"]["send_interrupted"] == 2

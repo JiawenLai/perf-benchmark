@@ -42,7 +42,7 @@ class Catalog:
 
     def _files(self):
         for directory, subdirs, files in os.walk(self.root):
-            subdirs[:] = sorted(d for d in subdirs if not d.startswith("."))
+            subdirs[:] = sorted(d for d in subdirs if not d.startswith(".") and d != "response-bodies")
             for filename in sorted(files):
                 yield Path(directory) / filename
 

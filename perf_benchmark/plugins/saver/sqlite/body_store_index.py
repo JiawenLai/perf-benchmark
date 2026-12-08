@@ -1,4 +1,4 @@
-"""Single-owner durable response spool. All calls run on its database thread."""
+"""Single-owner durable response body index. All calls run on its database thread."""
 
 import hashlib
 import math
@@ -13,14 +13,13 @@ import orjson
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS samples(
- id TEXT PRIMARY KEY, identity TEXT UNIQUE NOT NULL, traceparent TEXT,
+ id TEXT PRIMARY KEY,
  run_id TEXT NOT NULL, source_request_id TEXT NOT NULL,
- trial_id TEXT, turn_id TEXT, attempt_no INTEGER, protocol TEXT NOT NULL,
+ trial_id TEXT NOT NULL, turn_id TEXT NOT NULL, attempt_no INTEGER NOT NULL, protocol TEXT NOT NULL,
  complete INTEGER NOT NULL, reason TEXT, digest BLOB NOT NULL, body_bytes INTEGER NOT NULL,
  allocated INTEGER NOT NULL, place TEXT NOT NULL, state TEXT NOT NULL, lease TEXT,
  expires REAL NOT NULL DEFAULT 0, verdict BLOB
 );
-CREATE UNIQUE INDEX IF NOT EXISTS sample_trace ON samples(traceparent) WHERE traceparent IS NOT NULL;
 CREATE INDEX IF NOT EXISTS sample_state ON samples(state,expires);
 CREATE INDEX IF NOT EXISTS sample_by_state ON samples(state);
 CREATE TABLE IF NOT EXISTS occupancy(
@@ -43,8 +42,8 @@ CREATE TRIGGER IF NOT EXISTS update_usage AFTER UPDATE OF place,state ON samples
 END;
 CREATE TABLE IF NOT EXISTS counters(name TEXT PRIMARY KEY, count INTEGER NOT NULL);
 """
-_COUNTERS = ("duplicate", "conflict", "rejected_capacity", "rejected_index_capacity", "invalid", "unmatched", "missing_body", "io_error", "retired_tombstones",
-             "peak_queue_records", "peak_queue_bytes")
+_COUNTERS = ("duplicate", "conflict", "rejected_capacity", "rejected_index_capacity", "invalid",
+             "unmatched", "missing_body", "io_error", "retired_tombstones")
 _VERDICT_FIELDS = ("status", "has_issue", "confidence", "threshold", "modelid", "config_id",
                    "inspector_version", "inspected_at", "reason", "delete_after_inspection")
 
@@ -69,6 +68,7 @@ class BodyIndex:
         self.run_id = run_id
         self.settings = settings
         self.cursor = 0
+        self._check_paths("bodies", "review", "index.sqlite")
         self.directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         for name in ("bodies", "review"):
             (self.directory / name).mkdir(mode=0o700, exist_ok=True)
@@ -90,8 +90,15 @@ class BodyIndex:
             self.db.close()
             raise
 
+    def _check_paths(self, *names):
+        if (self.directory.parent.is_symlink() or self.directory.is_symlink()
+                or any((self.directory / name).is_symlink() for name in names)):
+            raise OSError("response body paths must not be symlinks")
+
     def _path(self, ident, place):
-        return self.directory / place / (ident + ".txt")
+        relative = Path(place) / (ident + ".txt")
+        self._check_paths(place, relative)
+        return self.directory / relative
 
     def _recover(self):
         for place in ("bodies", "review"):
@@ -104,11 +111,6 @@ class BodyIndex:
     def count(self, key, delta=1):
         with self.db:
             self.db.execute("UPDATE counters SET count=count+? WHERE name=?", (delta, key))
-
-    def record_queue_peaks(self, records, size):
-        with self.db:
-            self.db.executemany("UPDATE counters SET count=max(count,?) WHERE name=?",
-                                ((records, "peak_queue_records"), (size, "peak_queue_bytes")))
 
     def _capacity(self):
         self.count("rejected_capacity")
@@ -132,25 +134,26 @@ class BodyIndex:
                 return False
 
     def accept(self, item):
+        if (not isinstance(item, dict)
+                or set(item) != {"trial_id", "turn_id", "attempt_no", "protocol", "text", "complete", "reason"}
+                or any(not isinstance(item[k], str) or not item[k] for k in ("trial_id", "turn_id", "protocol"))
+                or type(item["attempt_no"]) is not int or not 1 <= item["attempt_no"] < 2**63
+                or not isinstance(item["text"], str) or type(item["complete"]) is not bool
+                or (item["reason"] is not None and not isinstance(item["reason"], str))):
+            raise ValueError("invalid response body")
         body = item["text"].encode("utf-8")
-        if len(body) > self.settings["max_body_bytes"]:
+        if len(body) > min(self.settings["max_body_bytes"], self.settings["queue_bytes"]):
             return self._capacity()
-        linked = all(item[key] is not None for key in ("trial_id", "turn_id", "attempt_no"))
-        state = "ready" if linked or item["traceparent"] else "retained"
-        key = ([item["trial_id"], item["turn_id"], item["attempt_no"]] if linked else
-               ["trace", item["traceparent"]] if item["traceparent"] else ["source", item["source_request_id"]])
-        identity = hashlib.sha256(orjson.dumps(key)).hexdigest()
+        key = [item["trial_id"], item["turn_id"], item["attempt_no"]]
+        ident = hashlib.sha256(orjson.dumps([self.run_id, key])).hexdigest()
         digest = hashlib.sha256(body).digest()
-        existing = self.db.execute("SELECT * FROM samples WHERE identity=? OR traceparent=?", (identity, item["traceparent"])).fetchall()
-        if existing:
-            prior = existing[0]
-            agrees = all(prior[k] == item[k] or prior[k] is None or item[k] is None
-                         for k in ("trial_id", "turn_id", "attempt_no", "traceparent"))
-            status = ("duplicate" if len(existing) == 1 and agrees and prior["digest"] == digest
-                      and prior["complete"] == item["complete"] and prior["reason"] == item["reason"]
-                      else "conflict")
+        prior = self.db.execute("SELECT * FROM samples WHERE id=?", (ident,)).fetchone()
+        if prior:
+            agrees = prior["digest"] == digest and all(
+                prior[k] == item[k] for k in ("protocol", "complete", "reason"))
+            status = "duplicate" if agrees else "conflict"
             self.count(status)
-            return {"status": status, "id": prior["id"]}
+            return {"status": status, "id": ident}
         # Reserve the complete index and rollback journal budgets before admitting body bytes.
         # A row also reserves room for its structured verdict until formal acknowledgment.
         files, used, awaiting = self.db.execute("SELECT files,allocated,awaiting FROM occupancy").fetchone()
@@ -158,11 +161,10 @@ class BodyIndex:
         allocated = max(block, ((len(body) + block - 1) // block) * block)
         if files >= self.settings["max_files"] or used + allocated + 2 * self.index_budget + 8 * block > self.settings["max_bytes"]:
             return self._capacity()
-        if not self._room_for_index(awaiting + (state == "ready")):
+        if not self._room_for_index(awaiting + 1):
             self.count("rejected_index_capacity")
             return self._capacity()
 
-        ident = hashlib.sha256(orjson.dumps([self.run_id, key])).hexdigest()
         path = self._path(ident, "bodies")
         tmp = path.with_suffix(".tmp")
         try:
@@ -174,44 +176,69 @@ class BodyIndex:
             _sync_directory(path.parent)
             with self.db:
                 self.db.execute("""INSERT INTO samples
-                    (id,identity,run_id,source_request_id,trial_id,turn_id,attempt_no,traceparent,
+                    (id,run_id,source_request_id,trial_id,turn_id,attempt_no,
                      protocol,complete,reason,digest,body_bytes,allocated,place,state)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'bodies',?)""",
-                    (ident, identity, *(item[name] for name in ("run_id", "source_request_id", "trial_id", "turn_id",
-                     "attempt_no", "traceparent", "protocol", "complete", "reason")), digest, len(body), allocated, state))
-                if state == "retained":
-                    self.db.execute("UPDATE counters SET count=count+1 WHERE name='unmatched'")
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'bodies','ready')""",
+                    (ident, self.run_id, f"{item['turn_id']}:{item['attempt_no']}", *key,
+                     item["protocol"], item["complete"], item["reason"], digest, len(body), allocated))
         except BaseException:
             tmp.unlink(missing_ok=True)
             path.unlink(missing_ok=True)
             raise
         return {"status": "saved", "id": ident}
 
-    def claim(self, seconds):
+    def claim(self, seconds, limit):
         if type(seconds) is not int or not 1 <= seconds <= 86400:
             raise ValueError("invalid lease_seconds")
+        if type(limit) is not int or not 1 <= limit <= 128:
+            raise ValueError("invalid claim limit")
         now = time.time()
-        row = self.db.execute("""SELECT * FROM samples WHERE state='leased' AND expires<=?
-                                 ORDER BY expires LIMIT 1""", (now,)).fetchone()
-        if row is None:
-            row = self.db.execute("SELECT * FROM samples WHERE state='ready' ORDER BY rowid LIMIT 1").fetchone()
-        if row is None:
-            return None
-        complete, reason = bool(row["complete"]), row["reason"]
-        try:
-            text = self._path(row["id"], row["place"]).read_bytes().decode("utf-8")
-        except FileNotFoundError:
-            text, complete, reason = "", False, "missing_body"
-            if row["reason"] != reason:
-                self.count("missing_body")
-        lease = secrets.token_urlsafe(24)
+        rows = self.db.execute("""SELECT * FROM samples WHERE state='leased' AND expires<=?
+                                  ORDER BY expires LIMIT ?""", (now, limit)).fetchall()
+        if len(rows) < limit:
+            rows.extend(self.db.execute("SELECT * FROM samples WHERE state='ready' ORDER BY rowid LIMIT ?",
+                                        (limit - len(rows),)))
+        claims = []
+        size = 0
         with self.db:
-            self.db.execute("""UPDATE samples SET state='leased', lease=?, expires=?,complete=?,reason=? WHERE id=?""",
-                            (lease, now + seconds, complete, reason, row["id"]))
-        return {"id": row["id"], "lease": lease, "text": text, "complete": complete, "reason": reason}
+            for row in rows:
+                # A large answer travels alone. Never prefetch beyond free Judge slots.
+                if claims and size + row["body_bytes"] > 1 << 20:
+                    break
+                complete, reason = bool(row["complete"]), row["reason"]
+                try:
+                    text = self._path(row["id"], row["place"]).read_bytes().decode("utf-8")
+                except FileNotFoundError:
+                    text, complete, reason = "", False, "missing_body"
+                    if row["reason"] != reason:
+                        self.db.execute("UPDATE counters SET count=count+1 WHERE name='missing_body'")
+                lease = secrets.token_urlsafe(24)
+                self.db.execute("""UPDATE samples SET state='leased', lease=?, expires=?,complete=?,reason=? WHERE id=?""",
+                                (lease, now + seconds, complete, reason, row["id"]))
+                claims.append({"id": row["id"], "lease": lease, "text": text, "complete": complete, "reason": reason})
+                size += row["body_bytes"]
+        return claims
 
-    def stage(self, value):
-        if set(value) != {"id", "lease", *_VERDICT_FIELDS}:
+    def stage(self, items):
+        if not isinstance(items, list) or not 1 <= len(items) <= 128:
+            raise ValueError("invalid verdict batch")
+        review = []
+        stale = 0
+        with self.db:
+            for value in items:
+                try:
+                    row = self._stage(value)
+                except StaleLease:
+                    stale += 1
+                    continue
+                if row is not None:
+                    review.append(row)
+        for row in review:
+            self._move_for_review(row)
+        return stale
+
+    def _stage(self, value):
+        if not isinstance(value, dict) or set(value) != {"id", "lease", *_VERDICT_FIELDS}:
             raise ValueError("invalid verdict fields")
         stored = {key: value[key] for key in _VERDICT_FIELDS}
         for key in ("modelid", "config_id", "inspector_version", "inspected_at"):
@@ -242,10 +269,9 @@ class BodyIndex:
             raise StaleLease("stale lease")
         if status in ("pass", "issue", "review") and (not row["complete"] or row["reason"]):
             raise ValueError("uninspectable body")
-        with self.db:
-            self.db.execute("UPDATE samples SET state='staged',verdict=? WHERE id=?", (encoded, row["id"]))
+        self.db.execute("UPDATE samples SET state='staged',verdict=? WHERE id=?", (encoded, row["id"]))
         if status in ("review", "error"):
-            self._move_for_review(row)
+            return row
 
     def verdicts(self, limit):
         if type(limit) is not int or not 1 <= limit <= 1000:
@@ -259,8 +285,8 @@ class BodyIndex:
         for row in rows:
             self.cursor = row["seq"]
             record = {k: row[k] for k in ("id", "run_id", "trial_id", "turn_id", "attempt_no", "source_request_id",
-                                           "traceparent", "protocol", "body_bytes")}
-            result.append({**record, "complete": bool(row["complete"]), "source_reason": row["reason"],
+                                           "protocol", "body_bytes")}
+            result.append({**record, "traceparent": None, "complete": bool(row["complete"]), "source_reason": row["reason"],
                            "body_sha256": bytes(row["digest"]).hex(), **orjson.loads(row["verdict"])})
         return result
 
@@ -284,34 +310,39 @@ class BodyIndex:
             raise ValueError("invalid acknowledgment batch")
         with self.db:
             self.db.executemany("UPDATE samples SET state='cleanup' WHERE id=? AND state='staged'", ((v,) for v in ids))
-        for ident in ids:
-            row = self.db.execute("SELECT * FROM samples WHERE id=? AND state='cleanup'", (ident,)).fetchone()
-            if row:
-                self._finish(row)
+        self._finish(self.db.execute("SELECT * FROM samples WHERE id=? AND state='cleanup'", (ident,)).fetchone()
+                     for ident in ids)
 
-    def _finish(self, row):
-        verdict = orjson.loads(row["verdict"])
-        if verdict["status"] in ("review", "error"):
-            if not self._move_for_review(row):
-                return
-            state, place = "review", "review"
-        elif verdict["status"] in ("pass", "issue") and verdict["delete_after_inspection"]:
-            path = self._path(row["id"], "bodies")
-            path.unlink(missing_ok=True)
-            _sync_directory(path.parent)
-            state, place = "deleted", "deleted"
-        else:
-            state, place = "retained", "bodies"
+    def _finish(self, rows):
+        # 'cleanup' is already durable. A crash before the second commit can replay
+        # every unlink safely, including those completed before a directory sync.
+        updates = []
+        deleted = False
+        for row in rows:
+            if row is None:
+                continue
+            verdict = orjson.loads(row["verdict"])
+            if verdict["status"] in ("review", "error"):
+                if not self._move_for_review(row):
+                    continue
+                state, place = "review", "review"
+            elif verdict["status"] in ("pass", "issue") and verdict["delete_after_inspection"]:
+                self._path(row["id"], "bodies").unlink(missing_ok=True)
+                deleted = True
+                state, place = "deleted", "deleted"
+            else:
+                state, place = "retained", "bodies"
+            updates.append((state, place, state, row["id"]))
+        if deleted:
+            _sync_directory(self.directory / "bodies")
         with self.db:
-            # The formal transaction owns the verdict after acknowledgment. Keep compact
-            # identity/digest tombstones until the index needs their pages.
-            self.db.execute("""UPDATE samples SET state=?,place=?,lease=NULL,
-                            verdict=CASE WHEN ?='deleted' THEN NULL ELSE verdict END WHERE id=?""",
-                            (state, place, state, row["id"]))
+            self.db.executemany("""UPDATE samples SET state=?,place=?,lease=NULL,
+                                verdict=CASE WHEN ?='deleted' THEN NULL ELSE verdict END WHERE id=?""", updates)
 
     def reconcile(self):
-        for row in self.db.execute("SELECT * FROM samples WHERE state='cleanup'"):
-            self._finish(row)
+        rows = self.db.execute("SELECT * FROM samples WHERE state='cleanup'")
+        while batch := rows.fetchmany(100):
+            self._finish(batch)
         for row in self.db.execute("SELECT * FROM samples WHERE state='staged' AND place='bodies'"):
             if orjson.loads(row["verdict"])["status"] in ("review", "error"):
                 self._move_for_review(row)

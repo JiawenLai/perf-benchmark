@@ -157,7 +157,7 @@ async def test_inspection_receipts_live_http_and_sealed_summary(tmp_path, stage_
         sealed = archived.inspection_summary("run")
         assert sealed["recorded_attempts"] == 3
         assert sealed["unmatched_count"] == 2 and sealed["source_coverage"]["saved"] == 6
-        assert sealed["expected_attempts"] is None and sealed["coverage"] is None
+        assert sealed["expected_attempts"] == 3 and sealed["coverage"] == 1
         for key in ("issue_count", "review_count", "auto_count", "issue_rate", "conflict_count"):
             assert sealed[key] == values[key]
         assert archived.inspection_page("run", trial_id="othertrial")["items"][0]["confidence"] == .8

@@ -7,6 +7,7 @@
 | --- | --- |
 | `client_saturation.py` | raw/single/multi/full/hook 负载、准确性、取消、队列故障与清理检查；生产后端为 `native-rust` |
 | `client_overhead.py` | 固定 mock（TTFT 50 ms、ITL 10 ms）下的客户端开销校准；报告可标注并扣除开销，正式 TTFT/ITL 时钟不变 |
+| `response_inspector.py` | OpenQA 直连本机 SSE Router，比较关闭和开启响应检查的三对运行 |
 | `client_saturation_server.go`、`clock/`、`go.mod`、`go.sum` | 独立 Mock 服务端及与 Python/Rust 同源的时钟，用于同条件对照 |
 | `raw_http.py` | 独立 aiohttp HTTP 参考客户端；raw 在负载时钟前准备一份不可变 fixture 正文，重复发送；生产场景仍逐 Attempt 准备 |
 | `process_probe.py` | 采集整个 Python/Rust 进程的 CPU/RSS；历史 Worker 对照使用 host + worker 总量 |
@@ -124,6 +125,28 @@ PERF_BENCHMARK_PERFORMANCE_GUARDRAILS=1 uv run pytest -s tests/performance/test_
 ```
 
 功能测试通过不等于性能门槛通过；不修改负载、吞吐/延迟阈值或失败判定来使结果通过。
+
+## OpenQA 响应检查对照
+
+在空闲机器上从仓库根目录执行。目录须为空，追加 `--smoke` 只检查一次关闭组。
+
+```bash
+uv run python -m benchmarks.response_inspector --output "$(mktemp -d /tmp/openqa-inspector.XXXXXXXX)"
+```
+
+按关/开、开/关、关/开运行。每轮新建客户端进程，以并发 16 循环发送仓内
+`examples/openqa-sample.yaml` 的同一问题共 512 次。Router 与 Judge 各自在独立进程
+监听回环地址。Router 在首段前等待 50 ms，之后每段前等待 10 ms，共 16 段，
+按模拟 usage 报 16 个输出 token。Judge 核对完整正文后固定判为通过。
+这些等待是模拟参数，实际时延取自正式 ResultReader 的 Trial overall 窗口。
+
+`plan.json` 保存固定计划，各轮目录保留配置、日志、SQLite、检查摘要和测量结果。
+`summary.json` 汇总逐轮数据和各组三次的中位数。任一轮出错则非零退出并跳过中位数。
+`workload_rps` 单位为请求/秒，`workload_completion` 为输出 token/秒。延迟统一为 ms。
+覆盖率为 0 到 1，关闭组不适用。`client_wall_s` 和 `client_cpu_s` 覆盖 Coordinator
+执行全程，含准备和收尾，CPU 计入已回收子进程。`client_tree_peak_mib` 每 50 ms
+采样客户端进程树的 RSS 总和，包含启动与结果读取，可能重复计入共享页。两项资源
+统计均排除 Mock 服务。这个短测只能衡量本机模拟负载下的变化。
 
 ## 本轮清理验证（2026-09-15）
 

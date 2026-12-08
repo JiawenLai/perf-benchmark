@@ -1,4 +1,4 @@
-"""Run-scoped handoff of committed inspection verdicts. Bodies stay in the sidecars."""
+"""Run-scoped handoff of committed inspection verdicts. Only the Saver and Inspector handle stored text."""
 from __future__ import annotations
 
 import asyncio
@@ -9,6 +9,7 @@ from time import monotonic
 
 from perf_benchmark.pipeline.contracts import BodyStoreHandle, BodyStoreSaver, InspectionExporter, InspectionHandle
 from perf_benchmark.pipeline.resources import own
+from perf_benchmark.pipeline.results.inspection_capture import InspectionCapture
 from perf_benchmark.pipeline.results.saver import SaverRuntime
 from perf_benchmark.runtime.cancellation import CancellationToken
 
@@ -41,6 +42,7 @@ class InspectionRun:
         self.sink = sink
         self.resources = AsyncExitStack()
         self.body: BodyStoreHandle | None = None
+        self.capture: InspectionCapture | None = None
         self.pump: asyncio.Task[None] | None = None
         self.drain_seconds = 15.0
         self.state: str = "startup_failed"
@@ -49,16 +51,19 @@ class InspectionRun:
         if self.state != "interrupted":
             self.state = "sidecar_failed"
 
-    async def start(self, store: BodyStoreSaver, inspector: InspectionExporter | None, directory: Path):
+    async def start(self, store: BodyStoreSaver, inspector: InspectionExporter | None, directory: Path,
+                    protocol: str = "openai-chat"):
         if inspector is not None:
             self.drain_seconds = inspector.drain_timeout_seconds
-            await self.sink.write_run_measurement("response_inspector", {"enabled": True, **inspector.inspection_config()})
+            await self.sink.write_run_measurement("response_inspector", {
+                "enabled": True, "protocol": protocol, **inspector.inspection_config(),
+            })
         self.body = await store.open_body_store(self.run_id, directory)
         own(self.resources, self.body.close)
-        logger.info("response mirror ready run_id=%s endpoint=%s", self.run_id, self.body.gateway_endpoint)
         if inspector is not None:
             judge = await inspector.start_inspection(self.body.endpoint)
             own(self.resources, judge.close)
+            self.capture = InspectionCapture(self.body, protocol)
             self.pump = asyncio.create_task(self._publish(self.body, judge), name="response-inspection-verdicts")
         self.state = "running"
 
@@ -71,6 +76,8 @@ class InspectionRun:
                 coverage = None
                 if monotonic() >= next_snapshot:
                     coverage = await _retry_ipc(body.diagnostics)
+                    if self.capture is not None:
+                        coverage.update(self.capture.counters)
                     next_snapshot = monotonic() + 5
             except Exception:
                 self._sidecar_failed()
@@ -90,8 +97,10 @@ class InspectionRun:
             await asyncio.sleep(0.1)
 
     async def _drain(self, body: BodyStoreHandle):
-        if self.state == "running" and body.gateway_grace_seconds:
-            await asyncio.sleep(body.gateway_grace_seconds)
+        if self.capture is not None:
+            # A zero Judge budget still allows accepted answers to reach disk.
+            async with asyncio.timeout(15):
+                await self.capture.queue.join()
         async with asyncio.timeout(self.drain_seconds):
             await body.stop_intake()
             if self.pump is not None:
@@ -115,7 +124,9 @@ class InspectionRun:
                     await asyncio.gather(drain, stopped, return_exceptions=True)
         if self.state == "running":
             self.state = "interrupted"
-        # Freeze admission promptly. An already admitted mirror may still be sending its body.
+        if self.capture is not None:
+            async with asyncio.timeout(1):
+                await self.capture.queue.join()
         async with asyncio.timeout(0.5):
             await body.stop_intake()
 
@@ -132,6 +143,9 @@ class InspectionRun:
                     self.state = "drain_timeout"
             except Exception:
                 self._sidecar_failed()
+            finally:
+                if self.capture is not None:
+                    await self.capture.close()
             if self.pump is not None:
                 self.pump.cancel()
                 with suppress(asyncio.CancelledError):
@@ -147,6 +161,8 @@ class InspectionRun:
             except Exception:
                 self._sidecar_failed()
                 logger.warning("response inspector sidecar exited abnormally run_id=%s", self.run_id)
+        if self.capture is not None:
+            coverage.update(self.capture.counters)
         await self.sink.write_run_measurement("response_inspector_state", {
             "status": "finished" if self.state == "running" else self.state,
             "coverage": coverage,

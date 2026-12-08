@@ -683,10 +683,10 @@ pipeline:
 # 更详细的调度/计时语义见 docs/plugin-runtime.md、docs/architecture.md、docs/observation.md。
 
 
-# 稳定性测试可选用网关旁路 Response Inspector。将 pipeline.saver.settings.body_store.enabled
-# 设为 true，追加 pipeline.exporter.plugins 条目 response-inspector，配置 Judge 并接入网关镜像。
-# body_store.gateway_grace_seconds 控制正常收尾时接纳晚到镜像的窗口，默认 1 秒。
-# 可运行示例见 examples/response-inspector.yaml，镜像协议见 examples/response-inspector-gateway.md。
+# OpenQA 直连 Router。启用 pipeline.saver.settings.body_store.enabled 并在
+# pipeline.exporter.plugins 追加 response-inspector，配置 Judge 和独立 concurrency。
+# Saver 仅在 Run 目录下保存临时正文，队列拒收时写入未检查原因。参见
+# examples/response-inspector.yaml 和 examples/response-inspector.md。
 #
 # 独立响应检查（默认关闭；不是额外 Stage；完整说明见 docs/response-quality.md）：
 # response_quality:

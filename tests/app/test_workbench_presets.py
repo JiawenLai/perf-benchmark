@@ -183,8 +183,24 @@ def test_shared_inspector_rejects_target_key_references(tmp_path, target_env):
 def inspector_inputs(fields, judge_key):
     answers = {**ANSWERS, "url": "https://judge.example/v1/chat/completions", "confidence": 0.8,
                "apikey": judge_key, "api_key": "target-secret", "modelid": "judge-model",
-               "delete_after_inspection": True, "gateway_port": 18282}
+               "delete_after_inspection": False, "concurrency": 3}
     return {key: answers[key.split("/")[-1]] for key in fields}
+
+
+def test_inspector_defaults_keep_router_and_observation_independent(workspace):
+    template = presets.read_template(FIXED_TEMPLATE, adapter="openqa", options=INSPECT)
+    assert not any(key.startswith("/pipeline/saver/") for key in template.fields)
+    values = inspector_inputs(template.fields, "judge-secret")
+    for key in tuple(values):
+        if key.endswith(("/delete_after_inspection", "/concurrency")):
+            del values[key]
+    presets._bind_parameters(template, values)
+    pipeline = template.config["pipeline"]
+    assert pipeline["saver"]["settings"]["body_store"] == {"enabled": True}
+    judge = next(p["settings"] for p in pipeline["exporter"]["plugins"] if p["plugin"] == "response-inspector")
+    assert judge["delete_after_inspection"] is True
+    assert judge["concurrency"] == 1
+    assert not {"trace_mode", "trace_export"} & template.config["observation"].keys()
 
 
 async def test_inspector_form_cannot_bind_the_target_key(workspace):
@@ -227,7 +243,11 @@ async def test_inspector_form_secret_uses_independent_child_env(workspace, rever
     assert pipeline["executor"]["settings"]["api_keys"] == [{"env": presets.KEY_ENV}]
     from perf_benchmark.app.main import _bind_outputs
     _bind_outputs({"pipeline": pipeline}, workspace / "run.db", managed=True)
-    assert pipeline["saver"]["settings"]["body_store"]["gateway_port"] == 18282
+    assert pipeline["saver"]["settings"]["body_store"] == {"enabled": True}
+    assert pipeline["executor"]["settings"]["base_url"] == ANSWERS["base_url"]
+    judge = pipeline["exporter"]["plugins"][index]["settings"]
+    assert judge["concurrency"] == 3
+    assert judge["delete_after_inspection"] is False
 
 
 def test_inspector_form_rejects_aliased_secret(workspace):

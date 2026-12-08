@@ -515,7 +515,9 @@ SQLite Backend 的 close 先关闭数据库，再封存最终版本，涵盖 Exp
 
 ### Exporter
 
-可选的 `response-inspector` 实现 `InspectionExporter`。Coordinator 在 Scheduler 开始前启动配置了 `body_store.enabled` 的 SQLite Saver 旁路接收进程及 Judge 子进程。网关提供响应副本，执行器沿用现有收发流程。运行期间只有无正文判定进入 Saver 的空闲写入额度。负载正常结束后，Host 先等待网关投递窗口，再在限定时间内排空判定。取消或失败时跳过这两段等待，保留当前覆盖信息并封存正式结果。[配置与生命周期](../examples/response-inspector-gateway.md)
+可选的 `response-inspector` 实现 `InspectionExporter`。Coordinator 在 Scheduler 启动前创建 SQLite Saver 正文接收进程、Inspector 子进程和 `InspectionCapture`。它与独立的 `response_quality` 共享单一消费的 `QualityCapture` 契约，配置时二选一。Executor 从原始响应提取可见文本，按 Trial、Turn 和 Attempt 编号移交句柄。队列拒收时 `offer` 返回原因，随 Attempt 进入同一个正式写事务。成功入队的正文由后台线程分块读取并编码，Saver 负责写盘，Inspector 按空闲并发数领取检查。仅正式结果提交回执允许清理对应正文。正常收尾先排空发送队列，再等判定，取消时保留未处理正文。[配置与生命周期](../examples/response-inspector.md)
+
+Inspector 用一个轮询器向 Saver 领取样本，每批正文的 UTF-8 总量上限为 1 MiB，单条超过上限时独立交接。每条样本单独租用、读盘和调用 Judge。完成的判定每次最多回传 16 条，过期租约只跳过对应样本。临时索引将一批领取或判定放在一次事务中。正式结果提交后，Saver 先持久化已确认 ID 的清理状态，再逐条删除满足条件的文件，统一同步目录并提交索引更新。中断后可对已确认的 ID 重放清理。
 
 ```python
 class ExporterPlugin:

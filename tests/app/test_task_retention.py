@@ -143,6 +143,20 @@ def test_remove_owned_directory_only_and_handle_invalid_ids(tmp_path, task):
     assert not task.exists()
 
 
+def test_delete_task_removes_private_inspection_files_only_for_that_run(tmp_path, task):
+    neighbor = task_directory(tmp_path, "run-" + "2" * 32)
+    files = ("bodies/answer", "review/answer", "index.sqlite")
+    for directory in (task, neighbor):
+        for name in files:
+            path = directory / "response-bodies" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(directory.name)
+    assert delete_task(tmp_path, ID)["state"] == "deleted"
+    assert not task.exists() and not (tmp_path / ".trash" / ID).exists()
+    for name in files:
+        assert (neighbor / "response-bodies" / name).read_text() == neighbor.name
+
+
 def test_unsealed_partial_results_remain_protected(tmp_path, task):
     (task / "results.sqlite").touch()
     assert cleanup_tasks(tmp_path, now=FINISHED + timedelta(days=8))[0]["state"] == "archive_unavailable"

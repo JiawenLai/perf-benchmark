@@ -1,17 +1,16 @@
 name: response-inspector
-observation: {enabled: true, trace_mode: observe, trace_export: false}
 pipeline:
   loader:
     plugin: hf-datasets
-    settings: {dataset: json, data_files: data/dataset-headers.jsonl, split: train}
+    settings: {dataset: json, data_files: data/openqa-sample.jsonl, split: train}
   normalization:
-    plugin: openai-messages
+    plugin: openqa
     settings: {tokenizer_path: scenarios/fixtures/tokenizer}  # 示例用词表，正式压测请换成被测模型的 Tokenizer
   selector: {plugin: all}
   executor:
     plugin: openai-chat
     settings:
-      base_url: http://127.0.0.1:18080
+      base_url: http://127.0.0.1:18080  # 替换为 Router 地址
       model: your-target-model
       stream: true
       max_tokens: 256
@@ -23,7 +22,7 @@ pipeline:
     plugin: sqlite
     settings:
       path: debug/results/inspection.db
-      body_store: {enabled: true, path: debug/response-bodies, gateway_port: 18082}
+      body_store: {enabled: true}
   exporter:
     plugins:
       - plugin: response-inspector
@@ -31,5 +30,6 @@ pipeline:
           url: https://judge.example/v1/chat/completions
           apikey: ${DEEPSEEK_API_KEY}
           modelid: your-deployed-model
+          concurrency: 4
           confidence: 0.8
           delete_after_inspection: true

@@ -23,8 +23,22 @@ from perf_benchmark.plugins.saver.sqlite.archive import archive_path, cleanup
 from tests.observation.test_results_service import BASE, iso, store as store
 
 
+def test_catalog_never_scans_private_inspection_files(tmp_path):
+    from perf_benchmark.app.results.service import Catalog
+
+    private = tmp_path / "runs" / ("run-" + "a" * 32) / "response-bodies"
+    (private / "review").mkdir(parents=True)
+    (private / "index.sqlite").touch()
+    (private / "review" / "answer.txt").touch()
+    catalog = Catalog(tmp_path)
+    assert list(catalog._files()) == []
+    catalog.refresh()
+    assert catalog.errors == ()
+
+
+@pytest.mark.parametrize("inspect", [False, True])
 async def test_managed_launch_yaml_replays_with_relative_inputs_and_saved_credentials(
-    tmp_path, tokenizer_path, monkeypatch,
+    tmp_path, tokenizer_path, monkeypatch, inspect,
 ):
     root = tmp_path / "results"
     configs = tmp_path / "configs"
@@ -35,13 +49,20 @@ async def test_managed_launch_yaml_replays_with_relative_inputs_and_saved_creden
         '{"id":"one","question":"hello","chatgpt_answers":["ok"],"human_answers":[]}\n'
     )
     calls = []
+    judged = []
 
     async def completion(request):
         calls.append(request.headers.get("Authorization"))
-        return web.json_response({"choices": [{"message": {"content": "ok"}}],
+        return web.json_response({"choices": [{"message": {"content": "secret-in-inspection"}, "finish_reason": "stop"}],
                                   "usage": {"prompt_tokens": 10, "completion_tokens": 1}})
 
+    async def judge(request):
+        judged.append(((await request.json())["messages"][1]["content"], request.headers.get("Authorization")))
+        return web.json_response({"choices": [{"finish_reason": "stop", "message": {
+            "content": '{"has_issue":false,"confidence":0.3}'}}]})
+
     model = web.Application()
+    model.router.add_post("/judge", judge)
     model.router.add_post("/v1/chat/completions", completion)
     monkeypatch.delenv(KEY_ENV, raising=False)
     monkeypatch.setenv("PERF_TEST_UNRELATED_KEY", "unrelated-secret")
@@ -62,6 +83,12 @@ async def test_managed_launch_yaml_replays_with_relative_inputs_and_saved_creden
             "saver": {"plugin": "sqlite", "settings": {"path": "unused.sqlite"}},
             "exporter": {},
         }}
+        if inspect:
+            monkeypatch.setenv("TEST_REPLAY_INSPECTOR", "judge-key")
+            config["pipeline"]["saver"]["settings"]["body_store"] = {"enabled": True}
+            config["pipeline"]["exporter"]["plugins"] = [{"plugin": "response-inspector", "settings": {
+                "url": base_url + "/judge", "modelid": "judge", "apikey": "${TEST_REPLAY_INSPECTOR}",
+            }}]
         (configs / "run.yaml").write_text(yaml.safe_dump(config))
         async with TestClient(TestServer(create_app(root, config_root=configs))) as client:
             started = await client.post("/api/control/start", json={
@@ -79,6 +106,12 @@ async def test_managed_launch_yaml_replays_with_relative_inputs_and_saved_creden
             assert calls == ["Bearer fake-replay-key"]
             task_url = f"/api/runs/{run_id}"
             assert (await (await client.get(task_url)).json())["items"][0]["launch_available"]
+            if inspect:
+                store = directory / "response-bodies"
+                answer, = (store / "review").glob("*.txt")
+                assert answer.read_text() == "secret-in-inspection"
+                for path in (answer, store / "index.sqlite"):
+                    assert (await client.get(f"{task_url}/{path.relative_to(directory)}")).status == 404
             url = task_url + "/launch.yaml"
             assert (await client.get(task_url + "/launch.yaml")).status == 404
             denied = await client.post(url, json={"preview": False}, headers={"Origin": "https://external.test"})
@@ -95,6 +128,7 @@ async def test_managed_launch_yaml_replays_with_relative_inputs_and_saved_creden
             assert document["pipeline"]["executor"]["settings"]["base_url"] == base_url
             assert document["workbench_replay"]["credentials"] == {KEY_ENV: "fake-replay-key"}
             assert "unrelated-secret" not in contents
+            assert "secret-in-inspection" not in contents and "judge-key" not in contents
             assert b"fake-replay-key" not in (directory / "results.sqlite").read_bytes()
             assert b"fake-replay-key" not in (directory / "task.log").read_bytes()
             client.session.cookie_jar.clear()
@@ -107,6 +141,7 @@ async def test_managed_launch_yaml_replays_with_relative_inputs_and_saved_creden
         assert await main.run_config(replay) == 0
         assert KEY_ENV not in os.environ
         assert calls == ["Bearer fake-replay-key"] * 3
+        assert judged == ([("secret-in-inspection", "Bearer judge-key")] * 3 if inspect else [])
         assert len(list(downloads.glob("perf-run-*/results.sqlite"))) == 2
         assert (directory / "results.sqlite").is_file()
         await asyncio.to_thread(task_retention._clean_task, root, run_id, datetime(2099, 1, 1, tzinfo=timezone.utc))
@@ -274,7 +309,10 @@ async def test_csv_download_exports_all_trial_statistics_from_sqlite_and_permane
 
 
 async def test_derived_html_works_without_a_saved_report_and_requires_terminal_results(store):
-    root, _, sink, run, _ = store
+    root, database, sink, run, _ = store
+    private = database.parent / "response-bodies" / "review" / "answer"
+    private.parent.mkdir(parents=True)
+    private.write_text("secret-in-inspection")
     base = f"/api/runs/{run.id}"
     async with TestClient(TestServer(create_app(root))) as client:
         for filename in ("report.html", "trial-metrics.csv"):
@@ -285,6 +323,9 @@ async def test_derived_html_works_without_a_saved_report_and_requires_terminal_r
         assert report.status == 200 and report.content_type == "text/html"
         body = await report.text()
         assert "initializeReport();" in body and run.id in body
+        assert "secret-in-inspection" not in body
+        metrics = await client.get(base + "/trial-metrics.csv")
+        assert metrics.status == 200 and b"secret-in-inspection" not in await metrics.read()
         assert list(root.rglob("report.html")) == []
         assert (await client.get(base + "/launch.yaml")).status == 404
         assert (await client.get("/api/runs/unknown/trial-metrics.csv")).status == 404

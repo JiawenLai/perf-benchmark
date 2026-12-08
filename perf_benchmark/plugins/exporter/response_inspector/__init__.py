@@ -1,4 +1,4 @@
-"""Inspect gateway mirror samples concurrently with the Run, outside request timing."""
+"""Inspect saved answers concurrently with the Run, outside request timing."""
 
 from __future__ import annotations
 

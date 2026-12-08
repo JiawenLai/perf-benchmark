@@ -194,16 +194,12 @@ workbench:
       options:
         none: {label: 关闭}
         enabled:
-          label: 接收网关响应副本并评判
+          label: 检查被测服务的回复
           apply:
-            observation: {trace_mode: observe, trace_export: false}
             pipeline:
               saver:
                 settings:
-                  body_store:
-                    enabled: true
-                    path: /work/results/response-bodies
-                    gateway_port: {$field: "<| INT?=18082 |>", label: 接收网关副本的本机端口}
+                  body_store: {enabled: true}
               exporter:
                 plugins:
                   - plugin: html
@@ -213,4 +209,5 @@ workbench:
                       modelid: {$field: "<| STR |>", label: 评判模型 ID}
                       apikey: "<| STR |>"  # 评判服务的密钥或环境变量引用。
                       confidence: {$field: "<| FLOAT?=0.8 |>", label: 自动判定置信度（0 至 1）}
-                      delete_after_inspection: {$field: "<| BOOL?=false |>", label: 自动判定后清理正文}
+                      concurrency: {$field: "<| INT?=1 |>", label: 评判并发数（1 至 128）}
+                      delete_after_inspection: {$field: "<| BOOL?=true |>", label: 自动判定后删除正文}

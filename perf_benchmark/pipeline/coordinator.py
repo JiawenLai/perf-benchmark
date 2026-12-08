@@ -209,6 +209,8 @@ class Coordinator:
         quality_settings = QualitySettings.parse(config.get("response_quality", {}), base_dir=base_dir)
         bindings = self.registry.bind_pipeline(config["pipeline"])
         body_store, inspector = inspection_bindings(bindings)
+        if inspector is not None and quality_settings.enabled:
+            raise ValueError("response-inspector and response_quality require exclusive answer capture")
         cast(SchedulerPlugin, bindings["scheduler"].plugin).validate_metrics(bindings["metrics"].plugin)
         observation = ObservationRuntime(ObservationSettings.parse(config.get("observation", {}), base_dir=base_dir))
         ObservationRuntime.validate(observation.settings)
@@ -323,7 +325,9 @@ class Coordinator:
                     inspection = InspectionRun(run.id, sink)
                     results.close_inspection = own(resources, lambda: inspection.close(
                         cancellation=ctx.cancellation, partial=run.status in {"cancelled", "failed"}))
-                    await inspection.start(body_store, inspector, ctx.base_dir)
+                    await inspection.start(body_store, inspector, ctx.base_dir, bindings["executor"].name)
+                    if inspector is not None:
+                        ctx.quality_capture = inspection.capture
                 scheduler = cast(SchedulerPlugin, await stages.start("scheduler"))
                 executor_context = ExecutorContext(
                     ctx.cancellation, ctx.quality_capture,

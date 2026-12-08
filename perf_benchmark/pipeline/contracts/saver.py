@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -34,8 +34,9 @@ class SaverPlugin(Protocol):
 
 class BodyStoreHandle(Protocol):
     endpoint: str
-    gateway_endpoint: str
-    gateway_grace_seconds: float
+    settings: Mapping[str, int]
+
+    async def save(self, payload: bytes) -> str: ...
 
     async def stop_intake(self) -> None: ...
     async def verdicts(self, limit: int) -> list[dict]: ...

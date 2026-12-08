@@ -53,6 +53,8 @@ def _computed(fact: TurnFact | SessionFact, metrics):
         value = request[name]
         if value is not None:
             request[name] = MappingProxyType({field.name: getattr(value, field.name) for field in fields(value)})
+    if isinstance(fact, AttemptFact) and fact.inspection_skip_reason is not None:
+        request["inspection_skip_reason"] = fact.inspection_skip_reason
     request = MappingProxyType(request)
     if isinstance(fact, AttemptFact):
         assert fact.session_id is not None
@@ -174,7 +176,7 @@ class MetricsCollector:
         extras = {}
         if result is not None:
             extras = {name: getattr(result, name) for name in (
-                "error_origin", "trigger_ns", "decision_ns", "applied_ns",)}
+                "error_origin", "trigger_ns", "decision_ns", "applied_ns", "inspection_skip_reason",)}
             extras["plan"] = freeze_snapshot(asdict(result.plan) if result.plan else {})
         values = {name: getattr(turn, name) for name in _RESULT_FIELDS[TurnResultRecord]}
         values.update({name: getattr(result if result is not None else turn, name)

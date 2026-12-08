@@ -233,7 +233,8 @@ class ResponseQualityRuntime:
             receipts.append(receipt)
         return tuple(receipts)
 
-    def offer(self, trial_id, session_id, turn_id, attempt_no, *, handle, complete, reason):
+    def offer(self, trial_id, session_id, turn_id, attempt_no, *, handle, complete, reason,
+              finish_reason=None, output_kind=None):
         identity = QualityIdentity(self.run_id, trial_id, session_id, turn_id, attempt_no)
         with self._lock:
             self._captured += 1

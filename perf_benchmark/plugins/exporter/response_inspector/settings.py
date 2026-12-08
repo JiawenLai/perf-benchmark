@@ -21,7 +21,7 @@ class InspectorSettings:
     modelid: str
     apikey: str = field(repr=False)
     confidence: float = 0.8
-    delete_after_inspection: bool = False
+    delete_after_inspection: bool = True
     concurrency: int = 1
     timeout_seconds: float = 30.0
     drain_timeout_seconds: float = 30.0
@@ -81,7 +81,7 @@ def parse_settings(settings: dict[str, Any]) -> InspectorSettings:
             raise ValueError(f"invalid response-inspector.{name}")
         if not integral:
             values[name] = float(value)
-    if type(values.get("delete_after_inspection", False)) is not bool:
+    if type(values.get("delete_after_inspection", True)) is not bool:
         raise ValueError("response-inspector.delete_after_inspection must be boolean")
     return InspectorSettings(**values)
 

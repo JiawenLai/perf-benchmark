@@ -7,7 +7,7 @@ import sqlite3
 import duckdb
 import orjson
 
-from perf_benchmark.pipeline.contracts.results import InspectionVerdict, RecordPage
+from perf_benchmark.pipeline.contracts.results import AttemptResultRecord, InspectionVerdict, RecordPage
 
 from .archive import detail_lease
 
@@ -44,6 +44,32 @@ def _valid(verdict, run_id):
         return False
     expected = "review" if verdict.confidence <= verdict.threshold else ("issue" if verdict.has_issue else "pass")
     return verdict.status == expected
+
+
+def write_skips(db, run_id, entities):
+    """Record rejected captures in the same transaction as their Attempt, with no extra queue."""
+    for attempt in entities:
+        if not isinstance(attempt, AttemptResultRecord):
+            continue
+        reason = attempt.measurements.get("inspection_skip_reason")
+        if not reason:
+            continue
+        source = f"{attempt.turn_id}:{attempt.attempt}"
+        row = db.execute("""INSERT INTO inspection_verdicts(
+                id,source_request_id,run_id,trial_id,turn_id,attempt_no,status,reason,source_reason,
+                complete,threshold,modelid,config_id,inspector_version,protocol)
+            SELECT ?,?,?,s.trial_id,?,?,'incomplete',?,?,0,
+                json_extract(value_json,'$.confidence'),json_extract(value_json,'$.modelid'),
+                json_extract(value_json,'$.config_id'),json_extract(value_json,'$.inspector_version'),
+                json_extract(value_json,'$.protocol')
+            FROM sessions s JOIN measurements m ON m.run_id=? AND m.scope='run' AND m.scope_id=m.run_id
+            WHERE s.session_id=? AND m.name='response_inspector'
+            ON CONFLICT(run_id,turn_id,attempt_no) DO NOTHING RETURNING trial_id""",
+            ("skip:" + source, source, run_id, attempt.turn_id, attempt.attempt, reason, reason,
+             run_id, attempt.session_id)).fetchone()
+        if row:
+            db.execute("""INSERT INTO inspection_counts VALUES (?,?,'incomplete',1)
+                ON CONFLICT(run_id,trial_id,status) DO UPDATE SET n=n+1""", (run_id, row[0]))
 
 
 class InspectionStore:
@@ -155,13 +181,16 @@ def summary(reader, run_id, trial_id):
     unmatched_source = source.get("unmatched")
     unresolved = state.get("unresolved_attempt_ids")
     unmatched = unmatched_source + unresolved if trial_id is None and unmatched_source is not None and unresolved is not None else None
+    expected = counts.get("recorded_attempts")
+    checked = auto + counts.get("review", 0)
     return dict(availability=availability, worker_state=worker_state,
                 source_unmatched_count=unmatched_source, unmatched_count=unmatched,
                 recorded_attempts=counts.get("recorded_attempts"), issue_count=issues if auto else None, auto_count=auto,
                 pass_count=passed, review_count=counts.get("review", 0), error_count=counts.get("error", 0),
                 incomplete_count=counts.get("incomplete", 0), not_applicable_count=counts.get("not_applicable", 0),
                 conflict_count=counts.get("conflict", 0), matched_count=sum(counts.get(s, 0) for s in SCORED | UNSCORED),
-                issue_rate=issues / auto if auto else None, expected_attempts=None, coverage=None,
+                issue_rate=issues / auto if auto else None, expected_attempts=expected,
+                coverage=checked / expected if expected else None,
                 source_coverage=source)
 
 

@@ -81,10 +81,10 @@ const labels: Record<string, string> = {
   duration_s: "持续时间（秒）",
   gpu_count: "GPU 数量",
   stream: "流式响应",
-  "/pipeline/saver/settings/body_store/gateway_port": "网关镜像接收端口",
 };
 const inspectorLabels: Record<string, string> = {
   confidence: "自动判定置信度阈值",
+  concurrency: "评判并发数",
   url: "评判模型 URL",
   modelid: "评判模型 ID",
   apikey: "评判模型 API Key",
@@ -298,6 +298,12 @@ export function readPreset(
           (number < 0 || number > 1)
         )
           return reject(control, "置信度阈值必须在 0 到 1 之间。");
+        if (
+          fields[key].inspector &&
+          leaf(key) === "concurrency" &&
+          (number < 1 || number > 128)
+        )
+          return reject(control, "评判并发数必须在 1 到 128 之间。");
         values[key] = number;
       }
     }

@@ -124,11 +124,13 @@ class RustHttpExecutorRuntime(RequestRuntime):
                 result.status = "failed" if signal.action == "fail" else "cancelled"
                 result.retryable = signal.action == "fail" and result.recoverable
             if self.quality_capture is not None:
-                self.quality_capture.offer(
+                result.inspection_skip_reason = self.quality_capture.offer(
                     self.settings["_trial_id"], prepared.input.session.id, result.turn_id,
                     result.attempt, handle=value.quality_body,
-                    complete=value.quality_complete is True,
-                    reason=value.quality_reason or ("no_text" if value.quality_complete is None else None),
+                    complete=value.quality_complete is True and result.status == "succeeded",
+                    finish_reason=value.finish_reason, output_kind=value.output_kind,
+                    reason="cancelled" if result.status == "cancelled" else value.quality_reason
+                    or ("no_text" if value.quality_complete is None else None),
                 )
                 result.quality_captured = True
             return result

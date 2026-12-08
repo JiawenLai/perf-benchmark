@@ -810,6 +810,9 @@ class _SQLiteBackend:
                         statement = prefix + ",".join([placeholders] * len(rows[kind])) + suffix
                         self.connection.execute(statement, tuple(chain.from_iterable((*row,revision) for row in rows[kind])))
                 self.entities.write(entities)
+                if self.body_store_enabled:
+                    from .inspections import write_skips
+                    write_skips(self.connection, self.run.id, entities)
                 if quality_rows is not None:
                     self.connection.execute("DELETE FROM quality_samples WHERE run_id=?", (self.run.id,))
                     self.connection.executemany(
@@ -908,8 +911,9 @@ class SQLiteSaver:
         from .body_store import BodyStoreHandle
         if not self.body_store_enabled:
             raise ValueError("sqlite body_store is disabled")
-        directory = Path(base_dir) / Path(self.body_store["path"]).expanduser()
-        return await BodyStoreHandle.start(run_id, directory, self.body_store)
+        parent = (Path(base_dir) / Path(self.path).expanduser()).parent
+        directory = parent if parent.name == run_id else parent / run_id
+        return await BodyStoreHandle.start(run_id, directory / "response-bodies", self.body_store)
 
     def create_backend(self, run: RunRecord, ctx: SaverContext) -> SaverBackend:
         path = Path(self.path).expanduser()

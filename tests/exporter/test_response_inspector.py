@@ -88,11 +88,12 @@ async def test_worker_calls_judge_off_process_and_reports_without_body(url_path,
 
     async def claim(request):
         assert "Authorization" not in request.headers
-        return web.json_response(claims.pop(0) if claims else None)
+        assert (await request.json())["limit"] == 1
+        return web.json_response([claims.pop(0)] if claims else [])
 
     async def verdict(request):
         assert "Authorization" not in request.headers
-        received.append(await request.json())
+        received.extend((await request.json())["items"])
         if len(received) == 3:
             completed.set()
         return web.json_response({})
@@ -143,7 +144,7 @@ async def test_stopping_worker_cancels_inflight_judge_and_reaps_child():
     release = asyncio.Event()
 
     async def claim(request):
-        return web.json_response({"id": "1", "lease": "A", "text": "sample", "complete": True})
+        return web.json_response([{"id": "1", "lease": "A", "text": "sample", "complete": True}])
 
     async def slow_judge(request):
         started.set()
@@ -169,7 +170,7 @@ async def test_worker_crash_is_observable_and_reaped():
     from aiohttp.test_utils import TestServer
 
     async def empty(request):
-        return web.json_response(None)
+        return web.json_response([])
 
     app = web.Application()
     app.router.add_post("/claim", empty)
@@ -181,4 +182,48 @@ async def test_worker_crash_is_observable_and_reaped():
         with pytest.raises(RuntimeError, match="exited"):
             handle.check_health()
         with pytest.raises(RuntimeError, match="exited"):
+            await handle.close()
+
+
+async def test_worker_uses_free_slots_without_waiting_for_slowest_judge():
+    from aiohttp.test_utils import TestServer
+
+    pending = ["slow", "fast", "third"]
+    limits, completed = [], []
+    release, finished = asyncio.Event(), asyncio.Event()
+
+    async def claim(request):
+        limit = (await request.json())["limit"]
+        limits.append(limit)
+        tasks = [{"id": name, "lease": name, "complete": True, "text": name}
+                 for name in pending[:limit]]
+        del pending[:limit]
+        return web.json_response(tasks)
+
+    async def judge(request):
+        name = (await request.json())["messages"][1]["content"]
+        if name == "slow":
+            await release.wait()
+        return web.json_response({"choices": [{"finish_reason": "stop", "message": {
+            "content": '{"has_issue":false,"confidence":0.98}'}}]})
+
+    async def verdict(request):
+        completed.extend(row["id"] for row in (await request.json())["items"])
+        if "third" in completed:
+            finished.set()
+        return web.json_response({})
+
+    app = web.Application()
+    app.router.add_post("/claim", claim)
+    app.router.add_post("/judge", judge)
+    app.router.add_post("/verdict", verdict)
+    async with TestServer(app) as server:
+        plugin = ResponseInspector(parse_settings({**RAW, "concurrency": 2, "url": str(server.make_url("/judge"))}))
+        handle = await plugin.start_inspection(str(server.make_url("")).rstrip("/"))
+        try:
+            await asyncio.wait_for(finished.wait(), 4)
+            assert completed == ["fast", "third"]
+            assert limits[:2] == [2, 1]
+        finally:
+            release.set()
             await handle.close()

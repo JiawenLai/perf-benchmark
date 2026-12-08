@@ -164,6 +164,7 @@ class AttemptResult:
     continuation_profile: RequestProfile | None = None
     continuation_valid: bool = True
     quality_captured: bool = False
+    inspection_skip_reason: str | None = None
     scenario_passed: bool | None = None
     trigger_ns: int | None = None
     decision_ns: int | None = None

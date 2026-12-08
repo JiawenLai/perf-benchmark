@@ -680,9 +680,6 @@ def _render_launch_yaml(template, environment):
             settings = pipeline[stage].get("settings", {})
             if settings.get(key) == f"/work/{subpath}":
                 settings[key] = str(WORK / subpath)
-        body_store = pipeline["saver"].get("settings", {}).get("body_store", {})
-        if body_store.get("path") == "/work/results/response-bodies":
-            body_store["path"] = str(WORK / "results/response-bodies")
         obs = config.get("observation", {})
         if obs.get("discovery_dir") == "/work/targets":
             obs["discovery_dir"] = str(WORK / "targets")

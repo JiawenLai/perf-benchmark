@@ -53,10 +53,9 @@ def _credential_names(config):
     keys = executor.get("api_keys")
     names = {entry.get("env") for entry in keys if isinstance(entry, dict)
              and isinstance(entry.get("env"), str)} if isinstance(keys, list) else set()
-    saver = _mapping(_mapping(pipeline.get("saver")).get("settings"))
-    gateway = _mapping(saver.get("body_store")).get("gateway_token_env")
     judge = _mapping(_mapping(config.get("response_quality")).get("judge")).get("api_key_env")
-    names.update(name for name in (gateway, judge) if isinstance(name, str))
+    if isinstance(judge, str):
+        names.add(judge)
     exporters = _mapping(pipeline.get("exporter")).get("plugins")
     for entry in exporters if isinstance(exporters, list) else ():
         if not isinstance(entry, dict) or entry.get("plugin") != "response-inspector":
