@@ -20,6 +20,8 @@ bash deploy/deploy.sh
 
 脚本从仓库 Dockerfile 构建 Benchmark 和 Observation，等待容器健康后返回。打开 `http://127.0.0.1:8088/#/control` 运行内置场景，在「资源诊断」点击「打开完整 Grafana 看板」可查看该 Run 及所选 Trial。两个页面共享 `8088` 端口，采集器和各观测后端使用 Docker 内网。
 
+部署到带 HBM 的昇腾环境时，在节点配置中开启 `hbm`，并在 `deploy/.env` 设置 `OBSERVATION_ASCEND_HBM_URLS`。部署会验收每张卡的 HBM 指标，缺测时返回失败。[昇腾 HBM 部署验收](observation/README.md#昇腾-hbm-部署验收)
+
 | 参数 | 默认值 | 作用 |
 | --- | --- | --- |
 | `--port` | `8088` | 本机页面端口 |

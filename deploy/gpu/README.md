@@ -1,4 +1,4 @@
-# GPU 端：Docker / nerdctl
+# GPU / NPU 设备监控部署
 
 DCGM Exporter 在 GPU 服务器上运行，脚本支持 Docker 和 nerdctl。
 GPU 服务器需要 NVIDIA 驱动和 Container Toolkit。nerdctl 还需要 containerd、CNI，nerdctl 2.3+ 需要可用的 CDI 设备声明。
@@ -59,6 +59,18 @@ observation:
       - address: gpu-server.internal:9400
         service_name: dcgm
 ```
+
+## 昇腾 NPU Exporter
+
+昇腾节点使用与驱动兼容的官方 NPU Exporter。对支持 HBM 的节点，在节点上用实际的 `metricConfiguration.json` 执行下列命令。脚本只把 `hbm` 组的 `state` 设为 `ON`，保留采样周期和其他指标组，并在原目录备份旧配置。重复执行会复用已开启的配置。
+
+```bash
+python3 deploy/gpu/ascend-hbm.py /usr/local/metricConfiguration.json
+```
+
+26.0 及更早版本通常使用 `/usr/local/metricConfiguration.json`，修改后需重启对应的 NPU Exporter 服务。26.1 及以后版本的默认路径是 `/user/mind-cluster/npu-exporter-config/metricConfiguration.json`，支持动态加载。部署时用真实服务配置确认路径和服务名。[昇腾 NPU Exporter 部署文档](https://github.com/Ascend/mind-cluster/blob/master/docs/zh/scheduling/05_developer_guide/00_installation_deployment/00_manual_installation/03_npu_exporter.md)
+
+把同一端点填入 Run YAML 的 `observation.targets.gpu` 和部署环境的 `OBSERVATION_ASCEND_HBM_URLS`。部署从 Observation 容器验证 Exporter 报告的每张卡都有可用的 AI Core 利用率和 `npu_chip_info_hbm_used_memory`。[Observation 部署验收](../observation/README.md#昇腾-hbm-部署验收)
 
 ## 验证
 

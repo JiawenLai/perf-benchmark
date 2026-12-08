@@ -45,6 +45,10 @@ case "${1:-up}" in
     export OBSERVATION_PROFILE="$profile"
     compose_for "$profile"
     "${compose[@]}" up -d --build --wait --wait-timeout 180
+    if [[ -n ${OBSERVATION_ASCEND_HBM_URLS:-} ]]; then
+      "${compose[@]}" exec -T observation python /opt/observation/health.py \
+        "--ascend-hbm=$OBSERVATION_ASCEND_HBM_URLS"
+    fi
     if [[ "$profile" == "direct" ]]; then
       echo "Observation direct ready; use the Run resource diagnostics in the workbench"
     elif [[ ${OBSERVATION_GRAFANA_ENABLED:-true} == false ]]; then

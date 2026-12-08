@@ -1,6 +1,10 @@
-"""Report readiness only for services started by OBSERVATION_PROFILE."""
+"""Check Observation service readiness or configured Ascend HBM metrics."""
 
+import argparse
+import math
 import os
+import re
+from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 MINIMAL = (
@@ -13,6 +17,11 @@ FULL = (
     (3100, "/ready"),
     (4040, "/ready"),
 )
+ASCEND_SAMPLE = re.compile(
+    r'(machine_npu_nums|npu_chip_info_utilization|npu_chip_info_hbm_used_memory)'
+    r'(\{.*\})?\s+(\S+)(?:\s+\d+)?'
+)
+NPU_ID = re.compile(r'(?:\{|,)\s*id="([^"]+)"\s*[,}]')
 
 
 def endpoints(profile=None, *, grafana=True):
@@ -39,8 +48,53 @@ def check(profile=None):
             raise RuntimeError(f"Service on port {port}: {exc}") from exc
 
 
-if __name__ == "__main__":
+def check_ascend_hbm(url):
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or (
+        parsed.username is not None or parsed.query or parsed.fragment
+    ):
+        raise ValueError("Expected a full Ascend /metrics URL without credentials, query, or fragment")
+    counts = set()
+    cards = {"npu_chip_info_utilization": set(), "npu_chip_info_hbm_used_memory": set()}
     try:
-        check()
+        with urlopen(url, timeout=5) as response:
+            for line in response:
+                match = ASCEND_SAMPLE.fullmatch(line.decode("utf-8", errors="replace").strip())
+                if match is None:
+                    continue
+                metric, labels, raw = match.groups()
+                try:
+                    value = float(raw)
+                except ValueError:
+                    continue
+                if not math.isfinite(value) or value < 0:
+                    continue
+                if metric == "machine_npu_nums":
+                    counts.add(value)
+                elif device := NPU_ID.search(labels or ""):
+                    cards[metric].add(device[1])
+    except OSError as exc:
+        raise RuntimeError(f"Cannot read Ascend metrics from {url}: {exc}") from exc
+    utilization, hbm = cards.values()
+    if not utilization or counts != {len(utilization)} or hbm != utilization:
+        raise RuntimeError(f"Ascend HBM check failed for {url}: Exporter reports {sorted(counts)} devices, "
+                           f"{len(utilization)} with utilization and {len(hbm)} with HBM. "
+                           "Enable the hbm group in metricConfiguration.json and verify every card.")
+    return len(hbm)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ascend-hbm", metavar="METRICS_URLS")
+    args = parser.parse_args()
+    try:
+        if args.ascend_hbm is None:
+            check()
+        else:
+            urls = args.ascend_hbm.split()
+            if not urls:
+                raise ValueError("Expected at least one Ascend /metrics URL")
+            for url in urls:
+                print(f"Ascend HBM ready: {check_ascend_hbm(url)} cards at {url}")
     except (RuntimeError, ValueError) as exc:
         raise SystemExit(str(exc)) from None

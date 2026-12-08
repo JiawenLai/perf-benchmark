@@ -4,6 +4,7 @@ import json
 import configparser
 import hashlib
 import importlib.util
+import io
 import os
 from pathlib import Path
 import re
@@ -328,6 +329,81 @@ def _load(path, name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_ascend_hbm_setup_enables_only_hbm_and_keeps_one_backup(tmp_path):
+    setup = _load(DEPLOY / "gpu/ascend-hbm.py", "ascend_hbm_setup")
+    path = tmp_path / "metricConfiguration.json"
+    previous = [
+        {"metricsGroup": "npu", "state": "ON", "intervalSeconds": 5},
+        {"metricsGroup": "hbm", "state": "OFF", "intervalSeconds": 10},
+        {"metricsGroup": "roce", "state": "OFF", "intervalSeconds": 60},
+    ]
+    raw = json.dumps(previous, indent=2).encode() + b"\n"
+    path.write_bytes(raw)
+    path.chmod(0o640)
+
+    backup = setup.enable_hbm(path)
+
+    assert backup.read_bytes() == raw
+    assert path.read_bytes() == raw.replace(b'"OFF"', b'"ON"', 1)
+    assert path.stat().st_mode & 0o777 == backup.stat().st_mode & 0o777 == 0o640
+    assert setup.enable_hbm(path) is None
+    assert set(tmp_path.iterdir()) == {path, backup}
+
+
+@pytest.mark.parametrize("values", [[], ['{id="0"} 42'], ['{id="0"} 42', '{id="1"} NaN']])
+def test_ascend_hbm_check_rejects_missing_or_partial_hbm_from_reachable_exporter(monkeypatch, values):
+    health = _load(DEPLOY / "observation/health.py", "observation_health")
+    payload = "\n".join(["machine_npu_nums 2", 'npu_chip_info_utilization{id="0"} 0',
+                         'npu_chip_info_utilization{id="1"} 1',
+                         *("npu_chip_info_hbm_used_memory" + v for v in values)])
+    monkeypatch.setattr(health, "urlopen", lambda *_a, **_kw: io.BytesIO(payload.encode()))
+    with pytest.raises(RuntimeError, match="HBM.*hbm"):
+        health.check_ascend_hbm("http://ascend:8082/metrics")
+
+
+def test_ascend_hbm_check_accepts_all_cards_including_zero_usage(monkeypatch):
+    health = _load(DEPLOY / "observation/health.py", "observation_health")
+    payload = b'''machine_npu_nums{host="ascend"} 2
+npu_chip_info_utilization{id="2"} 1
+npu_chip_info_utilization{id="4"} 2
+npu_chip_info_hbm_used_memory{id="2"} 0 1760000000000
+npu_chip_info_hbm_used_memory{name="910B2",id="4"} 64
+'''
+    monkeypatch.setattr(health, "urlopen", lambda *_a, **_kw: io.BytesIO(payload))
+    assert health.check_ascend_hbm("http://ascend:8082/metrics") == 2
+
+
+@pytest.mark.parametrize("exit_status", [0, 1])
+def test_combined_deploy_checks_configured_ascend_hbm_from_observation(tmp_path, combined_deployment, exit_status):
+    deploy = combined_deployment
+    env_file = deploy / ".env"
+    urls = "http://ascend-one:8082/metrics\nhttps://ascend-two:8082/metrics"
+    env_file.write_text(f"WORKBENCH_GRAFANA=off\nOBSERVATION_ASCEND_HBM_URLS='{urls}'\n")
+    docker = tmp_path / "docker"
+    log = tmp_path / "docker.log"
+    docker.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$DOCKER_LOG"\n'
+                      f'case "$*" in *--ascend-hbm*) exit {exit_status};; esac\n')
+    docker.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+           "DEPLOY_ENV_FILE": str(env_file), "DOCKER_LOG": str(log)}
+
+    result = subprocess.run(["bash", str(deploy / "deploy.sh")], env=env,
+                            capture_output=True, text=True, timeout=10)
+
+    expected = "exec -T observation python /opt/observation/health.py --ascend-hbm=" + urls
+    assert expected in log.read_text()
+    assert result.returncode == exit_status
+    assert ("Observation full ready" in result.stdout) == (exit_status == 0)
+
+
+@pytest.mark.parametrize("urls", ["--help", "   "])
+def test_ascend_hbm_cli_rejects_non_url_configuration(urls):
+    result = subprocess.run([sys.executable, str(DEPLOY / "observation/health.py"), f"--ascend-hbm={urls}"],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode != 0
+    assert "Ascend /metrics URL" in result.stderr
 
 
 def test_default_up_is_minimal_and_full_is_explicit(tmp_path):

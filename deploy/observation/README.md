@@ -142,6 +142,16 @@ Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU �
 
 复用标准组件：[Alloy discovery.file](https://grafana.com/docs/alloy/latest/reference/components/discovery/discovery.file/)、[pyroscope.scrape](https://grafana.com/docs/alloy/latest/reference/components/pyroscope/pyroscope.scrape/)。Alloy 负责采集并 remote_write；Prometheus 不再重复 scrape。
 
+## 昇腾 HBM 部署验收
+
+对支持 HBM 的昇腾节点，先在 Exporter 的配置中开启 `hbm` 指标组，再把完整的 `/metrics` URL 放到 `deploy/.env`。多节点使用空格分隔，写在同一行。[开启 HBM 的部署步骤](../gpu/README.md#昇腾-npu-exporter)
+
+```bash
+OBSERVATION_ASCEND_HBM_URLS='http://ascend.internal:8082/metrics'
+```
+
+一键部署和 Observation 的 `up` 都会从 Observation 容器检查这些端点。每个端点都须有有效的 `machine_npu_nums`，同时为每张卡报告 AI Core 利用率和 HBM 已用容量。若指标缺失、只覆盖部分设备或端点不可达，命令报告失败。未设置该变量时跳过昇腾 HBM 检查。Run 仍通过 `observation.targets.gpu` 关联设备端点。
+
 ## 日志、存储与排错
 
 将 Benchmark 既有异步 stderr 输出重定向到 `logs/*.log`，每 Run 独立文件；Alloy 文件采集转交 Loki。也可向 Alloy 发送结构化 OTLP logs。此方案不挂载 Docker socket；平台容器日志通过 `docker compose logs` 查看，避免为了采集日志授予宿主机 Docker API 权限。日志没有 Trace ID 时只能按 service/time 关联，不虚构请求级关联。
