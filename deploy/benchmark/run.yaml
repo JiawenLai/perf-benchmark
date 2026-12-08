@@ -63,6 +63,7 @@ observation:
     - address: gpu-server.internal:8000
       service_name: inference
       engine: vllm
+      dp_size: 1
       model: model-a
     gpu:
     - address: gpu-server.internal:9400

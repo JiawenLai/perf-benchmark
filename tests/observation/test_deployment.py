@@ -294,7 +294,8 @@ def test_ascend_dashboard_queries_raw_per_card_gauges_in_run_scope():
     dashboard = json.loads((DEPLOY / "observation/overview.json").read_text())
     panels = [panel for top in dashboard["panels"] for panel in [top, *top.get("panels", [])]]
     for metric, unit in (("npu_chip_info_utilization", "percent"), ("npu_chip_info_hbm_used_memory", "decmbytes"),
-                         ("npu_chip_info_power", "watt")):
+                         ("npu_chip_info_power", "watt"), ("npu_chip_info_hbm_total_memory", "decmbytes"),
+                         ("npu_chip_info_temperature", "celsius"), ("npu_chip_info_health_status", "short")):
         panel, = [p for p in panels if any(t.get("expr", "").startswith(metric + "{") for t in p.get("targets", []))]
         target, = panel["targets"]
         assert panel["fieldConfig"]["defaults"]["unit"] == unit

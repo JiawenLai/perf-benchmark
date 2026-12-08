@@ -276,6 +276,7 @@ async def _serve_reader(args, settings, reader):
         snapshot.gpu["scope"] = "shared_device"
     snapshot_server = None
     gpu_task = None
+    diagnostics_task = None
     if args.snapshot_socket:
         async def read_snapshot(_request):
             return web.Response(body=orjson.dumps(snapshot.view()), content_type="application/json",
@@ -303,10 +304,11 @@ async def _serve_reader(args, settings, reader):
 
     async def cleanup():
         snapshot_cleanup_failed = registration_cleanup_failed = False
-        if gpu_task is not None:
-            gpu_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await gpu_task
+        for task in (gpu_task, diagnostics_task):
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
         if snapshot_server is not None:
             await snapshot_server.cleanup()
             try:
@@ -431,6 +433,16 @@ async def _serve_reader(args, settings, reader):
                 )
                 # Cancellation must join the filesystem worker before removing its registrations.
                 await finish_task(asyncio.create_task(asyncio.to_thread(registration.publish, targets)))
+                if args.parent_pid is not None and settings.targets.engines:
+                    from perf_benchmark.integrations.run_diagnostics import ENGINE_FIELDS, RunDiagnostics
+
+                    engines = {(t.address, t.engine): t for t in settings.targets.engines
+                               if not t.engine or t.engine in ENGINE_FIELDS}
+                    if engines:
+                        probe = RunDiagnostics(run_id, registration.identity, settings.discovery_dir,
+                                               engines.values(), args.prometheus_url)
+                        registry.register(probe)
+                        diagnostics_task = asyncio.create_task(probe.poll())
                 print(orjson.dumps({"status": "ready", "run_id": run_id, "port": http.server_port}).decode(), flush=True)
                 ready = True
                 if has_gpu and args.snapshot_socket and args.parent_pid is not None:
@@ -459,7 +471,8 @@ def main(argv=None):
     parser.add_argument("--parent-pid", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--snapshot-socket", help=argparse.SUPPRESS)
     parser.add_argument("--display-pid", type=int, help=argparse.SUPPRESS)
-    parser.add_argument("--prometheus-url", default="http://127.0.0.1:9090", help=argparse.SUPPRESS)
+    parser.add_argument("--prometheus-url", default=os.environ.get(
+        "PERF_OBSERVATION_PROMETHEUS_URL", "http://127.0.0.1:9090"), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         raw = yaml.safe_load(args.config.read_text()) if args.config else orjson.loads(args.settings)

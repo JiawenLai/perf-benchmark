@@ -13,6 +13,7 @@ services:
     stop_grace_period: 60s
     environment:
       PERF_TARGET_API_KEY: ${PERF_TARGET_API_KEY:-}
+      PERF_OBSERVATION_PROMETHEUS_URL: http://observation:9090
     volumes:
     - workspace:/work
     - result-coordination:/work/cache/perf-benchmark/result-sealing
@@ -30,6 +31,7 @@ services:
     stop_grace_period: 60s
     environment:
       PERF_TARGET_API_KEY: ${PERF_TARGET_API_KEY:-}
+      PERF_OBSERVATION_PROMETHEUS_URL: http://observation:9090
       EVAL_BENCHMARK_INTERNAL_URL: ${EVAL_BENCHMARK_INTERNAL_URL:-http://eval-benchmark:5000/}
       EVAL_BENCHMARK_PUBLIC_URL: ${EVAL_BENCHMARK_PUBLIC_URL:-http://127.0.0.1:5001/}
       PERF_WORKBENCH_TRACE_MODE: ${PERF_WORKBENCH_TRACE_MODE:-}

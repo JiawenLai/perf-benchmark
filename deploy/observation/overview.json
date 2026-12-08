@@ -12850,13 +12850,463 @@
       ]
     },
     {
+      "id": 245,
+      "type": "row",
+      "title": "2.5 · 分 DP 推理进展、调度异常与容器日志",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 105,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "vLLM 统计乱序单独计数。它只说明上报顺序有差异，不能单独判定推理失败。超时和异常按命中的脱敏日志行计数，重复打印也会计数。 服务由多个 Run 共享时，计数只说明该 Run 期间观察到这些日志，不代表由该 Run 触发。",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "spanNulls": false
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 106
+          },
+          "id": 246,
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_dp_out_of_order_total{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · vLLM 统计乱序",
+              "refId": "A",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_scheduler_watchdog_total{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 调度器看门狗超时",
+              "refId": "B",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_scheduler_exception_total{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 调度器异常",
+              "refId": "C",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_collective_timeout_total{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 集合通信超时",
+              "refId": "D",
+              "range": true
+            }
+          ],
+          "title": "DP 统计乱序与调度异常 · 累计记录",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "同一个 DP 持续有在执行的请求，至少 120 秒解码计数不增长。部分停滞指一个 DP 无进展而另一个仍在解码。采样不全时留空，长预填充需单独核对。 只有已知预期的 DP 数时才显示整体判定。",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "spanNulls": false
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 106
+          },
+          "id": 247,
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_partial_stall{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 部分 DP 停滞",
+              "refId": "A",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_dp_stalled{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · {{framework}} · DP {{dp_rank}}",
+              "refId": "B",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_generation_stalled{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 全部 DP 停滞",
+              "refId": "C",
+              "range": true
+            }
+          ],
+          "title": "分 DP 生成停滞 · 1 表示疑似停滞",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "各 Run 可能观测同一服务，不要跨 Run 相加。",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "spanNulls": false
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 114
+          },
+          "id": 248,
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_dp_running{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 运行 · {{framework}} · DP {{dp_rank}}",
+              "refId": "A",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_dp_waiting{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 排队 · {{framework}} · DP {{dp_rank}}",
+              "refId": "B",
+              "range": true
+            }
+          ],
+          "title": "各 DP 运行和排队请求",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "vLLM 使用生成计数器。SGLang 使用 mode=decode 的调度器累计量。按有效采样跨度计算，单位 token/s。",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "spanNulls": false
+              },
+              "unit": "suffix: token/s"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 114
+          },
+          "id": 249,
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_dp_tokens_per_second{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · {{framework}} · DP {{dp_rank}}",
+              "refId": "A",
+              "range": true
+            }
+          ],
+          "title": "各 DP 解码速率",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "使用服务端直方图 sum 与 count 的增量，区间无新观测时留空。未标注 DP 的服务观测单独显示。",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "spanNulls": false
+              },
+              "unit": "ms"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 122
+          },
+          "id": 250,
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_dp_ttft_mean_ms{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · {{framework}} · DP {{dp_rank}}",
+              "refId": "A",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_service_ttft_mean_ms{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 服务 · {{framework}}",
+              "refId": "B",
+              "range": true
+            }
+          ],
+          "title": "服务端 TTFT · 窗口均值",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "ITL 反映输出间隔，服务端直方图定义由引擎决定，不能当作压测客户端 TPOT。",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "spanNulls": false
+              },
+              "unit": "ms"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 122
+          },
+          "id": 251,
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_dp_itl_mean_ms{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · {{framework}} · DP {{dp_rank}}",
+              "refId": "A",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_service_itl_mean_ms{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 服务 · {{framework}}",
+              "refId": "B",
+              "range": true
+            }
+          ],
+          "title": "服务端 ITL · 窗口均值",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "日志采集失败、Pod 变化和 Warning 事件按采集轮次展示。重启前的补采记录只在归档中检索。",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "spanNulls": false
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 130
+          },
+          "id": 252,
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_log_rows{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 采集行数",
+              "refId": "A",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_log_errors{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 采集缺口",
+              "refId": "B",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_pod_restarts{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 容器重启或替换",
+              "refId": "C",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_pod_warnings{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · Pod Warning",
+              "refId": "D",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_missing_card_fields{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 缺失的设备字段",
+              "refId": "E",
+              "range": true
+            }
+          ],
+          "title": "容器日志与 Pod 事件",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "相对采集机的估算时差，正值代表来源时钟更快。样本年龄保留原始时间差。",
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "spanNulls": false
+              },
+              "unit": "s"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 130
+          },
+          "id": 253,
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_device_clock_offset_seconds{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 设备时差",
+              "refId": "A",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_router_clock_offset_seconds{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · Router 时差",
+              "refId": "B",
+              "range": true
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "perf_benchmark_inference_device_age_seconds{benchmark_run_id=\"$run\",observer_replay=\"0\",job=\"perf-benchmark\",engine_instance=~\"${instance}\"}",
+              "legendFormat": "{{engine_instance}} · 设备样本年龄",
+              "refId": "C",
+              "range": true
+            }
+          ],
+          "title": "设备与 Router 时钟偏差",
+          "type": "timeseries"
+        }
+      ]
+    },
+    {
       "id": 108,
       "type": "row",
       "title": "3 · GPU 与互联 · 按来源实例 + GPU 编号区分",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 105,
+        "y": 106,
         "w": 24,
         "h": 1
       },
@@ -12868,7 +13318,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 106,
+        "y": 107,
         "w": 12,
         "h": 8
       },
@@ -12922,7 +13372,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 106,
+        "y": 107,
         "w": 12,
         "h": 8
       },
@@ -12976,7 +13426,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 114,
+        "y": 115,
         "w": 12,
         "h": 8
       },
@@ -13040,7 +13490,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 114,
+        "y": 115,
         "w": 12,
         "h": 8
       },
@@ -13104,7 +13554,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 122,
+        "y": 123,
         "w": 12,
         "h": 8
       },
@@ -13168,7 +13618,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 122,
+        "y": 123,
         "w": 12,
         "h": 8
       },
@@ -13222,7 +13672,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 130,
+        "y": 131,
         "w": 24,
         "h": 8
       },
@@ -13273,11 +13723,11 @@
     {
       "id": 203,
       "type": "row",
-      "title": "3.1 · Ascend NPU · AI Core、HBM 与功耗",
+      "title": "3.1 · Ascend NPU · AI Core、HBM、功耗、温度与健康",
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 138,
+        "y": 139,
         "w": 24,
         "h": 1
       },
@@ -13288,7 +13738,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 147,
+            "y": 148,
             "w": 12,
             "h": 8
           },
@@ -13342,7 +13792,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 147,
+            "y": 148,
             "w": 12,
             "h": 8
           },
@@ -13396,8 +13846,8 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 155,
-            "w": 24,
+            "y": 156,
+            "w": 12,
             "h": 8
           },
           "description": "功耗单位为 W。Atlas 推理系列产品上报板卡功耗，其他产品上报处理器功耗。",
@@ -13443,6 +13893,168 @@
               "sort": "none"
             }
           }
+        },
+        {
+          "id": 254,
+          "title": "HBM 总容量",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 156,
+            "w": 12,
+            "h": 8
+          },
+          "description": "与同一实例、同一设备的 HBM 已用容量对照。",
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "无可用数据",
+              "unit": "decmbytes",
+              "min": 0,
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 5,
+                "spanNulls": false,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "npu_chip_info_hbm_total_memory{job=\"gpu\",benchmark_run_id=\"$run\",observer_replay=\"0\",instance!=\"\",id!=\"\",instance=~\"${npu_instance}\",id=~\"${npu_id}\"}",
+              "legendFormat": "{{instance}} · NPU {{id}} · {{vdie_id}}",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          }
+        },
+        {
+          "id": 255,
+          "title": "NPU 温度",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 164,
+            "w": 12,
+            "h": 8
+          },
+          "description": "按 NPU 编号显示导出器的温度读数。",
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "无可用数据",
+              "unit": "celsius",
+              "min": 0,
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 5,
+                "spanNulls": false,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "npu_chip_info_temperature{job=\"gpu\",benchmark_run_id=\"$run\",observer_replay=\"0\",instance!=\"\",id!=\"\",instance=~\"${npu_instance}\",id=~\"${npu_id}\"}",
+              "legendFormat": "{{instance}} · NPU {{id}} · {{vdie_id}}",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          }
+        },
+        {
+          "id": 256,
+          "title": "NPU 健康状态",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 164,
+            "w": 12,
+            "h": 8
+          },
+          "description": "保留导出器原始状态值。缺失时留空，状态码含义以设备导出器版本为准。",
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "无可用数据",
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "fillOpacity": 5,
+                "spanNulls": false,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "npu_chip_info_health_status{job=\"gpu\",benchmark_run_id=\"$run\",observer_replay=\"0\",instance!=\"\",id!=\"\",instance=~\"${npu_instance}\",id=~\"${npu_id}\"}",
+              "legendFormat": "{{instance}} · NPU {{id}} · {{vdie_id}}",
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "none"
+            }
+          }
         }
       ]
     },
@@ -13453,7 +14065,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 139,
+        "y": 140,
         "w": 24,
         "h": 1
       },
@@ -13465,7 +14077,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 140,
+        "y": 141,
         "w": 12,
         "h": 8
       },
@@ -13519,7 +14131,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 140,
+        "y": 141,
         "w": 12,
         "h": 8
       },
@@ -13573,7 +14185,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 148,
+        "y": 149,
         "w": 12,
         "h": 8
       },
@@ -13627,7 +14239,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 148,
+        "y": 149,
         "w": 12,
         "h": 8
       },
@@ -13681,7 +14293,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 156,
+        "y": 157,
         "w": 12,
         "h": 8
       },
@@ -13735,7 +14347,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 156,
+        "y": 157,
         "w": 12,
         "h": 8
       },
@@ -13790,7 +14402,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 164,
+        "y": 165,
         "w": 24,
         "h": 1
       },
@@ -13801,7 +14413,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 173,
+            "y": 174,
             "w": 24,
             "h": 10
           },
@@ -13986,7 +14598,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 183,
+            "y": 184,
             "w": 24,
             "h": 10
           },
@@ -14125,7 +14737,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 193,
+            "y": 194,
             "w": 12,
             "h": 8
           },
@@ -14179,7 +14791,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 193,
+            "y": 194,
             "w": 12,
             "h": 8
           },
@@ -14233,7 +14845,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 201,
+            "y": 202,
             "w": 12,
             "h": 8
           },
@@ -14287,7 +14899,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 201,
+            "y": 202,
             "w": 12,
             "h": 8
           },
@@ -14341,7 +14953,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 209,
+            "y": 210,
             "w": 12,
             "h": 8
           },
@@ -14395,7 +15007,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 209,
+            "y": 210,
             "w": 12,
             "h": 8
           },
@@ -14453,7 +15065,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 217,
+            "y": 218,
             "w": 12,
             "h": 8
           },
@@ -14483,7 +15095,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 217,
+            "y": 218,
             "w": 12,
             "h": 8
           },
@@ -14513,7 +15125,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 225,
+            "y": 226,
             "w": 24,
             "h": 8
           },
@@ -14543,7 +15155,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 233,
+            "y": 234,
             "w": 24,
             "h": 8
           },
@@ -14574,7 +15186,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 241,
+            "y": 242,
             "w": 24,
             "h": 8
           },
@@ -14607,7 +15219,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 174,
+            "y": 175,
             "w": 24,
             "h": 3
           },
@@ -14639,7 +15251,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 177,
+            "y": 178,
             "w": 24,
             "h": 3
           },
@@ -14671,7 +15283,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 180,
+            "y": 181,
             "w": 24,
             "h": 3
           },
@@ -14700,7 +15312,7 @@
           "title": "Trace 时间线 · 采样与当前页",
           "gridPos": {
             "x": 0,
-            "y": 183,
+            "y": 184,
             "w": 24,
             "h": 3
           },
@@ -14805,7 +15417,7 @@
           "title": "请求时间线 · 首输出等待 + ITL（客户端）",
           "gridPos": {
             "x": 0,
-            "y": 186,
+            "y": 187,
             "w": 24,
             "h": 12
           },
@@ -14997,7 +15609,7 @@
           "type": "volkovlabs-table-panel",
           "gridPos": {
             "x": 0,
-            "y": 198,
+            "y": 199,
             "w": 24,
             "h": 12
           },
@@ -15894,7 +16506,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 165,
+        "y": 166,
         "w": 24,
         "h": 1
       }
@@ -15906,7 +16518,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 166,
+        "y": 167,
         "w": 24,
         "h": 1
       },
@@ -15919,7 +16531,7 @@
           "transparent": true,
           "gridPos": {
             "x": 0,
-            "y": 175,
+            "y": 176,
             "w": 18,
             "h": 3
           },
@@ -15951,7 +16563,7 @@
           "transparent": true,
           "gridPos": {
             "x": 18,
-            "y": 175,
+            "y": 176,
             "w": 6,
             "h": 3
           },
@@ -15980,7 +16592,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 178,
+            "y": 179,
             "w": 24,
             "h": 5
           },
@@ -16166,7 +16778,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 183,
+            "y": 184,
             "w": 24,
             "h": 8
           },
@@ -16285,7 +16897,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 191,
+            "y": 192,
             "w": 24,
             "h": 8
           },
@@ -16374,7 +16986,7 @@
           "type": "volkovlabs-table-panel",
           "gridPos": {
             "x": 0,
-            "y": 199,
+            "y": 200,
             "w": 24,
             "h": 10
           },
@@ -17390,7 +18002,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 209,
+            "y": 210,
             "w": 24,
             "h": 8
           },
@@ -17517,7 +18129,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 217,
+            "y": 218,
             "w": 24,
             "h": 8
           },
@@ -17626,7 +18238,7 @@
           "title": "所选请求 · 输出采样覆盖",
           "gridPos": {
             "x": 0,
-            "y": 225,
+            "y": 226,
             "w": 24,
             "h": 7
           },
@@ -17933,7 +18545,7 @@
           "title": "所选请求 · 逐次输出时间与间隔",
           "gridPos": {
             "x": 0,
-            "y": 232,
+            "y": 233,
             "w": 24,
             "h": 10
           },
@@ -18061,7 +18673,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 242,
+            "y": 243,
             "w": 24,
             "h": 8
           },
@@ -18096,7 +18708,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 250,
+            "y": 251,
             "w": 24,
             "h": 5
           },
@@ -18200,7 +18812,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 167,
+        "y": 168,
         "w": 24,
         "h": 1
       },
@@ -18211,7 +18823,7 @@
           "title": "异常回复数（本次 Run 累计）",
           "gridPos": {
             "x": 0,
-            "y": 176,
+            "y": 177,
             "w": 8,
             "h": 4
           },
@@ -18319,7 +18931,7 @@
           "title": "自动判定数",
           "gridPos": {
             "x": 8,
-            "y": 176,
+            "y": 177,
             "w": 8,
             "h": 4
           },
@@ -18423,7 +19035,7 @@
           "title": "待人工复核数",
           "gridPos": {
             "x": 16,
-            "y": 176,
+            "y": 177,
             "w": 8,
             "h": 4
           },
@@ -18527,7 +19139,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 180,
+            "y": 181,
             "w": 24,
             "h": 9
           },
@@ -18664,7 +19276,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 189,
+            "y": 190,
             "w": 24,
             "h": 9
           },
@@ -18795,7 +19407,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 198,
+            "y": 199,
             "w": 24,
             "h": 5
           },

@@ -142,6 +142,89 @@ Profile 目标必须实际提供 pprof；仅填写配置不会让 Python、GPU �
 
 复用标准组件：[Alloy discovery.file](https://grafana.com/docs/alloy/latest/reference/components/discovery/discovery.file/)、[pyroscope.scrape](https://grafana.com/docs/alloy/latest/reference/components/pyroscope/pyroscope.scrape/)。Alloy 负责采集并 remote_write；Prometheus 不再重复 scrape。
 
+## Run 诊断与脱敏日志
+
+打开 Grafana 的 Runs，选择一次压测，展开 Run 的「2.5 · 分 DP 推理进展、调度异常与容器日志」。
+同一页的 1、2、3 区可对照请求流量、服务指标和 GPU/NPU。看板随 Observation 镜像发布。
+所有采样使用当前 Run、Observer 和推理实例，回放历史结果时不会重新拉取服务数据。
+
+```yaml
+observation:
+  enabled: true
+  discovery_dir: /work/targets
+  targets:
+    engines:
+      - address: worker.ns:8000
+        service_name: inference
+        engine: vllm
+        dp_size: 2
+```
+
+在已有 Observation 配置里补充引擎目标即可。工作台只填地址时，Observer 从目标的原生指标前缀
+识别 vLLM 或 SGLang。也可显式填写 `engine: sglang`。请按实例填写实际的正整数 `dp_size`。
+如果未填写且没有日志采集器提供预期 DP 数量，仍然显示各 DP 进展，整体判定留空。
+
+Observer 后台每 30 秒查一次 Prometheus 最近 135 秒的引擎数据，使用现有的
+`perf-benchmark` 抓取任务发布 `perf_benchmark_inference_*`。非 TUI 的 Prometheus 地址
+由 Observer 环境变量 `PERF_OBSERVATION_PROMETHEUS_URL` 指定，默认 `http://127.0.0.1:9090`。
+Compose 已配置容器内地址。TUI 使用原有 `--prometheus-url`。无需在压测进程里安装 kubectl。
+
+| 观察项 | vLLM | SGLang |
+|---|---|---|
+| DP 标识 | `engine` | `dp_rank` |
+| 运行、等待 | `vllm:num_requests_running`、`vllm:num_requests_waiting` | `sglang:num_running_reqs`、`sglang:num_queue_reqs`，仅总量 |
+| 解码进展 | `vllm:generation_tokens_total` | `sglang:realtime_tokens_total{mode="decode"}`，排除预填充和仅在请求完成时上报的用量 |
+| 调度日志 | `coordinator.py` 的乱序统计，保留当前和上一次 wave、step、engine | Scheduler 异常、看门狗超时、Prefill/Decode 批量统计及可见 DP、TP、EP、PP 编号 |
+| 通信 | 两个框架都识别明确的集合通信超时特征 | 仅出现 HCCL、NCCL 字样不触发超时提示 |
+
+例如，收到 (5, 13)，上一条为 (5, 14)，记录同轮相差 1 个调度步，跨轮时差值留空。
+WARNING 和 DEBUG 都可识别，日志级别由推理服务决定。单条乱序只增加记录数，不产生停滞或请求失败。
+计数器统计采集到的日志行，不能据此推断失败请求数。重启前补读的信号另存为 `previous_signals`。
+没有日志或已被服务过滤时，零次命中也不能证明没有发生过乱序。
+
+每个 DP 持续有请求执行且解码计数至少 120 秒没有增加时，记为疑似停滞。另有 DP 在生成时，
+标为部分停滞。所有 DP 均未生成且至少一个持续有请求时，标为全部停滞。长预填充也可能触发提示。
+默认每 5 秒抓取。相邻间隔大于 10 秒、末样本超过 15 秒、计数回退或身份不明时，相关判定留空。
+TTFT、ITL 使用同一服务直方图的 sum 增量除以 count 增量，无新观测时留空。未标明 DP 的时延
+单独展示。ITL 与客户端 TPOT 口径不同。所有诊断都不进入 SQLite 正式结果。
+
+### 可选的 Kubernetes 日志采集
+
+在具备只读权限的采集机上，每 30 秒定时运行 [run_logs.py](run_logs.py)。
+要求 Python 3.11+ 和 /usr/bin/kubectl，授予命名空间内 Pod、Event 的读取及列表权限和
+pods/log 读取权限。无需给工作台或压测容器授予 Kubernetes 权限。
+`$DEPLOY_ROOT/targets` 与 Observer 的 discovery_dir 必须指向同一个共享目录。
+`--target` 必须与 Run 注册的推理主机名及端口完全一致，选择器只覆盖对应服务。
+
+```bash
+python3 deploy/observation/run_logs.py \
+  --root "$DEPLOY_ROOT" --target worker.ns:8000 \
+  --namespace "$NAMESPACE" --selector "app.kubernetes.io/instance=$RELEASE" \
+  --device "$NPU_EXPORTER_HOST_PORT" --router-health "$ROUTER_HEALTH_URL" \
+  --cards 8 --engines 2 --framework vllm
+```
+
+SGLang 使用 `--framework sglang`。容器名称默认与框架相同，可用 `--engine-container` 指定。
+Router 默认名为 router，没有 Router 时传 `--router-container ''` 并省略 `--router-health`。
+无独立设备导出器时同时省略 `--device` 与 `--cards`。卡监控覆盖 HBM、利用率、功耗、温度和健康状态，
+基于设备 HTTP Date 估计时差，保留样本原始时间。该检查针对从 0 连续编号的 Run 级 NPU 目标。
+
+采集器读取活动 Observer 的注册文件。未匹配时只清理该目标的摘要、游标和过期归档，不拉取 Pod 日志。
+共享目录的数值摘要按目标地址区分，Observer 还校验 Run ID、Observer ID、框架和 90 秒有效期。
+多个 Run 共享服务时，日志是该时间段的服务现场，不能证明由某个请求触发。按来源时间与注册时间
+关联，机器时钟偏差可能影响边界。按容器实例和时间戳去重，重启后尝试补读前一容器。每轮每容器
+实例限读 16 MiB，触及上限、轮转和 Pod 删除可能造成缺口。
+
+脱敏归档按采集小时压缩，目录权限 0700，文件 0600。仅保留允许的错误类型、栈帧文件名与行号、
+设备号、错误码、HTTP 状态、哈希化请求 ID 和结构化诊断字段。请求正文、请求头、原始异常和源码行
+不写入归档。保留 7 天，按同一根目录合计 20 GiB 封顶，先达到的限制生效。清理随定时任务运行。
+在采集机上按 Run ID 回查日志及关联事件，可执行以下命令。
+
+```bash
+cd "$DEPLOY_ROOT/monitor/diagnostics"
+gzip -cd diagnostics-*.jsonl.gz | grep -F "\"$RUN_ID\"" | grep -E 'dp_order|scheduler_watchdog|collective_timeout|kv_capacity|Traceback|pod_warning'
+```
+
 ## 昇腾 HBM 部署验收
 
 对支持 HBM 的昇腾节点，先在 Exporter 的配置中开启 `hbm` 指标组，再把完整的 `/metrics` URL 放到 `deploy/.env`。多节点使用空格分隔，写在同一行。[开启 HBM 的部署步骤](../gpu/README.md#昇腾-npu-exporter)

@@ -21,12 +21,15 @@ class MonitoringTarget:
     engine: str = ""
     model: str = ""
     version: str = ""
+    dp_size: int | None = None
 
     @classmethod
     def parse(cls, value):
         target = cls(**value)
-        if any(not isinstance(getattr(target, f.name), str) for f in fields(cls)):
+        if any(not isinstance(getattr(target, f.name), str) for f in fields(cls) if f.name != "dp_size"):
             raise ValueError("observation target fields must be strings")
+        if target.dp_size is not None and (type(target.dp_size) is not int or target.dp_size < 1):
+            raise ValueError("observation engine dp_size must be a positive integer")
         address = re.fullmatch(r"(?:[^:/\s?#@]+|\[[0-9A-Fa-f:]+\]):([0-9]+)", target.address)
         if address is None or not 1 <= int(address[1]) <= 65535:
             raise ValueError("target address must be host:port without credentials")
@@ -90,6 +93,8 @@ class ObservationSettings:
             name: tuple(MonitoringTarget.parse(target) for target in targets.get(name, ()))
             for name in endpoint_groups
         })
+        if any(t.dp_size is not None for t in (*value["targets"].gpu, *value["targets"].profiles)):
+            raise ValueError("dp_size is only valid for observation.targets.engines")
         if any(target.metrics_path != "/metrics" for target in value["targets"].profiles):
             raise ValueError("Profile targets use standard pprof paths, not metrics_path")
         directory = value.get("discovery_dir")

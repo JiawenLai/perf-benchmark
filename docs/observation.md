@@ -13,6 +13,12 @@ Observation 是可选公共 Host，不是第九 Stage。优先级始终是测量
 
 ## 启用与查看
 
+Run 注册推理 Metrics 目标后，实时 Observer 按实例查询 vLLM / SGLang 的运行数、等待数、
+解码计数和时延。可在 `observation.targets.engines[]` 中用 `dp_size` 声明该目标的预期 DP 数量。
+停滞需要至少 120 秒连续样本，短 Run 可先查看已有的速率和时延。默认 Run 看板 2.5 区使用
+当前 Run ID 与服务实例。日志来自有只读权限的可选 Kubernetes 采集机，
+详见[Run 诊断与脱敏日志](../deploy/observation/README.md#run-诊断与脱敏日志)。
+
 正式时间序列使用已保存的 10 秒 `[start_ns, end_ns)` 桶，按桶与查询区间相交返回；
 迟完成的请求会替换历史桶值。`/series` 查询最多返回 80,000 条**所选统计项**，
 超过上限明确拒绝，不静默截断。`prefill_throughput` 和 `decode_throughput` 的

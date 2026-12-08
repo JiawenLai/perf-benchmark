@@ -34,6 +34,7 @@ NON_CORE = {
         "Prometheus/OTLP conversion, standalone observation consumer and diagnostic queries",
         ("app/observe.py", "integrations/__init__.py", "integrations/observation_export.py",
          "integrations/diagnostic_queries.py",  # Concrete bounded Prometheus projections; no Run lifecycle.
+         "integrations/run_diagnostics.py",  # Observer-only inference Prometheus projections.
          "integrations/response_quality_judge.py",  # Concrete HTTP judge protocol; no queue/Run/result lifecycle.
          "app/results/observation.py",
          "app/results/monitor.py",  # Fixed Prometheus diagnostic previews; no execution or formal metrics.
