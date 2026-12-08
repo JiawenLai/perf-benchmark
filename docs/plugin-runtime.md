@@ -172,6 +172,8 @@ API Key 列表和 Trace 管理的 Header 同样禁止冲突。retry 复用源记
 接收时间戳在 Hyper 响应层交出 bytes 时立即记录，早于 SSE/JSON、Hook、Metrics 和数据库。
 协议解析继承该次读取时间。TTFT、ITL、TPOT、E2E 不包含随后发生的解析、Hook 或持久化延迟。
 Chat 是否把该帧记为 streamed output 由 openai_chat decoder 按 vLLM #62341 决定：content-free 帧不推进 TTFT/ITL，渲染为 `""` 的 token 会。HTTP 200 的 Chat SSE 若带非空 `error`，或扁平 `object` 为 `error`（EvalScope [#1887](https://github.com/modelscope/evalscope/pull/1887) / v1.14，含旧 vLLM），该请求是协议失败，不记成功；`error: null` 不是这条失败。详见 [服务压测指标对照](serving-benchmark-metrics.md)。
+
+Chat 流收到带对象型 `delta` 的 `finish_reason="stop"` 并读到完整 `[DONE]` 后，即使没有输出事件，也按成功记录。服务端可报告零个或多个生成 token，也可省略 usage。保留实际报告的用量，不据此补造首末输出时钟。只有角色帧或 usage 加 `[DONE]` 仍不足以判定成功。缺少 `[DONE]` 记为 `IncompleteResponse`，流内错误和非法 JSON 仍失败。
 公式、结束点和与 vLLM / SGLang bench 的差异见 [架构测量合同](architecture.md#响应测量合同)
 和 [服务压测指标对照](serving-benchmark-metrics.md)。
 
@@ -502,7 +504,7 @@ Attempt 保存自身指标，Turn 保存相对已关联最终 Attempt 的新增/
 公共 `SaverRuntime` 独占 snapshot、容量 8,192 的记录队列、每批最多 100 条、单 writer thread、
 事务/flush/finalize/close、过载失败和 partial results。SQLite Backend 不接收可变 Run/Trial/Session/
 Turn，也不重新实现后台队列。当前 artifact 是 schema 24，measurement contract 是
-`standard-window-v14`；旧 schema/contract（包括 v13）立即拒绝，不执行 migration。v14 将合法 choice/text、finish、完整 DONE 和固定 usage 都通过的零输出 Completions 流纳入成功人口，不生成输出事件或首末输出时钟；缺终态仍失败。v13 的预算终态成功人口和空成功人口 token 均值的 unavailable/no_samples 保留，
+`standard-window-v15`；旧 schema/contract（包括 v14）立即拒绝，不执行 migration。v15 将显式 stop 且完整结束的零输出 Chat 流纳入成功统计。v14 将合法 choice/text、finish、完整 DONE 和固定 usage 都通过的零输出 Completions 流纳入成功人口，不生成输出事件或首末输出时钟；缺终态仍失败。v13 的预算终态成功人口和空成功人口 token 均值的 unavailable/no_samples 保留，
 三个终态标量复用既有 extension_json，不增加物理列。v12 的冻结负载计划、可靠调度起点、精确 hold 窗口和客户端流量/输出边界占用及既有传输延迟公式不变。窗口和不可用语义见
 [sweep SLO](sweep-slo.md)。v9 增加
 Effective/Active 时间加权吞吐和 `effective_latency`。v10 不改这些代数，也不改

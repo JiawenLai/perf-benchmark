@@ -890,7 +890,7 @@ TPOT 是 `(最后输出事件 − 首个输出事件) / (completion_tokens − 1
 
 ### 旧 SQLite 无法打开
 
-当前 SQLite schema 为 24，measurement contract 为 `standard-window-v14`。Completions 在合法 choice/text、finish、完整 DONE 和固定 usage 校验通过时，即使零输出也进入成功人口；没有输出事件时不生成 TTFT 等时钟。Responses 在明确 max_output_tokens 且 error:null 时作为预算耗尽成功，并保留原生状态、原因及错误报告标量；空成功人口的 token 均值为 unavailable/no_samples，失败 usage 保留。既有计时公式、负载计划、可靠起点、精确 hold 与客户端流量/首输出边界占用不变。旧数据库（包括 v13）直接拒绝，不提供 migration 或兼容读取。
+当前 SQLite schema 为 24，measurement contract 为 `standard-window-v15`。流式 Chat 收到正常 `stop` 和完整 `[DONE]` 时，即使没有可见输出也记成功。按 `finish_reason=stop` 和 `output_event_count=0` 可筛出这些请求，回答质量单独评估。Completions 在合法 choice/text、finish、完整 DONE 和固定 usage 校验通过时，即使零输出也进入成功人口；没有输出事件时不生成 TTFT 等时钟。Responses 在明确 max_output_tokens 且 error:null 时作为预算耗尽成功，并保留原生状态、原因及错误报告标量；空成功人口的 token 均值为 unavailable/no_samples，失败 usage 保留。既有计时公式、负载计划、可靠起点、精确 hold 与客户端流量/首输出边界占用不变。旧数据库（包括 v14）直接拒绝，不提供 migration 或兼容读取。
 
 ## 11. 进阶能力索引
 

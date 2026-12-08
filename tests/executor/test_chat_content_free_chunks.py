@@ -2,19 +2,23 @@
 
 Same chunk shapes as ``tests/benchmarks/test_endpoint_request_func_timing.py``
 at ``dcf8158cdc``. Content-free frames are not streamed output. A token that
-renders as ``""`` is. ITL count is ``output_tokens - 1``. A stream with no
-streamed output fails and contributes no ITL samples.
+renders as ``""`` is. A complete stop can succeed without streamed output
+and contributes no ITL samples.
 """
 
+import asyncio
 import json
 from dataclasses import replace
+from pathlib import Path
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 import pytest
 
 from perf_benchmark import _native
+from perf_benchmark.pipeline.coordinator import Coordinator
 from perf_benchmark.plugins.metrics.standard.formulas import itl_values
+from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 from tests.metrics.test_groups import fact
 from tests.runtime.native_support import request as _request
 
@@ -156,7 +160,7 @@ async def test_chat_midstream_content_free_chunk_adds_no_interval():
     assert [sample[1] for sample in value.samples] == [len("tok0 "), len("tok1 "), len("tok2 ")]
 
 
-async def test_chat_tokenless_stream_is_rejected():
+async def test_chat_tokenless_stream_without_finish_is_rejected():
     value = await _execute([
         _role_chunk(),
         _empty_chunk(),
@@ -174,6 +178,89 @@ async def test_chat_tokenless_stream_is_rejected():
         output_event_count=0,
     )
     assert tuple(itl_values(item)) == ()
+
+
+@pytest.mark.parametrize("completion", [None, 0, 2])
+async def test_empty_chat_stop_does_not_depend_on_usage(completion):
+    chunks = [_role_chunk(), _chunk({}, finish_reason="stop")]
+    if completion is not None:
+        chunks.append(_usage_chunk(completion))
+    value = await _execute([*chunks, _DONE])
+    assert value.status == "succeeded" and value.error is None
+    assert value.finish_reason == "stop" and value.usage.get("completion_tokens") == completion
+    assert value.output_chars == 0 and len(value.samples) == 0
+
+
+@pytest.mark.parametrize(("tail", "error"), [
+    ([], "IncompleteResponse"),
+    ([_sse({"error": {"code": 500}}), _DONE], "ProtocolError"),
+    ([_sse({"object": "error"}), _DONE], "ProtocolError"),
+    ([b"data: {invalid}\n\n", _DONE], "ProtocolError"),
+])
+async def test_empty_chat_stop_does_not_mask_errors(tail, error):
+    value = await _execute([_role_chunk(), _chunk({}, finish_reason="stop"), *tail])
+    assert value.status == "failed" and value.error == error
+
+
+async def test_empty_chat_stop_persists_success_without_output_clocks(tmp_path, private_sealing_root):
+    source = tmp_path / "source.jsonl"
+    source.write_text(json.dumps({
+        "id": "empty", "token_name": "session", "created": "2026-12-08T00:00:00Z",
+        "messages": [{"role": "user", "content": "hi", "token_count": 7}],
+    }) + "\n")
+
+    async def complete(request):
+        assert (await request.json())["stream"] is True
+        chunks = [_role_chunk(), _chunk({}, finish_reason="stop"), _usage_chunk(2), _DONE]
+        return web.Response(body=b"".join(chunks), content_type="text/event-stream")
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    async with TestServer(app) as server:
+        config = {"pipeline": {
+            "loader": {"plugin": "hf-datasets", "settings": {
+                "dataset": "json", "split": "train", "data_files": str(source),
+                "cache_dir": str(tmp_path / "loader-cache"),
+            }},
+            "normalization": {"plugin": "openai-messages"},
+            "selector": {"plugin": "all"},
+            "executor": {"plugin": "openai-chat", "settings": {
+                "base_url": str(server.make_url("")).rstrip("/"), "model": "test", "stream": True,
+                "max_tokens": 256,
+            }},
+            "scheduler": {"plugin": "session-closed-loop", "settings": {
+                "max_concurrency": 1, "max_active_sessions": 1,
+            }},
+            "metrics": {"plugin": "standard"},
+            "saver": {"plugin": "sqlite", "settings": {"path": str(tmp_path / "empty.sqlite")}},
+            "exporter": {},
+        }}
+        run = await Coordinator().execute(config, base_dir=tmp_path)
+
+    def read_results():
+        reader = SQLiteResultReader(Path(run.artifacts["database"]))
+        turn, = reader.iter_turn_records(run.id)
+        attempt, = reader.iter_attempt_records(run.id)
+        points = reader.metric_points(
+            run.id, scope="trial", scope_id=turn["trial_id"], window="overall",
+            names=("success_rate", "total_completion_tokens"),
+        )
+        return turn, attempt, points
+
+    turn, attempt, points = await asyncio.to_thread(read_results)
+    assert run.status == turn["status"] == attempt["status"] == "succeeded"
+    assert turn["error"] is attempt["error"] is None
+    assert turn["usage"]["completion_tokens"] == attempt["usage"]["completion_tokens"] == 2
+    request = turn["measurements"]["request"]
+    assert request["http_status"] == 200 and request["finish_reason"] == "stop"
+    assert request["first_output_ns"] is request["last_output_ns"] is None
+    assert request["output_event_count"] == request["output_chars"] == 0
+    assert turn["metrics"]["e2e"]["availability"] == "available"
+    assert turn["metrics"]["ttft"]["unavailable_reason"] == "no_output_events"
+    for name in ("tpot", "itl"):
+        assert turn["metrics"][name]["unavailable_reason"] == "insufficient_output_events"
+    assert points["success_rate"]["statistics"]["value"] == 1.0
+    assert points["total_completion_tokens"]["statistics"]["value"] == 2
 
 
 async def test_chat_empty_string_token_is_counted():

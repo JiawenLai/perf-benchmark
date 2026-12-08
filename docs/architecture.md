@@ -297,7 +297,7 @@ vLLM bench serve 与 SGLang bench_serving 把 TPOT 写成 `(latency - ttft) / (o
 #62341 排除 content-free 帧；PyPI `vllm==0.32.0` 与未更新的 `rust/src/bench` 仍计入。这些帧没有
 单独时间戳，不在本契约里用 E2E 代替 vLLM E2EL。
 
-测量契约为 `standard-window-v14`：合法单 choice/text、finish、完整 DONE 和固定 usage 都通过的零输出 Completions 流进入成功人口，不生成输出事件或首末输出时钟；缺少终态仍失败。
+测量契约为 `standard-window-v15`。Chat 在合法 `stop` 和完整 `[DONE]` 后允许零输出成功，保留 usage，不补造输出样本。合法单 choice/text、finish、完整 DONE 和固定 usage 都通过的零输出 Completions 流进入成功人口，不生成输出事件或首末输出时钟；缺少终态仍失败。
 Rerank 同时验证 vLLM/Cohere 对象与 SGLang 原生数组，保持预期数量、索引与分数排序校验，拒绝分数字段歧义和位置数组；未报告 usage 保持未知，非文本响应不生成文字输出事件。
 v13 明确的 Responses 预算终态成功人口和空成功 request-start cohort token 均值 unavailable/no_samples 语义继续保留，
 保留失败 usage 与空成功 completion cohort 的 token 总和零。v12 的 load 计划、可靠起点、精确 hold 与流量/首输出边界占用及传输延迟公式不变。
@@ -353,7 +353,7 @@ cross-window completion 数量，使分母可追溯。
 
 Session/Turn、Hook、日志和 SQLite 都不保存请求或响应正文。Runtime/transport 记录原始事实，
 Metrics 定义公式和聚合语义。每次 Run 运行期由 SQLite 可靠提交正式事实；全部收尾与 writer 关闭后，由同源 Parquet 保存永久汇总和七天明细。SQLite 继续承担七天请求下钻，版本与明细期限固定，不双写测量热路径；`artifact_meta` 同时保存
-artifact schema version 24 与 `standard-window-v14` measurement contract。SQLite 独立保存 typed
+artifact schema version 24 与 `standard-window-v15` measurement contract。SQLite 独立保存 typed
 Trial facts（load profile、resource limits、comparison/repetition 和 scheduling fact），并增加
 `quality_samples`，按 `request_id` 连接导入的样本分数与 perf Turn。Saver 或
 ResultReader 打开旧 artifact 时立即失败，
@@ -428,7 +428,7 @@ worker、retry 和 next-turn 机制。`trace-timeline` 复用同一 `SchedulerBa
 
 可选 ObservationRuntime 在八 Stage 之外管理一个观测子进程。请求 Trace 身份/概要时间随 Metrics →
 Saver 保存；采样输出事件通过临时诊断消息直送 Observer/OTLP，不进入 SQLite；子进程通过 ResultReader 的提交游标分页派生 Prometheus 和 OTLP，Hook 仅做低频通知。
-它不触发 flush、改变请求结果或重算指标。schema 24 / observation-v2 与 standard-window-v14 分别管理
+它不触发 flush、改变请求结果或重算指标。schema 24 / observation-v2 与 standard-window-v15 分别管理
 诊断事实和测量公式，详见 [Observation](observation.md)。
 
 Executor 使用 `executor.settings.cache_isolation: none | salt | first_turn_prefix`，默认 `none`。

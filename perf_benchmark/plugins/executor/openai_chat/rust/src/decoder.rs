@@ -32,6 +32,7 @@ struct Chat {
     tools: BTreeMap<i64, Value>,
     function: BTreeMap<String, String>,
     saw_output: bool,
+    invalid_empty_delta: bool,
 }
 fn truthy(value: &Value) -> bool {
     match value {
@@ -253,10 +254,10 @@ impl Decoder for Chat {
         let mut chars = 0;
         let mut mask = 0;
         for choice in choices.into_iter().flatten() {
+            let delta = &choice["delta"];
             if choice["finish_reason"].is_string() {
                 self.finish = reason(&choice["finish_reason"]);
             }
-            let delta = &choice["delta"];
             let thought = if text(&delta["reasoning_content"]).is_empty() {
                 &delta["reasoning"]
             } else {
@@ -268,6 +269,11 @@ impl Decoder for Chat {
                 + count(&delta["refusal"]);
             // Several kinds in one SSE frame share one mask and one sample.
             mask |= output_mask(delta);
+            // A later stop must not turn malformed content into an empty success.
+            if !self.saw_output && mask == 0 {
+                self.invalid_empty_delta |= !delta.is_object()
+                    || !matches!(delta["content"], Value::Null | Value::String(_));
+            }
             if self.retain {
                 self.text.push_str(text(&delta["content"]));
                 self.reasoning.push_str(text(thought));
@@ -280,7 +286,11 @@ impl Decoder for Chat {
     fn finish(&mut self, status: &str) -> (Content, Option<DecodeError>) {
         let error = if status == "succeeded" && !self.done {
             Some(DecodeError::Incomplete)
-        } else if status == "succeeded" && self.stream && !self.saw_output {
+        } else if status == "succeeded"
+            && self.stream
+            && !self.saw_output
+            && (self.finish != "stop" || self.invalid_empty_delta)
+        {
             Some(DecodeError::Protocol)
         } else {
             None

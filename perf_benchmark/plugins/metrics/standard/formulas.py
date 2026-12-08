@@ -1,6 +1,7 @@
 """Per-request latency formulas.
 
-The measurement contract is standard-window-v14. v14 includes complete empty
+The measurement contract is standard-window-v15. v15 includes empty Chat
+streams ending with an explicit stop and [DONE]. v14 includes complete empty
 Completions streams in successful cohorts without inventing output events or
 timestamps. v13 marks empty successful
 token-mean cohorts unavailable. v11 adds Session arrival lag

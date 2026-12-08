@@ -1,8 +1,8 @@
 # 服务压测指标对照
 
-本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改单位或分母。`standard-window-v9` 增加 Effective/Active 时间加权吞吐和 `effective_latency`。`standard-window-v10` 不改这些代数，只把「输出事件」收成 Chat 与 Responses 共用的组件掩码，因此带 reasoning 或工具参数的 Responses 流和 v9 结果不能混读。当前 `standard-window-v14` 将完整合法的零输出 Completions 流纳入成功人口，保持零输出事件和 TTFT 等不可用；v13 的 Responses 预算终态成功人口、空成功人口 token 均值 unavailable/no_samples 和真实失败 usage 保留语义继续保留。v12 的精确 hold、负载起点与流量/输出边界占用、v11 的 Session 到达滞后资格及传输延迟公式保留。SQLite schema 为 24。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
+本文固定 TTFT、ITL、TPOT、E2E 和 goodput 公式，并写出与 vLLM bench serve、SGLang bench_serving 的结束点差异。这些公式自 `standard-window-v8` 起未改单位或分母。`standard-window-v9` 增加 Effective/Active 时间加权吞吐和 `effective_latency`。`standard-window-v10` 不改这些代数，只把「输出事件」收成 Chat 与 Responses 共用的组件掩码，因此带 reasoning 或工具参数的 Responses 流和 v9 结果不能混读。当前 `standard-window-v15` 将显式 `stop` 且完整结束的零输出 Chat 流纳入成功统计，延续 v14 对完整零输出 Completions 的处理，保持零输出事件和 TTFT 等不可用；v13 的 Responses 预算终态成功人口、空成功人口 token 均值 unavailable/no_samples 和真实失败 usage 保留语义继续保留。v12 的精确 hold、负载起点与流量/输出边界占用、v11 的 Session 到达滞后资格及传输延迟公式保留。SQLite schema 为 24。GuideLLM 与 AIPerf 的逐请求延迟对照沿用 2026-10-13 本地快照结论，见 [跨工具契约](research/cross-tool-metric-contracts-2026-10-13.md)。Effective/Active 对照的是 AIPerf 0.13 文档，不是那份快照里的稳态窗口。
 
-<!-- Output-event invariants: bit values 1/2/4/8; TTFT is the first observable output event; one SSE frame is one sample; ITL 0 is not corrected; TPOT denominator stays completion_tokens-1; schema is 24; current contract is standard-window-v14. -->
+<!-- Output-event invariants: bit values 1/2/4/8; TTFT is the first observable output event; one SSE frame is one sample; ITL 0 is not corrected; TPOT denominator stays completion_tokens-1; schema is 24; current contract is standard-window-v15. -->
 
 上游阅读日期为 2026-10-18：
 
@@ -34,6 +34,8 @@
 | refusal | 8 | Chat 上非空的 `refusal`。Responses 的 `response.refusal.delta` |
 
 Chat 与 vLLM #62341（merge `dcf8158cdc`，2026-10-19）对 content / reasoning / tool_calls / function_call 使用同一判定。零字符工具公告和空串 content token 是明确的测量约定：掩码非零、`delta_chars` 为 0，不表示「必然等于一个 token」。role + 空 content、空 `reasoning`、空 `tool_calls`（`[]` 或缺省）、空 `function_call`（`{}`）、没有组件位的空 delta、usage、finish、ping 和 `[DONE]` 不建立输出事件，也不进入 TTFT / ITL / TPOT 分子。SSE 注释 `: ping` 不会变成 data 帧。终态全文快照（`*.done`，以及 `response.completed` 里的全文）不重复采样、不重复累计字符。Responses 的 `reasoning_summary_*` 仍是结构事件。
+
+例如，Chat 依次收到角色帧、`{"choices":[{"delta":{},"finish_reason":"stop"}]}`、`completion_tokens=2` 的用量帧和 `[DONE]`，该请求计成功并保留两个生成 token。输出事件和字符数均为 0，E2E 可测，TTFT 为 `no_output_events`，TPOT 和 ITL 为 `insufficient_output_events`。
 
 TTFT 与 ITL 看组件掩码，不看 Turn 的 text / non_text 标签来决定「这是不是一次输出事件」。`output_kind != text` 时，TPOT、prefill throughput 和 decode throughput 仍是 `non_text_output`，不用事件数或零值填造 token 指标。因此只有工具或 reasoning、没有正文的流可以有 TTFT 和 ITL，同时 TPOT 保持不可用。
 
@@ -185,7 +187,7 @@ SGLang 在部分 OpenAI 后端、且提供 accept length 时，会按 chunk 重�
 
 ## `--goodput`（GuideLLM #1270，`serving-goodput-v2`）
 
-`perf-benchmark run CONFIG --goodput KEY:VALUE ...` 写 serving goodput。键只允许 `ttft`、`tpot`、`e2el`，值是毫秒，例如 `--goodput ttft:2000 tpot:100 e2el:20000`。未传该 flag、也未设置 `goodput_slos` 时，下面的指标不出现。上面的 `goodput.rules` / `goodput_rate` / `goodput_percentage` 不变。公式版本是 `serving-goodput-v2`，对照 [GuideLLM #1270](https://github.com/vllm-project/guidellm/issues/1270)，实现基线是 tip `6ca1b874b4bbf6c4f446bbc8f15d4a94bca7fda2`。它不改 `standard-window-v14` 的 TTFT、ITL、TPOT、E2E 公式、单位或分母。
+`perf-benchmark run CONFIG --goodput KEY:VALUE ...` 写 serving goodput。键只允许 `ttft`、`tpot`、`e2el`，值是毫秒，例如 `--goodput ttft:2000 tpot:100 e2el:20000`。未传该 flag、也未设置 `goodput_slos` 时，下面的指标不出现。上面的 `goodput.rules` / `goodput_rate` / `goodput_percentage` 不变。公式版本是 `serving-goodput-v2`，对照 [GuideLLM #1270](https://github.com/vllm-project/guidellm/issues/1270)，实现基线是 tip `6ca1b874b4bbf6c4f446bbc8f15d4a94bca7fda2`。它不改 `standard-window-v15` 的 TTFT、ITL、TPOT、E2E 公式、单位或分母。
 
 人口按 GuideLLM #1270，分母不再是包含取消的 `sent`：
 

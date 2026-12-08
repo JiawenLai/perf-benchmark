@@ -155,7 +155,69 @@ fn content_free_chunks_are_not_streamed_output() {
 }
 
 #[test]
-fn tokenless_stream_fails_and_empty_string_tokens_succeed() {
+fn empty_stop_completes_without_fabricating_an_output_event() {
+    let mut chat = decoder::create(&Command {
+        stream: true,
+        retain: true,
+        ..Default::default()
+    });
+    for body in [
+        br#"{"choices":[{"delta":{"role":"assistant","content":""}}]}"#.as_slice(),
+        br#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+        br#"{"choices":[],"usage":{"completion_tokens":2}}"#,
+        b"[DONE]",
+    ] {
+        assert_eq!(chat.feed(body, true).unwrap().output_components, 0);
+    }
+    let (content, error) = chat.finish("succeeded");
+    assert!(error.is_none());
+    assert_eq!(content.finish, "stop");
+    assert_eq!(content.usage["completion_tokens"], 2);
+    assert_eq!(content.chars, 0);
+    assert_eq!(content.continuation.unwrap()["content"], "");
+}
+
+#[test]
+fn empty_chat_requires_a_valid_stop_choice() {
+    for body in [
+        br#"{"choices":[],"usage":{"completion_tokens":2}}"#.as_slice(),
+        br#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        br#"{"choices":[{"delta":{},"finish_reason":"invalid"}]}"#,
+        br#"{"choices":[{"delta":42,"finish_reason":"stop"}]}"#,
+        br#"{"choices":[{"delta":{"content":42},"finish_reason":"stop"}]}"#,
+        br#"{"choices":[{"finish_reason":"stop"}]}"#,
+    ] {
+        let mut chat = decoder::create(&Command {
+            stream: true,
+            ..Default::default()
+        });
+        chat.feed(body, true).unwrap();
+        chat.feed(b"[DONE]", true).unwrap();
+        assert!(chat.finish("succeeded").1.is_some());
+    }
+}
+
+#[test]
+fn empty_stop_does_not_hide_malformed_content_in_an_earlier_delta() {
+    let mut chat = decoder::create(&Command {
+        stream: true,
+        ..Default::default()
+    });
+    for body in [
+        br#"{"choices":[{"delta":{"content":42}}]}"#.as_slice(),
+        br#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+        b"[DONE]",
+    ] {
+        chat.feed(body, true).unwrap();
+    }
+    assert!(matches!(
+        chat.finish("succeeded").1,
+        Some(perf_rusthttp::DecodeError::Protocol)
+    ));
+}
+
+#[test]
+fn tokenless_stream_without_finish_fails_and_empty_string_tokens_succeed() {
     let mut silent = decoder::create(&Command {
         stream: true,
         ..Default::default()

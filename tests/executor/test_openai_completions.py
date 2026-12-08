@@ -343,7 +343,7 @@ async def test_empty_stream_persists_status_usage_and_output_availability(tmp_pa
                 population, reader.read_updates().measurement_contract)
 
     stored_run, turns, attempts, population, contract = await asyncio.to_thread(read_results)
-    assert contract == 'standard-window-v14'
+    assert contract == 'standard-window-v15'
     assert stored_run.status == expected_status
     assert stored_run.counts['turns'] == 1
     assert stored_run.counts['succeeded_turns'] == (1 if include_done else 0)
@@ -366,7 +366,7 @@ async def test_empty_stream_persists_status_usage_and_output_availability(tmp_pa
         assert metrics[name]['availability'] == 'unavailable'
         assert metrics[name]['unavailable_reason'] == 'insufficient_output_events'
         assert all(value is None for value in metrics[name]['statistics'].values())
-    assert all(metric['formula_version'] == 'standard-window-v14' for metric in population.values())
+    assert all(metric['formula_version'] == 'standard-window-v15' for metric in population.values())
     assert population['success_rate']['statistics']['value'] == (1.0 if include_done else 0.0)
     assert population['succeeded']['statistics']['value'] == (1 if include_done else 0)
     assert population['failed']['statistics']['value'] == (0 if include_done else 1)

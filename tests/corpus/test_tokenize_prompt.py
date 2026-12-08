@@ -241,5 +241,5 @@ def test_examples_wire_tokenize_prompt_through_completions():
 
 
 def test_latency_and_goodput_formula_versions_stay_pinned():
-    assert LATENCY_FORMULA == "standard-window-v14"
+    assert LATENCY_FORMULA == "standard-window-v15"
     assert GOODPUT_FORMULA == "serving-goodput-v2"
