@@ -128,3 +128,71 @@ test("D3 workbench links charts, precise Trial facts, columns, zoom and export",
   ).toBe(false);
   await page.screenshot({ path: "/tmp/d3-results-final.png", fullPage: true });
 });
+
+test("Trial name opens the right drawer from the result table", async ({
+  page,
+}) => {
+  await page.goto("/#/runs/demo-baseline?panel=results");
+  const table = page.getByRole("table", { name: "Trial 正式结果" });
+  const name = table.getByRole("button", { name: "并发 8", exact: true });
+  const nameCell = table.getByRole("rowheader", {
+    name: "并发 8",
+    exact: true,
+  });
+  await expect(nameCell).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(name).toHaveAttribute("aria-haspopup", "dialog");
+
+  const resultsUrl = page.url();
+  await name.click();
+  const drawer = page.getByRole("dialog", { name: "选中轮次" });
+  await expect(drawer.getByRole("heading", { name: "并发 8" })).toBeVisible();
+  const bounds = (await drawer.boundingBox())!;
+  expect(bounds.x + bounds.width).toBe(page.viewportSize()!.width);
+  await expect(page).toHaveURL(resultsUrl);
+
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(name).toBeFocused();
+});
+
+test("D3 result hover stays inside the chart at both edges", async ({
+  page,
+}) => {
+  await page.goto("/#/runs/demo-baseline?panel=results");
+  const explorer = page.getByRole("region", { name: "自定义结果分析" });
+  const charts = explorer.locator(".d3-canvas");
+  const chart = charts.first();
+  const surface = chart.locator(".d3-interaction");
+  await expect(surface).toBeVisible();
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await surface.scrollIntoViewIfNeeded();
+    for (const edge of ["left", "right"]) {
+      const plot = (await surface.boundingBox())!;
+      await surface.hover({
+        position: {
+          x: edge === "left" ? 2 : plot.width - 2,
+          y: plot.height / 2,
+        },
+      });
+      const tooltip = chart.getByRole("tooltip");
+      await expect(tooltip).toContainText("目标并发");
+      await expect(tooltip).toContainText("ms");
+      await expect(tooltip.getByRole("button")).toHaveCount(0);
+      await expect(tooltip).toHaveCSS("pointer-events", "none");
+      await expect(explorer.getByRole("tooltip")).toHaveCount(1);
+      await expect(charts.nth(1).locator(".d3-cursor")).toHaveCount(1);
+      const box = (await tooltip.boundingBox())!;
+      const canvas = (await chart.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(canvas.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(canvas.x + canvas.width);
+      expect(
+        await tooltip.evaluate((el) => el.scrollWidth),
+      ).toBeLessThanOrEqual(Math.ceil(box.width));
+    }
+    await page.mouse.move(0, 0);
+    await expect(explorer.getByRole("tooltip")).toHaveCount(0);
+    await expect(explorer.locator(".d3-cursor")).toHaveCount(0);
+  }
+});

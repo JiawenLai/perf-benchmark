@@ -85,18 +85,19 @@
 }
 .analysis-table th:first-child {
   text-align: left;
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  background: var(--chart-surface);
 }
 .analysis-table thead th {
   white-space: normal;
 }
-.analysis-table tr[data-selected="true"] {
-  background: var(--chart-selected);
+.analysis-table tbody th {
+  position: static;
+  background: transparent;
+  border-bottom: 1px solid var(--wb-line-soft);
 }
-.analysis-table tr[data-selected="true"] th:first-child {
+.analysis-table tbody tr:hover th {
+  background: var(--wb-hover);
+}
+.analysis-table tr[data-selected="true"] {
   background: var(--chart-selected);
 }
 .analysis-table th button {
@@ -106,10 +107,21 @@
   color: inherit;
   font: inherit;
 }
-.analysis-table th button:hover {
+.analysis-table th button:is(:hover, :active) {
   color: var(--chart-focus);
   transform: none;
   box-shadow: none;
+}
+.analysis-table th button.analysis-trial-name {
+  min-height: 28px;
+  padding: 0;
+  color: var(--wb-accent);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+}
+.analysis-trial-name:is(:hover, :focus-visible) {
+  text-decoration: underline;
 }
 .analysis-table caption {
   caption-side: bottom;
@@ -296,8 +308,7 @@
 .run-desk .analysis-toolbar {
   margin: 12px 0;
 }
-.run-desk .analysis-table th button,
-.run-desk .analysis-table td button {
+.run-desk .analysis-table thead th button {
   min-height: 28px;
   padding: 4px 8px;
 }

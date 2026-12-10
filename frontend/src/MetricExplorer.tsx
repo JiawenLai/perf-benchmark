@@ -316,7 +316,12 @@ export default function MetricExplorer({
                 data-selected={pinned === t.trial_id}
               >
                 <th scope="row">
-                  <button onClick={() => select(String(t.trial_id))}>
+                  <button
+                    type="button"
+                    className="analysis-trial-name"
+                    aria-haspopup="dialog"
+                    onClick={() => select(String(t.trial_id))}
+                  >
                     {String(t.name ?? t.trial_id)}
                   </button>
                 </th>

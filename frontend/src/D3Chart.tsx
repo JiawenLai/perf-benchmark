@@ -1,5 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  bisectCenter,
+  bisectLeft,
+  bisectRight,
   line,
   pointer,
   scaleLinear,
@@ -13,9 +16,9 @@ import type { ZoomBehavior } from "d3";
 import { notify } from "./operation-feedback";
 import {
   formatChartNumber,
-  nearestPoints,
   numericDomain,
   pointAvailable,
+  samplesByX,
   type ChartPoint,
   type ChartRange,
   type ChartSeries,
@@ -73,7 +76,6 @@ function ChartCanvas({
   const [hidden, setHidden] = useState<string[]>([]);
   const [view, setView] = useState<ChartRange | null>(null);
   const [hover, setHover] = useState<number | string | null>(null);
-  const [pinned, setPinned] = useState(false);
   const [focusedPoint, setFocusedPoint] = useState(-1);
   const clip = useId().replaceAll(":", "");
   useEffect(() => {
@@ -92,7 +94,15 @@ function ChartCanvas({
     () => series.filter((s) => !hidden.includes(s.id)),
     [series, hidden],
   );
-  const all = visible.flatMap((s) => s.points);
+  const all = useMemo(() => visible.flatMap((s) => s.points), [visible]);
+  const samples = useMemo(() => samplesByX(visible), [visible]);
+  const numericSamples = useMemo(
+    () =>
+      [...samples.keys()]
+        .filter((value): value is number => typeof value === "number")
+        .sort((a, b) => a - b),
+    [samples],
+  );
   const left = 60,
     right = 18,
     top = 20,
@@ -103,15 +113,37 @@ function ChartCanvas({
     xType === "category"
       ? [...new Set(all.filter((p) => p.x !== null).map((p) => String(p.x)))]
       : [];
-  const full = numericDomain(
-    all.map((p) => p.x).filter((x): x is number => typeof x === "number"),
-    xType === "time",
+  const full = useMemo(
+    () => numericDomain(numericSamples, xType === "time"),
+    [numericSamples, xType],
   );
   const bounds = view ?? range ?? full;
   const linear = scaleLinear().domain(bounds).range([0, w]);
   const category = scalePoint().domain(categories).range([0, w]).padding(0.5);
   const x = (p: ChartPoint) =>
     xType === "category" ? (category(String(p.x)) ?? 0) : linear(Number(p.x));
+  const firstVisible = bisectLeft(numericSamples, bounds[0]);
+  const afterLastVisible = bisectRight(numericSamples, bounds[1]);
+  const sampleAt = (px: number) => {
+    if (xType === "category") {
+      const index = Math.max(
+        0,
+        Math.min(categories.length - 1, Math.floor(px / category.step())),
+      );
+      return categories[index];
+    }
+    if (firstVisible === afterLastVisible) return;
+    return numericSamples[
+      bisectCenter(
+        numericSamples,
+        linear.invert(px),
+        firstVisible,
+        afterLastVisible,
+      )
+    ];
+  };
+  const seriesColor = (s: ChartSeries) =>
+    s.color ?? `var(--chart-${(series.indexOf(s) % 4) + 1})`;
   const totals = new Map<string, number>();
   if (stacked)
     for (const p of all)
@@ -140,11 +172,38 @@ function ChartCanvas({
         ? formatChartNumber(value)
         : value;
   const hovered = hover ?? cursor ?? null;
-  const nearest = hovered === null ? [] : nearestPoints(visible, hovered);
-  const activeX = nearest[0]?.point.x;
-  const hoverX = hovered == null ? null : x({ x: hovered, y: 0 });
-  const tooltipTitle =
-    nearest[0]?.point.label || (activeX == null ? "" : formatX(activeX));
+  const hoverX = hovered === null ? null : x({ x: hovered, y: 0 });
+  const activePoints =
+    hovered !== null && hoverX !== null && hoverX >= 0 && hoverX <= w
+      ? (samples.get(hovered) ?? [])
+      : [];
+  const commonLabel = activePoints.every(
+    ({ point }) => point.label === activePoints[0]?.point.label,
+  )
+    ? activePoints[0]?.point.label
+    : undefined;
+  const sharedDetails = (activePoints[0]?.point.detail ?? []).filter(
+    (detail) =>
+      detail &&
+      activePoints.every(({ point }) => point.detail?.includes(detail)),
+  );
+  const tooltipAnchor = left + (hoverX ?? 0);
+  const tooltipOnLeft = tooltipAnchor > width / 2;
+  const tooltipInset = Math.max(
+    8,
+    Math.min(
+      (tooltipOnLeft ? width - tooltipAnchor : tooltipAnchor) + 12,
+      width - 240,
+    ),
+  );
+  const showSample = (value: number | string | null) => {
+    setHover(value);
+    callbacks.current.onCursor?.(typeof value === "number" ? value : null);
+  };
+  const clearSample = () => {
+    setFocusedPoint(-1);
+    showSample(null);
+  };
   useEffect(() => {
     setView(null);
   }, [range?.[0], range?.[1]]);
@@ -194,23 +253,19 @@ function ChartCanvas({
       zoomIdentity.translate(offset, 0).scale(scale),
     );
   }, [w, h, xType, full[0], full[1], bounds[0], bounds[1]]);
-  const selectAt = (value: number | string, pointerY?: number) => {
-    setHover(value);
-    setPinned(true);
-    const candidates = nearestPoints(visible, value).filter((p) =>
-      pointAvailable(p.point),
-    );
-    if (pointerY !== undefined)
-      candidates.sort(
-        (a, b) =>
-          Math.abs(y(a.point.y!) - pointerY) -
-          Math.abs(y(b.point.y!) - pointerY),
-      );
-    const point = candidates[0]?.point;
-    if (point) callbacks.current.onSelect?.(point);
+  const selectPoint = (point?: ChartPoint) => {
+    if (!point || !callbacks.current.onSelect) return;
+    clearSample();
+    callbacks.current.onSelect(point);
   };
   const positions = all
-    .filter(pointAvailable)
+    .filter(
+      (p) =>
+        pointAvailable(p) &&
+        (typeof p.x !== "number" ||
+          xType === "category" ||
+          (p.x >= bounds[0] && p.x <= bounds[1])),
+    )
     .sort((a, b) =>
       typeof a.x === "number" && typeof b.x === "number" ? a.x - b.x : 0,
     );
@@ -313,7 +368,7 @@ function ChartCanvas({
     >
       <div className="d3-chart-bar">
         <div className="d3-legend" aria-label={title + "图例"}>
-          {series.map((s, i) => (
+          {series.map((s) => (
             <button
               key={s.id}
               type="button"
@@ -327,9 +382,7 @@ function ChartCanvas({
                 )
               }
             >
-              <span
-                style={{ background: s.color ?? `var(--chart-${(i % 4) + 1})` }}
-              />
+              <span style={{ background: seriesColor(s) }} />
               {s.label}
             </button>
           ))}
@@ -391,11 +444,12 @@ function ChartCanvas({
         aria-label={title + "图表"}
         tabIndex={0}
         data-domain={JSON.stringify(bounds)}
+        onBlur={() => {
+          if (focusedPoint >= 0) clearSample();
+        }}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
-            setPinned(false);
-            setHover(null);
-            callbacks.current.onCursor?.(null);
+            clearSample();
             return;
           }
           if (!positions.length) return;
@@ -411,15 +465,13 @@ function ChartCanvas({
             );
             const next = positions[nextIndex].x!;
             setFocusedPoint(nextIndex);
-            setHover(next);
-            if (typeof next === "number") callbacks.current.onCursor?.(next);
-          } else if (event.key === "Enter" && activeX != null) {
+            showSample(next);
+          } else if (event.key === "Enter" && hover !== null) {
             event.preventDefault();
-            const point = positions[focusedPoint];
-            if (point) {
-              setPinned(true);
-              callbacks.current.onSelect?.(point);
-            } else selectAt(activeX);
+            selectPoint(
+              positions[focusedPoint] ??
+                activePoints.find(({ point }) => pointAvailable(point))?.point,
+            );
           }
         }}
       >
@@ -496,9 +548,8 @@ function ChartCanvas({
                   </text>
                 </g>
               ))}
-              {visible.map((s, i) => {
-                const color =
-                  s.color ?? `var(--chart-${(series.indexOf(s) % 4) + 1})`;
+              {visible.map((s) => {
+                const color = seriesColor(s);
                 const path = line<ChartPoint>()
                   .defined(pointAvailable)
                   .x(x)
@@ -594,6 +645,18 @@ function ChartCanvas({
                 <line className="d3-cursor" x1={hoverX} x2={hoverX} y2={h} />
               )}
             </g>
+            {activePoints.map(({ series: s, point }, i) =>
+              s.kind !== "bar" && pointAvailable(point) ? (
+                <circle
+                  key={`${s.id}:${i}`}
+                  className="d3-hover-point"
+                  cx={x(point)}
+                  cy={y(point.y!)}
+                  r={4.5}
+                  fill={seriesColor(s)}
+                />
+              ) : null,
+            )}
             <rect
               ref={surface}
               className="d3-interaction"
@@ -602,98 +665,86 @@ function ChartCanvas({
               fill="transparent"
               onDoubleClick={() => commitRange(null)}
               onPointerMove={(event) => {
-                if (pinned) return;
                 const [px] = pointer(event.nativeEvent, event.currentTarget);
-                const value =
-                  xType === "category"
-                    ? categories[
-                        Math.max(
-                          0,
-                          Math.min(
-                            categories.length - 1,
-                            Math.floor((px / w) * categories.length),
-                          ),
-                        )
-                      ]
-                    : linear.invert(px);
-                setHover(value ?? null);
-                if (typeof value === "number")
-                  callbacks.current.onCursor?.(value);
+                setFocusedPoint(-1);
+                showSample(sampleAt(px) ?? null);
               }}
-              onPointerLeave={() => {
-                if (!pinned) {
-                  setHover(null);
-                  callbacks.current.onCursor?.(null);
-                }
-              }}
+              onPointerLeave={clearSample}
               onClick={(event) => {
+                if (!onSelect) return;
                 const [px, py] = pointer(
                   event.nativeEvent,
                   event.currentTarget,
                 );
-                const value =
-                  xType === "category"
-                    ? categories[
-                        Math.max(
-                          0,
-                          Math.min(
-                            categories.length - 1,
-                            Math.floor((px / w) * categories.length),
-                          ),
-                        )
-                      ]
-                    : linear.invert(px);
-                if (value !== undefined) selectAt(value, py);
+                const value = sampleAt(px);
+                if (value === undefined) return;
+                const candidates = (samples.get(value) ?? [])
+                  .filter(({ point }) => pointAvailable(point))
+                  .sort(
+                    (a, b) =>
+                      Math.abs(y(a.point.y!) - py) -
+                      Math.abs(y(b.point.y!) - py),
+                  );
+                selectPoint(candidates[0]?.point);
               }}
             />
           </g>
         </svg>
-        {hover !== null && hoverX !== null && nearest.length > 0 && (
+        {hover !== null && activePoints.length > 0 && (
           <div
             role="tooltip"
             className="d3-tooltip"
             style={{
-              left: Math.min(
-                Math.max(8, width - 248),
-                Math.max(8, left + hoverX + 12),
-              ),
-              top: 28,
+              [tooltipOnLeft ? "right" : "left"]: tooltipInset,
+              top: top + 8,
+              maxWidth: `min(20rem, calc(100% - ${tooltipInset + 8}px))`,
             }}
           >
-            <strong>{tooltipTitle}</strong>
-            {nearest.map(({ series: s, point: p }, i) => (
-              <div key={`${s.id}:${p.id ?? i}`}>
+            <div className="d3-tooltip-header">
+              <strong>
+                {xType === "time" && commonLabel
+                  ? commonLabel
+                  : [xLabel, formatX(hover)].filter(Boolean).join(" · ")}
+              </strong>
+              {commonLabel &&
+                xType !== "time" &&
+                commonLabel !== formatX(hover) && <small>{commonLabel}</small>}
+            </div>
+            {activePoints.map(({ series: s, point: p }, i) => (
+              <div className="d3-tooltip-row" key={`${s.id}:${p.id ?? i}`}>
+                <span
+                  aria-hidden="true"
+                  className="d3-tooltip-swatch"
+                  style={{ background: seriesColor(s) }}
+                />
                 <span>
                   {s.label}
-                  {p.label && p.label !== tooltipTitle && ` · ${p.label}`}
+                  {p.label && p.label !== commonLabel && (
+                    <small>{p.label}</small>
+                  )}
                 </span>
                 <b title={p.valueText}>
-                  {p.y === null ? "不可用" : formatChartNumber(p.y)}{" "}
-                  {p.y === null ? "" : yLabel}
+                  {pointAvailable(p)
+                    ? [formatChartNumber(p.y!), yLabel]
+                        .filter(Boolean)
+                        .join(" ")
+                    : "不可用"}
                 </b>
-                {onSelect && p.id && (
-                  <button
-                    type="button"
-                    onClick={() => callbacks.current.onSelect?.(p)}
-                  >
-                    查看 {p.label ?? p.id}
-                  </button>
-                )}
+                {p.detail
+                  ?.filter(
+                    (detail) => detail && !sharedDetails.includes(detail),
+                  )
+                  .map((detail) => (
+                    <small className="d3-tooltip-detail" key={detail}>
+                      {detail}
+                    </small>
+                  ))}
               </div>
             ))}
-            {nearest[0].point.detail?.map((d, i) => (
-              <small key={i}>{d}</small>
-            ))}
-            {pinned && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPinned(false);
-                  setHover(null);
-                }}
-              >
-                关闭提示
-              </button>
+            {sharedDetails.length > 0 && (
+              <small className="d3-tooltip-context">
+                {sharedDetails.join(" · ")}
+              </small>
             )}
           </div>
         )}

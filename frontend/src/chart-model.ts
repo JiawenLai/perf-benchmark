@@ -39,25 +39,23 @@ export const pointAvailable = (p: ChartPoint) =>
   Number.isFinite(p.y) &&
   (typeof p.x !== "number" || Number.isFinite(p.x));
 
-export function nearestPoints(series: ChartSeries[], x: number | string) {
-  return series.flatMap((s) => {
-    let best: ChartPoint[] = [];
-    let distance = Infinity;
-    for (const p of s.points) {
-      if (p.x === null) continue;
-      const d =
-        typeof x === "number" && typeof p.x === "number"
-          ? Math.abs(x - p.x)
-          : p.x === x
-            ? 0
-            : Infinity;
-      if (d < distance) {
-        best = [p];
-        distance = d;
-      } else if (d === distance && Number.isFinite(d)) best.push(p);
+export function samplesByX(series: ChartSeries[]) {
+  const samples = new Map<
+    number | string,
+    { series: ChartSeries; point: ChartPoint }[]
+  >();
+  for (const s of series) {
+    for (const point of s.points) {
+      const x = point.x;
+      if (x === null || (typeof x === "number" && !Number.isFinite(x)))
+        continue;
+      const atX = samples.get(x);
+      const sample = { series: s, point };
+      if (atX) atX.push(sample);
+      else samples.set(x, [sample]);
     }
-    return best.map((point) => ({ series: s, point }));
-  });
+  }
+  return samples;
 }
 export const statisticStyle = (s: string) => ({
   color: `var(--chart-${({ value: 1, am: 2, p50: 1, p90: 3, p95: 3, p99: 4 } as Record<string, number>)[s] ?? 2})`,

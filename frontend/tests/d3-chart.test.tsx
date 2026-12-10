@@ -1,9 +1,16 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import D3Chart from "../src/D3Chart";
 import {
-  nearestPoints,
   numericDomain,
+  samplesByX,
   type ChartSeries,
 } from "../src/chart-model";
 afterEach(cleanup);
@@ -20,7 +27,7 @@ const series: ChartSeries[] = [
 ];
 it("keeps real zero, missing samples and single-point domains distinct", () => {
   expect(numericDomain([1000], true)).toEqual([-4000, 6000]);
-  expect(nearestPoints(series, 8)[0].point.y).toBeNull();
+  expect(samplesByX(series).get(8)?.[0].point.y).toBeNull();
   const { container } = render(
     <D3Chart
       series={series}
@@ -54,7 +61,7 @@ it("renders a day of exact line points with bounded markers and a gap", () => {
   expect(line?.match(/[ML]/g)).toHaveLength(8640);
   expect(line?.match(/M/g)).toHaveLength(2);
   expect(
-    nearestPoints([{ id: "day", label: "day", points }], 1240000)[0].point.y,
+    samplesByX([{ id: "day", label: "day", points }]).get(1240000)?.[0].point.y,
   ).toBe(5);
 });
 it("selects a point with keyboard and preserves zoom while values refresh", () => {
@@ -81,6 +88,100 @@ it("selects a point with keyboard and preserves zoom while values refresh", () =
   expect(chart.getAttribute("data-domain")).toBe(domain);
   fireEvent.click(screen.getByRole("button", { name: "重置视图" }));
   expect(chart.getAttribute("data-domain")).not.toBe(domain);
+});
+it("shows read-only values and links the crosshair at the actual sampled load", () => {
+  const onSelect = vi.fn();
+  function LinkedCharts() {
+    const [cursor, setCursor] = useState<number | null>(null);
+    return (
+      <>
+        <D3Chart
+          series={series}
+          title="TTFT"
+          identity="ttft"
+          xLabel="目标并发（请求）"
+          yLabel="ms"
+          onCursor={setCursor}
+          onSelect={onSelect}
+        />
+        <D3Chart series={series} title="TPOT" identity="tpot" cursor={cursor} />
+      </>
+    );
+  }
+  render(<LinkedCharts />);
+  const chart = screen.getByRole("application", { name: "TTFT图表" });
+  const peer = screen.getByRole("application", { name: "TPOT图表" });
+  const surface = chart.querySelector(".d3-interaction")!;
+  fireEvent(
+    surface,
+    new MouseEvent("pointermove", { bubbles: true, clientX: 20, clientY: 30 }),
+  );
+  const tooltip = within(chart).getByRole("tooltip");
+  expect(within(tooltip).queryByRole("button")).toBeNull();
+  expect(tooltip.textContent).toContain("目标并发（请求）");
+  expect(tooltip.textContent).toContain("0.00 ms");
+  expect(within(peer).queryByRole("tooltip")).toBeNull();
+  for (const canvas of [chart, peer]) {
+    expect(canvas.querySelector(".d3-cursor")?.getAttribute("x1")).toBe("0");
+  }
+
+  fireEvent.click(surface, { clientX: 20, clientY: 30 });
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }));
+  fireEvent.pointerLeave(surface);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(peer.querySelector(".d3-cursor")).toBeNull();
+});
+it("does not mix values from different samples in one tooltip", () => {
+  render(
+    <D3Chart
+      title="Sparse"
+      identity="sparse"
+      series={[
+        ...series,
+        { id: "mean", label: "均值", points: [{ x: 6, y: 19 }] },
+      ]}
+    />,
+  );
+  const chart = screen.getByRole("application");
+  const surface = chart.querySelector(".d3-interaction")!;
+  fireEvent(
+    surface,
+    new MouseEvent("pointermove", { bubbles: true, clientX: 187, clientY: 30 }),
+  );
+  const tooltip = screen.getByRole("tooltip");
+  expect(tooltip.textContent).toContain("8.00");
+  expect(tooltip.textContent).toContain("不可用");
+  expect(tooltip.textContent).not.toContain("19.00");
+});
+it("shows shared sample details once and retains series-specific missing reasons", () => {
+  const detail = ["并发 8", "来源 standard", "正式结果"];
+  render(
+    <D3Chart
+      title="Latency"
+      identity="latency-details"
+      yLabel="ms"
+      series={[
+        { id: "mean", label: "均值", points: [{ x: 8, y: 20, detail }] },
+        {
+          id: "p90",
+          label: "P90",
+          points: [{ x: 8, y: null, detail: [...detail, "样本不足"] }],
+        },
+        {
+          id: "p99",
+          label: "P99",
+          points: [{ x: 8, y: null, detail: [...detail, "指标未记录"] }],
+        },
+      ]}
+    />,
+  );
+  const chart = screen.getByRole("application");
+  fireEvent.keyDown(chart, { key: "ArrowRight" });
+  const tooltip = screen.getByRole("tooltip");
+  expect(tooltip.textContent?.match(/来源 standard/g)).toHaveLength(1);
+  expect(tooltip.textContent).toContain("20.00 ms");
+  expect(tooltip.textContent).toContain("样本不足");
+  expect(tooltip.textContent).toContain("指标未记录");
 });
 it("preserves negative domains and selects distinct trials at repeated load values", () => {
   expect(numericDomain([-10])).toEqual([-11, -9]);
