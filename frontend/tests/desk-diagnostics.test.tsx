@@ -11,7 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DeskDiagnostics from "../src/DeskDiagnostics";
-import { type MonitorDocument } from "../src/ResourceMonitor";
+import ResourceMonitor, { type MonitorDocument } from "../src/ResourceMonitor";
 
 let visibility: (visible: boolean) => void;
 const clients: QueryClient[] = [];
@@ -201,6 +201,76 @@ function setup(
 const response = (data: object) => new Response(JSON.stringify(data));
 
 describe("Desk diagnostics", () => {
+  it.each([true, false])(
+    "shows the tool total once per source and metric (compact=%s)",
+    async (compact) => {
+      const data = structuredClone(monitorData);
+      const base = data.items[0].series[0];
+      const series = ["cpu_percent", "rss_bytes"].flatMap((metric) =>
+        ["workers", "benchmark", "observer", "benchmark_total"].map(
+          (process) => ({
+            ...base,
+            metric,
+            name: metric === "rss_bytes" ? "RSS" : "CPU",
+            series_id: metric + process,
+            labels: { instance: "host", process },
+            identity: { instance: "host", process, metric },
+          }),
+        ),
+      );
+      // A second source only reported its main process.
+      data.items[0].series = [
+        ...series,
+        {
+          ...series[1],
+          series_id: "other",
+          labels: { instance: "other", process: "benchmark" },
+          identity: {
+            instance: "other",
+            process: "benchmark",
+            metric: "cpu_percent",
+          },
+        },
+      ];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => response(data)),
+      );
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      clients.push(client);
+      const { container } = render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <ResourceMonitor
+              id="run"
+              params={new URLSearchParams()}
+              compact={compact}
+              group="client"
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await screen.findByText("压测合计 · RSS");
+      const rows = () =>
+        Array.from(
+          container.querySelectorAll(
+            ".desk-resource-row .desk-resource-name > span",
+          ),
+          (e) => e.textContent,
+        );
+      expect(rows().sort()).toEqual(
+        ["压测合计 · CPU", "压测主进程 · CPU", "压测合计 · RSS"].sort(),
+      );
+      if (!compact) {
+        fireEvent.click(screen.getByText(/更多指标与覆盖详情/));
+        await screen.findByText("观测进程 · RSS");
+        expect(rows()).toHaveLength(9);
+        expect(rows()).toContain("压测子进程 · RSS");
+      }
+    },
+  );
   it("groups only explicitly unconfigured monitors and preserves each scoped entry", async () => {
     const fetch = vi.fn(async (url: URL) =>
       response(
@@ -505,6 +575,31 @@ describe("Desk diagnostics", () => {
       within(panel).getByText(/目标 dcgm-lab · node-a:9400 · GPU 0/),
     ).toBeTruthy();
     expect(within(panel).queryByRole("img")).toBeNull();
+  });
+
+  it("identifies each engine before a long instance can hide its label", async () => {
+    const data = structuredClone(monitorData);
+    const group = data.items[0];
+    group.group = "service";
+    group.name = "推理服务";
+    group.series = ["0", "1"].map((engine) => ({
+      ...group.series[0],
+      series_id: engine,
+      metric: "vllm:num_requests_running",
+      name: "vLLM 运行请求",
+      labels: { instance: "router".repeat(30), engine },
+      identity: { engine },
+    }));
+    setup(
+      vi.fn(async (url: URL) =>
+        response(url.pathname.endsWith("/request-top") ? topData : data),
+      ),
+    );
+    act(() => visibility(true));
+    for (const engine of ["0", "1"]) {
+      const title = await screen.findByText(`vLLM 运行请求 · 引擎 ${engine}`);
+      expect(title.closest(".desk-resource-name")).toBeTruthy();
+    }
   });
 
   it("keeps the full time range, breaks missing and stale intervals, and retains isolated zero points", async () => {

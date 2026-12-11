@@ -69,6 +69,7 @@ function setup(query = "", duplicates = false, fail = false, empty = false) {
                       : "succeeded",
                 start_ms: 1000,
                 failure_reason: index === 4 ? "执行阶段失败" : null,
+                partial_turn_counts: index === 5,
                 succeeded_turns: index * 10,
                 failed_turns: 0,
                 cancelled_turns: 0,
@@ -118,6 +119,12 @@ it("only lists tasks with bounded paging, status facts and name navigation", asy
     "/runs/run-1/results",
   );
   expect(within(activeLink.closest("tr")!).getAllByText("—")).toHaveLength(3);
+  const stopped = within(
+    screen.getByText("已停止", { selector: ".state" }).closest("tr")!,
+  );
+  expect(stopped.getByText("部分结果")).toBeVisible();
+  expect(stopped.getByText("50")).toBeVisible();
+  expect(stopped.getAllByText("0")).toHaveLength(2);
   expect(
     within(screen.getByLabelText("测试数量")).getByText("52"),
   ).toBeInTheDocument();

@@ -528,6 +528,9 @@ export default function Run({
   );
   const runTotals = row && hasResults && (
     <div className="desk-run-totals" aria-label="任务累计请求结果">
+      {row.partial_turn_counts === true && (
+        <span title="只计入已写入的请求">部分结果</span>
+      )}
       <span className="desk-total-success">
         累计成功<strong>{numeric(row.succeeded_turns) ?? "—"}</strong>
       </span>

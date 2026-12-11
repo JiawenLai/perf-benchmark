@@ -113,7 +113,7 @@ class Catalog:
     def restore_stopped_counts(self, row, location, finished_at, open_reader):
         # A forced stop can leave committed Turns without a finalized Run.
         # The process has exited, so keep the counts until the committed source changes.
-        if row["status"] != "cancelled" or row.get("result_status", "cancelled") in TERMINAL:
+        if row["status"] not in {"cancelled", "failed"} or row.get("result_status", row["status"]) in TERMINAL:
             return
         stat = Path(location).stat()
         identity = (location, finished_at, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
@@ -126,6 +126,7 @@ class Catalog:
                                     for key in ("succeeded_turns", "failed_turns", "cancelled_turns")})
                 self.stopped_counts[run_id] = cached
         row.update(cached[1])
+        row["partial_turn_counts"] = True
 
     def reader(self, run_id):
         self.refresh()

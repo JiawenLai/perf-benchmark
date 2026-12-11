@@ -124,6 +124,13 @@
   font: 400 12px/1.4 var(--cobalt-font-mono);
   overflow-wrap: anywhere;
 }
+.task-partial {
+  display: block;
+  margin-top: 6px;
+  white-space: nowrap;
+  color: var(--wb-muted);
+  font-size: 12px;
+}
 .task-start-time {
   white-space: nowrap;
   color: var(--wb-muted);

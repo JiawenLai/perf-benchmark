@@ -100,6 +100,50 @@ const freshPoint = (point: MonitorPoint) =>
   numeric(point.evaluated_at_ms) !== null;
 const sampleTime = (value: number) =>
   new Date(value).toLocaleString("zh-CN", { hour12: false });
+const processNames: Record<string, string> = {
+  benchmark_total: "压测合计",
+  benchmark: "压测主进程",
+  workers: "压测子进程",
+  observer: "观测进程",
+};
+
+function metricTitle(row: MonitorSeries) {
+  const process = row.labels.process ?? row.identity.process;
+  if (processNames[process]) return `${processNames[process]} · ${row.name}`;
+  const engine =
+    row.labels.engine ?? row.identity.engine ?? row.identity.engine_index;
+  return engine != null ? `${row.name} · 引擎 ${engine}` : row.name;
+}
+
+function clientOverview(series: MonitorSeries[]) {
+  // Include the scrape identity: a total from one observer cannot cover another.
+  const source = (row: MonitorSeries) =>
+    JSON.stringify([
+      row.metric,
+      Object.entries({
+        ...row.labels,
+        ...row.identity,
+      })
+        .filter(([key]) => key !== "process")
+        .sort(([a], [b]) => a.localeCompare(b)),
+    ]);
+  const hasTotal = new Set(
+    series
+      .filter(
+        (row) =>
+          row.labels.process === "benchmark_total" &&
+          row.state === "fresh" &&
+          numeric(row.value) !== null,
+      )
+      .map(source),
+  );
+  return series.filter(
+    (row) =>
+      !["benchmark", "workers", "observer"].includes(row.labels.process) ||
+      !hasTotal.has(source(row)),
+  );
+}
+
 function sourceLabel(row: MonitorSeries, series: MonitorSeries[]) {
   const peers = series.filter(
     (candidate) =>
@@ -199,7 +243,7 @@ function Sparkline({
     to === from ? 60 : 3 + ((point.evaluated_at_ms - from) / (to - from)) * 114;
   const y = (point: MonitorPoint) =>
     high === low ? 17 : 30 - ((point.value! - low) / (high - low)) * 26;
-  const description = `${row.name} · ${source}趋势，可用查询点 ${points.length}/${evaluationCount}；每条独立纵轴`;
+  const description = `${metricTitle(row)} · ${source}趋势，可用查询点 ${points.length}/${evaluationCount}；每条独立纵轴`;
   return (
     <svg
       viewBox="0 0 120 34"
@@ -256,7 +300,7 @@ function ResourceDetails({
             {series.map((row) => (
               <div key={row.series_id}>
                 <dt>
-                  {row.name} ·{" "}
+                  {metricTitle(row)} ·{" "}
                   {Object.entries(row.identity)
                     .map(([key, value]) => `${key}=${value}`)
                     .join(" · ")}
@@ -359,13 +403,13 @@ export default function ResourceMonitor({
       <div
         className={`desk-resource-row ${fresh ? "" : "desk-resource-unavailable"}`}
         key={row.series_id}
-        title={`${row.name} · ${identity}\n${status} · ${timing}`}
+        title={`${metricTitle(row)} · ${identity}\n${status} · ${timing}`}
       >
         <span className="desk-resource-name">
-          <span>{row.name}</span>
+          <span>{metricTitle(row)}</span>
           <small>{source}</small>
         </span>
-        <strong aria-label={`${row.name} · ${source}，${status}`}>
+        <strong aria-label={`${metricTitle(row)} · ${source}，${status}`}>
           {fresh ? displayResourceValue(row.value, row.unit) : "—"}
         </strong>
         <Sparkline
@@ -416,6 +460,7 @@ export default function ResourceMonitor({
           const render = (row: MonitorSeries) =>
             renderSeries(row, key === "service" ? series : []);
           const devices = group?.devices ?? [];
+          const overview = key === "client" ? clientOverview(series) : series;
           const coreMetrics = new Set(
             [...new Set(series.map((row) => row.metric))].slice(
               0,
@@ -423,10 +468,10 @@ export default function ResourceMonitor({
             ),
           );
           const preview = compact
-            ? series.slice(0, key === "client" ? 4 : 2)
+            ? overview.slice(0, key === "client" ? 4 : 2)
             : key === "gpu" && device
               ? series
-              : series.filter((row) => coreMetrics.has(row.metric));
+              : overview.filter((row) => coreMetrics.has(row.metric));
           const additional = series.filter((row) => !preview.includes(row));
           const empty = monitor.error
             ? "资源查询失败"

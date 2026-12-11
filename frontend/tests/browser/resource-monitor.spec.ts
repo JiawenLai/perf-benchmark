@@ -70,6 +70,72 @@ test("resource monitoring distinguishes vLLM request series from one endpoint", 
   await expect(rows.nth(1).locator("strong")).toHaveText("7.00 requests");
 });
 
+test("resource monitoring preserves tool process details behind the total", async ({
+  page,
+}) => {
+  const at = Date.now();
+  const rss = {
+    benchmark: 355,
+    workers: 0,
+    benchmark_total: 355,
+    observer: 184,
+  };
+  const series = Object.entries(rss).map(([process, mib]) => {
+    const value = mib * 1024 ** 2;
+    const labels = { process, instance: "results:37925" };
+    return {
+      series_id: process,
+      metric: "rss_bytes",
+      name: "RSS",
+      unit: "bytes",
+      labels,
+      identity: labels,
+      value,
+      state: "fresh" as const,
+      reason: null,
+      sample_time_basis: "collector_sample" as const,
+      max_age_ms: 4000,
+      last_observation: null,
+      points: [
+        {
+          value,
+          sample_at_ms: at,
+          evaluated_at_ms: at,
+          state: "fresh" as const,
+          availability: "available" as const,
+          reason: null,
+        },
+      ],
+    };
+  });
+  const data: MonitorDocument = {
+    from_ms: at,
+    to_ms: at,
+    step_ms: 1000,
+    evaluation_count: 1,
+    items: [{ group: "client", name: "工具自身", series, state: "available" }],
+  };
+  await page.route("**/api/runs/edges-64/monitor?*", (route) =>
+    route.fulfill({ json: data }),
+  );
+  await page.goto("/#/runs/edges-64?panel=scene&from=0&to=now");
+  await page.getByText("请求与资源诊断", { exact: true }).click();
+  const region = page.getByRole("region", { name: "工具自身监控" });
+  const rows = region.locator(".desk-resource-row");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText(["压测合计 · RSS"]);
+  await region.getByRole("link", { name: "展开 ↗" }).click();
+  await expect(rows).toHaveCount(1);
+  await region.getByText(/更多指标与覆盖详情/).click();
+  await expect(rows).toHaveCount(4);
+  await expect(
+    rows.filter({ hasText: "压测合计" }).locator("strong"),
+  ).toHaveText("355.00 MiB");
+  await expect(
+    rows.filter({ hasText: "观测进程" }).locator("strong"),
+  ).toHaveText("184.00 MiB");
+});
+
 test("resource monitoring preserves source identity, gaps and stale evidence", async ({
   page,
 }, testInfo) => {

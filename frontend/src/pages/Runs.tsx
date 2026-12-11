@@ -156,6 +156,14 @@ export default function Runs({
                         value={row.status}
                         reason={row.failure_reason}
                       />
+                      {row.partial_turn_counts === true && (
+                        <small
+                          className="task-partial"
+                          title="仅统计停止前已写入的请求，未完成汇总"
+                        >
+                          部分结果
+                        </small>
+                      )}
                     </td>
                     <td className="task-start-time">{started(row.start_ms)}</td>
                     {["succeeded_turns", "failed_turns", "cancelled_turns"].map(

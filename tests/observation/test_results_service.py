@@ -278,14 +278,15 @@ async def test_response_quality_routes_keep_disabled_pending_and_partial_facts_d
 
 
 @pytest.mark.parametrize("store", [True], indirect=True)
-async def test_stopped_task_lists_committed_turn_outcomes_without_final_run_record(store, monkeypatch):
+@pytest.mark.parametrize("status", ["cancelled", "failed"])
+async def test_stopped_task_lists_committed_turn_outcomes_without_final_run_record(store, monkeypatch, status):
     from perf_benchmark.app.results.service import ResultsService
     from perf_benchmark.app.task_records import write_record
     from perf_benchmark.plugins.saver.sqlite import SQLiteResultReader
 
     root, path, sink, run, _ = store
     await sink.close()
-    write_record(path.parent, {"id": run.id, "name": run.name, "status": "cancelled",
+    write_record(path.parent, {"id": run.id, "name": run.name, "status": status,
                                "submitted_at": iso(BASE), "finished_at": iso(BASE + 600000)})
     reads = []
     run_record = SQLiteResultReader.run_record
@@ -302,7 +303,8 @@ async def test_stopped_task_lists_committed_turn_outcomes_without_final_run_reco
     detail = await service.read(lambda: service.query(run.id, "run", {}))
     for result in (listing, detail):
         row, = result["items"]
-        assert row["status"] == "cancelled"
+        assert row["status"] == status
+        assert row["partial_turn_counts"] is True
         assert (row["succeeded_turns"], row["failed_turns"], row["cancelled_turns"]) == (41, 40, 40)
     assert reads == [run.id]
 

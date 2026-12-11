@@ -318,8 +318,13 @@ test.describe("task list", () => {
     await expect(page).not.toHaveURL(/page=2/);
     const badge = page.getByRole("button", { name: "失败，查看失败原因" });
     const tooltip = page.getByRole("tooltip");
+    const row = page.locator("tbody tr");
+    const beforeHeight = (await row.boundingBox())!.height;
     await badge.hover();
     await expect(tooltip).toHaveText(reason);
+    await expect(tooltip).toBeInViewport({ ratio: 1 });
+    expect((await row.boundingBox())!.height).toBe(beforeHeight);
+    await expect(tooltip).toHaveCSS("position", "fixed");
     await badge.press("Escape");
     await expect(tooltip).toHaveCount(0);
     await page.getByRole("link", { name: "容量测试 #51", exact: true }).focus();
@@ -332,6 +337,32 @@ test.describe("task list", () => {
     await badge.tap();
     await expect(tooltip).toHaveCount(0);
   });
+});
+
+test("running and stopped tasks have distinct badge colors", async ({
+  page,
+}) => {
+  await page.route("**/api/runs?**", (route) =>
+    route.fulfill({
+      json: {
+        items: ["running", "cancelled"].map((status) => ({
+          id: status,
+          name: status,
+          status,
+        })),
+        total: 2,
+        page: 1,
+      },
+    }),
+  );
+  await page.goto("/#/runs");
+  await expect(page.locator(".task-table .state")).toHaveCount(2);
+  const colors = await page
+    .locator(".task-table .state")
+    .evaluateAll((nodes) =>
+      nodes.map((node) => getComputedStyle(node).backgroundColor),
+    );
+  expect(new Set(colors).size).toBe(2);
 });
 
 test("task center shows the failed Run reason at the badge and on its results page", async ({
