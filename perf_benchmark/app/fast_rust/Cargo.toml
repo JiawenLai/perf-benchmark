@@ -1,0 +1,18 @@
+[package]
+name = "perf-fast-driver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+perf-rusthttp = { path = "../../runtime/http/rusthttp" }
+perf-openai-chat = { path = "../../plugins/executor/openai_chat/rust" }
+perf-openai-completions = { path = "../../plugins/executor/openai_completions/rust" }
+perf-openai-responses = { path = "../../plugins/executor/openai_responses/rust" }
+perf-openai-embeddings = { path = "../../plugins/executor/openai_embeddings/rust" }
+perf-rerank = { path = "../../plugins/executor/rerank/rust" }
+tokio.workspace = true
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+bytes.workspace = true

@@ -89,6 +89,29 @@ def parser() -> argparse.ArgumentParser:
         "KEY is ttft, tpot, or e2el. A request is good only if it succeeds "
         "and meets every listed SLO. Example: --goodput ttft:2000 tpot:100 e2el:20000",
     )
+    fast = commands.add_parser(
+        "fast-run",
+        help="High-throughput CLI runner (Rust zero-GIL hot loop + Parquet/JSON data output, no SQLite/HTML)",
+    )
+    fast.add_argument("config", type=Path)
+    fast.add_argument("--output-dir", type=Path, help="Output directory for summary.json and Parquet data")
+    fast.add_argument("--concurrency", type=int, help="Override scheduler max_concurrency")
+    fast.add_argument("--duration", type=float, help="Override scheduler stop.duration_s (seconds)")
+    fast.add_argument("--sessions", type=int, help="Override scheduler stop.session_count")
+    fast.add_argument("--rate", type=float, help="Override scheduler request_rate (req/s)")
+    fast.add_argument("--url", help="Override executor base_url")
+    fast.add_argument("--model", help="Override executor model")
+    fast.add_argument("--header", action="append", help="Add/override HTTP header as KEY:VALUE (repeatable)")
+    fast.add_argument("--no-itl", action="store_true", help="Skip writing per-event itl.parquet (keep per-request mean)")
+    fast.add_argument(
+        "--goodput",
+        nargs="+",
+        type=_goodput_slo,
+        action=_GoodputAction,
+        default=None,
+        metavar="KEY:VALUE",
+        help="SLOs for request goodput as KEY:VALUE in milliseconds (ttft/tpot/e2el).",
+    )
     tui = commands.add_parser("tui")
     tui.add_argument("--url", default="http://127.0.0.1:8088")
     experiment = commands.add_parser("experiment")
@@ -345,6 +368,21 @@ def console_main(argv: list[str] | None = None) -> int:
             return run_async(run_config(args.config, args.output_database, tui=args.tui,
                                         prometheus_url=args.prometheus_url, goodput=args.goodput,
                                         task_id=args.task_id, task_name=args.task_name))
+        if args.command == "fast-run":
+            from perf_benchmark.app.fast_run import run_fast_config
+            return run_async(run_fast_config(
+                args.config,
+                output_dir=args.output_dir,
+                goodput=args.goodput,
+                concurrency=args.concurrency,
+                duration=args.duration,
+                sessions=args.sessions,
+                rate=args.rate,
+                url=args.url,
+                model=args.model,
+                headers=args.header,
+                record_itl=not args.no_itl,
+            ))
         if args.command == "tui":
             from perf_benchmark.app.tui import run
             return run_async(run(args.url))

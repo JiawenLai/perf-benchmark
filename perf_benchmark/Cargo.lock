@@ -827,9 +827,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
+name = "perf-fast-driver"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "perf-openai-chat",
+ "perf-openai-completions",
+ "perf-openai-embeddings",
+ "perf-openai-responses",
+ "perf-rerank",
+ "perf-rusthttp",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "perf-native"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "perf-fast-driver",
  "perf-openai-chat",
  "perf-openai-completions",
  "perf-openai-embeddings",
@@ -838,6 +857,7 @@ dependencies = [
  "perf-rusthttp",
  "perf-trace-inflate",
  "pyo3",
+ "serde_json",
 ]
 
 [[package]]

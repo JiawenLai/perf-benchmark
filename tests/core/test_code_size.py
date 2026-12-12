@@ -28,7 +28,8 @@ NON_CORE = {
          "app/control.py", "app/control_config.py",  # Read-only allowlisted YAML launch preview; no execution lifecycle.
          "app/task_records.py", "app/task_retention.py",  # Web admission metadata and directory maintenance use Saver leases.
          "app/redaction.py",  # Credential detection for application previews/evidence; no measurement facts.
-         "app/tui.py", "app/live_tui.py", "app/experiments.py"),
+         "app/tui.py", "app/live_tui.py", "app/experiments.py",
+         "app/fast_run.py", "app/fast_rust/src/lib.rs", "app/fast_rust/src/rng.rs", "app/fast_rust/src/writer.rs"),
     ),
     "integration": (
         "Prometheus/OTLP conversion, standalone observation consumer and diagnostic queries",
